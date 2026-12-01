@@ -75,7 +75,12 @@ void main()
 #else
     if ((e.texFlags.y & PARTICLE_FLAG_VOLUME) != 0u)
     {
-        const vec3 r = vec3(particleRand(seed), particleRand(seed), particleRand(seed)) * 2.0 - 1.0;
+        vec3 r = vec3(particleRand(seed), particleRand(seed), particleRand(seed)) * 2.0 - 1.0;
+        // Precipitation: the steady spawns enter through the TOP face, spread over the slab the inflow crosses in one
+        // frame, so the frames do not show as layers; the prefill share (volumeFrame.y) fills the whole box at once.
+        // Just under the top face: exactly ON it, the wrap folds it onto the bottom face.
+        if ((e.texFlags.y & PARTICLE_FLAG_PRECIPITATION) != 0u && particleRand(seed) >= e.volumeFrame.y)
+            r.y = 0.999 - min((r.y * 0.5 + 0.5) * e.volumeFrame.z / e.volumeParams.y, 1.998);
         pos = e.posSpawnRadius.xyz + r * e.volumeParams.xyz;
     }
     else

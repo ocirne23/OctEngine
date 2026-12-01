@@ -80,6 +80,8 @@ export namespace RendererVKLayout
     constexpr uint32 PARTICLE_FLAG_UNDERWATER  = 1u << 6; // volume only: lives below the live ocean surface (relocated under it when above; hidden while the camera is above sea level)
     constexpr uint32 PARTICLE_FLAG_ABOVE_WATER = 1u << 7; // volume only: the inverse - lives above the surface (relocated over it when below; hidden while the camera is under sea level)
     constexpr uint32 PARTICLE_FLAG_GROUND_FADE = 1u << 8; // alpha falls off exp(-height above the ground / spinParams.w) (dust hugging the ground)
+    constexpr uint32 PARTICLE_FLAG_PRECIPITATION = 1u << 9; // volume only: rain / snow - the steady spawns enter at the box top (volumeFrame) and a
+                                                            // drop DIES at the floor (box bottom, roof, terrain, water) instead of restarting
     constexpr uint32 PARTICLE_TEX_NONE = 0xFFFFu;     // texIdx sentinel: procedural soft round sprite
 
     // Rain occlusion map (the weather volume's shelter test): ONE top-down orthographic depth view over
@@ -105,9 +107,12 @@ export namespace RendererVKLayout
         glm::vec4 spinParams{ 0.0f };              // x = max spin (rad/s, random sign), y = random initial rotation (0/1), z = lit emissive floor [0,1], w = ground fade height (m, >= 0.01 with PARTICLE_FLAG_GROUND_FADE)
         glm::uvec4 texFlags{ PARTICLE_TEX_NONE, 0u, 0u, 0u }; // x = texture idx (PARTICLE_TEX_NONE = procedural), y = PARTICLE_FLAG_* bits, z = flipbook cols | rows << 16 (0 = none), w = flipbook fps (float bits)
         glm::vec4 volumeParams{ 0.0f };            // PARTICLE_FLAG_VOLUME: xyz = box half extents (m, >= 1e-3) around posSpawnRadius.xyz, w = wind response (1/s: how fast the horizontal velocity relaxes onto the local wind)
-        glm::vec4 cullParams{ 0.0f };              // x = fraction of this emitter's live particles the sim recycles THIS FRAME
-                                                   // (a lowered count tweak on a weather volume: it never ages out, so there is
-                                                   // nothing else to remove); ONE frame only, the CPU clears it again. yzw unused
+        glm::vec4 volumeFrame{ 0.0f };             // weather volume, THIS frame only (the CPU rebuilds it every frame):
+                                                   // x = fraction of this emitter's live particles the sim retires (a lowered count
+                                                   // on a wrapping volume, which never ages out; 1 = all, a camera teleport),
+                                                   // y = PARTICLE_FLAG_PRECIPITATION: share of this frame's spawns that PREFILL the
+                                                   // whole box (the rest enter at the top), z = depth (m) of the top slab the
+                                                   // frame's top spawns spread over (the inflow x frame time), w unused
     };
     static_assert(sizeof(ParticleEmitterGpu) == 224);
 

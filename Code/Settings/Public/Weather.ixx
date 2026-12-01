@@ -23,7 +23,8 @@ export struct WeatherSettings
     float sunMelt = 0.004f;          // m per game hour with the sun overhead (less in cold air, none below -8 C)
     float settling = 0.15f;          // share of the depth the pack settles per game day
     float maxDepth = 1.0f;           // m: the pack stops growing here
-    float fullCoverDepth = 0.03f;    // m: the ground is fully white from this depth on (thinner snow shows it through)
+    float startDepth = 1.0f;         // m: the pack a world starts with where the climate is cold enough for permanent snow
+    float fullCoverDepth = 0.15f;    // m: the ground is fully white from this depth on (thinner snow shows it through; the snow edge's width)
     bool clearSnow = false;          // a button: the renderer empties the snowpack and resets this
     bool shelter = true;             // the site map: no snow under roofs and overhangs, less under trees (needs RT)
     float foliageBlock = 1.0f;       // the share of the snow one layer of foliage stops (the site map's alpha-tested cards)
@@ -58,7 +59,8 @@ export struct WeatherSettings
     float wetGrainGrowth = 0.2f;     // mm^3 per game hour at full meltwater: wet snow's grains grow fast (corn snow)
     float surfaceLayer = 0.02f;      // m of new snow that renews the surface (fresh grains, no grime, dry)
     float meltHold = 0.005f;         // m of melt that saturates the surface with meltwater
-    float meltDrain = 6.0f;          // game hours: the meltwater drains (above 0 C) ...
+    float wetMeltRate = 0.01f;       // m per game hour: only the melt over this wets the surface (a gentle thaw leaves it dry)
+    float meltDrain = 2.0f;          // game hours: the meltwater drains (above 0 C) ...
     float refreeze = 2.0f;           // ... or freezes (below) by 1/e in this
     float grimePerDay = 0.01f;       // the dust that settles on the snow per game day (0..1 of full grime)
     float meltGrime = 0.5f;          // melt concentrates the grime: x the melt per surface layer

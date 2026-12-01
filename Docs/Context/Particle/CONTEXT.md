@@ -116,9 +116,19 @@ Shaders `particle_begin.cs.glsl` → `particle_emit.cs.glsl` → `particle_sim.c
   buffers, bindings 7..9 of the draw set): each covering light adds its falloff-attenuated colour
   isotropically (a particle is a scattering speck with no normal; spot cones apply, area and beam lights
   count as points). `EmissiveFloor` blends toward unlit.
-* It is the `"Particles"` scene stage inside "Scene forward", after Force union blend and before
-  the far-trees / cloud / fog apply stages (the stage table, `Renderer::buildSceneStages`,
-  [RendererRecord.cpp:1363](../../../Code/RendererVK/Private/RendererRecord.cpp#L1363)).
+* It is the `"Particles"` scene stage inside "Scene forward", AFTER the far-trees / cloud / fog apply stages and the
+  beam cards, before the force fields (the stage table, `RendererState::buildSceneStages` in
+  [RendererRecord.cpp](../../../Code/RendererVK/Private/RendererRecord.cpp)).
+* **Fog — each particle fogs itself.** The composites blend `layer + scene x T` over the scene colour, and a particle
+  writes no depth, so drawn before them a drop in front of the sky was dimmed by the cloud's transmittance. The vertex
+  shader takes the fog from the camera to the particle centre (`particleFog`: the fog's integrated froxel volume +
+  aerial LUT, bindings 12 / 13, through the centre view as `vol_apply.fs.glsl` does; nothing while "Fog/Enabled" is
+  off) and the fragment shader puts the particle under it: `out = F.a x particle + occlusion x F.rgb`, with
+  `occlusion = alpha x (1 - additivity)` the blend's destination factor, so an additive particle adds only its fogged
+  light. The fog compute's last barrier covers the vertex reads.
+  * No far field: past the froxel volume ("Fog/Range") a particle keeps the fog to the volume's far plane (the
+    analytic far field marches terrain and clouds per pixel - too much for a vertex).
+  * A particle BEHIND a cloud or the far-tree layer draws over it.
 * Tweaks under `Particles/*`: Enabled, Depth collision, Time scale, Log stats, Streak camera blur,
   Anisotropy, the Wind sheet trio and the Rain occlusion set (see below), plus the built-in effect
   toggles and Ocean spray / River mist.
@@ -184,6 +194,22 @@ that leaves a face back in through the opposite one (`particleVolumeWrap`) and n
 volume) and stay. The draw pins the life fraction at 0.5 (mid colour/size) and replaces the fade
 envelope with an XZ edge fade over the outer 20 % of the box, so the side wrap seam never pops.
 
+* `Precipitation true` (rain, snow; `PARTICLE_FLAG_PRECIPITATION`) — a STEADY STREAM instead of a restart. `update`
+  prefills the box once (uniform, spawn-cap limited), then spawns drops at the box TOP at the rate that keeps `Count`
+  in a FREE box: `Count x inflow / box height`, where the inflow is the fall speed (`ParticleEmitterDesc::fallSpeed`:
+  gravity / drag, else the mean spawn speed along -Y) x "Particles/Time scale" plus the camera's rise. The emit pass
+  spreads a frame's top spawns over the slab the inflow crosses in one frame (`volumeFrame.z`; `volumeFrame.y` = the
+  prefill share of the frame's spawns), the draw fades them in over the top band (at most 1.5 m), and a drop that
+  LANDS (box bottom, sheltered, the water floor) DIES.
+  * **Why:** the restart tied every arrival to a landing. The prefill puts most drops under the terrain (the box is
+    centred below the camera), they all restart in the first frame, and snow falls at ONE terminal speed: a sheet that
+    lands and restarts together forever. A clock does not care when drops land.
+  * The live count is lower than `Count` where the terrain or a roof cuts the column: no pool slots under the ground.
+  * A lowered count thins the stream (no retire fraction); the box drains within one fall.
+  * A camera jump of half a box or more in a frame retires the whole volume (`volumeFrame.x` = 1, no spawns that frame)
+    and prefills it again from the next frame.
+  * Only the Y wrap at the TOP stays (a camera falling faster than the drops); X / Z wrap as before.
+
 * `FollowCamera true` — the box rides `Renderer::cameraPos()` + `Offset` with an identity rotation
   (the wrap is per world axis), so the instance transform is ignored and the box never drains behind
   a moving camera. Put the box BELOW the camera (`Offset 0, -10, 0`) so the streaks fall through the
@@ -192,9 +218,9 @@ envelope with an XZ edge fade over the outer 20 % of the box, so the side wrap s
   `Renderer::setRainOcclusionVolume`; the sim samples the renderer's top-down RAIN OCCLUSION MAP
   (see RendererVK: ray-traced against the TLAS, so it needs RT on; solid geometry shelters fully, foliage
   stops "Particles/Rain occlusion foliage block" of the rain per layer - a fixed draw per drop) and a particle deeper than the roof surface at its XZ (by more than
-  "Particles/Rain occlusion bias") restarts at the box top at a FRESH RANDOM XZ - the same XZ would
-  drop it straight back onto the roof, and a box top that is itself indoors would pin it there.
-  Tweaks `Particles/Rain occlusion*`.
+  "Particles/Rain occlusion bias") is sheltered: precipitation dies there; any other volume restarts at the box top at
+  a FRESH RANDOM XZ - the same XZ would drop it straight back onto the roof, and a box top that is itself indoors
+  would pin it there. The map traces the terrain too, so the ground is a floor. Tweaks `Particles/Rain occlusion*`.
 * `WindResponse <1/s>` — the horizontal velocity relaxes onto the renderer's WEATHER WIND
   (THE wind, `Sky/Wind` speed / direction / gust strength / gust size - the vegetation, fog, ocean and clouds read
   it too - plus the rain's own `Particles/Wind sheet contrast / sheet size / sheet drift`, `Ubo::weather` / `Ubo::particles`) at that rate; heavy drops ~1, flakes ~4, 0 = ignores wind. The
@@ -214,9 +240,9 @@ envelope with an XZ edge fade over the outer 20 % of the box, so the side wrap s
   while the camera is under sea level): `Effects/dust.pfx`. On a non-volume emitter only the draw
   gate applies: the ocean spray carries it so the spray hides while the camera is under the sea.
 * `WaterFloor true` — the LIVE wave surface (the displaced FFT height at the particle's XZ, the field
-  the water is drawn with) is a floor. On a VOLUME emitter a particle that reaches it restarts at the
-  box top at a fresh random XZ, exactly like the bottom exit - a volume has no life to end - so rain
-  never sinks through a wave; on a finite-life emitter (the spray) it lands and fades out there. A
+  the water is drawn with) is a floor. On a VOLUME emitter a particle that reaches it is handled exactly like the
+  bottom exit (precipitation dies, other volumes restart at the box top), so rain never sinks through a wave; on a
+  finite-life emitter (the spray) it lands and fades out there. A
   cheap reject on the calm level plus the crest band (`u_fog_waveBand`) keeps the cascade taps to the
   particles near the water.
 * `HeightFalloff <m>` — alpha falls off as exp(-height above the ground / m), the ground being the
@@ -231,9 +257,10 @@ applied on top of the `.pfx` every frame. **Rain and snow also follow THE WEATHE
 [`Docs/Context/RendererVK/Snow.md`](../RendererVK/Snow.md)): the volume exists while its share is at least 1 % and its
 count is x that share (`BuiltinEffect::amount`); the toggle forces it on at the full count. The values live in `Globals::settings.particleSystem`
 (`ParticleSystemSettings`, registered by `Settings::registerParticleSystem` in `Settings.ParticleSystem`). Count scales the rate and the volume FILL COUNT, live in both
-directions: up by spawning the deficit over the next frames, down through `ParticleEmitterGpu::cullParams`
-- a one-frame fraction the sim uses to recycle a random subset of that emitter's live particles, because
-a volume never ages out and has nothing else to remove.
+directions. Rain and snow are precipitation: the count sets the stream's rate (see above). The wrapping volumes
+(dust, underwater) go up by spawning the deficit over the next frames, and down through
+`ParticleEmitterGpu::volumeFrame.x` - a one-frame fraction the sim uses to retire a random subset of that emitter's
+live particles, because a wrapping volume never ages out and has nothing else to remove.
 
 ## `.pfx` effects
 
@@ -245,7 +272,7 @@ A `ParticleEffectDesc` is a named set of `ParticleEmitterDesc`s — fire = flame
 Emitter fields group as **appearance** (texture, flipbook cols/rows/fps, colorStart/End, additivity,
 fadeIn, fadeOutStart, softFadeDistance, lit, emissiveFloor), **spawning** (rate, burst, spawnRadius,
 spawnShell, coneAngleDeg, speedMin/Max, localOffset, localDirection, inheritVelocity), **weather
-volume / water** (volume, count, followCamera, occlude, windResponse, underwater, aboveWater, waterFloor,
+volume / water** (volume, count, followCamera, occlude, precipitation, windResponse, underwater, aboveWater, waterFloor,
 heightFalloff - see above), **motion** (lifeMin/Max, gravity, drag, turbulence + frequency + scroll,
 collide, collisionBounce) and **shape over life** (sizeStart/End,
 sizeVariance, velocityStretch, spinMax, randomRotation).

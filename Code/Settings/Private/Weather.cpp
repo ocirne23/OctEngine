@@ -22,6 +22,8 @@ void Settings::registerWeather(WeatherSettings& s)
         Tweak::floatVar("Weather/Snow", "Sun melt (m per hour)", &s.sunMelt, 0.0f, 0.1f, 0.0001f);
         Tweak::floatVar("Weather/Snow", "Settling (per day)", &s.settling, 0.0f, 1.0f, 0.01f);
         Tweak::floatVar("Weather/Snow", "Max depth (m)", &s.maxDepth, 0.1f, 10.0f, 0.05f);
+        // The pack a world starts with (Renderer::advanceWeather seeds it once, and again when this changes).
+        Tweak::floatVar("Weather/Snow", "Start depth (m)", &s.startDepth, 0.0f, 3.0f, 0.01f);
     }
     Tweak::floatVar("Weather", "Rain wetting (1/s)", &s.rainWetting, 0.0f, 1.0f, 0.005f);
     Tweak::floatVar("Weather", "Storm cloud cover", &s.stormCloudCover, 0.0f, 1.0f, 0.01f);
@@ -62,6 +64,7 @@ void Settings::registerWeather(WeatherSettings& s)
     Tweak::floatVar("Weather/Snow", "Wet grain growth (mm3 per hour)", &s.wetGrainGrowth, 0.0f, 2.0f, 0.01f);
     Tweak::floatVar("Weather/Snow", "Surface layer (m)", &s.surfaceLayer, 0.002f, 0.1f, 0.001f);
     Tweak::floatVar("Weather/Snow", "Meltwater hold (m)", &s.meltHold, 0.0005f, 0.05f, 0.0005f);
+    Tweak::floatVar("Weather/Snow", "Wet melt rate (m per hour)", &s.wetMeltRate, 0.0f, 0.1f, 0.0005f);
     Tweak::floatVar("Weather/Snow", "Meltwater drain (hours)", &s.meltDrain, 0.1f, 48.0f, 0.1f);
     Tweak::floatVar("Weather/Snow", "Refreeze (hours)", &s.refreeze, 0.1f, 24.0f, 0.1f);
     Tweak::floatVar("Weather/Snow", "Grime (per day)", &s.grimePerDay, 0.0f, 1.0f, 0.001f);

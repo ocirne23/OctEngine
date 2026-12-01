@@ -21,6 +21,7 @@ layout (location = 4) in flat uint v_texIdx;
 layout (location = 5) in flat float v_additivity;
 layout (location = 6) in flat float v_softInv;
 layout (location = 7) in float v_clipW;
+layout (location = 8) in flat vec4 v_fog; // (in-scatter, transmittance) camera -> the particle
 
 layout (location = 0) out vec4 out_color;
 
@@ -56,5 +57,9 @@ void main()
     const float alpha = v_color.a * texel.a * soft;
     if (alpha <= 0.001)
         discard;
-    out_color = vec4(v_color.rgb * texel.rgb * alpha, alpha * (1.0 - v_additivity));
+    // Over the FOGGED scene (the particles draw after the fog apply), with fog F in front of the particle: the target
+    // already holds F.rgb + F.a x (what lies behind), so out = F.a x particle + occlusion x F.rgb + (1 - occlusion) x dst
+    // is the fog over (particle over background). An additive particle (occlusion 0) adds only its fogged light.
+    const float occlusion = alpha * (1.0 - v_additivity);
+    out_color = vec4(v_color.rgb * texel.rgb * alpha * v_fog.a + v_fog.rgb * occlusion, occlusion);
 }

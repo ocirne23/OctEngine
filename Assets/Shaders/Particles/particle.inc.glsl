@@ -29,7 +29,8 @@ struct ParticleEmitter
     vec4 spinParams;      // x = max spin (rad/s), y = random initial rotation (0/1), z = lit emissive floor, w = ground fade height (m)
     uvec4 texFlags;       // x = texture idx, y = PARTICLE_FLAG_* bits, z = flipbook cols | rows << 16, w = flipbook fps (float bits)
     vec4 volumeParams;    // PARTICLE_FLAG_VOLUME: xyz = box half extents (m) around posSpawnRadius.xyz, w = wind response (1/s)
-    vec4 cullParams;      // x = fraction of the live particles to recycle this frame (a lowered count tweak), yzw unused
+    vec4 volumeFrame;     // this frame only: x = fraction of the live particles to retire, y = prefill share of the spawns
+                          // (PARTICLE_FLAG_PRECIPITATION), z = top slab depth (m) of the top spawns, w unused
 };
 
 // Weather volume helpers (PARTICLE_FLAG_VOLUME). The box is centred on the emitter position, which follows the camera;

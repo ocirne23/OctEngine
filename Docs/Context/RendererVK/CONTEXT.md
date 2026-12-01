@@ -258,8 +258,13 @@ attachment barriers between instances — `sceneInstanceBarrier`, RendererRecord
 
 ```
 Scene opaque   (depth WRITTEN):            Static meshes → [Tree voxel march] → Static meshes late → GI probe debug
-Scene forward  (depth READ-ONLY + sampled): Decals → Debug lines → Particles → Far trees apply → Cloud apply → Fog apply → Beam cards → Force shells → Force union blend
+Scene forward  (depth READ-ONLY + sampled): Decals → Debug lines → Far trees apply → Cloud apply → Fog apply → Beam cards → Particles → Force shells → Force union blend
 ```
+
+**The volume composites (far trees, clouds, fog) blend `layer + scene x T` over every pixel**, and a drawn layer that
+writes no depth is part of "scene" there: drawn BEFORE them, a particle in front of the sky was dimmed by the cloud's
+transmittance. So the particles and the force fields draw after them, and the particles fog themselves (Particle
+CONTEXT, "Fog").
 
 **"Tree voxel march" is NOT a scene stage**: a pass of its own (`SceneColor::getVoxelMarchRenderPass`: the scene depth
 + the voxel hit target, no colour, no motion), begun in the primary right after the "Static meshes" stage

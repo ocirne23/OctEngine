@@ -699,6 +699,7 @@ protected:
     // take stamps (the maps are live: main thread, set with the tick).
     SnowDeformPipeline::Tick m_snowDeformTick{};
     double m_snowfallTotal = 0.0;
+    float m_snowSeedDepth = -1.0f;     // the "Start depth" the pack was seeded with (advanceWeather; -1: not yet)
     bool m_snowDeformLive = false;
     bool m_snowClearRequested = false; // "Clear snow" was pressed: the next tick empties the maps
     // THE SITE MAP's INVALIDATIONS (Renderer::invalidateSnowSite, any thread): world rectangles due at a wall-clock time

@@ -91,6 +91,12 @@ public:
     void updateTerrainDescriptor(uint32 frameIdx, vk::ImageView terrainView, vk::Sampler terrainSampler);
     void updateFactionDescriptor(uint32 frameIdx, vk::ImageView factionView, vk::Sampler factionSampler); // the game's faction map (scatter 15, apply 12)
 
+    // This frame's integrated froxel volume and aerial LUT (GENERAL, sampled with getSampler): the particles draw AFTER
+    // the apply and fog themselves per particle. The record's last barrier makes them visible to vertex reads too.
+    vk::ImageView getIntegratedView(uint32 frameIdx) const { return m_integrated.at(frameIdx); }
+    vk::ImageView getAerialView(uint32 frameIdx) const { return m_aerial.at(frameIdx); }
+    vk::Sampler getSampler() const { return m_sampler; }
+
 private:
     // `copies` images: one per frame slot, or ONE for all (at() picks the slot's).
     struct ImageSet

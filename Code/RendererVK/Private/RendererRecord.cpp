@@ -765,8 +765,8 @@ void RendererState::recordParticleSim(uint32 frameIdx)
     cb.end();
 }
 
-// Particle billboard draw for one eye, inside the eye's scene-colour render pass (after the opaque
-// forward + decal draws, before fog apply).
+// Particle billboard draw for one eye, inside the eye's scene-colour render pass (after the cloud / fog apply: the
+// particles fog themselves).
 void RendererState::recordParticlesInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -786,6 +786,9 @@ void RendererState::recordParticlesInto(CommandBuffer& cb, uint32 frameIdx, uint
         .lightTableBuffer = &submission.lightTable,
         .cloudShadowView = m_cloudPipeline.getShadowView(),
         .cloudShadowSampler = m_cloudPipeline.getShadowSampler(),
+        .fogIntegratedView = m_volumetricFogPipeline.getIntegratedView(frameIdx),
+        .fogAerialView = m_volumetricFogPipeline.getAerialView(frameIdx),
+        .fogSampler = m_volumetricFogPipeline.getSampler(),
     };
     m_particlePipeline.recordDraw(cb, frameIdx, eyeIndex, drawParams);
 }
@@ -1616,7 +1619,6 @@ oc::array<RendererState::SceneStage, RendererState::NUM_SCENE_STAGES> RendererSt
         SceneStage{ "GI probe debug",    true,  m_giProbePipeline.isDebugEnabled(), false, &f.giProbeDebugCommandBuffer, &RendererState::recordGiProbeDebug, nullptr },
         SceneStage{ "Decals",            false, m_decalPipeline.isEnabled(),      false, &f.decalCommandBuffer,        &RendererState::recordDecals,       &RendererState::recordDecalsInto },
         SceneStage{ "Debug lines",       false, m_debugLinePipeline.hasBuffers(), true,  &f.debugLineCommandBuffer,    &RendererState::recordDebugLines,   nullptr },
-        SceneStage{ "Particles",         false, m_particles.isEnabled(),         false, &f.particleCommandBuffer,     &RendererState::recordParticles,    &RendererState::recordParticlesInto },
         // The far-tree volume (TreeVolumePipeline; desktop only). With the fog on, the fog apply composites it
         // itself at its own distance (like the clouds); this stage is the fog-off path.
         // Fog off: with the clouds on, the cloud apply composites the trees itself (ordered by distance).
@@ -1627,6 +1629,11 @@ oc::array<RendererState::SceneStage, RendererState::NUM_SCENE_STAGES> RendererSt
         // The beam cards: the glow of the beams added with addBeamCard, over the fog like the fog apply's own columns.
         // Gated on this frame's count (uploaded in present, before the record).
         SceneStage{ "Beam cards",        false, m_beamCardPipeline.count(frameIdx) > 0, false, &f.beamCardCommandBuffer, &RendererState::recordBeamCards, &RendererState::recordBeamCardsInto },
+        // The particles AFTER the cloud / far-tree / fog composites: those blend (layer + scene x T) over every pixel
+        // whose depth is the sky or the far terrain, and a particle writes no depth, so a drop in front of a cloud was
+        // dimmed by the cloud's transmittance. Each particle fogs itself instead (the froxel volume + aerial LUT, in
+        // the vertex shader); the cost: a particle BEHIND a cloud or a far-tree layer now draws over it.
+        SceneStage{ "Particles",         false, m_particles.isEnabled(),         false, &f.particleCommandBuffer,     &RendererState::recordParticles,    &RendererState::recordParticlesInto },
         // The force fields LAST, over the composited clouds, far trees and fog: those volumes write no depth, so a
         // bubble drawn before them was covered by every cloud and far tree that lies in front of the terrain behind it.
         // The bubbles are near the player, so they always stand in front of both. The opaque depth test still hides

@@ -8,6 +8,15 @@ import :Effect;
 
 using namespace RendererVKLayout;
 
+float ParticleEmitterDesc::fallSpeed() const
+{
+    if (gravity > 0.0f && drag > 0.0f)
+        return gravity / drag;
+    const float len = glm::length(localDirection);
+    const float down = len > 1e-3f ? glm::max(-localDirection.y / len, 0.0f) : 0.0f;
+    return glm::max(0.5f * (speedMin + speedMax) * down, 0.1f);
+}
+
 ParticleEmitterGpu ParticleEmitterDesc::toGpu(uint16 textureIdx) const
 {
     ParticleEmitterGpu gpu;
@@ -40,6 +49,8 @@ ParticleEmitterGpu ParticleEmitterDesc::toGpu(uint16 textureIdx) const
         flags |= PARTICLE_FLAG_VOLUME;
         if (occlude)
             flags |= PARTICLE_FLAG_OCCLUDE;
+        if (precipitation)
+            flags |= PARTICLE_FLAG_PRECIPITATION;
         gpu.volumeParams = glm::vec4(glm::max(volume, glm::vec3(1e-3f)), glm::max(windResponse, 0.0f));
     }
     // Water-side flags apply to every emitter: the sim's relocation is volume-only by itself, the draw's
@@ -99,6 +110,7 @@ static void parseEmitter(const AssetNode& node, ParticleEmitterDesc& e)
     if (const AssetNode* n = node.find("Count"))         e.count = (uint32)n->asInt(0);
     if (const AssetNode* n = node.find("FollowCamera"))  e.followCamera = n->asBool(0, e.followCamera);
     if (const AssetNode* n = node.find("Occlude"))       e.occlude = n->asBool(0, e.occlude);
+    if (const AssetNode* n = node.find("Precipitation")) e.precipitation = n->asBool(0, e.precipitation);
     if (const AssetNode* n = node.find("WindResponse"))  e.windResponse = n->asFloat(0, e.windResponse);
     if (const AssetNode* n = node.find("Underwater"))    e.underwater = n->asBool(0, e.underwater);
     if (const AssetNode* n = node.find("AboveWater"))    e.aboveWater = n->asBool(0, e.aboveWater);

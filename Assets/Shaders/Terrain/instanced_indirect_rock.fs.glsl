@@ -175,8 +175,11 @@ void main()
 			// The catch is the shell's (snowRockCatch: the looser shelter test), so a swollen top is white where it swells.
 			// The slope rule thins the pack's DEPTH, as on the ground and in the shell (the shell swells by depth x holds).
 			const float dry = snowGroundDry(in_pos, in_rockFields.w, 0.0); // as the shell (the VS): the water and the shore
-			snowDepth = snowPackLive() ? snowPackDepth(in_rockFields.y, snowRockCatch(in_pos)) * holds * dry : 0.0;
-			snowW = float16_t(max(cold * humid * holds, snowCoverFromDepth(snowDepth)));
+			const float openDepth = snowPackLive() ? snowPackDepth(in_rockFields.y, snowRockCatch(in_pos)) * dry : 0.0;
+			snowDepth = openDepth * holds;
+			// THE WHITE by the slope (the terrain's rule, terrain_splat.inc.glsl): thinning with the steepness to none on a
+			// vertical face, an overhang or an underside.
+			snowW = float16_t(max(snowCoverFromDepth(snowDepth), snowCliffHolds(geoN.y) * max(cold * humid, snowCoverFromDepth(openDepth))));
 		}
 
 		// THE CONTACT BAND: 1 at the ground, 0 "Contact height" above it. The ground height is the terrain-data map's

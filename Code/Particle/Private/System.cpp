@@ -452,6 +452,16 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
     glm::vec3 occlusionMin(FLT_MAX), occlusionMax(-FLT_MAX);
     bool occlusionRequested = false;
 
+    // Precipitation: the frame the GPU sim steps (its own clamp and time scale) and the camera's vertical speed - the
+    // box top rides the camera, so a rising camera meets more rain and a falling one less.
+    const float simDt = oc::min(deltaSec, 0.25f);
+    const float simTimeScale = Globals::settings.particles.timeScale;
+    const glm::vec3 cameraPos = renderer.cameraPos();
+    const glm::vec3 cameraMove = m_hasPrevCamera ? cameraPos - m_prevCameraPos : glm::vec3(0.0f);
+    const float cameraRise = deltaSec > 1e-5f ? cameraMove.y / deltaSec : 0.0f;
+    m_prevCameraPos = cameraPos;
+    m_hasPrevCamera = true;
+
     // Effects: refresh every emitter slot's GPU config from its desc + instance transform (so live
     // .pfx edits and moving emitters both just work) and turn rates/bursts into spawn requests.
     for (EffectInstance& inst : m_effects)
@@ -503,15 +513,49 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
                 ? glm::normalize(desc.localDirection) : glm::vec3(0, 1, 0);
             gpu.rotation = quatToVec4(rot * rotationBetween(glm::vec3(0, 1, 0), dir));
             gpu.velocityInherit = glm::vec4(follow ? glm::vec3(0.0f) : inst.velocity, desc.inheritVelocity);
-            // A LOWERED count tweak: a volume never ages out, so the surplus is recycled by the sim - it
-            // drops a random fraction of this emitter's live particles in ONE frame (cullParams, cleared
+            // A LOWERED count tweak on a wrapping volume: it never ages out, so the surplus is retired by the
+            // sim - a random fraction of this emitter's live particles in ONE frame (volumeFrame.x, cleared
             // by the next frame's rebuilt config). The live count is what the CPU spawned, so the
             // fraction is exact up to the binomial spread of the GPU's per-particle draw (~0.2 % at 60 k).
             const uint32 fillCount = desc.isVolume() ? (uint32)((float)desc.count * countScale) : 0;
-            if (desc.isVolume() && emitter.volumeFillSpawned > fillCount)
+            const bool precipitation = desc.isPrecipitation();
+            if (desc.isVolume() && !precipitation && emitter.volumeFillSpawned > fillCount)
             {
-                gpu.cullParams.x = 1.0f - (float)fillCount / (float)emitter.volumeFillSpawned;
+                gpu.volumeFrame.x = 1.0f - (float)fillCount / (float)emitter.volumeFillSpawned;
                 emitter.volumeFillSpawned = fillCount;
+            }
+            // Precipitation: a one-time prefill of the whole box, then a STEADY stream in at the top - the rate that
+            // keeps fillCount drops in a free box (fillCount x inflow speed / box height). Drops that land die on the
+            // GPU, so a lowered count simply thins the stream and the box drains within one fall.
+            uint32 precipitationSpawns = 0;
+            if (precipitation)
+            {
+                if (follow && glm::any(glm::greaterThan(glm::abs(cameraMove), desc.volume * 0.5f)))
+                {
+                    // A camera jump: the old drops are half a box or more off. Retire them all this frame (this frame's
+                    // spawns would be retired with them, so none) and prefill the new box from the next frame.
+                    gpu.volumeFrame.x = 1.0f;
+                    emitter.volumeFillSpawned = 0;
+                    emitter.volumePrefilled = false;
+                    emitter.precipitationAccum = 0.0f;
+                }
+                else
+                {
+                    uint32 fill = 0;
+                    if (!emitter.volumePrefilled)
+                    {
+                        fill = oc::min(fillCount - oc::min(emitter.volumeFillSpawned, fillCount), VOLUME_FILL_PER_FRAME);
+                        emitter.volumeFillSpawned += fill;
+                        emitter.volumePrefilled = emitter.volumeFillSpawned >= fillCount;
+                    }
+                    const float inflow = glm::max(desc.fallSpeed() * simTimeScale + (follow ? cameraRise : 0.0f), 0.0f);
+                    emitter.precipitationAccum += (float)fillCount * inflow * simDt / (2.0f * desc.volume.y);
+                    const uint32 top = oc::min((uint32)emitter.precipitationAccum, VOLUME_FILL_PER_FRAME - fill);
+                    emitter.precipitationAccum = oc::min(emitter.precipitationAccum - (float)top, 1.0f); // a capped frame drops its surplus
+                    precipitationSpawns = fill + top;
+                    gpu.volumeFrame.y = precipitationSpawns > 0 ? (float)fill / (float)precipitationSpawns : 0.0f;
+                    gpu.volumeFrame.z = inflow * simDt;
+                }
             }
             emitter.rendererSlot.update(gpu);
 
@@ -532,13 +576,14 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
             if (inst.pendingBurst)
                 spawnCount += desc.burst;
             // The fill count follows the tweak both ways: up by spawning the deficit over the next frames,
-            // down through the cull fraction set above.
-            if (desc.isVolume() && emitter.volumeFillSpawned < fillCount)
+            // down through the retire fraction set above.
+            if (desc.isVolume() && !precipitation && emitter.volumeFillSpawned < fillCount)
             {
                 const uint32 fill = oc::min(fillCount - emitter.volumeFillSpawned, VOLUME_FILL_PER_FRAME);
                 emitter.volumeFillSpawned += fill;
                 spawnCount += fill;
             }
+            spawnCount += precipitationSpawns;
             if (spawnCount > 0)
                 emitter.rendererSlot.emit(spawnCount);
         }

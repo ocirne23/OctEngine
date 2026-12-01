@@ -65,11 +65,11 @@ void main()
     particle.posAge.w += p_dt;
     const bool killed = (e.texFlags.y & PARTICLE_FLAG_KILL) != 0u;
     const bool volume = (e.texFlags.y & PARTICLE_FLAG_VOLUME) != 0u; // never ages out: it wraps instead
-    // Count-tweak reduction: recycle a random FRACTION of this emitter's live particles (cullParams.x, set by the CPU
-    // for one frame). A volume never ages out, so lowering its count has nothing else to remove; the draw's own
-    // uniform spread hides the thinning.
-    const bool culled = e.cullParams.x > 0.0
-        && float(particlePcg(particleIdx * 0x9E3779B9u + p_frameIndex)) * (1.0 / 4294967296.0) < e.cullParams.x;
+    // Retire a random FRACTION of this emitter's live particles (volumeFrame.x, set by the CPU for one frame): a lowered
+    // count on a wrapping volume, which never ages out and has nothing else to remove (the draw's own uniform spread
+    // hides the thinning), or all of them when the camera teleports.
+    const bool culled = e.volumeFrame.x > 0.0
+        && float(particlePcg(particleIdx * 0x9E3779B9u + p_frameIndex)) * (1.0 / 4294967296.0) < e.volumeFrame.x;
     // NaN / runaway guard. A non-finite particle can NEVER age out (every comparison against NaN is false) and draws
     // nothing: one pool slot leaked PERMANENTLY, and enough of them stop every emitter. Retire it instead. An inverted
     // compare (true for NaN AND Inf), not isnan/isinf, which optimizers may fold away under fast math.
@@ -171,14 +171,23 @@ void main()
             pos.xz += (wind.xz - particle.velLife.xz) * k * p_dt * 0.5; // half-step: the relaxed part of this frame's motion
         }
 
-        // A drop restarts at the box top at a FRESH RANDOM XZ when it is sheltered (the same XZ would drop it back onto
-        // the roof, and an indoor box top would pin it there), when it reached the live wave surface (hitWater), and
-        // when it falls out through the bottom: the gust field has divergence, so a per-axis Y wrap would keep each drop
-        // in its convergence sink forever ("waterfalls"). Fresh XZ per fall bounds the clustering to one fall's worth.
+        // A drop that is sheltered, reached the live wave surface (hitWater) or fell out through the bottom has landed.
+        //  - PRECIPITATION: it dies. The CPU spawns new drops at the top at a steady rate, so the arrivals never depend
+        //    on the landings: a mass landing (the prefill under the terrain, a camera jump) cannot turn into a sheet of
+        //    drops that restarts together and repeats every fall.
+        //  - other volumes restart at the box top at a FRESH RANDOM XZ (the same XZ would drop it back onto the roof, and
+        //    an indoor box top would pin it there): the gust field has divergence, so a per-axis Y wrap would keep each
+        //    particle in its convergence sink forever ("waterfalls"). Fresh XZ per fall bounds the clustering to one fall.
         vec3 rel = pos - e.posSpawnRadius.xyz;
         const bool sheltered = (e.texFlags.y & PARTICLE_FLAG_OCCLUDE) != 0u && u_weather_rainOcclusionPresent > 0.5 && rainSheltered(pos, particle.misc.y);
         if (sheltered || hitWater || rel.y < -halfExt.y)
         {
+            if ((e.texFlags.y & PARTICLE_FLAG_PRECIPITATION) != 0u)
+            {
+                const int deadSlot = atomicAdd(c_deadCount, 1);
+                pd_deadList[deadSlot] = particleIdx;
+                return;
+            }
             uint seed = particle.misc.y;
             rel.x = (particleRand(seed) * 2.0 - 1.0) * halfExt.x;
             rel.z = (particleRand(seed) * 2.0 - 1.0) * halfExt.z;

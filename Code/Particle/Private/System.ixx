@@ -99,6 +99,8 @@ private:
         uint16 textureIdx = 0xFFFF; // PARTICLE_TEX_NONE or resolved bindless index
         float rateAccum = 0.0f;
         uint32 volumeFillSpawned = 0; // weather volumes: particles of desc.count spawned so far (fills over frames)
+        bool volumePrefilled = false; // precipitation: the one-time prefill is done (steady top spawns from then on)
+        float precipitationAccum = 0.0f; // precipitation: the fraction of a top spawn carried to the next frame
     };
     struct EffectInstance
     {
@@ -168,6 +170,10 @@ private:
     uint64 m_nextEffectId = 1;
     uint32 m_nextDecalId = 1;
     uint32 m_rngState = 0x12345678;
+    // The camera of the last update: its vertical speed sets the precipitation inflow through the box top, and a jump
+    // larger than half a box re-seeds the camera-following volumes.
+    glm::vec3 m_prevCameraPos{ 0.0f };
+    bool m_hasPrevCamera = false;
 
     // The BUILT-IN ambient effects, each one camera-following volume .pfx instance created/destroyed in
     // update() by its "Particles/<Name>" toggle, with the "<Name> count / size / alpha" multipliers

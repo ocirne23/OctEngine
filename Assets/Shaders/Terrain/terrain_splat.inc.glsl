@@ -408,10 +408,19 @@ TerrainLayers terrainLayers(vec3 worldPos, vec3 geoN, TerrainFields f)
 		const float holds = snowGroundHolds(geoN.y);
 		const float wet = smoothstep(0.0, u_terrainTex_snowAridity, f.humidity);
 		depth = snowGroundDepth(f.temperature, worldPos); // + the site map's shelter (snow.inc.glsl)
+		float openDepth = 0.0; // the pack before the slope rule: what the cliffs' dusting follows
 		if (depth > 0.0)
-			depth *= snowGroundDry(worldPos, f.waterLevel, f.river) * holds;
+		{
+			depth *= snowGroundDry(worldPos, f.waterLevel, f.river);
+			openDepth = depth;
+			depth *= holds;
+		}
 		const float pack = snowCoverFromDepth(depth);
-		snowW = float16_t(max(cold * wet * holds, pack));
+		// THE WHITE by the slope: where the flat ground would be white (the permanent snow, the pack's cover before the slope
+		// rule), thinning with the steepness to none on a vertical face (snowCliffHolds: wider than the depth's slope rule,
+		// so a cliff keeps a dusting the splat's height blend puts in the cracks and on the ledges) - a weight, not a depth;
+		// the pack's own cover at its slope-ruled depth where that is whiter (deep snow on a moderate slope).
+		snowW = float16_t(max(pack, snowCliffHolds(geoN.y) * max(cold * wet, snowCoverFromDepth(openDepth))));
 		// Without the lift ("Weather/Snow/Depth" off) nothing sinks: the snow buries by its cover.
 		const float packBury = u_snow_depth > 0.5 ? pack * clamp(depth * u_snow_invBuryDepth, 0.0, 1.0) : pack;
 		snowBury = float16_t(max(cold * wet * holds, packBury));

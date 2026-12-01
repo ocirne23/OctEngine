@@ -114,6 +114,41 @@ vec3 particleLocalLights(vec3 pos, vec3 toEye)
     return sum;
 }
 
+// ---- The fog, per particle ----
+// The particles draw AFTER the cloud / fog apply (which would blend the clouds over every drop in front of the sky), so
+// each particle fogs itself: the fog apply's froxel volume, then the aerial perspective behind it (vol_apply.fs.glsl
+// fogTo / aerialTo, without the far field: past the froxel volume a particle keeps the fog to its far plane).
+#include "vol_fog.inc.glsl"
+layout (binding = 12) uniform sampler3D u_fogIntegrated; // in-scatter, transmittance per froxel slice (centre view)
+layout (binding = 13) uniform sampler3D u_fogAerial;     // the atmosphere's in-scatter, mean transmittance per slice
+
+// (in-scatter, transmittance) from the camera to worldPos; no fog while the fog is off (its apply does not run then).
+vec4 particleFog(vec3 worldPos)
+{
+    if (u_fog_enabled < 0.5)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    // Through the CENTRE view the volume was built in (every eye lands at the correct froxel). A particle centre just
+    // off-screen (its quad still reaches in) clamps to the edge froxels.
+    const vec4 clip = u_views_mvp[VIEW_CENTER] * vec4(worldPos, 1.0);
+    if (clip.w <= 0.0)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    const vec2 ndc = clip.xy / clip.w;
+    const vec2 vpUv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), 0.0, 1.0);
+
+    // Texel z holds slice z's FAR edge (half a slice below the continuous slice); inside the first slice, fade in.
+    const float s = volViewZToSlice(clip.w) * float(VOL_FROXEL_Z);
+    vec4 fog = textureLod(u_fogIntegrated, vec3(vpUv, clamp((s - 0.5) / float(VOL_FROXEL_Z), 0.0, 1.0)), 0.0);
+    if (s < 1.0)
+        fog = mix(vec4(0.0, 0.0, 0.0, 1.0), fog, s);
+
+    const float dist = length(worldPos - u_views_viewPos[VIEW_CENTER].xyz);
+    const float sa = sqrt(min(dist / u_fog_aerialMaxDistance, 1.0)) * float(AERIAL_LUT_Z);
+    vec4 air = textureLod(u_fogAerial, vec3(vpUv, (sa - 0.5) / float(AERIAL_LUT_Z)), 0.0);
+    if (sa < 1.0)
+        air = mix(vec4(0.0, 0.0, 0.0, 1.0), air, sa);
+    return vec4(fog.rgb + fog.a * air.rgb, fog.a * air.a);
+}
+
 // 0 = centre/desktop, 1/2 = the eyes in VR (selects the view matrices + billboard basis).
 layout (push_constant) uniform ViewPC { uint u_viewIndex; };
 
@@ -125,6 +160,7 @@ layout (location = 4) out flat uint v_texIdx;
 layout (location = 5) out flat float v_additivity;
 layout (location = 6) out flat float v_softInv;
 layout (location = 7) out float v_clipW;
+layout (location = 8) out flat vec4 v_fog; // (in-scatter, transmittance) camera -> the particle centre
 
 void main()
 {
@@ -150,6 +186,12 @@ void main()
     const float fadeIn = clamp(lifeFrac / e.fadeParams.x, 0.0, 1.0);
     const float fadeOut = 1.0 - smoothstep(e.fadeParams.y, 1.0, lifeFrac);
     float envelope = volume ? particleVolumeEdgeFade(pos - e.posSpawnRadius.xyz, e.volumeParams.xyz) * weatherSheet(pos, u_timeSeconds) : fadeIn * fadeOut;
+    // Precipitation enters at the box top: it fades in over the top band (at most 1.5 m) instead of popping in.
+    if ((e.texFlags.y & PARTICLE_FLAG_PRECIPITATION) != 0u)
+    {
+        const float top = e.posSpawnRadius.y + e.volumeParams.y;
+        envelope *= 1.0 - smoothstep(top - min(1.5, e.volumeParams.y * 0.2), top, pos.y);
+    }
 
     // The camera's side of the water decides whole-emitter visibility: an underwater volume shows only while the camera
     // is under the water surface at its XZ, an above-water one only while it is over it. The surface is the LIVE wave
@@ -257,4 +299,5 @@ void main()
     v_additivity = e.fadeParams.z;
     v_softInv = e.fadeParams.w;
     v_clipW = gl_Position.w;
+    v_fog = particleFog(pos);
 }

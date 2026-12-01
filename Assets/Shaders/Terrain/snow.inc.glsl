@@ -194,6 +194,13 @@ float snowShoreValue(vec2 p)
 }
 float snowShoreNoise(vec2 xz) { return 0.65 * snowShoreValue(xz * (1.0 / 45.0)) + 0.35 * snowShoreValue(xz * (1.0 / 11.0) + 17.0); }
 
+// THE WHITE's slope rule (the terrain's and the rocks' snow weight): from "Snow slope start" down to 0 on a vertical face
+// (or an overhang) - wider than the DEPTH's (snowGroundHolds), so a cliff keeps a dusting that thins with the steepness.
+float snowCliffHolds(float normalY)
+{
+	return 1.0 - smoothstep(u_terrainTex_snowSlopeStart, 1.0, 1.0 - clamp(normalY, 0.0, 1.0));
+}
+
 // Dry ground only: the pack melts into the sea, a lake, a river channel (the beds under the water stay bare). Every path
 // takes it (the ground's white and lift, the rocks, the objects' layer, the caps, the tracks).
 // THE SHORE: by the OCEAN (the local level is the sea's) it thins out over "Shore fade (m)" above the water - the height,

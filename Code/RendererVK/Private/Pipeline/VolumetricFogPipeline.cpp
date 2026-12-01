@@ -221,7 +221,7 @@ void VolumetricFogPipeline::initialize()
     vk::MemoryBarrier2 clearToRead{
         .srcStageMask = vk::PipelineStageFlagBits2::eClear,
         .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-        .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader,
+        .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
         .dstAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
     };
     cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &clearToRead });
@@ -361,11 +361,12 @@ void VolumetricFogPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
         cmd.dispatch(RendererVKLayout::AERIAL_LUT_X, RendererVKLayout::AERIAL_LUT_Y, 1); // a workgroup per column, a lane per slice
     }
 
-    // integrated grid + aerial LUT -> fog apply fragment reads in the scene-color pass
+    // integrated grid + aerial LUT -> fog apply fragment reads in the scene-color pass, and the particle vertex shader's
+    // per-particle fog
     vk::MemoryBarrier2 integrateToApply{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
-        .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+        .dstStageMask = vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
         .dstAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
     };
     cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &integrateToApply });

@@ -55,16 +55,28 @@ about 0.2 m.
 * **The GPU copy**: present copies the depths into this frame slot's host-visible table (`uploadSnowTable`, next to the
   terrain ray table), read by device address - `u_snow_table.xy` (live), no descriptor. `snow.inc.glsl`:
   `snowPackDepth(tempC, catch)` (bilinear, 4 loads) and `snowPackCover(tempC, catch)` = smoothstep(0, "Full cover depth
-  (m)", depth) (`u_snow_invCoverDepth`, lockable) - 0 without a read while `u_snow_enabled` (lockable: locked off, the
+  (m)" (0.15: it sets the WIDTH of every snow edge - the snow line, the melting edge, under a crown - as the band where
+  the depth runs from 0 to it), depth) (`u_snow_invCoverDepth`, lockable) - 0 without a read while `u_snow_enabled` (lockable: locked off, the
   branch compiles out) or `u_snow_active` (live: the pack holds snow) is 0.
+* **THE START SNOW** (`SnowPack::seed`, from `advanceWeather`): at the renderer's first weather step the pack is
+  filled per climate temperature, x each catch bin's share, as fallen snow (fresh, dry, clean): over the permanent
+  snow's band ("Snow temp none" .. "Snow temp full", "Terrain/Textures") up to "Full cover depth" only, so the white
+  edge is as wide as the permanent snow's own ramp; then over one band's width COLDER up to "Start depth (m)" (1.0,
+  Synced). (The whole start depth over that one band put the 0 .. full-cover edge in a thin outer slice of it.) So
+  the land the climate already keeps white has depth (the lift, the tracks, the rock shell, the caps) from the start, and
+  the weather melts or adds to it from there. A changed "Start depth" seeds the pack again (and clears the tracks). The
+  table has no humidity: cold DRY land (a polar desert, which the permanent snow leaves bare) starts white too.
 * "Snow/Clear snow" empties the pack (a button: the renderer resets it). "Snow/Enabled" off stops the drawing only; the
   pack keeps integrating.
 * **The state** (`SnowPack::CellState`, per cell, visual only; integrated in doubles like the depth, a float copy for the
   upload): the surface's grain diameter (mm), meltwater (0..1) and grime (0..1), stepped with the depth. New snow renews the
   surface (1 - exp(-fallen x catch / "Surface layer (m)"): fresh grains of "Fresh grain size (mm)", no grime, dry; a bare
-  cell that gets snow again starts fresh); the melt wets it (the melt / "Meltwater hold (m)", x smoothstep(-4, 0.5, air):
-  in sub-zero air the sun's melt refreezes in the surface; rain on the pack soaks it in about half an hour); the
-  meltwater relaxes toward that rate x "Meltwater drain (hours)" above 0 C or "Refreeze (hours)" below, stepped exactly;
+  cell that gets snow again starts fresh); **only a STRONG melt wets it**: the melt per hour OVER "Wet melt rate (m per
+  hour)" (0.01: about +4 C air with no sun) / "Meltwater hold (m)", x smoothstep(-4, 0.5, air) (in sub-zero air the
+  sun's melt refreezes in the surface). A gentle thaw still takes its depth, but its water evaporates and soaks away as
+  it forms: the snow keeps its dry look (every thaw wetting it made warm mountains look wet). Rain on the pack soaks it
+  in about half an hour. The meltwater relaxes toward that rate x "Meltwater drain (hours)" (2) above 0 C or "Refreeze
+  (hours)" below, stepped exactly;
   dry grains grow as sqrt(d^2 + "Grain growth (mm2 per day)" x exp(0.07 min(air, 0)) x days), wet ones as cbrt(d^3 +
   "Wet grain growth (mm3 per hour)" x meltwater x hours) (corn snow); "Grime (per day)" settles, "Melt grime" x the melt
   per surface layer concentrates it. A melted-out cell KEEPS its state (the melting edge's bilinear neighbours read old
@@ -75,9 +87,13 @@ about 0.2 m.
 
 ## Where the snow shows
 
-`snowW` - the splat's snow layer - is `max(cold x humid, pack) x holds`: the climate's PERMANENT snow (the old rule,
-"Terrain/Textures/Snow ...") or the pack, whichever is whiter, on the slopes that hold snow (`snowGroundHolds`: "Snow
-slope start / full" on the smooth normal). The pack needs no humidity (it is the snow that did fall), but only DRY ground
+`snowW` - the splat's snow layer - is `max(pack, snowCliffHolds x max(cold x humid, the pack's cover BEFORE the slope
+rule))`: the climate's PERMANENT snow (the old rule, "Terrain/Textures/Snow ...") or the pack, whichever is whiter. **TWO
+SLOPE RULES:** the DEPTH (the lift, the tracks, `pack` = the cover at that depth) takes `snowGroundHolds` ("Snow slope
+start / full" on the smooth normal); the WHITE takes `snowCliffHolds`, 1 - smoothstep("Snow slope start", vertical, the
+slope) - a wider ramp, so a cliff on a white mountain keeps a dusting (the splat's height blend puts the partial weight
+in the cracks and on the ledges) that thins with the steepness to none on a vertical face or an overhang. `pack` stays in
+the max: deep snow on a moderate slope saturates its cover past the wide ramp. The rock FS has the same rule. The pack needs no humidity (it is the snow that did fall), but only DRY ground
 keeps it: `depth = snowGroundDepth(T, pos)` (the table at the SITE MAP's catch, below) x `snowGroundDry` (smoothstep(-0.1,
 0.2, height over the local water level) x (1 - smoothstep(0.9, 1, the river influence)): the seabed, a river channel and
 the ground under the water stay bare), and `pack = snowCoverFromDepth(depth)`. **`snowGroundDry` is THE water test of

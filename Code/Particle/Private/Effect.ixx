@@ -48,10 +48,15 @@ export struct ParticleEmitterDesc
     // rides the camera (position = camera + localOffset, identity rotation), so the box never
     // drains. occlude enables the shelter test against the renderer's top-down rain occlusion map: a
     // particle under a roof restarts at the box top at a random XZ. Rate/Burst still work on top.
+    // precipitation (rain, snow) replaces the restart with a steady stream: the box is prefilled once, then
+    // new drops enter at the top at the rate that keeps `count` in a free box (count x inflow speed / box
+    // height), and a drop that lands (box bottom, roof, terrain, water) DIES. The arrivals never depend on
+    // the landings, so a mass landing cannot turn into a wave that repeats every fall.
     glm::vec3 volume{ 0.0f };    // box half extents (m); zero = ordinary point/sphere emitter
-    uint32 count = 0;            // particles filling the box (volume emitters only)
+    uint32 count = 0;            // particles filling the box (volume emitters only; precipitation: in a FREE box)
     bool followCamera = false;
     bool occlude = false;
+    bool precipitation = false;
     float windResponse = 0.0f;   // 1/s: how fast the horizontal velocity relaxes onto the renderer's weather
                                  // wind ("Particles/Wind *"; heavy drops ~1, flakes ~4); 0 = ignores wind
     bool underwater = false;     // volume lives BELOW the live ocean surface: a particle above it is relocated
@@ -86,6 +91,9 @@ export struct ParticleEmitterDesc
     bool randomRotation = true;  // random initial roll (ignored while velocity-stretched)
 
     bool isVolume() const { return volume.x > 0.0f && volume.y > 0.0f && volume.z > 0.0f; }
+    bool isPrecipitation() const { return precipitation && isVolume(); }
+    // m/s down: the terminal speed gravity / drag when both are set, else the mean spawn speed along -Y.
+    float fallSpeed() const;
 
     // Fills the static part of the GPU config; the ParticleSystem overwrites the per-instance fields
     // (position/rotation/velocity) each frame. textureIdx = renderer bindless index (PARTICLE_TEX_NONE
@@ -135,6 +143,7 @@ export struct DecalDesc
 //           FadeIn 0.1                FadeOutStart 0.6      SoftFade 0.5
 //           Volume x, y, z            Count 60000           # weather box (half extents) + its fill count
 //           FollowCamera true         Occlude true          # ride the camera / shelter under roofs
+//           Precipitation true                              # steady spawns at the box top; a landed drop dies
 //           WindResponse 1.0                                # 1/s relaxation onto the Particles/Wind tweaks
 //           Underwater true           AboveWater true       # the volume lives below / above the ocean surface
 //           HeightFalloff 2.5                               # m: alpha fades exp(-height above ground / this)

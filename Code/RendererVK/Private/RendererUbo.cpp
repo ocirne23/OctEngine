@@ -503,6 +503,15 @@ void RendererState::advanceSunCycle()
 void RendererState::advanceWeather()
 {
     WeatherSettings& w = Globals::settings.weather;
+    // THE START SNOW: the pack where the climate is cold enough for the permanent snow ("Start depth"; SnowPack::seed) -
+    // at the first step, and again when "Start depth" changes (the history so far goes with it).
+    if (w.startDepth != m_snowSeedDepth)
+    {
+        const TerrainSettings& t = Globals::settings.terrain;
+        m_snowPack.seed(w.startDepth, t.texSnowTempFull, t.texSnowTempNone, w.fullCoverDepth, w.freshGrain, w.maxDepth);
+        m_snowSeedDepth = w.startDepth;
+        m_snowClearRequested = true; // the tracks belong to the old pack
+    }
     if (w.clearSnow)
     {
         m_snowPack.clear(w.freshGrain);
@@ -533,6 +542,7 @@ void RendererState::advanceWeather()
     step.wetGrainGrowth = glm::max(w.wetGrainGrowth, 0.0f);
     step.surfaceLayer = glm::max(w.surfaceLayer, 0.002f);
     step.meltHold = glm::max(w.meltHold, 0.0005f);
+    step.wetMeltRate = glm::max(w.wetMeltRate, 0.0f);
     step.drainHours = glm::max(w.meltDrain, 0.1f);
     step.refreezeHours = glm::max(w.refreeze, 0.1f);
     step.grimePerDay = glm::max(w.grimePerDay, 0.0f);

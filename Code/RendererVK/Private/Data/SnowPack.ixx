@@ -49,13 +49,18 @@ public:
         float wetGrainGrowth = 0.2f;   // mm^3 per game hour at full meltwater
         float surfaceLayer = 0.02f;    // m
         float meltHold = 0.005f;       // m
-        float drainHours = 6.0f;
+        float wetMeltRate = 0.01f;     // m per game hour: only the melt over this wets the surface
+        float drainHours = 2.0f;
         float refreezeHours = 2.0f;
         float grimePerDay = 0.01f;
         float meltGrime = 0.5f;
     };
     void advance(const Step& step);
     void clear(float freshGrainMm);
+    // THE START SNOW: the pack a world starts with, per climate temperature - over the permanent snow's band (tempNone ..
+    // tempFull) up to coverDepth (the white edge as wide as that band), then over one band's width colder up to
+    // startDepth - x each catch bin's share as fallen snow; fresh, dry, clean.
+    void seed(float startDepth, float tempFull, float tempNone, float coverDepth, float freshGrainMm, float maxDepth);
 
     oc::span<const float> depths() const { return m_depthOut; }      // [c * TEMP_BINS + t]
     oc::span<const CellState> states() const { return m_state; }     // the same order

@@ -23,9 +23,9 @@ import :GIProbePipeline;
 //              the CPU-written emitter table and appending to the IN alive list.
 //   3. sim   : (indirect, GPU-sized) integrate + optional screen-space depth collision, compacting
 //              survivors into the OUT alive list - whose count IS the draw's instanceCount.
-// The draw pass renders one quad per OUT entry inside the scene-color pass (after the opaque forward
-// draw, before fog apply): billboards/velocity-stretch, flipbooks, per-particle GI+sun lighting, soft
-// depth fade, premultiplied blend covering alpha through additive per emitter.
+// The draw pass renders one quad per OUT entry inside the scene-color pass (AFTER the cloud / fog apply, which
+// would otherwise blend the clouds over every drop in front of the sky): billboards/velocity-stretch, flipbooks,
+// per-particle GI+sun lighting and fog, soft depth fade, premultiplied blend covering alpha through additive per emitter.
 export class ParticlePipeline final
 {
 public:
@@ -98,6 +98,9 @@ public:
         Buffer* lightTableBuffer = nullptr;
         vk::ImageView cloudShadowView;  // the cloud Beer shadow map (GENERAL; LIT particles)
         vk::Sampler   cloudShadowSampler;
+        vk::ImageView fogIntegratedView; // the fog's integrated froxel volume + aerial LUT (GENERAL): the draw runs AFTER the
+        vk::ImageView fogAerialView;     // fog apply, so each particle fogs itself (read while u_fog_enabled)
+        vk::Sampler   fogSampler;
     };
     // Records the indirect billboard draw; the caller has begun a command buffer inside the
     // scene-color render pass and set the viewport/scissor. eye selects the per-eye set/view.
