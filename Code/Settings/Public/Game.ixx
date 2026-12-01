@@ -268,13 +268,13 @@ export struct GameStructureSettings
     float wardRestart = 0.25f;        // the share of the store an empty ward refills to before it switches on again
     int   wardWalls = 16;            // wall and gate segments one ward reaches (the search stops there)
     float wardResist = 0.35f;         // RESIST: the share of every hit it takes off
-    float wardResistCost = 0.1f;      // light per health it took off
+    float wardResistCost = 0.3f;      // light per health it took off
     float wardAbsorbShield = 200.0f;  // ABSORB: each segment's shield (health it takes before the wall; after the resist)
     float wardAbsorbRegen = 3.0f;     // health/s each segment's shield grows back
     float wardAbsorbDelay = 4.0f;     // s after the segment's last hit before its shield grows back
     float wardAbsorbCost = 0.1f;      // light per health of shield grown back
     float wardRetaliate = 0.5f;       // RETALIATE: the share of every bite sent back to the biter (before the resist)
-    float wardRetaliateCost = 0.05f;  // light per damage sent back
+    float wardRetaliateCost = 0.15f;  // light per damage sent back
     // THE CANNON and MUNITIONS (the fourth good: made by the Ammo works from stone and light, banked by the Ammo store,
     // carried by workers). The cannon fires an arcing splash shell (cannonShell.pre: its damage and splash) in an arc
     // around its facing.

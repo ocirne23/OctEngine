@@ -169,6 +169,12 @@ void StructureSystem::saveTo(AssetNode& root) const
             n.set("Minerals", s.state->store[2]);
         if (s.state->store[GoodMunitions] > 1e-3f)
             n.set("Munitions", s.state->store[GoodMunitions]);
+        // THE WARDS' STATE: a covered segment's Absorb shield (its ward paid for it: a load that starts it empty makes
+        // the ward pay for all of it again), and a ward's latch (off until its store is back at "Restart at").
+        if (isLineType(s.type) && s.state->warded && s.state->wall.shield > 1e-3f)
+            n.set("Shield", s.state->wall.shield);
+        if (isWardType(s.type) && s.wardDrained)
+            n.set("Drained", true);
         if (isCableOrCrossing(s.type)) // the cells it holds (transport node fill)
             if (const auto it = m_net.nodeById.find(s.state->structureId);
                 it != m_net.nodeById.end() && m_net.nodes[it->second].fill != 0)
@@ -260,6 +266,17 @@ void StructureSystem::loadFrom(const AssetNode& root)
         s.store[1] = glm::clamp(n->find("Fuel") ? n->find("Fuel")->asFloat() : 0.0f, 0.0f, s.capacity[1]);
         s.store[2] = glm::clamp(n->find("Minerals") ? n->find("Minerals")->asFloat() : 0.0f, 0.0f, s.capacity[2]);
         s.store[GoodMunitions] = glm::clamp(n->find("Munitions") ? n->find("Munitions")->asFloat() : 0.0f, 0.0f, s.capacity[GoodMunitions]);
+        // A segment's shield: marked WARDED already, so the first link derivation (forced below, before the first
+        // tickWards) keeps it - a segment that comes under a ward starts clean. No Absorb ward for it any more: tickWards
+        // takes it away.
+        if (const AssetNode* shield = n->find("Shield"); shield && isLineType((EStructureType)typeInt))
+        {
+            s.wall = GameStructureComponent::WallData{};
+            s.wall.shield = glm::clamp(shield->asFloat(), 0.0f, glm::max(m_settings.wardAbsorbShield, 0.0f));
+            s.warded = 1;
+        }
+        if (isWardType((EStructureType)typeInt))
+            m_frame[index].wardDrained = n->find("Drained") && n->find("Drained")->asBool();
         if (const AssetNode* f = n->find("Fill"); f && isCableOrCrossing((EStructureType)typeInt))
             m_savedFills[id] = (uint16)glm::clamp(f->asInt(), 0, 65535); // the rebuild below picks it up
         if (hasShieldEmitter((EStructureType)typeInt)) // union variants: write only the active one
@@ -281,6 +298,7 @@ void StructureSystem::loadFrom(const AssetNode& root)
     }
     // (Old saves' Cable nodes are ignored: the networks derive from the cable segments' cells.)
     rebuildNetworks(); // every spawnStructure above set the dirty flag
+    m_wardLinkTimer = 0.0f; // the ward links on the next tick, before tickWards reads them (the loaded shields)
     Log::info("Game state loaded: " + oc::to_string(m_frame.size()) + " structures, "
         + oc::to_string(m_net.runs.size()) + " cable runs");
 }
