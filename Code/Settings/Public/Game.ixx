@@ -267,7 +267,7 @@ export struct GameStructureSettings
     float wardIntake = 2.0f;          // light/s a ward takes at most (its refill limit)
     float wardRestart = 0.25f;        // the share of the store an empty ward refills to before it switches on again
     int   wardWalls = 16;            // wall and gate segments one ward reaches (the search stops there)
-    float wardResist = 0.35f;         // RESIST: the share of every hit it takes off
+    float wardResist = 0.4f;         // RESIST: the share of every hit it takes off
     float wardResistCost = 0.3f;      // light per health it took off
     float wardAbsorbShield = 200.0f;  // ABSORB: each segment's shield (health it takes before the wall; after the resist)
     float wardAbsorbRegen = 3.0f;     // health/s each segment's shield grows back
