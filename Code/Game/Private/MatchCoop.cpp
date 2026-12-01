@@ -327,20 +327,26 @@ void GameMatch::tickBeacon(float deltaSec)
 {
     if (!m_sandboxWorld)
         return;
-    if (!m_settings.beaconEnabled)
-    {
-        restoreBeacon();
-        return;
-    }
     const GameStructureComponent* base = nullptr;
+    ForceComponent* baseField = nullptr;
     glm::vec3 basePos(0.0f);
     for (const StructureSystem::Ref& ref : m_structures.structures()) // the Base is the first structure spawned
         if (ref.type == EStructureType::Base && ref.state && ref.owner && ref.state->team == 0)
         {
             base = ref.state;
             basePos = ref.owner->pos;
+            baseField = getComponent<ForceComponent>(ref.entity);
             break;
         }
+    // While the beacon runs, the BEAM carries the Base's light (below), so the Base's own bubble light is off. Outside
+    // the sandbox (PvP) this never runs and the Base keeps its bubble light.
+    if (baseField)
+        baseField->emitter.setBubbleLight(!m_settings.beaconEnabled);
+    if (!m_settings.beaconEnabled)
+    {
+        restoreBeacon();
+        return;
+    }
     if (!base)
         return;
     // The force bake is one horizontal slice of the fields ("Force/Bake" "Sample height", made for the y = 0 maps):
@@ -443,6 +449,17 @@ void GameMatch::tickBeacon(float deltaSec)
     clouds.vortexLightColor = beamColor;
     const float glow = glm::smoothstep(0.0f, 1.0f, m_beaconGlow);
     clouds.vortexLightIntensity = beamOn ? glm::max(m_settings.beaconCloudLight, 0.0f) * beam * pierce * glow : 0.0f;
+    // THE BEAM'S LIGHT ON SURFACES is the Base's bubble light in the beam's colour: the same point light the Force system
+    // gives a bubble (lifted "Bubble light height" x r over the bubble centre, range "Bubble light range" x r, intensity
+    // "Bubble light intensity" x r^2 - the "Force/Glow" tweaks), from the Base's LIVE bubble, so it shrinks with the field
+    // when the Base starves, x the glow, so it comes and goes with the beam. The Base's own bubble light is off while the
+    // beacon runs (above): one light for the Base, not two. Independent of "Beam light intensity" (the column's glow).
+    glm::vec3 bubbleCenter;
+    float bubbleRadius = 0.0f;
+    const auto& bubbleLight = Globals::settings.forceSystem;
+    if (glow > 0.0f && baseField && bubbleLight.bubbleLight && baseField->emitter.getBubbleBounds(bubbleCenter, bubbleRadius))
+        Globals::rendererVK.addLightInfo(PointLight(bubbleCenter + glm::vec3(0.0f, bubbleRadius * bubbleLight.bubbleLightHeight, 0.0f),
+            bubbleRadius * bubbleLight.bubbleLightRange, beamColor, bubbleLight.bubbleLightIntensity * bubbleRadius * bubbleRadius * glow));
     if (!beamOn)
         return;
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
@@ -453,16 +470,13 @@ void GameMatch::tickBeacon(float deltaSec)
     const float climbed = c_glowHeight * std::pow(toClouds / c_glowHeight, m_beaconClimb);
     const float height = climbed * std::pow(fullHeight / climbed, pierce);
     const glm::vec3 foot = basePos + up * 3.2f; // over the Base's crown, under its diamond, which floats INSIDE the beam (base.pre)
-    // TWO records: the tall beam is the glow in the air ALONE, and a SHORT beam at its foot lights the surfaces. The
-    // light grid holds every 32 m grid in a light's range: the tall beam with its range took gigabytes of it.
-    constexpr float c_surfaceBeamHeight = 30.0f;
+    // The tall beam is the glow in the air ALONE (addBeamColumn: not in the light grid, which holds every 32 m grid in a
+    // light's range - the tall beam with its range took gigabytes of it). Its light on surfaces is the point light above.
     const float range = glm::max(m_settings.beaconLightRange, 1.0f);
     const float radius = glm::max(m_settings.beaconBeamRadius, 0.05f);
     const float intensity = m_settings.beaconLightIntensity * beam * glow;
     Globals::rendererVK.addBeamColumn(BeamLight(foot + up * (height * 0.5f), range, beamColor, intensity, up, radius, height,
         height * glm::clamp(m_settings.beaconBeamTipFade, 0.0f, 1.0f))); // the tip fades at every height: soft while it climbs too
-    const float surfaceHeight = glm::min(height, c_surfaceBeamHeight);
-    Globals::rendererVK.addLightInfo(BeamLight(foot + up * (surfaceHeight * 0.5f), range, beamColor, intensity, up, radius, surfaceHeight), false);
 }
 
 void GameMatch::addSpawnFog(const glm::vec3& pos, float radius)

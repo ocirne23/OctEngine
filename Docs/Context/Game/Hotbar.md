@@ -323,8 +323,9 @@ Every structure taps the pressure bake at its position (`sampleBakedField`, no G
 **THE EMITTER GLOW is the Force system's bubble light** (no `Component Light` on the emitter
 prefabs): one point light per bubble at its centre, sized by its iso radius, so it grows and fades
 with the powered field and goes dark with it — see [`Docs/Context/Force/CONTEXT.md`](../Force/CONTEXT.md).
-**The Beacon's shield throws NO light** (`BubbleLight false` in `base.pre`): its sky beam's light already lights the
-base. **Lanterns and great lanterns placed close together share ONE light**: their bubbles are too large to
+**In the co-op sandbox the Beacon's shield throws no light of its own:** the beam carries the same light, in its own
+colour, while it glows (The beam in [Modes.md](Modes.md)); in PvP the Base keeps its bubble light.
+**Lanterns and great lanterns placed close together share ONE light**: their bubbles are too large to
 group-merge, so the Force system merges their LIGHTS (Light merging in the Force CONTEXT) — one large light per
 cluster of overlapping same-team bubbles, not one per building. The game does nothing for it, and every client forms
 the same clusters, since they derive only from the synced positions and outputs.

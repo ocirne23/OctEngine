@@ -6,7 +6,7 @@
 # SHAPE (a placeholder on the 6x6x6 m box; uniform scales of the baseshapes variants): a stone dais (the
 # root), a tower, a bronze crown, the large beacon DIAMOND that floats over it INSIDE the beam (gems.obj;
 # out of the box; the beam starts at the crown, under the diamond) and four standing stones on the dais corners. The child pieces are render-only.
-# BubbleLight false: the shield throws no light of its own - the sky beam's light already lights the base.
+# Its bubble light: on in PvP; in the co-op sandbox the Beacon's beam carries it (GameMatch::tickBeacon turns it off).
 Prefab gameBase
 	Global true
 	Component Render
@@ -25,7 +25,6 @@ Prefab gameBase
 		Output 2.4
 		Reach 24
 		Centered true
-		BubbleLight false
 	Component GameStructure
 		MeleeRadius 3
 		AlwaysShowResources true

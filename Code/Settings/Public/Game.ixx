@@ -75,7 +75,7 @@ export struct GameMatchSettings
     float beaconBeamHeight = 80000.0f; // m above the Base
     float beaconBeamTipFade = 0.5f;    // the share of the beam's height over which its glow fades out toward the top (0 = a hard end)
     float beaconLightIntensity = 1.0f; // the beam light's intensity (the column's glow and the light on the ground), x the power
-    float beaconLightRange = 80.0f; // m from the beam it lights surfaces (and its halo in the air ends)
+    float beaconLightRange = 80.0f; // m from the beam its halo in the air ends (the air column; the light on surfaces is the Base's bubble light's)
     float beaconBeamRadius = 0.75f;   // m: the column's core
     float beaconCloudLight = 0.33f;   // the beam's light on the clouds around the hole (the vortex's eye light), x the power
     // LIGHTNING (the sandbox world, at night): flashes of light inside the clouds around the player, a share of them

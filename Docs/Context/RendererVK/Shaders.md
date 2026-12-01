@@ -274,7 +274,7 @@ calls `reloadShaders()`.
     whose block or grid claim does not fit goes to an overflow list; the touch array grows for the next frame.
   * **THE SIZES FOLLOW THE GAME'S LIGHTS** (reaches of 4 - 46 m, most 8 - 25 m: unit hurt flashes 4 - 8, turret and
     cannon flashes 8 - 18, the cannon shell 14, the staff cone 18 - 22, field lights 2 x the field radius, the
-    player 35, the Searchlight 46). Tried 32 m grids with 1 m cells and a 1024-cell budget: every light over ~5 m was
+    player 20, the Searchlight 46). Tried 32 m grids with 1 m cells and a 1024-cell budget: every light over ~5 m was
     LARGE, so a grid in a fight passed its 14 large-light slots and lights went dark at random.
   * **The merge job (`build`, `Renderer::kickGridBuilds` from the App loop right after the force update — the frame's
     last light source; `present()` kicks as a fallback):** re-walks the overflow lights serially (reading the mapped,

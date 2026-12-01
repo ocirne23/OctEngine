@@ -550,7 +550,7 @@ every size), colour = the team shell colour mixed toward white by "Bubble light 
 
 **`setBubbleLight(false)`** (`BubbleLight false` in a `Component Force`) opts ONE emitter out: its own light fades out
 and stays dark, the field and the shell untouched (a merge group it joins still lights). For a building that carries a
-light of its own — the Beacon, whose sky beam lights the base.
+light of its own — the co-op Beacon, whose beam pushes the same light in its colour (`GameMatch::tickBeacon`).
 
 **No light count budget is needed: merging already collapses an overlapping crowd into one bubble**, and the large
 bubbles that never group share their lights (below). This is the game's shield and emitter glow (there is no

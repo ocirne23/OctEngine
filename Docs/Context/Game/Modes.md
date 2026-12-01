@@ -232,12 +232,18 @@ structure roster. "Game/Beacon" tweaks. **The cloud hole is the clouds' VORTEX**
   (`CloudParams::dayCoverage`) by day, "Shroud coverage" (1) at night (`daylight()`); the restore sets it back to -1. **The night's deck is uniform:** "Coverage
   variation" and "Macro variation" go from their match-start values by day to 0 at night, so the shroud covers the
   whole sky. A panel edit of those rows does not hold while the beacon runs.
-* **The beam is TWO records:** the tall beam is the glow in the air alone (`Renderer::addBeamColumn`; its glow fades
-  out toward the top over "Beam top fade" of its CURRENT height, so the tip is soft while it climbs too), and a SHORT beam
-  at its foot (30 m, `addLightInfo` with no air column) lights the surfaces - the tall beam with its range took
-  gigabytes of the light grid. Both: a `BeamLight` from just over the Base's crown (3.2 m over its centre; the diamond floats inside it) up "Beam height (m)": "Beam light intensity" × power, "Beam
-  light range (m)", "Beam radius (m)". It lights the ground around the Base and the fog apply draws its column (Beam
-  lights in [`Docs/Context/RendererVK/Lighting.md`](../RendererVK/Lighting.md)). **At night only**: its intensity is
+* **The beam is the glow in the air ALONE:** a `BeamLight` column (`Renderer::addBeamColumn`, not in the light grid)
+  from just over the Base's crown (3.2 m over its centre; the diamond floats inside it) up "Beam height (m)": "Beam
+  light intensity" × power, "Beam light range (m)", "Beam radius (m)"; its glow fades out toward the top over "Beam top
+  fade" of its CURRENT height, so the tip is soft while it climbs too (Beam lights in
+  [`Docs/Context/RendererVK/Lighting.md`](../RendererVK/Lighting.md)). **Its light on surfaces is the Base's BUBBLE
+  LIGHT in the beam's colour:** one `PointLight` with the Force bubble light's own formula from the Base's live bubble
+  (`getBubbleBounds`: lifted "Bubble light height" × r, range "Bubble light range" × r, intensity "Bubble light
+  intensity" × r², the "Force/Glow" tweaks) × the beam's glow. So it lights the base as the shield did, shrinks with a
+  starved field, and comes and goes with the beam; "Beam light intensity" does not touch it. While the beacon runs,
+  `tickBeacon` turns the Base's own bubble light off (`ForceEmitter::setBubbleLight`): one light for the Base, not two.
+  (A beam record for surfaces was dropped: a beam's light falls off from the tube, so at the column's intensity it lit
+  only a few metres and still held an 80 m range in the light grid.) **At night only**: its intensity is
 power × (1 - the daylight), and none below 2 %. **It also lights the clouds around the hole:** the vortex's "Eye
   light" (a live cloud value; the eye's axis is the Base) = the beam's colour × "Beam light on clouds" × the same
   power × night, 0 while the beam is off. `restoreBeacon` writes the old light back.

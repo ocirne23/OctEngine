@@ -77,7 +77,7 @@ static void registerMatch(GameMatchSettings& s)
     Tweak::floatVar("Game/Beacon", "Beam height (m)", &s.beaconBeamHeight, 50.0f, 80000.0f, 50.0f);
     Tweak::floatVar("Game/Beacon", "Beam top fade", &s.beaconBeamTipFade, 0.0f, 1.0f, 0.01f);
     Tweak::floatVar("Game/Beacon", "Beam light intensity", &s.beaconLightIntensity, 0.0f, 1000.0f, 0.1f);
-    Tweak::floatVar("Game/Beacon", "Beam light range (m)", &s.beaconLightRange, 1.0f, 150.0f, 1.0f); // the light grid's memory grows with range^3
+    Tweak::floatVar("Game/Beacon", "Beam light range (m)", &s.beaconLightRange, 1.0f, 150.0f, 1.0f); // the glow in the air
     Tweak::floatVar("Game/Beacon", "Beam radius (m)", &s.beaconBeamRadius, 0.05f, 20.0f, 0.05f);
     Tweak::floatVar("Game/Beacon", "Beam light on clouds", &s.beaconCloudLight, 0.0f, 100.0f, 0.01f);
     Tweak::boolean("Game/Lightning", "Enabled", &s.lightningEnabled);
