@@ -43,6 +43,10 @@ export struct ForceSystemSettings
     float bubbleLightHeight = 0.8f;    // x radius: lift above the bubble centre (out of a Centered structure's mesh)
     float bubbleLightFade = 0.5f;      // seconds, in and out
     float bubbleLightWhite = 0.2f;     // team colour -> white mix
+    // LIGHT MERGING (ForceSystem::clusterBubbleLights): overlapping LARGE bubble lights of one team become one light.
+    bool bubbleLightMerge = true;
+    float bubbleLightMergeDistance = 0.5f; // x (ri + rj): a light joins a cluster when its bubble centre is this near the seed's
+    float bubbleLightMergeMinRange = 32.0f; // m: only lights at least this long merge (the light grid's large lights)
     ForceMergeSettings merge;
     bool debugDraw = false;
     bool debugDrawGroups = false;
@@ -53,6 +57,7 @@ export struct ForceSystemSettings
     int statSlots = 0; // only ACTIVE emitters hold one
     int statGroups = 0;
     int statMerged = 0;
+    int statLightClusters = 0; // merged bubble lights (each stands in for 2+ bubble lights)
 };
 
 // "Force": the bubble field (ForceFieldParams, pushed to the renderer by ForceSystem every frame) and

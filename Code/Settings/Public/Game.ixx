@@ -354,7 +354,7 @@ export struct GameStructureSettings
     // The look of a link's beam (the nearest few are BeamLights): its glow, its core, how far it lights surfaces.
     float mirrorGlitterRate = 14.0f;  // sparks/s on a mirror's beam in full daylight (Effects/light_glitter.pfx; 0 = none)
     float lightBeamGlow = 1.5f;       // at the full flow
-    int lightBeamLitCount = 10;       // the moving links that also light surfaces (the best by flow, length and distance; every one glows)
+    int lightBeamLitCount = 0;       // the moving links that also light surfaces (the best by flow, length and distance; every one glows)
     float lightBeamFullFlow = 20.0f;  // light/s at which a beam has its full glow and radius (less light = less beam):
                                       // the "Beam rate" (a hub-to-hub link at "Share rate" 10 is a half beam)
     float lightBeamRadius = 0.35f;    // m, at the full flow (half of it at no flow)

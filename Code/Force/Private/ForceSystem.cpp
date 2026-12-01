@@ -553,9 +553,10 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
             inst.ramp = glm::min(inst.ramp + rampStep, 1.0f);
         }
         // The bubble light: lit while this emitter projects its OWN bubble (Own / Leaving); a
-        // Joining or Merged member fades out as its group's light fades in.
-        stepBubbleLight(renderer, inst.light, inst.bubbleRadius > 0.0f && inst.group == 0,
-            inst.bubbleCenter, inst.bubbleRadius, inst.team, deltaSec, inst.shellAlpha);
+        // Joining or Merged member fades out as its group's light fades in. A light-cluster member
+        // steps its fade only: pushClusterLights sends the cluster's one light below.
+        stepBubbleLight(renderer, inst.light, inst.bubbleLight && inst.bubbleRadius > 0.0f && inst.group == 0,
+            inst.bubbleCenter, inst.bubbleRadius, inst.team, deltaSec, inst.shellAlpha, inst.lightCluster == 0);
         if (!inst.rendererSlot.isValid())
         {
             churn.acquire.push_back(emitterIdx); // minted AND uploaded serially below
@@ -657,6 +658,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
             debugDrawGroup(renderer, group);
     }
     });
+    pushClusterLights(renderer); // the members' fades were stepped by the upload pass above
     ProfileScope queriesScope("Force queries", EProfileCategory::Force);
     for (QueryInstance& query : m_queries)
     {
@@ -701,7 +703,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
 // against other bubbles only exists in the field evaluation - this is the authoring view of
 // reach/focus/distribution, not the equilibrium surface.
 void ForceSystem::stepBubbleLight(Renderer& renderer, BubbleLight& light, bool lit, const glm::vec3& center,
-    float radius, uint32 team, float deltaSec, float shellAlpha) const
+    float radius, uint32 team, float deltaSec, float shellAlpha, bool push) const
 {
     const ForceSystemSettings& s = m_settings;
     if (!s.bubbleLight || s.bubbleLightIntensity <= 0.0f)
@@ -718,19 +720,146 @@ void ForceSystem::stepBubbleLight(Renderer& renderer, BubbleLight& light, bool l
     }
     else
         light.fade = glm::max(light.fade - step, 0.0f);
+    BubbleLightRecord record;
+    if (push && bubbleLightRecord(light, shellAlpha, record))
+        renderer.addLightInfo(PointLight(record.pos, record.range, bubbleLightColor(team), record.intensity));
+}
+
+bool ForceSystem::bubbleLightRecord(const BubbleLight& light, float shellAlpha, BubbleLightRecord& out) const
+{
+    const ForceSystemSettings& s = m_settings;
     if (light.fade <= 0.0f || light.radius <= 0.0f)
-        return;
-    const glm::vec3 teamColor = m_params.teamColors[glm::min(team, MAX_FORCE_TEAMS - 1)];
-    const glm::vec3 color = glm::mix(teamColor, glm::vec3(1.0f), s.bubbleLightWhite);
+        return false;
     // Ease the fade so a light never pops at either end.
     const float f = light.fade * light.fade * (3.0f - 2.0f * light.fade);
     // Lifted above the bubble centre by a fraction of the radius: a CENTERED structure emitter (Base,
     // emitter) has its centre inside its own mesh, where a point light is swallowed by the geometry
     // (dark, or lit from within under RT light shadows). Scaling with the radius keeps it inside the
     // dome and above the mesh for every bubble size, the player's capsule included.
-    const glm::vec3 lightPos = light.center + glm::vec3(0.0f, light.radius * s.bubbleLightHeight, 0.0f);
-    renderer.addLightInfo(PointLight(lightPos, light.radius * s.bubbleLightRange, color,
-        s.bubbleLightIntensity * light.radius * light.radius * f * glm::clamp(shellAlpha, 0.0f, 1.0f)));
+    out.pos = light.center + glm::vec3(0.0f, light.radius * s.bubbleLightHeight, 0.0f);
+    out.range = light.radius * s.bubbleLightRange;
+    out.intensity = s.bubbleLightIntensity * light.radius * light.radius * f * glm::clamp(shellAlpha, 0.0f, 1.0f);
+    return out.intensity > 0.0f;
+}
+
+glm::vec3 ForceSystem::bubbleLightColor(uint32 team) const
+{
+    return glm::mix(m_params.teamColors[glm::min(team, MAX_FORCE_TEAMS - 1)], glm::vec3(1.0f), m_settings.bubbleLightWhite);
+}
+
+void ForceSystem::pushClusterLights(Renderer& renderer) const
+{
+    if (m_lightClusters.empty())
+        return;
+    ProfileScope scope("Force light clusters push", EProfileCategory::Force);
+    for (uint32 c = 0; c < (uint32)m_lightClusters.size(); ++c)
+    {
+        const LightCluster& cluster = m_lightClusters[c];
+        oc::small_vector<BubbleLightRecord, 16> records;
+        float sum = 0.0f;
+        glm::vec3 center(0.0f);
+        for (uint32 k = cluster.first; k < cluster.first + cluster.count; ++k)
+        {
+            const EmitterInstance& inst = m_emitters[m_lightClusterMembers[k].first];
+            BubbleLightRecord record;
+            // A member destroyed (or its slot re-created) since the merge job is gone; a faded-out one adds nothing.
+            if (inst.generation != m_lightClusterMembers[k].second || inst.lightCluster != c + 1 || !bubbleLightRecord(inst.light, inst.shellAlpha, record))
+                continue;
+            records.push_back(record);
+            sum += record.intensity;
+            center += record.pos * record.intensity;
+        }
+        if (sum <= 0.0f)
+            continue;
+        center /= sum;
+        float range = 0.0f;
+        for (const BubbleLightRecord& record : records)
+            range = glm::max(range, glm::distance(record.pos, center) + record.range);
+        renderer.addLightInfo(PointLight(center, range, bubbleLightColor(cluster.team), sum));
+    }
+}
+
+void ForceSystem::clusterBubbleLights(uint32 numStagingSlots)
+{
+    ProfileScope scope("Force light clusters", EProfileCategory::Force);
+    // Last pass's members go back to their own lights first (a slot re-created since has a new generation: left alone).
+    for (const oc::pair<uint32, uint32>& member : m_lightClusterMembers)
+        if (m_emitters[member.first].generation == member.second)
+            m_emitters[member.first].lightCluster = 0;
+    m_lightClusters.clear();
+    m_lightClusterMembers.clear();
+    m_lightCandidates.clear();
+    for (uint32 s = 0; s < numStagingSlots; ++s)
+        for (const uint32 idx : m_lightStaging[s])
+        {
+            const EmitterInstance& inst = m_emitters[idx];
+            m_lightCandidates.push_back({ inst.light.center, inst.light.radius, idx, inst.team });
+        }
+    const uint32 n = (uint32)m_lightCandidates.size();
+    if (n < 2)
+    {
+        m_settings.statLightClusters = 0;
+        return;
+    }
+    // The largest light seeds first. Ties by POSITION, not by instance index: the indices differ between the server and
+    // each client, the structures' positions and sizes do not.
+    oc::sort(m_lightCandidates.begin(), m_lightCandidates.end(), [](const LightCandidate& a, const LightCandidate& b) {
+        if (a.radius != b.radius) return a.radius > b.radius;
+        if (a.center.x != b.center.x) return a.center.x < b.center.x;
+        if (a.center.z != b.center.z) return a.center.z < b.center.z;
+        return a.center.y < b.center.y;
+    });
+    m_lightOrder.resize(n);
+    for (uint32 i = 0; i < n; ++i)
+        m_lightOrder[i] = i;
+    oc::sort(m_lightOrder.begin(), m_lightOrder.end(), [&](uint32 a, uint32 b) {
+        return m_lightCandidates[a].center.x < m_lightCandidates[b].center.x;
+    });
+    m_lightTaken.assign(n, 0);
+    const float joinK = glm::max(m_settings.bubbleLightMergeDistance, 0.0f);
+    const float maxRadius = m_lightCandidates[0].radius;
+    for (uint32 s = 0; s < n; ++s)
+    {
+        if (m_lightTaken[s])
+            continue;
+        m_lightTaken[s] = 1;
+        const LightCandidate& seed = m_lightCandidates[s];
+        const uint32 first = (uint32)m_lightClusterMembers.size();
+        m_lightClusterMembers.emplace_back(seed.idx, m_emitters[seed.idx].generation);
+        // Every partner's centre lies within joinK x (r_seed + maxRadius) in x: binary-search the window's start.
+        const float window = joinK * (seed.radius + maxRadius);
+        uint32 lo = 0, hi = n;
+        while (lo < hi)
+        {
+            const uint32 mid = (lo + hi) >> 1;
+            if (m_lightCandidates[m_lightOrder[mid]].center.x < seed.center.x - window) lo = mid + 1; else hi = mid;
+        }
+        for (uint32 o = lo; o < n; ++o)
+        {
+            const uint32 j = m_lightOrder[o];
+            const LightCandidate& other = m_lightCandidates[j];
+            if (other.center.x > seed.center.x + window)
+                break;
+            if (m_lightTaken[j] || other.team != seed.team)
+                continue;
+            const float limit = joinK * (seed.radius + other.radius);
+            const glm::vec3 d = seed.center - other.center;
+            if (glm::dot(d, d) >= limit * limit)
+                continue;
+            m_lightTaken[j] = 1;
+            m_lightClusterMembers.emplace_back(other.idx, m_emitters[other.idx].generation);
+        }
+        const uint32 count = (uint32)m_lightClusterMembers.size() - first;
+        if (count < 2)
+        {
+            m_lightClusterMembers.pop_back(); // a lone light keeps its own
+            continue;
+        }
+        m_lightClusters.push_back({ first, count, seed.team });
+        for (uint32 k = first; k < first + count; ++k)
+            m_emitters[m_lightClusterMembers[k].first].lightCluster = (uint32)m_lightClusters.size();
+    }
+    m_settings.statLightClusters = (int)m_lightClusters.size();
 }
 
 void ForceSystem::debugDrawEmitter(Renderer& renderer, const EmitterInstance& inst) const
@@ -801,7 +930,7 @@ static float forceDist2(const glm::vec3& a, const glm::vec3& b)
 // Works for any shape; radius 0 = no bubble above iso (e.g. a collapsed shield's 0.01 output),
 // which keeps the emitter out of every group.
 // Runs on a job (one emitter per call, writes only its own instance + the worker's staging list).
-void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>& candidates)
+void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>& candidates, oc::vector<uint32>& lightCandidates)
 {
     if (!inst.active && inst.ramp <= 0.0f)
     {
@@ -818,6 +947,11 @@ void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>&
         return;
     }
     inst.boundsSettled = false;
+    // A LARGE bubble light that shows (the upload pass stepped it last frame; a dark-settled emitter's fade is 0) is a
+    // light-merge candidate (clusterBubbleLights).
+    if (m_settings.bubbleLightMerge && inst.light.fade > 0.0f
+        && inst.light.radius * m_settings.bubbleLightRange >= m_settings.bubbleLightMergeMinRange)
+        lightCandidates.push_back((uint32)(&inst - m_emitters.data()));
     refreshDistributionScale(inst); // distNorm cache fresh before the fold below
     const float R = glm::max(inst.reach, 1e-3f);
     const glm::vec3 dir = glm::dot(inst.dir, inst.dir) > 1e-6f ? glm::normalize(inst.dir) : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -1331,15 +1465,19 @@ void ForceSystem::updateMerging(float deltaSec)
     // centres even while merging is disabled) + the candidate staging, one slot per chunk.
     const uint32 numBoundsSlots = passSlots(numEmitters, 64u, 256u);
     prepareSlots(m_candidateStaging, numBoundsSlots);
+    prepareSlots(m_lightStaging, numBoundsSlots);
     m_maxJoinRadiusBits.store(0u, oc::memory_order_relaxed);
     runPass(numEmitters, 64u, 256u, JobProfile{ "Force merge bounds", EProfileCategory::Force },
         [&](uint32 begin, uint32 end)
     {
         oc::vector<uint32>& candidates = m_candidateStaging[begin / 64u];
+        oc::vector<uint32>& lightCandidates = m_lightStaging[begin / 64u];
         for (uint32 i = begin; i < end; ++i)
             if (m_emitters[i].generation != 0)
-                refreshBubbleBounds(m_emitters[i], candidates);
+                refreshBubbleBounds(m_emitters[i], candidates, lightCandidates);
     });
+    // 1b. The large bubble lights' clusters (independent of the bubble merging, so before its enabled check).
+    clusterBubbleLights(numBoundsSlots);
 
     if (!m_merge.enabled)
     {

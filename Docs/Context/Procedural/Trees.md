@@ -574,7 +574,7 @@ leaves and bark apart). A bake logs "Trees: '<species>' voxels <v> at <res>: <st
   a voxel into its neighbours - fuller clumps and silhouette, and a second slice fetch a sample. **The switch is a UBO
   value: a constant while its tweak row is LOCKED, so only one path compiles**; unlocked it is a branch on a uniform),
   "Voxel thinning" (0..0.95,
-  default 0.2: every march's sampled opacity with its extinction x (1 - this), `voxelThin` - the view, the sun self-shadow
+  default 0.33: every march's sampled opacity with its extinction x (1 - this), `voxelThin` - the view, the sun self-shadow
   and the shadow casters alike; a crown fuller than its mesh thinned to match), "Voxel self shadow",
   "Voxel interior darkening" (the colour x 2 ^ (-2 x this x the baked interior)), and the leaf transmission through the "Foliage transmission" settings as
   they are (strength, glow, focus; "Foliage transmission shadow" = the share of the cascades' shadow AND of the voxel

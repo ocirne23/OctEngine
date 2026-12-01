@@ -409,10 +409,10 @@ export struct FoliageParams
     // Its sun visibility leans on the shadow by transmissionShadow only (0 = ignore it): a leaf seen from the
     // shaded side sits in its own crown's shadow, which would leave it no glow. The cascades' shadow and the tree's own
     // self-shadow (the march through its voxel grid) both take that share. The voxel tier uses all four as they are.
-    float transmission = 2.0f;
-    float transmissionFocus = 40.0f;
+    float transmission = 3.0f;
+    float transmissionFocus = 15.0f;
     float transmissionGlow = 1.0f;
-    float transmissionShadow = 0.8f;
+    float transmissionShadow = 0.9f;
     // LEAVES (MATERIAL_FLAG_LEAF) seen nearly edge-on: their shading normal is bent toward the viewer until N.V reaches
     // this (0 = off). N.V can approach 0 while N.L > 0: the sun's GGX at grazing (Fresnel -> 1, the Smith term growing)
     // lit a single leaf near the sun hundreds of times brighter than its diffuse - a blinding spot with bloom.
@@ -463,9 +463,9 @@ export struct FoliageParams
     float voxelLodBias = 0.0f;      // + the grid level the march picks (log2: +1 = voxels twice as large, half the steps)
     bool voxelSharp = true;         // each voxel its own cell: a sample reads the nearest voxel, one fetch. Off = the trilinear
                                     // filter (each voxel's opacity a voxel into its neighbours: fuller clumps, a second fetch)
-    float voxelThinning = 0.2f;    // 0..0.95: the leaves' density taken off in every voxel march (view, self-shadow,
+    float voxelThinning = 0.33f;   // 0..0.95: the leaves' density taken off in every voxel march (view, self-shadow,
                                     // shadow casters) - a crown fuller than its mesh thinned to match
-    float voxelSelfShadow = 0.9f;   // the sun through the tree's own voxels toward the sun ^ this. 0 = no march: the tree
+    float voxelSelfShadow = 0.66f;  // the sun through the tree's own voxels toward the sun ^ this. 0 = no march: the tree
                                     // reads the cascades at its hit instead and takes its own caster's shadow from them
     int voxelSelfShadowLevels = 2;  // 1..3: the grid levels that sun march runs above the view march's (voxels twice as
                                     // large per level: about half its steps, a softer self-shadow). 2: the picture of 1

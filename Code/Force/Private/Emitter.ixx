@@ -53,6 +53,10 @@ public:
     // for emitters that leave the ground band, since the bake is planar: projectiles, lobs. The
     // bake being disabled or not yet published falls every emitter back to the GPU path.
     void setAnalyticReadback(bool analytic);
+    // THE BUBBLE LIGHT (on by default; false opts out): off = this emitter's own bubble throws no light (it fades out over
+    // "Bubble light fade"); the field and the shell are untouched. For a bubble whose building already carries a light
+    // of its own (the Beacon's sky beam). A merge GROUP's light still shows while the emitter is grouped.
+    void setBubbleLight(bool lit);
     // MERGING (on by default; false opts out): same-team mergeable emitters whose bubbles overlap are
     // carried by ONE group emitter on the GPU (see ForceSystem's "Force/Merge" tweaks). While merged
     // this emitter projects no field of its own - the group's covers it entirely - and it rejoins

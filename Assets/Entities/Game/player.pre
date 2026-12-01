@@ -27,13 +27,14 @@ Prefab player
 		Friction 0.3
 	# No Component Force: the player carries no field (GamePlayer runs without one).
 	# Large soft fill light carried by the player. Range is world metres (not entity-scaled); the offset is
-	# entity space (x0.4), so it sits ~1 m up, around chest height.
+	# entity space (x0.4), so it sits ~1 m up, around chest height. Range stays under the light grid's 32 m: a longer one
+	# is a LARGE light every pixel of its 64 m grid evaluates, and at this intensity it adds little past ~20 m.
 	Component Light
 		Light Point
 			Offset 0 3.5 0
 			Color 1 0.75 0.55
 			Intensity 17
-			Range 35
+			Range 20
 	Component Script
 		Path Scripts/PlayerBody.dsl
 		Enabled true

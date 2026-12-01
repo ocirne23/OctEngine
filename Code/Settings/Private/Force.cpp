@@ -46,6 +46,10 @@ void Settings::registerForce(ForceFieldParams& params, ForceSystemSettings& s)
     Tweak::floatVar("Force/Glow", "Bubble light height (x radius)", &s.bubbleLightHeight, 0.0f, 1.0f, 0.05f);
     Tweak::floatVar("Force/Glow", "Bubble light fade (s)", &s.bubbleLightFade, 0.02f, 3.0f, 0.02f);
     Tweak::floatVar("Force/Glow", "Bubble light white mix", &s.bubbleLightWhite, 0.0f, 1.0f, 0.05f);
+    Tweak::boolean("Force/Glow", "Bubble light merge", &s.bubbleLightMerge);
+    Tweak::floatVar("Force/Glow", "Bubble light merge distance (x radii)", &s.bubbleLightMergeDistance, 0.0f, 1.5f, 0.01f);
+    Tweak::floatVar("Force/Glow", "Bubble light merge min range (m)", &s.bubbleLightMergeMinRange, 0.0f, 200.0f, 1.0f);
+    Tweak::intVar("Force/Glow", "Merged lights (stat)", &s.statLightClusters, 0, 100000);
     Tweak::floatVar("Force/Pattern", "Scale (1/m)", &params.patternScale, 0.01f, 8.0f);
     Tweak::floatVar("Force/Pattern", "Scroll speed", &params.patternSpeed, 0.0f, 4.0f);
     Tweak::floatVar("Force/Pattern", "Intensity", &params.patternIntensity, 0.0f, 4.0f);

@@ -96,7 +96,7 @@ initialize, so growth never reallocates under a concurrent handle resolve.
 
 * Setters: `setTransform` / `setPosition` / `setOutput` / `setReach` / `setFocus` /
   `setDistribution` / `setWidth` / `setShellAlpha` / `setActive` / `setMergeable` /
-  `setAnalyticReadback`; `setTeam` is main-thread (rare).
+  `setAnalyticReadback` / `setBubbleLight`; `setTeam` is main-thread (rare).
 * Getters (`getOutput` / `getReach` / `getFocus` / `getDistribution` / `getWidth` / `getTeam` /
   `getShellAlpha` / `getMergeable`, plus `getBubbleBounds`) read the LIVE instance state, valid
   immediately.
@@ -216,6 +216,7 @@ sandbox world moves the slice to its Base and adds a planar bubble test: The fie
 | `"Force upload"` | A per-emitter `parallelFor` (grain `c_uploadGrain` = 64): distinct renderer slots, read-only readback span, the renderer's per-worker debug lines. An emitter whose ACTIVE gate flipped only STAGES its index in its chunk's `SlotChurn` slot (owner-sliced, see below). |
 | `"Force slots"` | **Serial.** Retires the staged slots, then mints slots for the newly active ones and uploads them, then mints the slots of groups founded on the merge job — the renderer's create/destroy grow vectors the upload jobs index, so they cannot run inside them. |
 | `"Force groups upload"` | A per-group `runPass` (grain 16, inline under 32): own slot, own readback, and in shared-readback mode its OWN members (an emitter belongs to at most one group). The sphere fold is `forceSphereFold()`, backed by a namespace-scope constant, since a function-local static is a race under `/Zc:threadSafeInit-`. |
+| `"Force light clusters push"` | **Serial.** One light per light cluster, from the fades the upload pass stepped (see Light merging). |
 | `"Force queries"` | Query positions up, results latched. |
 | `"Force bake"` | `"Force bake boxes"`: a per-emitter `runPass` (grain 256, inline under 512) rasterizing support boxes into a `PerWorker` **stamp-cleared open-addressing key set** (`BakeKeySet`: no per-frame clear, no sort — a first-seen key lands in the slot's `unique` list); then a serial merge of the slots' unique lists through one more such set, capped at `MAX_FORCE_BAKE_CHUNKS` by keeping the chunks nearest the covered set's CENTROID (**never the sorted tail: the key packs `bx` as uint32, so negative X sorts last and a tail cut would blank a whole half-plane**). `"Force bake publish"`: the paired readback copy fans out per chunk (`"Force bake copy"`) into a buffer sized ONCE to the cap; the lookup is a **dense uint16 grid over the chunks' bounding box** (O(1) per bilinear corner; a sorted-key binary search past `MAX_BAKE_GRID_CELLS`), built in O(chunks). |
 | `"Force merge kick"` | Submits the merge job. |
@@ -470,7 +471,8 @@ dedupe best; see ForceSystem.ixx).
 
 | Pass | Kind | minParallel | What |
 |---|---|---|---|
-| `"Force merge bounds"` | per emitter | 256 | Refresh the cached profile. A CANDIDATE = mergeable + has a bubble + own cover term under `maxRadius`, staged in the chunk's slot with a CAS-max of the largest join radius (float bits — positive floats order as uints). |
+| `"Force merge bounds"` | per emitter | 256 | Refresh the cached profile. A CANDIDATE = mergeable + has a bubble + own cover term under `maxRadius`, staged in the chunk's slot with a CAS-max of the largest join radius (float bits — positive floats order as uints). A large showing bubble light is staged in the chunk's light slot. |
+| `"Force light clusters"` | **serial** | — | The light clusters (see Light merging). Runs even with merging off. |
 | `"Force merge leave"` | per group | 8 | Touches only its own members. |
 | `"Force merge cells"` | **serial** | — | Candidates → `(cellKey, idx)` sorted by key. **Cell = 2 × the largest join radius, so a 3×3×3 neighbourhood holds every possible partner.** |
 | `"Force merge neighbours"` | per candidate | 128 | Binary-search the 27 cells, exact test `joinDistance × (rᵢ+rⱼ)`, pairs `i<j` staged in the chunk's slot. |
@@ -546,8 +548,42 @@ every size), colour = the team shell colour mixed toward white by "Bubble light 
 * Pushed from the upload jobs as per-frame light records (`addLightInfo` with a `PointLight`, lock-free) —
   `EmitterInstance::light` / `MergeGroup::light` hold the fade state.
 
-**No light count budget is needed: merging already collapses an overlapping crowd into one bubble.**
-This is the game's shield and emitter glow (there is no `Component Light` on those prefabs).
+**`setBubbleLight(false)`** (`BubbleLight false` in a `Component Force`) opts ONE emitter out: its own light fades out
+and stays dark, the field and the shell untouched (a merge group it joins still lights). For a building that carries a
+light of its own — the Beacon, whose sky beam lights the base.
+
+**No light count budget is needed: merging already collapses an overlapping crowd into one bubble**, and the large
+bubbles that never group share their lights (below). This is the game's shield and emitter glow (there is no
+`Component Light` on those prefabs).
+
+### Light merging
+
+A bubble over "Max group radius" never groups (the emitter buildings: lantern, great lantern), so a row of
+them is a row of overlapping LARGE lights — over the light grid's 32 m, each one evaluated by every pixel of its grid
+cell, traced by GI and shadow rays. **Their LIGHTS merge instead of their bubbles** ("Force/Glow/Bubble light merge",
+on by default):
+
+* **Who:** an emitter whose bubble light shows (fade > 0) with a range of at least "Bubble light merge min range (m)"
+  (32: exactly the lights the grid calls large). The bounds pass of the merge job stages them in its own owner-sliced
+  slots (`m_lightStaging`, beside the candidates); small lights never enter.
+* **Clusters** (`clusterBubbleLights`, serial, in the merge job right after the bounds pass — merging on or off): per
+  team, SEEDED, not a transitive union — the largest light seeds first and takes every unclustered light whose bubble
+  centre lies within "Bubble light merge distance (x radii)" (0.5) × (r_seed + r) of its own, so a row of lanterns
+  cannot chain into one light far from its ends. A window search over the candidates sorted by x keeps it near
+  linear. **Ties go by POSITION, never by instance index** (indices differ between server and clients; the
+  structures' positions and synced outputs do not), so every machine forms the same clusters. A cluster of one keeps
+  its own light.
+* **The light** (`pushClusterLights`, main thread in `update()`, after the upload pass): each member still steps its OWN
+  fade in the upload pass (`stepBubbleLight` with `push` false) — so spawn fade-in, the shell alpha and the fade-out
+  after a collapse all keep working per building — and the cluster pushes ONE `PointLight` from the members' records:
+  position = the intensity-weighted centre of their (lifted) light positions, intensity = their SUM, range = the
+  farthest member's reach from that centre (`|p − c| + range`). The far field is therefore the same as the separate
+  lights, and the lit area as large; near a member the error stays small because the lights sit high (0.8 × radius)
+  and the members are at most half their radii apart.
+* Membership is one frame behind (the job), validated per member by its generation, so a building destroyed since
+  drops out at once. A membership change swaps N lights for one that approximates them — no extra fade.
+
+`Merged lights (stat)` under `Force/Glow` shows the cluster count.
 
 ## `ForceEmitter::setShellAlpha`
 
@@ -566,7 +602,7 @@ never rasterizes, so pane-classified walls would silently drop.
 ## `ForceComponent` (lives in Entity)
 
 `Component Force` in a `.pre`: `Team` / `Output` / `Reach` / `Focus` / `Distribution` / `Width` /
-`Centered` / `Mergeable` / `AnalyticReadback`, plus local `Direction` / `Offset`. Demo:
+`Centered` / `Mergeable` / `AnalyticReadback` / `BubbleLight`, plus local `Direction` / `Offset`. Demo:
 `Entities/SphereField.pre`.
 
 * Keeps its emitter on the entity's world transform. **Not frozen-gated** — placement, not
@@ -586,7 +622,7 @@ Registered by `Settings::registerForce` (`Code/Settings/Private/Force.cpp`).
 | `Force` | Enabled, Iso threshold (0.01), March steps (10), Use grid, Force gain (5), Activate ramp (0.6 s), Emitters + GPU slots (stats) |
 | `Force/Bake` | Enabled, Sample height (1 m), Chunks (stat) |
 | `Force/Shell` | Alpha (0.5), Min screen radius (3 px), Full-detail radius (160 px), Sampled tier radius (18 m), Volume view margin (10 m), Union march, Union half res, Union jitter, Union step (1.5 m), Union max steps (8), Visible bounds iso frac (1.0), Interior alpha (0), Backface alpha (1), Rim power (3), Rim intensity (1.5), Junction smoothing (0.5) |
-| `Force/Glow` | Contact intensity (0.33), Contact width (0.15), Contact wall alpha (0.5), Geometry distance (0.5 m), **Bubble light** (on), Bubble light intensity (2 × radius²), Bubble light range (2 × radius), Bubble light height (0.8 × radius), Bubble light fade (0.5 s), Bubble light white mix (0.2) |
+| `Force/Glow` | Contact intensity (0.33), Contact width (0.15), Contact wall alpha (0.5), Geometry distance (0.5 m), **Bubble light** (on), Bubble light intensity (2 × radius²), Bubble light range (2 × radius), Bubble light height (0.8 × radius), Bubble light fade (0.5 s), Bubble light white mix (0.2), **Bubble light merge** (on), Bubble light merge distance (0.5 × radii), Bubble light merge min range (32 m), Merged lights (stat) |
 | `Force/Pattern` | Scale (0.6 /m), Scroll speed (0.3), Intensity (0.5) |
 | `Force/Teams` | Per-team shell colour |
 | `Force/Merge` | Enabled, Join distance (0.5), Leave distance (0.85), Cover spread/radius scale (1/1), Cover scale (0.85), Cover margin (0.2 m), Max group radius (**8 m**), Max members (255), Min members (2), Summed output fraction (0.2), Member readback, Smooth time (0.3 s), Blend time (0.5 s), Leave from group sphere (0.5), Groups + Merged emitters (stats) |

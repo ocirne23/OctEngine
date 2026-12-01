@@ -20,6 +20,7 @@ void ForceComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfor
         info.output, info.reach, info.focus, info.distribution, info.width);
     emitter.setMergeable(info.mergeable);
     emitter.setAnalyticReadback(info.analyticReadback);
+    emitter.setBubbleLight(info.bubbleLight);
     // DARK until the World's SIM LOD gate first decides (setActive below): a bubble never holds a
     // GPU slot before its entity has a tier - a far spawn stays dark for as long as it stays far.
     emitter.setActive(false);
@@ -62,4 +63,5 @@ void writeForceSpawnInfo(const ForceComponent::SpawnInfo& info, AssetNode& out)
     if (info.centered != defaults.centered)         out.set("Centered", info.centered);
     if (info.mergeable != defaults.mergeable)       out.set("Mergeable", info.mergeable);
     if (info.analyticReadback != defaults.analyticReadback) out.set("AnalyticReadback", info.analyticReadback);
+    if (info.bubbleLight != defaults.bubbleLight)   out.set("BubbleLight", info.bubbleLight);
 }

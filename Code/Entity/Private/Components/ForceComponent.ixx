@@ -42,6 +42,8 @@ export struct ForceComponent
         bool analyticReadback = false; // force/pressure from the GPU integral instead of the planar CPU
                                        // pressure bake (ForceEmitter::setAnalyticReadback): for bubbles
                                        // that leave the ground band - projectiles, lobs
+        bool bubbleLight = true;   // the bubble's own point light (ForceEmitter::setBubbleLight); false = no light
+                                   // (the Beacon: its sky beam already lights the base)
     };
 
     void spawn(Entity& entity, const SpawnInfo& info, const Transform& base);

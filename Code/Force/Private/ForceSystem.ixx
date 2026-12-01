@@ -142,11 +142,21 @@ private:
     // fade-out keeps playing at the last centre/radius after the bubble is gone. Per-frame light
     // records, pushed from the upload jobs (lock-free). There is no light count budget: the
     // merging already collapses an overlapping crowd into ONE bubble.
+    // LARGE bubbles never group (over "Max group radius": the emitter buildings), so their LIGHTS merge on their own: see
+    // clusterBubbleLights. A clustered emitter still steps its own fade, but its light goes out through its cluster's one
+    // light (pushClusterLights).
     struct BubbleLight
     {
         float fade = 0.0f;        // 0..1
         glm::vec3 center{ 0.0f }; // last lit centre / radius: the fade-out's anchor
         float radius = 0.0f;
+    };
+    // The point light one bubble light pushes this frame (bubbleLightRecord).
+    struct BubbleLightRecord
+    {
+        glm::vec3 pos{ 0.0f };
+        float range = 0.0f;
+        float intensity = 0.0f;
     };
     struct EmitterInstance
     {
@@ -155,6 +165,7 @@ private:
         uint32 team = 0;
         bool active = true; // see ForceEmitter::setActive
         bool analyticReadback = false; // see ForceEmitter::setAnalyticReadback
+        bool bubbleLight = true;       // see ForceEmitter::setBubbleLight
         // DARK AND SETTLED, one flag per pass that owns a reset (the upload / the merge bounds):
         // set once that pass has written a gated-off, faded-out emitter's rest state, cleared the
         // next time it sees it live. On a big co-op map most instances are dark, so with these in
@@ -202,6 +213,7 @@ private:
         // (or the iso threshold) changed - a moving unit just translates the centre.
         float boundsOutput = -1.0f, boundsReach = -1.0f, boundsFocus = -1.0f, boundsDist = -1.0f, boundsWidth = -1.0f, boundsIso = -1.0f;
         BubbleLight light; // the bubble's glow (see stepBubbleLight)
+        uint32 lightCluster = 0; // 1 + m_lightClusters index: the light goes out through that cluster (written by the merge job)
         glm::vec3 blendFromCenter{ 0.0f }; // transition start sphere
         float blendFromRadius = 0.0f;
         glm::vec3 blendCenter{ 0.0f };     // the sphere uploaded last frame (a reversal restarts from it)
@@ -291,7 +303,8 @@ private:
         for (uint32 i = 0; i < n; ++i)
             slots[i].clear();
     }
-    void refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>& candidates); // on jobs: writes inst + the chunk's candidate slot
+    // On jobs: writes inst + the chunk's candidate slot and its light-merge candidate slot.
+    void refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>& candidates, oc::vector<uint32>& lightCandidates);
     uint32 createGroup(uint32 team);
     void dissolveGroup(uint32 groupIdx); // Merged members start Leaving from the group's displayed sphere
     void beginJoin(EmitterInstance& inst, uint32 groupIdx, const glm::vec3& fromCenter, float fromRadius);
@@ -314,8 +327,44 @@ private:
     // One bubble's light for this frame: eases `light.fade` toward lit (1) / dark (0) and pushes
     // the point light while any fade remains. Worker-safe (own state, a lock-free renderer push).
     // `shellAlpha` scales the light with the shell: a faint shell throws a faint light.
+    // `push` false = step the fade only: the emitter's light goes out through its light cluster.
     void stepBubbleLight(Renderer& renderer, BubbleLight& light, bool lit, const glm::vec3& center,
-        float radius, uint32 team, float deltaSec, float shellAlpha) const;
+        float radius, uint32 team, float deltaSec, float shellAlpha, bool push = true) const;
+    // The point light a stepped bubble light shows this frame; false = dark.
+    bool bubbleLightRecord(const BubbleLight& light, float shellAlpha, BubbleLightRecord& out) const;
+    glm::vec3 bubbleLightColor(uint32 team) const;
+
+    // ---- LIGHT MERGING ("Force/Glow/Bubble light merge") ----
+    // The merge job (serial, after the bounds pass, merging on or off): the bounds pass stages every emitter whose bubble
+    // light shows with a range of at least "Bubble light merge min range"; seeded clusters form per team - the largest
+    // light first (ties by position, so every client forms the same clusters), each seed takes every unclustered light
+    // whose bubble centre lies within "Bubble light merge distance" x (r_seed + r) of its own. Seeding, not a transitive
+    // union: a row of lanterns cannot chain into one light far from its ends. A cluster of 2+ sets its members'
+    // lightCluster; update() then pushes ONE light per cluster (pushClusterLights) from the members' stepped lights.
+    struct LightCandidate
+    {
+        glm::vec3 center{ 0.0f };
+        float radius = 0.0f;
+        uint32 idx = 0;
+        uint32 team = 0;
+    };
+    struct LightCluster
+    {
+        uint32 first = 0; // into m_lightClusterMembers
+        uint32 count = 0;
+        uint32 team = 0;
+    };
+    void clusterBubbleLights(uint32 numStagingSlots);
+    // Main thread in update(), after the upload pass stepped every member's fade: per cluster one PointLight at the
+    // intensity-weighted centre of the members' lights, intensity = their sum, range = the farthest member light's reach
+    // from that centre - so the far field is the same and the lit area as large.
+    void pushClusterLights(Renderer& renderer) const;
+    oc::vector<oc::vector<uint32>> m_lightStaging; // per bounds-pass chunk (owner-sliced)
+    oc::vector<LightCandidate> m_lightCandidates;
+    oc::vector<uint32> m_lightOrder;               // candidate indices by centre x (the window search)
+    oc::vector<uint8> m_lightTaken;
+    oc::vector<LightCluster> m_lightClusters;
+    oc::vector<oc::pair<uint32, uint32>> m_lightClusterMembers; // (emitter index, generation)
 
     // Parallel entity spawning: create/destroy of emitters and queries run concurrently from spawn
     // jobs - the free lists and generation counter serialize here. m_emitters is RESERVED to

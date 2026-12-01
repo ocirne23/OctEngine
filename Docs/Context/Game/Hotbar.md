@@ -147,7 +147,8 @@ its chain, a finished demolish. Tab does not close it. The HUD counter "Build" n
   > are relayed at most `c_maxHitBroadcast` 64 per service, turret strikes always.
   > **There is NO impact flash and no hurt light:** a hit unit does not light itself. The shield/emitter GLOW is the
   > Force system's bubble light
-  > ("Force/Glow/Bubble light …" tweaks): one light per bubble, sized by the bubble radius.
+  > ("Force/Glow/Bubble light …" tweaks): one light per bubble, sized by the bubble radius (overlapping large
+  > bubbles share one light, see the emitter glow below).
   > **THE ENERGY STORE IS THE RELOAD BAR** (the barracks rule; there is no fire timer):
   > `stampTuning` sets its energy capacity to "Turret shot energy" (0.5: light on beams fills it in
   > fractions. **With "Light beams" off it must be a WHOLE number: the cable transport delivers whole cells and a
@@ -322,6 +323,11 @@ Every structure taps the pressure bake at its position (`sampleBakedField`, no G
 **THE EMITTER GLOW is the Force system's bubble light** (no `Component Light` on the emitter
 prefabs): one point light per bubble at its centre, sized by its iso radius, so it grows and fades
 with the powered field and goes dark with it — see [`Docs/Context/Force/CONTEXT.md`](../Force/CONTEXT.md).
+**The Beacon's shield throws NO light** (`BubbleLight false` in `base.pre`): its sky beam's light already lights the
+base. **Lanterns and great lanterns placed close together share ONE light**: their bubbles are too large to
+group-merge, so the Force system merges their LIGHTS (Light merging in the Force CONTEXT) — one large light per
+cluster of overlapping same-team bubbles, not one per building. The game does nothing for it, and every client forms
+the same clusters, since they derive only from the synced positions and outputs.
 
 **A LOW STORE SHOWS ON THE SHELL** (`emitterShellAlpha`, authority and mirror): below "Low charge warning (fill)"
 (0.35 of the store) the shell alpha flickers, deeper and faster toward empty, each structure at its own phase. The

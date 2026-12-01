@@ -97,6 +97,12 @@ void ForceEmitter::setAnalyticReadback(bool analytic)
         inst->analyticReadback = analytic;
 }
 
+void ForceEmitter::setBubbleLight(bool lit)
+{
+    if (ForceSystem::EmitterInstance* inst = Globals::forceSystem.resolveEmitter(m_handle))
+        inst->bubbleLight = lit;
+}
+
 void ForceEmitter::setMergeable(bool mergeable)
 {
     if (ForceSystem::EmitterInstance* inst = Globals::forceSystem.resolveEmitter(m_handle))

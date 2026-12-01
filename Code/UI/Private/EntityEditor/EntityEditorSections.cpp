@@ -844,6 +844,7 @@ void EntityEditor::renderForceSection(EntityDocNode& node)
 	edited |= fieldVec3("Offset", force.offset, 0.01f, "Entity-space offset from the anchor - Centered: the bubble centre; otherwise the span start");
 	edited |= fieldCheck("Centered", force.centered, "Pull the emitter back half a reach so a zero Offset centres the bubble on the entity");
 	edited |= fieldCheck("Mergeable", force.mergeable, "Overlapping same-team mergeable bubbles share one GPU emitter (Force/Merge tweaks)");
+	edited |= fieldCheck("Bubble light", force.bubbleLight, "The bubble's own point light (Force/Glow tweaks); off when the entity has a light of its own");
 	if (edited)
 		markEdited();
 	ImGui::TextDisabled("The preview shows the bubble as an overlay.");
