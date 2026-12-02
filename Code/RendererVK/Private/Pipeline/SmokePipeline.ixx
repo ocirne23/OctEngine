@@ -91,8 +91,6 @@ public:
         float dissipation = 0.0f;    // 1/s: the density's decay
         float damping = 0.0f;        // 1/s: the velocity's decay
         float expansionThinning = 1.0f; // 0..1: how much the density thins where the velocity field expands (its divergence)
-        float pressureKeep = 1.0f;   // 0..1: the share of the last step's pressure the solve starts from
-        bool restrictMean = false;   // the restriction's density: the mean of the 8 finer cells, not the densest
         float sourceMinCells = 1.5f; // a source's least radius in a cascade, in that cascade's cells (>= 1.5)
         // THE GROUND FOG IS IN THE CLIPMAP: a cell that comes in takes the fog's density, and the fog's share does not decay.
         bool fogInClipmap = false;
@@ -286,7 +284,6 @@ private:
     oc::array<bool, RendererVKLayout::MAX_SMOKE_VOLUMES> m_scrolled{};
     bool m_frameScrolled = false;
     bool m_frameStep = false;
-    float m_pressureKeep = 1.0f; // FrameParams::pressureKeep of this frame
     oc::array<ComputePipeline, NUM_SIM_PASSES> m_simPipelines;
     // The ground map pass: a cascade whose box moved, and one cascade per stepped frame in turn (the terrain data
     // streams in). One set per frame slot and cascade.

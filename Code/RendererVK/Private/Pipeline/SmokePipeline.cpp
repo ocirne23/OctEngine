@@ -24,8 +24,6 @@ namespace
     struct SimPC // smoke_sim.cs.glsl
     {
         uint64 params; // RendererVKLayout::SmokeSimParams of the cascade
-        float pressureKeep = 1.0f; // pass 3: the share of the pressure it reads that counts (the first iteration: the last step's)
-        float _pad = 0.0f;
     };
     struct GroundPC // smoke_ground.cs.glsl
     {
@@ -631,7 +629,6 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
 
     const uint32 count = m_table.count;
     m_frameStep = count != 0 && params.simulate && params.dt > 0.0f;
-    m_pressureKeep = glm::clamp(params.pressureKeep, 0.0f, 1.0f);
     if (m_frameStep)
         m_fogDrift += glm::dvec3(params.wind) * double(params.dt);
     m_frameScrolled = false;
@@ -701,7 +698,7 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
             .rates = glm::vec4(std::exp(-params.dissipation * params.dt), std::exp(-params.cooling * params.dt), std::exp(-params.damping * params.dt),
                 1.0f / params.turbulenceSize),
             .extra = glm::vec4(glm::clamp(params.expansionThinning, 0.0f, 1.0f), params.weight, 0.0f, glm::max(params.sourceMinCells, 1.5f)),
-            .cells = glm::ivec4(cells, (coarsest ? 1 : 0) | (isNew[k] ? 2 : 0) | (params.restrictMean ? 4 : 0) | int(m_blastCount << 8)),
+            .cells = glm::ivec4(cells, (coarsest ? 1 : 0) | (isNew[k] ? 2 : 0) | int(m_blastCount << 8)),
             .wrap = glm::ivec4(((minCell % cells) + cells) % cells, (int)m_disturberCount),
             .scroll = glm::ivec4(scroll[k], (int)m_sourceCount),
             .coarseBox = glm::vec4(coarse.boxMin, 0.0f),
@@ -774,10 +771,10 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
     barrier();
 
     const glm::uvec3 groups(getCells() / 4u); // 4x4x4 workgroups: a box is whole bricks
-    const auto dispatchSet = [&](uint32 k, uint32 pass, vk::DescriptorSet vkSet, float pressureKeep = 1.0f)
+    const auto dispatchSet = [&](uint32 k, uint32 pass, vk::DescriptorSet vkSet)
     {
         const ComputePipeline& pipeline = m_simPipelines[pass];
-        const SimPC pc{ .params = m_simParams[frameIdx].getDeviceAddress() + k * sizeof(RendererVKLayout::SmokeSimParams), .pressureKeep = pressureKeep };
+        const SimPC pc{ .params = m_simParams[frameIdx].getDeviceAddress() + k * sizeof(RendererVKLayout::SmokeSimParams) };
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline.getPipeline());
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, pipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
         cmd.pushConstants(pipeline.getPipelineLayout(), vk::ShaderStageFlagBits::eCompute, 0, sizeof(pc), &pc);
@@ -825,8 +822,7 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
         barrier();
         dispatch(k, 1, SetForces);         // its correction + the forces -> velocity[2]
         barrier();
-        // THE PRESSURE: two iterations from the last step's pressure[0] (x "Pressure kept between steps"), back into it
-        dispatchSet(k, 3, c.sets[SetJacobi0].getDescriptorSet(), m_pressureKeep);
+        dispatch(k, 3, SetJacobi0);        // THE PRESSURE: two iterations from the last step's pressure[0], back into it
         barrier();
         dispatch(k, 3, SetJacobi1);
         barrier();

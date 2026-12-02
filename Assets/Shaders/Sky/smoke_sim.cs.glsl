@@ -106,7 +106,6 @@ layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer S
 layout (push_constant) uniform SmokeSimPC
 {
     uvec2 u_params; // SmokeSimParams
-    float u_pressureKeep; // pass 3: the share of the pressure it reads that counts (1; the first iteration: "Pressure kept between steps")
 };
 
 // THE GROUND FOG (ground_fog.inc.glsl) IS IN THE CLIPMAP: a cell that comes into a box takes the fog's density (its
@@ -118,7 +117,6 @@ layout (push_constant) uniform SmokeSimPC
 
 const int FLAG_COARSEST = 1;
 const int FLAG_NEW = 2;
-const int FLAG_RESTRICT_MEAN = 4; // "Debug/Restriction takes the mean"
 
 SmokeSimParams g_p;
 ivec3 g_size;
@@ -365,12 +363,7 @@ void main()
 #else
     #define SIM_PRESSURE u_inB
 #endif
-#if SIM_PASS == 3
-    const float keep = u_pressureKeep;
-#else
-    const float keep = 1.0;
-#endif
-    const float own = texelFetch(SIM_PRESSURE, texel, 0).r * keep;
+    const float own = texelFetch(SIM_PRESSURE, texel, 0).r;
     float p[6];
     for (int k = 0; k < 6; ++k)
     {
@@ -382,7 +375,7 @@ void main()
         else if (solidCell(q, cell))
             p[k] = own;
         else
-            p[k] = texelFetch(SIM_PRESSURE, texelOf(q), 0).r * keep;
+            p[k] = texelFetch(SIM_PRESSURE, texelOf(q), 0).r;
     }
 #if SIM_PASS == 3
     // The divergence of pass 1's velocity (u_inB), here and not in a pass and an image of its own: the solve is two
@@ -504,8 +497,6 @@ void main()
     float densest = 0.0;
     for (int k = 0; k < 8; ++k)
         densest = max(densest, texelFetch(u_inB, texelClamped(base + ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1)), 0).r);
-    if ((g_p.cells.w & FLAG_RESTRICT_MEAN) != 0)
-        densest = textureLod(u_inB, at, 0.0).r;
     imageStore(u_outB, coarseTexel, vec4(densest));
 #endif
 }

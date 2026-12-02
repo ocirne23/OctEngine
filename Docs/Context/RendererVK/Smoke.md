@@ -92,9 +92,6 @@ All on main, in present (the slot's fence waited): `RendererState::updateSmokeFr
   per second. The hole in the clipmap's ground fog stays until the flow or a scroll fills it; the fog map and the marched fog outside
   the clipmap do not change. "Smoke/Debug/Debug blast" makes one 12 m in front of the camera when it turns on, and the
   testbed's key X makes one where the view meets the world (`InputControls`). No game code calls it.
-* **Two rows for a comparison** ("Smoke/Debug"): "Pressure kept between steps" (the share of the last step's pressure
-  the solve starts from; 1 = all of it, 0 = a cold start each step) and "Restriction takes the mean" (a coarser cell's
-  density: the mean of its 8 finer cells and not the densest).
 * `SmokePipeline::prepareFrame(frameIdx, FrameParams)`: moves the boxes to the scene focus, and writes this frame slot's
   table, the three lists and the simulation's constants (`RendererVKLayout::SmokeSimParams`, one per cascade, read by the
   simulation's passes through a buffer device address: their push block is that address alone). It sets the frame's

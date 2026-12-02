@@ -1646,8 +1646,6 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         .dissipation = glm::max(s.simDissipation, 0.0f),
         .damping = glm::max(s.simDamping, 0.0f),
         .expansionThinning = s.simExpansionThinning,
-        .pressureKeep = s.debugPressureKeep,
-        .restrictMean = s.debugRestrictMean,
         .sourceMinCells = s.clipmapSourceMinCells,
         // The same condition as u_groundFog_inClipmap (the readers then draw the fog itself only outside the clipmap).
         .fogInClipmap = m_groundFogActive && s.simulate,

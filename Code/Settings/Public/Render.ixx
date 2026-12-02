@@ -794,8 +794,6 @@ export struct SmokeParams
     bool  debugBlast = false;        // one blast (Renderer::addSmokeBlast) 12 m in front of the camera, on the frame that turns it on
     float debugBlastRadius = 8.0f;   // m
     float debugBlastDuration = 0.3f; // s
-    float debugPressureKeep = 1.0f;  // 0..1: the share of the last step's pressure the solve starts from (0 = a cold start each step)
-    bool  debugRestrictMean = false; // a coarser cell takes the mean of its 8 finer cells' density, not the densest
     bool  showBounds = false;      // every cascade's box as debug lines
     // GROUND FOG (SmokePipeline: the thickness map, ground_fog.inc.glsl): a fog layer on the terrain, one thickness (m)
     // per column of a camera clipmap. It forms everywhere, flows down the fog surface's slope and evaporates; the smoke

@@ -336,8 +336,6 @@ void Settings::registerSmoke(SmokeParams& s)
     Tweak::boolean("Smoke/Debug", "Debug blast", &s.debugBlast);
     Tweak::floatVar("Smoke/Debug", "Debug blast radius (m)", &s.debugBlastRadius, 0.5f, 40.0f, 0.1f);
     Tweak::floatVar("Smoke/Debug", "Debug blast duration (s)", &s.debugBlastDuration, 0.05f, 2.0f, 0.01f);
-    Tweak::floatVar("Smoke/Debug", "Pressure kept between steps", &s.debugPressureKeep, 0.0f, 1.0f, 0.01f);
-    Tweak::boolean("Smoke/Debug", "Restriction takes the mean", &s.debugRestrictMean);
     Tweak::boolean("Smoke/Debug", "Show bounds", &s.showBounds);
     Tweak::boolean("Smoke/Ground fog", "Enabled", &s.groundFog);
     Tweak::floatVar("Smoke/Ground fog", "March extinction (1/m)", &s.groundFogExtinction, 0.0f, 0.5f, 0.001f);
