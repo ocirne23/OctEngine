@@ -23,7 +23,7 @@ layout (binding = 14, std430) readonly buffer InTerrainVertices { TerrainVertex 
 layout (binding = 24) uniform sampler2D u_grassNoise;
 #define GRASS_NOISE_SAMPLER u_grassNoise
 #else
-layout (binding = 27) uniform sampler2D u_textures[];
+layout (binding = 28) uniform sampler2D u_textures[];
 #endif
 
 layout (location = 0) in vec4 in_patchOrigins; // xy = the ring cell's min corner (world XZ), zw = its terrain chunk's origin

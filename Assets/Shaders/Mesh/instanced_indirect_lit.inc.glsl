@@ -50,9 +50,11 @@ layout (binding = 6, std430) readonly buffer InGridTable
 };
 
 layout (binding = 20) uniform sampler2DArray u_skyMap; // GI's per-frame sky bake (atmosphere.inc.glsl: skyMapUV / SKY_MAP_LAYER_*)
-layout (binding = 27) uniform sampler2D u_textures[];  // highest binding in the set: variable descriptor count
+layout (binding = 28) uniform sampler2D u_textures[];  // highest binding in the set: variable descriptor count
 #define CLOUD_SHADOW_BINDING 22
 #include "cloud_shadow.inc.glsl"
+#define SMOKE_SHADOW_BINDING 27
+#include "smoke_shadow.inc.glsl"
 #ifdef GI_VOLUME
 // The baked irradiance volume (GIProbePipeline, gi_volume_bake.cs.glsl): 4 images per cascade, partially bound.
 layout (binding = 21) uniform sampler3D u_giVolume[GI_VOLUME_MAX_IMAGES];
@@ -249,8 +251,8 @@ float sunShadowVisibility(vec3 worldPos, vec3 N)
 	}
 
 	visibility *= u_sunVisible;
-	if (visibility > 0.0) // in full shadow the cloud lookup changes nothing
-		visibility *= cloudSunTransmittance(worldPos);
+	if (visibility > 0.0) // in full shadow the cloud and smoke lookups change nothing
+		visibility *= cloudSunTransmittance(worldPos) * smokeSunTransmittance(worldPos);
 	return visibility;
 }
 

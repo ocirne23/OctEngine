@@ -43,6 +43,7 @@ import :OceanSimulationPipeline;
 import :TerrainWetnessPipeline;
 import :VolumetricFogPipeline;
 import :CloudPipeline;
+import :SmokePipeline;
 import :BakedWorldMap;
 import :SceneColor;
 import :DebugLinePipeline;
@@ -259,6 +260,7 @@ protected:
     void noteGiFrameRan(uint32 frameIdx);
     void buildUboClouds(const Camera& camera);
     void buildUboSky();
+    void buildUboSmoke(); // the smoke's sun optical-depth cascades (m_smokeShadow*), after the views
     void buildUboSunShadow(const Camera& camera);
     void buildUboForce();
     void buildUboTerrain();
@@ -376,7 +378,7 @@ protected:
         void (RendererState::*recordCached)(uint32);                         // fills cb
         void (RendererState::*recordInline)(CommandBuffer&, uint32, uint32); // VR, per eye; null = desktop only
     };
-    static constexpr uint32 NUM_SCENE_STAGES = 12;
+    static constexpr uint32 NUM_SCENE_STAGES = 13;
     oc::array<SceneStage, NUM_SCENE_STAGES> buildSceneStages(uint32 frameIdx);
 
     void recreateVrEyeTargets();
@@ -508,6 +510,7 @@ protected:
     TerrainWetnessPipeline m_terrainWetnessPipeline;
     VolumetricFogPipeline m_volumetricFogPipeline;
     CloudPipeline m_cloudPipeline;
+    SmokePipeline m_smokePipeline;
     TaaPipeline m_taaPipeline;
     DlssPipeline m_dlssPipeline;
     MotionBlurPipeline m_motionBlurPipeline;
@@ -743,6 +746,32 @@ protected:
     oc::array<RendererVKLayout::RiverMistSourcesGpu*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedRiverMist{};
     uint32 m_riverMistEmitter = UINT32_MAX;
     void uploadRiverMist(uint32 frameIdx);
+    // The smoke volumes' step in present: the debug volume ("Smoke/Debug") follows its rows, the pipeline frees its
+    // retired textures and uploads the table, the boxes go out as debug lines.
+    void updateSmokeFrame(uint32 frameIdx);
+    // The smoke march + apply run this frame: desktop, "Smoke/Enabled", a volume exists (and so the half-res images).
+    bool smokeActive() const;
+    bool smokeSimActive() const;             // a simulated volume exists and the sim clock runs
+    void recordSmokeSim(uint32 frameIdx);    // into the primary: every simulated volume's step
+    void recordSmokeMarch(uint32 frameIdx);  // into the primary, every frame (the volume set changes without a re-record)
+    void recordSmokeApply(uint32 frameIdx);  // the cached scene stage; empty while the pipeline has no images
+    // THE SMOKE'S SUN SHADOW this frame (buildUboSmoke): whether the volume is built and read, the cascades' boxes (the
+    // build's push block) and their lookup planes over a camera-relative point (u_smoke_shadowU / V / W).
+    bool m_smokeShadowActive = false;
+    oc::array<SmokePipeline::ShadowCascade, SmokePipeline::SHADOW_CASCADES> m_smokeShadowCascades{};
+    oc::array<glm::vec4, SmokePipeline::SHADOW_CASCADES> m_smokeShadowU{};
+    oc::array<glm::vec4, SmokePipeline::SHADOW_CASCADES> m_smokeShadowV{};
+    oc::array<glm::vec4, SmokePipeline::SHADOW_CASCADES> m_smokeShadowW{};
+    // THE GROUND FOG this frame (buildUboSmoke): whether its map steps and the march draws it, each cascade's first texel
+    // on its world grid (the step's push block) and its lookup over a camera-relative point (u_groundFog_uv).
+    bool m_groundFogActive = false;
+    oc::array<glm::ivec2, SmokePipeline::GROUND_FOG_CASCADES> m_groundFogOrigins{};
+    oc::array<glm::vec4, SmokePipeline::GROUND_FOG_CASCADES> m_groundFogUv{};
+    float m_groundFogMapTexel = 0.0f; // the texel the map holds now; 0 = no map (the next step starts one)
+    void recordSmokeGroundFog(uint32 frameIdx); // into the primary: the map's step
+    uint32 m_smokeDebugSlot = SmokePipeline::INVALID_SLOT;
+    uint32 m_smokeDebugBricks = 0;
+    uint32 m_smokeDebugLod = 0;
     bool clutterActive() const; // desktop only
     float clutterRange() const; // m: the farthest type's range x "Range scale", capped by the patch grid; 0 = no clutter
     float clutterPatchSize() const;
@@ -957,6 +986,7 @@ protected:
         CommandBuffer beamCardCommandBuffer;
         oc::array<CommandBuffer, 2> cloudCommandBuffers;
         CommandBuffer cloudApplyCommandBuffer;
+        CommandBuffer smokeApplyCommandBuffer;
         CommandBuffer farTreesApplyCommandBuffer;
         CommandBuffer giProbeDebugCommandBuffer;
         CommandBuffer debugLineCommandBuffer;

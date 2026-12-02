@@ -44,6 +44,37 @@ float volPhaseHG(float cosTheta, float g)
     return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
 }
 
+// ---- The fog in front of a point (the layers drawn AFTER the fog apply: particles, smoke) ----
+// (in-scatter, transmittance) from the camera to worldPos: the fog apply's froxel volume (fogIntegrated: in-scatter,
+// transmittance per slice, centre view), then the aerial perspective behind it (fogAerial), as vol_apply.fs.glsl fogTo /
+// aerialTo without the far field: past the froxel volume a point keeps the fog to its far plane. No fog while the fog is
+// off (its apply does not run then).
+vec4 volFogTo(sampler3D fogIntegrated, sampler3D fogAerial, vec3 worldPos)
+{
+    if (u_fog_enabled < 0.5)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    // Through the CENTRE view the volume was built in (every eye lands at the correct froxel). A point just off-screen
+    // clamps to the edge froxels.
+    const vec4 clip = u_views_mvp[VIEW_CENTER] * vec4(worldPos, 1.0);
+    if (clip.w <= 0.0)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    const vec2 ndc = clip.xy / clip.w;
+    const vec2 vpUv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), 0.0, 1.0);
+
+    // Texel z holds slice z's FAR edge (half a slice below the continuous slice); inside the first slice, fade in.
+    const float s = volViewZToSlice(clip.w) * float(VOL_FROXEL_Z);
+    vec4 fog = textureLod(fogIntegrated, vec3(vpUv, clamp((s - 0.5) / float(VOL_FROXEL_Z), 0.0, 1.0)), 0.0);
+    if (s < 1.0)
+        fog = mix(vec4(0.0, 0.0, 0.0, 1.0), fog, s);
+
+    const float dist = length(worldPos - u_views_viewPos[VIEW_CENTER].xyz);
+    const float sa = sqrt(min(dist / u_fog_aerialMaxDistance, 1.0)) * float(AERIAL_LUT_Z);
+    vec4 air = textureLod(fogAerial, vec3(vpUv, (sa - 0.5) / float(AERIAL_LUT_Z)), 0.0);
+    if (sa < 1.0)
+        air = mix(vec4(0.0, 0.0, 0.0, 1.0), air, sa);
+    return vec4(fog.rgb + fog.a * air.rgb, fog.a * air.a);
+}
+
 // ---- Analytic height fog (the far field beyond the froxel volume; vol_apply) ----
 // Density p(y) = 1 for y <= base, exp(-k * (y - base)) above. MUST MATCH heightFogMean in vol_scatter, plateau included,
 // or the handover at the volume's far plane steps. Antiderivative in height: G(0) = 0, G'(h) = p(base + h).

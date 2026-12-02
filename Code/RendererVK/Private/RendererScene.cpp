@@ -1476,6 +1476,172 @@ void RendererState::uploadSnowTable(uint32 frameIdx)
     m_snowTables[frameIdx].flushMappedMemory(RendererVKLayout::SNOW_TABLE_BYTES);
 }
 
+// ---- Smoke volumes (SmokePipeline) ----
+
+bool RendererState::smokeActive() const
+{
+    return m_sceneViewCount == 1 && Globals::settings.smoke.enabled && (m_smokePipeline.getSlotCount() > 0 || m_groundFogActive) &&
+        m_smokePipeline.hasImages();
+}
+
+// Any thread, after beginFrame.
+void Renderer::addSmokeDisturber(const glm::vec3& position, float radius, const glm::vec3& velocity, float strength)
+{
+    if (!m_initialized || radius <= 0.0f)
+        return;
+    m_smokePipeline.addDisturber(m_swapChain.getCurrentFrameIndex(),
+        RendererVKLayout::SmokeDisturber{ .pos = position, .radius = radius, .velocity = velocity, .strength = glm::clamp(strength, 0.0f, 1.0f) });
+}
+
+// This frame's simulation step: the sim clock's delta (0 while paused: no step), at most 50 ms.
+bool RendererState::smokeSimActive() const
+{
+    return Globals::settings.smoke.simulate && m_smokePipeline.hasSimWork() && Globals::time.getSimDeltaSec() > 0.0;
+}
+
+void RendererState::recordSmokeSim(uint32 frameIdx)
+{
+    const SmokeParams& s = Globals::settings.smoke;
+    const glm::vec2 wind = m_windParams.direction() * (glm::max(m_windParams.speed, 0.0f) * s.simWindScale);
+    const SmokePipeline::SimParams params{
+        .wind = glm::vec3(wind.x, 0.0f, wind.y),
+        .dt = glm::min((float)Globals::time.getSimDeltaSec(), 0.05f),
+        .time = (float)std::fmod(Globals::time.getSimElapsedSec(), 4096.0),
+        .buoyancy = glm::max(s.simBuoyancy, 0.0f),
+        .weight = glm::max(s.simWeight, 0.0f),
+        .cooling = glm::max(s.simCooling, 0.0f),
+        .windDrag = glm::max(s.simWindDrag, 0.0f),
+        .turbulence = glm::max(s.simTurbulence, 0.0f),
+        .turbulenceSize = glm::max(s.simTurbulenceSize, 0.25f),
+        .dissipation = glm::max(s.simDissipation, 0.0f),
+        .damping = glm::max(s.simDamping, 0.0f),
+        .vorticity = glm::max(s.simVorticity, 0.0f),
+        .pressureIterations = (uint32)glm::clamp(s.simPressureIterations, 2, 64),
+        .ubo = &m_perFrameData[frameIdx].ubo,
+        .terrainView = m_terrain.getHeightMap().getView(),
+        .terrainSampler = m_terrain.getHeightMap().getSampler(),
+    };
+    m_smokePipeline.recordSim(m_perFrameData[frameIdx].primaryCommandBuffer, frameIdx, params);
+}
+
+// The ground fog's step with this frame's cascades (buildUboSmoke). The fog's clock is the sim clock x "Time scale"; while
+// it stands still the step only moves the map with the camera. A new map (the first step, a new texel size) starts at
+// the thickness the formation and the evaporation hold at rest.
+void RendererState::recordSmokeGroundFog(uint32 frameIdx)
+{
+    const SmokeParams& s = Globals::settings.smoke;
+    const float texel = glm::clamp(s.groundFogTexel, 1.0f, 16.0f);
+    const float maxThickness = glm::max(s.groundFogMaxThickness, 1.0f);
+    const float formation = glm::max(s.groundFogFormation, 0.0f);
+    const float evaporation = glm::max(s.groundFogEvaporation, 0.0f);
+    const bool start = m_groundFogMapTexel != texel;
+    m_groundFogMapTexel = texel;
+    const SmokePipeline::GroundFogParams params{
+        .origins = m_groundFogOrigins,
+        .texel = texel,
+        .dt = glm::min((float)Globals::time.getSimDeltaSec(), 0.05f) * glm::max(s.groundFogSpeed, 0.0f),
+        .restart = start,
+        .flow = glm::max(s.groundFogFlow, 0.0f),
+        .windScale = glm::max(s.groundFogWindScale, 0.0f),
+        .formation = formation,
+        .regional = glm::clamp(s.groundFogRegional, 0.0f, 1.0f),
+        .evaporation = evaporation,
+        .maxThickness = maxThickness,
+        .startRelief = s.groundFogStartRelief,
+        .ubo = m_perFrameData[frameIdx].ubo,
+        .terrainView = m_terrain.getHeightMap().getView(),
+        .terrainSampler = m_terrain.getHeightMap().getSampler(),
+    };
+    m_smokePipeline.recordGroundFog(m_perFrameData[frameIdx].primaryCommandBuffer, frameIdx, params);
+}
+
+void RendererState::recordSmokeMarch(uint32 frameIdx)
+{
+    PerFrameData& frameData = m_perFrameData[frameIdx];
+    FrameSubmission::FrameSlot& submission = m_submission.slot(frameIdx);
+    const SmokeParams& s = Globals::settings.smoke;
+    const SmokePipeline::MarchParams params{
+        .ubo = frameData.ubo,
+        .sceneDepthView = frameData.sceneColor.getDepthView(0),
+        .sceneDepthSampler = frameData.sceneColor.getDepthSampler(),
+        .cloudShadowView = m_cloudPipeline.getShadowView(),
+        .cloudShadowSampler = m_cloudPipeline.getShadowSampler(),
+        .lightInfosBuffer = submission.lightInfos,
+        .lightGridsBuffer = submission.lightGrids,
+        .lightTableBuffer = submission.lightTable,
+        .terrainView = m_terrain.getHeightMap().getView(),
+        .terrainSampler = m_terrain.getHeightMap().getSampler(),
+        .localLights = glm::max(s.localLights, 0.0f),
+        .localLightShadows = s.localLightShadows,
+        .albedo = s.albedo * s.albedoIntensity,
+        .maxDistance = s.maxDistance,
+        .stepCells = s.stepCells,
+        .anisotropy = s.anisotropy,
+        .temporalBlend = s.temporalBlend,
+        .spatialFilter = s.spatialFilter,
+        .maxSteps = (uint32)oc::max(s.maxSteps, 1),
+    };
+    m_smokePipeline.recordMarch(frameData.primaryCommandBuffer, frameIdx, params);
+}
+
+void RendererState::updateSmokeFrame(uint32 frameIdx)
+{
+    using namespace RendererVKLayout;
+    const SmokeParams& s = Globals::settings.smoke;
+    const uint32 bricks = (uint32)oc::clamp(s.debugBricks, 1, (int)SMOKE_MAX_BRICKS);
+    const uint32 lod = (uint32)oc::clamp(s.debugLod, 0, (int)SMOKE_MAX_LOD);
+    if (m_smokeDebugSlot != SmokePipeline::INVALID_SLOT && (!s.debugVolume || bricks != m_smokeDebugBricks || lod != m_smokeDebugLod))
+    {
+        m_smokePipeline.destroyVolume(m_smokeDebugSlot);
+        m_smokeDebugSlot = SmokePipeline::INVALID_SLOT;
+    }
+    if (s.debugVolume && m_smokeDebugSlot == SmokePipeline::INVALID_SLOT)
+    {
+        // Centred on the camera, on the brick grid of its LOD.
+        const float brick = SmokePipeline::cellSize(lod) * float(SMOKE_BRICK_CELLS);
+        const glm::ivec3 minBrick = glm::ivec3(glm::floor(m_cameraPos / brick)) - glm::ivec3(int(bricks / 2));
+        m_smokeDebugSlot = m_smokePipeline.createVolume(minBrick, glm::uvec3(bricks), lod, s.debugExtinction);
+        m_smokeDebugBricks = bricks;
+        m_smokeDebugLod = lod;
+        if (m_smokeDebugSlot != SmokePipeline::INVALID_SLOT)
+            m_smokePipeline.fillNoise(m_smokeDebugSlot, 1);
+    }
+    if (m_smokeDebugSlot != SmokePipeline::INVALID_SLOT)
+    {
+        m_smokePipeline.setExtinction(m_smokeDebugSlot, s.debugExtinction);
+        m_smokePipeline.setSimulated(m_smokeDebugSlot, s.simulate && s.debugSimulate);
+        // The source: in the box's middle, a quarter of its height up.
+        const SmokeVolumeInfo& info = m_smokePipeline.getInfo(m_smokeDebugSlot);
+        const glm::vec3 size = glm::vec3(m_smokePipeline.getCells(m_smokeDebugSlot)) * info.cellSize;
+        m_smokePipeline.setSource(m_smokeDebugSlot, info.boxMin + size * glm::vec3(0.5f, 0.25f, 0.5f), s.debugSourceRadius, s.debugSourceRate, s.debugSourceHeat);
+    }
+    // The camera as a disturber: it takes the smoke along as it moves through it.
+    if (s.simCameraDisturbs && m_smokePipeline.hasSimWork())
+        m_smokePipeline.addDisturber(frameIdx, SmokeDisturber{ .pos = m_cameraPos, .radius = glm::max(s.simCameraRadius, 0.25f), .velocity = m_cameraVelocity, .strength = 1.0f });
+    m_smokePipeline.flushDisturbers(frameIdx);
+    m_smokePipeline.updateFrame(frameIdx);
+    // The march's half-res images, on the first frame that needs them (a GPU wait, once per render size).
+    if (m_sceneViewCount == 1 && s.enabled && (m_smokePipeline.getSlotCount() > 0 || s.groundFog) && m_smokePipeline.ensureImages())
+        setHaveToRecordCommandBuffers(); // the apply's cached secondary
+
+    if (!s.showBounds)
+        return;
+    for (uint32 slot = 0; slot < m_smokePipeline.getSlotCount(); ++slot)
+    {
+        if (!m_smokePipeline.isUsed(slot))
+            continue;
+        const SmokeVolumeInfo& info = m_smokePipeline.getInfo(slot);
+        const glm::vec3 size = glm::vec3(m_smokePipeline.getCells(slot)) * info.cellSize;
+        const auto corner = [&](uint32 i) { return info.boxMin + size * glm::vec3(float(i & 1), float((i >> 1) & 1), float((i >> 2) & 1)); };
+        for (uint32 i = 0; i < 8; ++i)
+        for (uint32 axis = 0; axis < 3; ++axis)
+        {
+            if ((i & (1u << axis)) == 0)
+                self().addDebugLine(corner(i), corner(i | (1u << axis)), 0xFFFFC040);
+        }
+    }
+}
+
 // ---- Ground clutter (ClutterPipeline; Procedural ClutterSystem) ----
 
 // Every mesh's levels go into one vertex / index buffer (ClutterMeshGpu: each level's range; bounds from level 0).

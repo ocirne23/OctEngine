@@ -15,7 +15,7 @@
 #extension GL_EXT_control_flow_attributes : enable // [[unroll]]
 
 #include "shared.inc.glsl"
-layout (binding = 27) uniform sampler2D u_textures[]; // the forward set's bindless array: the snow deformation maps
+layout (binding = 28) uniform sampler2D u_textures[]; // the forward set's bindless array: the snow deformation maps
 #define SNOW_DEFORM_READ
 #include "snow.inc.glsl"
 

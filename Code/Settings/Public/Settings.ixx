@@ -37,6 +37,7 @@ export struct EngineSettings
     WindParams wind;
     SkyParams sky;
     CloudParams clouds;
+    SmokeParams smoke;
     ShadowParams shadow;
     FoliageParams foliage;
     GrassParams grass;

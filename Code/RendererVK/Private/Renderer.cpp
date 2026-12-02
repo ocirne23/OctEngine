@@ -198,6 +198,8 @@ void RendererState::initPipelines()
     m_volumetricFogPipeline.initialize();
     m_volumetricFogPipeline.initializeApply(sceneRenderPass, m_sceneViewCount);
     m_cloudPipeline.initialize(renderExt.width, renderExt.height, sceneRenderPass, m_sceneViewCount);
+    m_smokePipeline.initialize(sceneRenderPass);
+    m_smokePipeline.setRenderSize(renderExt.width, renderExt.height);
     m_treeVolume.initialize(renderExt.width, renderExt.height, sceneRenderPass);
     m_terrain.initialize();
     m_taaPipeline.initialize(ext.width, ext.height, m_sceneViewCount, taaFrameSlots());
@@ -286,6 +288,7 @@ void RendererState::initPerFrameResources()
         perFrame.cloudCommandBuffers[0].initialize(vk::CommandBufferLevel::eSecondary, "CB.cloudMarch");
         perFrame.cloudCommandBuffers[1].initialize(vk::CommandBufferLevel::eSecondary, "CB.cloudTemporal");
         perFrame.cloudApplyCommandBuffer.initialize(vk::CommandBufferLevel::eSecondary, "CB.cloudApply");
+        perFrame.smokeApplyCommandBuffer.initialize(vk::CommandBufferLevel::eSecondary, "CB.smokeApply");
         perFrame.farTreesApplyCommandBuffer.initialize(vk::CommandBufferLevel::eSecondary, "CB.farTreesApply");
         perFrame.giProbeDebugCommandBuffer.initialize(vk::CommandBufferLevel::eSecondary, "CB.giProbeDebug");
         perFrame.debugLineCommandBuffer.initialize(vk::CommandBufferLevel::eSecondary, "CB.debugLines");
@@ -465,6 +468,7 @@ void Renderer::reloadShaders()
     m_treeVoxelFar.reloadShaders();
     m_volumetricFogPipeline.reloadShaders(m_perFrameData[0].sceneColor.getRenderPass());
     m_cloudPipeline.reloadShaders(m_perFrameData[0].sceneColor.getRenderPass());
+    m_smokePipeline.reloadShaders(m_perFrameData[0].sceneColor.getRenderPass());
     m_treeVolume.reloadShaders(m_perFrameData[0].sceneColor.getRenderPass());
     m_indirectCullComputePipeline.reloadShaders();
     m_skinningComputePipeline.reloadShaders();
@@ -645,6 +649,7 @@ void RendererState::recreateRenderTargets()
     const vk::Extent2D renderExt = renderExtent();
     m_rtaoPipeline.recreateImages(renderExt.width, renderExt.height);
     m_cloudPipeline.recreateImages(renderExt.width, renderExt.height);
+    m_smokePipeline.setRenderSize(renderExt.width, renderExt.height);
     m_treeVolume.recreateImages(renderExt.width, renderExt.height);
     m_dlssPipeline.recreateImages(renderExt.width, renderExt.height);
     initSceneColors(renderExt);
@@ -733,6 +738,7 @@ void RendererState::beginFrame()
     m_submission.beginFrame();
     m_beamLightCount = 0;
     m_beamCardCount = 0;
+    m_smokePipeline.beginFrame(); // this frame's smoke disturbers
     // The light grid's per-light phase runs inline in addLightInfo from here on: snapshot its inputs.
     // (Grid jobs left in flight by a present() that returned early must finish first - normally done.)
     Globals::jobSystem.wait(m_gridJobCounter);
@@ -1059,6 +1065,7 @@ void Renderer::present()
     updateTreeVoxelFar(frameIdx); // the far voxel trees' chunk list (this slot's record table, the near set's chunks)
     uploadRiverWaterMap(frameIdx); // the inland water map, when it changed
     uploadRiverMist(frameIdx);     // the river mist sources, when they changed
+    updateSmokeFrame(frameIdx);    // the smoke volumes' table, the debug volume, the boxes as debug lines
     ProfileScope bucketScope("Instance buckets + flushes", EProfileCategory::Renderer);
     // Bucket layout for the GPU culls: instances are pushed referencing LOD0, and the cull redirects
     // each one to its selected level - so every member of a LOD chain gets a bucket sized to the

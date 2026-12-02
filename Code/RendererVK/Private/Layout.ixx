@@ -885,6 +885,13 @@ export namespace RendererVKLayout
     constexpr uint32 AERIAL_LUT_Y = 36;
     constexpr uint32 AERIAL_LUT_Z = 32; // = the shader's workgroup, ONE subgroup (its prefix sum): keep it at the warp size
     constexpr uint32 MAX_FOG_VOLUMES = 256;
+    // Smoke volumes (SmokePipeline): world-axis-aligned boxes on a world grid of BRICKS (8 cells per axis), a cell is
+    // SMOKE_CELL_SIZE x 2^LOD metres. The brick is also density mip 3: the march's empty-space test.
+    constexpr uint32 MAX_SMOKE_VOLUMES = 64;
+    constexpr uint32 SMOKE_BRICK_CELLS = 8;
+    constexpr uint32 SMOKE_MAX_BRICKS = 16;       // per axis: 128 cells
+    constexpr uint32 SMOKE_MAX_LOD = 4;
+    constexpr float SMOKE_CELL_SIZE = 0.25f;
     constexpr uint32 TERRAIN_DATA_RES = 1024;     // terrain-data map resolution per cascade (CPU-baked around the camera)
     constexpr uint32 TERRAIN_DATA_CASCADES = 2;   // near/fine and far/coarse (same res, larger range)
     // The GPU image's layers, RGBA16 UNORM (Procedural's packTerrainDataGpu, terrain_height.inc.glsl): near, far, climate.
@@ -1152,6 +1159,35 @@ export namespace RendererVKLayout
         FogVolumeInfo volumes[MAX_FOG_VOLUMES];
     };
     constexpr size_t FOG_VOLUME_HEADER_SIZE = sizeof(RendererVKLayout::FogVolumes) - sizeof(RendererVKLayout::FogVolumeInfo) * RendererVKLayout::MAX_FOG_VOLUMES;
+
+    // One smoke volume (SmokePipeline's table; the slot index is also the volume's texture index). A free slot has
+    // cellSize 0. The density texture holds 0..1; the medium's extinction is density x extinction.
+    struct alignas(16) SmokeVolumeInfo
+    {
+        glm::vec3 boxMin;       // world (m), on the brick grid of the volume's LOD
+        float cellSize;         // m; 0 = a free slot
+        glm::vec3 invSize;      // 1 / the box's size (m): uvw = (p - boxMin) x invSize
+        float extinction;       // 1/m at density 1
+    };
+    static_assert(sizeof(SmokeVolumeInfo) == 32);
+    struct alignas(16) SmokeVolumes
+    {
+        uint32 count;           // the highest used slot + 1
+        uint32 _pad0, _pad1, _pad2;
+        SmokeVolumeInfo volumes[MAX_SMOKE_VOLUMES];
+    };
+
+    // A body that moves the smoke (Renderer::addSmokeDisturber, per frame; smoke_sim.cs.glsl): inside the sphere the air
+    // takes the body's velocity.
+    constexpr uint32 MAX_SMOKE_DISTURBERS = 32;
+    struct SmokeDisturber
+    {
+        glm::vec3 pos;          // world
+        float radius;           // m: full effect inside half of it, none at it
+        glm::vec3 velocity;     // m/s
+        float strength;         // 0..1
+    };
+    static_assert(sizeof(SmokeDisturber) == 32);
 
     // Unified light record for both point and rectangular area lights. width == 0 marks a point
     // light (direction/rotation unused); width > 0 marks an area light whose quad height is encoded

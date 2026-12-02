@@ -35,7 +35,7 @@ struct MaterialInfo
 	uint metalRoughnessTexIdxAlphaMode;
 };
 layout (binding = 2, std430) readonly buffer InMaterialInfos { MaterialInfo in_materialInfos[]; };
-layout (binding = 27) uniform sampler2D u_textures[]; // highest binding in the set: variable descriptor count
+layout (binding = 28) uniform sampler2D u_textures[]; // highest binding in the set: variable descriptor count
 
 layout (location = 0) out uvec2 out_hit; // x = the hit word (tree_voxel_box.inc.glsl), y = the hit's distance from the camera (a float's bits)
 // Reversed-Z: the hit lies at or behind the rectangle (the box's nearest depth), so the written depth never exceeds the

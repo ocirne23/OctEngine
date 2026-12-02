@@ -28,6 +28,7 @@ void Settings::registerAll()
     registerRenderer(s.renderer);
     registerGi(s.gi);
     registerParticles(s.particles);
+    registerSmoke(s.smoke);
     registerOceanSpray(s.oceanSpray);
     registerMeshStreaming(s.meshStreaming);
     registerTextureStreaming(s.textureStreaming);

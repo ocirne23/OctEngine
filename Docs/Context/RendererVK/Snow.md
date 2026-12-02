@@ -158,7 +158,7 @@ The climate's permanent snow has no depth.
   of every edge lift by the same depth. A far cliff lifts by the depth too (it does not show); the cover keeps its own
   slope rule. A stitched midpoint still differs by the depth's curvature over the stitch span (temperature only: the
   site catch is 1 that far out).
-* The terrain VS reads the site map through the bindless array (binding 27, its vertex stage).
+* The terrain VS reads the site map through the bindless array (binding 28, its vertex stage).
 
 ## The deformation (`SnowDeformPipeline`, `Terrain/snow_deform.cs.glsl`) - THE TRACKS
 
@@ -222,7 +222,7 @@ call from main before `joinBeginFrameJob` is lost) - the entity pass, the game u
     "Tracks" off): an edge whose ends (the VS's tracks) or quarter points (taken in a fixed end order: both patches
     sample the same points) read more than 1 .. 5 cm takes up to twice its factor and a cap of at least 32 (footprints
     need ~6 cm vertices); a track at the patch's middle doubles the inner level, up to 32. The patch cull's margin
-    grows by the residual's reach (1.5 x the corners' undisturbed depth). It reads the maps through binding 27 (its
+    grows by the residual's reach (1.5 x the corners' undisturbed depth). It reads the maps through binding 28 (its
     TCS stage).
   * **The terrain FS normal** (`terrainTessPixelNormal`) tilts by the gradient (`snowDeformGradient`, NOT faded: past the
     geometry's fade the trails still shade): one tap's analytic slope where the TES's footprint is at most a fine texel,

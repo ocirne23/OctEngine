@@ -23,7 +23,7 @@
 // THE NORMAL from the heights at +-stride (one-sided across a drop or a non-object texel); a bank quad takes its face's.
 
 #include "shared.inc.glsl"
-layout (binding = 27) uniform sampler2D u_textures[]; // the forward set's bindless array: the site map's top
+layout (binding = 28) uniform sampler2D u_textures[]; // the forward set's bindless array: the site map's top
 
 layout (buffer_reference, scalar, buffer_reference_align = 4) readonly buffer CapWords { uint w[]; };
 layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer CapDraws { uvec4 d[]; };

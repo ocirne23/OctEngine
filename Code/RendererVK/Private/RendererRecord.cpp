@@ -694,6 +694,33 @@ void RendererState::recordCloudApplyInto(CommandBuffer& cb, uint32 frameIdx, uin
     m_cloudPipeline.recordApply(cb, frameIdx, eyeIndex, params);
 }
 
+// The smoke apply draw (desktop). Recorded on every invalidation, so it is empty while the pipeline has no images (the
+// stage is not executed then; ensureImages invalidates when it makes them).
+void RendererState::recordSmokeApply(uint32 frameIdx)
+{
+    PerFrameData& frameData = m_perFrameData[frameIdx];
+    CommandBuffer& cb = frameData.smokeApplyCommandBuffer;
+    vk::CommandBuffer vkCb = beginScenePassSecondary(frameIdx, cb);
+    if (m_smokePipeline.hasImages())
+    {
+        const vk::Extent2D extent = renderExtent();
+        const glm::ivec2 vpMin = m_renderRect.min;
+        const glm::ivec2 vpSize = m_renderRect.getSize();
+        vkCb.setViewport(0, vk::Viewport{ .x = 0.0f, .y = 0.0f, .width = (float)extent.width, .height = (float)extent.height, .minDepth = 0.0f, .maxDepth = 1.0f });
+        vkCb.setScissor(0, vk::Rect2D{ .offset = vk::Offset2D{ vpMin.x, vpMin.y }, .extent = vk::Extent2D{ (uint32)vpSize.x, (uint32)vpSize.y } });
+        const SmokePipeline::ApplyParams params{
+            .ubo = frameData.ubo,
+            .sceneDepthView = frameData.sceneColor.getDepthView(0),
+            .sceneDepthSampler = frameData.sceneColor.getDepthSampler(),
+            .fogIntegratedView = m_volumetricFogPipeline.getIntegratedView(frameIdx),
+            .fogAerialView = m_volumetricFogPipeline.getAerialView(frameIdx),
+            .fogSampler = m_volumetricFogPipeline.getSampler(),
+        };
+        m_smokePipeline.recordApply(cb, frameIdx, params);
+    }
+    cb.end();
+}
+
 void RendererState::recordCloudApply(uint32 frameIdx)
 {
     CommandBuffer& cb = m_perFrameData[frameIdx].cloudApplyCommandBuffer;
@@ -1626,6 +1653,9 @@ oc::array<RendererState::SceneStage, RendererState::NUM_SCENE_STAGES> RendererSt
         // With the fog on, the fog apply composites the clouds itself (inside the fog); this stage is the fog-off path.
         SceneStage{ "Cloud apply",       false, cloudsEnabled() && !m_fogParams.enabled,                false, &f.cloudApplyCommandBuffer,   &RendererState::recordCloudApply,   &RendererState::recordCloudApplyInto },
         SceneStage{ "Fog apply",         false, m_fogParams.enabled,              false, &f.fogApplyCommandBuffer,     &RendererState::recordFogApply,     &RendererState::recordFogApplyInto },
+        // The smoke volumes (SmokePipeline; desktop only), over the composited clouds and fog: the smoke takes the fog in
+        // front of it itself, as a particle does.
+        SceneStage{ "Smoke apply",       false, smokeActive(),                    false, &f.smokeApplyCommandBuffer,   &RendererState::recordSmokeApply,   nullptr },
         // The beam cards: the glow of the beams added with addBeamCard, over the fog like the fog apply's own columns.
         // Gated on this frame's count (uploaded in present, before the record).
         SceneStage{ "Beam cards",        false, m_beamCardPipeline.count(frameIdx) > 0, false, &f.beamCardCommandBuffer, &RendererState::recordBeamCards, &RendererState::recordBeamCardsInto },
@@ -2069,6 +2099,14 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
     // depth; the "Cloud apply" / "Far trees apply" scene stages composite the latter two.
     recordPostSceneCompute(frameIdx, vkCommandBuffer);
 
+    // The smoke march + temporal pass: reads this frame's depth; the "Smoke apply" scene stage composites it.
+    if (smokeActive())
+    {
+        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke march");
+        recordSmokeMarch(frameIdx);
+        m_gpuProfiler.endScope(vkCommandBuffer);
+    }
+
     // The union march's interval pass + the half-res march: their render passes begin/end HERE (a
     // secondary cannot begin one), the draws are cached secondaries (recordForceMarch). Gated like the
     // force compute and the two force scene stages: with the field off the passes would only clear their
@@ -2184,6 +2222,8 @@ void RendererState::recordCommandBuffers()
                 m_giProbePipeline.getSkyMapView(), m_giProbePipeline.getSkyMapSampler());
             m_staticMeshGraphicsPipeline.updateCloudShadowDescriptor(frameData.staticMeshPipelineDescriptorSet[eye].getDescriptorSet(),
                 m_cloudPipeline.getShadowView(), m_cloudPipeline.getShadowSampler());
+            m_staticMeshGraphicsPipeline.updateSmokeShadowDescriptor(frameData.staticMeshPipelineDescriptorSet[eye].getDescriptorSet(),
+                m_smokePipeline.getShadowView(), m_smokePipeline.getShadowSampler());
         }
     }
 
@@ -2258,6 +2298,44 @@ void RendererState::recordCommandBuffers()
         vkCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &memoryBarrier });
     }
 
+    // A smoke volume's fill (a new volume; at most one per frame), before every reader of the volumes.
+    if (m_smokePipeline.hasWork())
+    {
+        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke fill");
+        m_smokePipeline.record(commandBuffer, frameIdx);
+        m_gpuProfiler.endScope(vkCommandBuffer);
+    }
+    // The smoke simulation's step, before every reader of the volumes.
+    if (smokeSimActive())
+    {
+        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke sim");
+        recordSmokeSim(frameIdx);
+        m_gpuProfiler.endScope(vkCommandBuffer);
+    }
+    // The ground fog's step (this frame's cascades: buildUboSmoke), before every reader of its map (the sun shadow, the
+    // smoke march). A frame without it drops the map: the next step starts a new one.
+    if (m_groundFogActive)
+    {
+        m_gpuProfiler.beginScope(vkCommandBuffer, "Ground fog");
+        recordSmokeGroundFog(frameIdx);
+        m_gpuProfiler.endScope(vkCommandBuffer);
+    }
+    else
+        m_groundFogMapTexel = 0.0f;
+    // The smoke's sun optical-depth volume (this frame's cascades: buildUboSmoke), before every reader (the scene, the
+    // smoke march).
+    if (m_smokeShadowActive)
+    {
+        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke shadow");
+        const SmokePipeline::ShadowParams shadowParams{
+            .cascades = oc::span<const SmokePipeline::ShadowCascade>(m_smokeShadowCascades.data(), m_smokeShadowCascades.size()),
+            .ubo = m_perFrameData[frameIdx].ubo,
+            .terrainView = m_terrain.getHeightMap().getView(),
+            .terrainSampler = m_terrain.getHeightMap().getSampler(),
+        };
+        m_smokePipeline.recordShadow(commandBuffer, frameIdx, shadowParams);
+        m_gpuProfiler.endScope(vkCommandBuffer);
+    }
     if (m_instances.getInstanceCount() > 0)
     {
         recordPrimaryPreScene(frameIdx, vkCommandBuffer);

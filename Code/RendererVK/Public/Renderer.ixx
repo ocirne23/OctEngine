@@ -67,6 +67,10 @@ public:
     // Any thread, after beginFrame; the first BeamCardPipeline::MAX_CARDS (256) of a frame, the rest are dropped.
     void addBeamCard(const RendererVKLayout::LightInfo& beam);
     void addFogVolume(const RendererVKLayout::FogVolumeInfo& fogVolume);
+    // A body that moves the smoke this frame (SmokePipeline's simulation): inside the sphere the air takes `velocity`
+    // (m/s) by `strength` (0..1), full inside half the radius. Any thread, after beginFrame; the first
+    // MAX_SMOKE_DISTURBERS (32) of a frame, the rest are dropped.
+    void addSmokeDisturber(const glm::vec3& position, float radius, const glm::vec3& velocity, float strength = 1.0f);
     void addDecal(const RendererVKLayout::DecalInfo& decal);
     // THE SNOW'S TRACKS (Snow.md "The deformation"): a foot (a ball of `radius` whose BOTTOM moved from `fromFeet` to
     // `toFeet` this frame) or an impact's CRATER (a bowl of `radius`, at most `depth` deep). Presses the snow where it lies

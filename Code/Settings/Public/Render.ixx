@@ -740,6 +740,76 @@ export struct FarTreeParams
     float rockExtinction = 4.0f;
 };
 
+// Smoke volumes (SmokePipeline) - the TweakPanel's "Smoke" category.
+export struct SmokeParams
+{
+    bool  enabled = true;          // the march + apply (desktop); the volume store runs without them
+    float maxDistance = 400.0f;    // m: the march's end
+    float stepCells = 1.0f;        // the march step, in cells of the mip the pixel's footprint selects
+    int   maxSteps = 148;         // per ray, over all the volumes it crosses
+    float temporalBlend = 0.9f;    // the history's weight
+    float spatialFilter = 0.5f;    // the 3x3 mean's share of the current value (takes out the step jitter)
+    float anisotropy = 0.3f;       // HG phase g of the sun's first scattering octave
+    glm::vec3 albedo = glm::vec3(0.8f);
+    float albedoIntensity = 5.0f;
+    float localLights = 1.0f;      // a gain on the local lights in the smoke; 0 = none
+    bool  localLightShadows = true; // the smoke's own shadow toward a local light (4 taps per light and sample)
+    // THE SUN SHADOW (the sun optical-depth volume, SmokePipeline): the smoke's shadow on itself, on the other volumes
+    // and on the lit scene. Two cascades around the camera, each a cube of this size (128 x 128 texels, 64 slices).
+    bool  shadows = true;
+    float shadowNearSize = 128.0f; // m
+    float shadowFarSize = 1024.0f; // m
+    // THE SIMULATION of the simulated volumes (smoke_sim.cs.glsl): a velocity + temperature field at the density's resolution.
+    bool  simulate = true;
+    float simWindScale = 1.0f;       // x THE wind ("Sky/Wind")
+    float simWindDrag = 0.5f;        // 1/s: how fast the air in a volume takes the wind's velocity
+    float simBuoyancy = 5.0f;        // m/s2 upward at temperature 1
+    float simWeight = 3.0f;          // m/s2 downward at density 1: cold smoke settles
+    float simCooling = 0.5f;         // 1/s: the temperature's decay
+    float simTurbulence = 0.25f;     // m/s2
+    float simTurbulenceSize = 3.0f;  // m: the size of its eddies
+    float simDissipation = 0.1f;     // 1/s: the density's decay
+    float simDamping = 1.0f;         // 1/s: the velocity's decay
+    float simVorticity = 0.0f;       // the vorticity confinement: the small eddies keep their spin; 0 = none
+    int   simPressureIterations = 24;
+    bool  simCameraDisturbs = true;  // the camera moves the smoke (a disturber at its position, with its velocity)
+    float simCameraRadius = 1.0f;    // m
+    bool  debugSimulate = true;      // the debug volume is simulated
+    float debugSourceRate = 1.0f;    // density per second from a source low in the debug volume's middle; 0 = none
+    float debugSourceHeat = 5.0f;    // temperature per second from that source
+    float debugSourceRadius = 2.0f;  // m
+    float debugExtinction = 5.0f;  // 1/m at density 1, of the debug volume
+    bool  debugVolume = false;    // one noise-filled volume at the camera (made when the row turns on)
+    int   debugBricks = 16;        // its size per axis, in bricks of 8 cells (16 = 128 cells = 32 m at LOD 0)
+    int   debugLod = 0;            // its LOD: the cell size is 0.25 m x 2^LOD
+    bool  showBounds = false;      // every volume's box as debug lines
+    // GROUND FOG (SmokePipeline: the thickness map, ground_fog.inc.glsl): a fog layer on the terrain, one thickness (m)
+    // per column of a camera clipmap. It forms everywhere, flows down the fog surface's slope, goes with the wind and
+    // evaporates; the smoke march draws it.
+    bool  groundFog = true;
+    float groundFogTexel = 8.0f;          // m: the finest cascade's texel (x 4 per cascade; a change starts the map again)
+    float groundFogSpeed = 60.0f;         // x the sim clock: the fog's time runs this much faster
+    float groundFogFormation = 0.005f;    // m/s of thickness, everywhere
+    float groundFogRegional = 1.0f;       // 0..1: how much the terrain data's regional fog scales the formation
+    float groundFogEvaporation = 0.001f;  // 1/s: the thickness's decay (formation / this = the thickness at rest)
+    float groundFogMaxThickness = 32.0f;  // m
+    float groundFogStartRelief = 24.0f;   // m: new ground starts bare from this far above the smooth terrain, fuller below it
+    float groundFogFlow = 24.0f;          // m/s per unit slope of the fog's surface
+    float groundFogWindScale = 0.0f;      // x THE wind ("Sky/Wind"): how fast the layer goes with it
+    float groundFogExtinction = 0.02f;    // 1/m inside the layer
+    glm::vec3 groundFogAlbedo = glm::vec3(1.0f);
+    float groundFogAlbedoIntensity = 1.0f;
+    float groundFogTopSoftness = 1.0f;    // the share of the thickness over which the density falls to 0 at the top
+    float groundFogTopNoise = 0.43f;      // 0..1: how much a drifting noise moves the top (a share of the thickness)
+    float groundFogNoiseSize = 36.0f;     // m
+    float groundFogMaxDistance = 1024.0f; // m: the march's end in the fog
+    float groundFogStep = 3.0f;           // m: the march step in the fog at the camera
+    float groundFogStepGrowth = 0.033f;   // the step grows by this share of the distance
+    int   groundFogMaxSteps = 96;        // per ray, in the fog (the volumes' steps come on top)
+    bool  groundFogShadow = false;        // the layer is in the sun optical-depth volume: it shades the scene and the smoke
+    bool  groundFogTerrainShadow = false; // the terrain's long-range sun shadow on the fog
+};
+
 // Volumetric fog (froxel grid; see VolumetricFogPipeline) - the TweakPanel's "Fog" categories.
 // All UBO-driven, so changes apply live.
 export struct FogParams
@@ -1245,6 +1315,7 @@ export namespace Settings
     void registerGrass(GrassParams& s);
     void registerFog(FogParams& s);
     void registerClouds(CloudParams& s);
+    void registerSmoke(SmokeParams& s);
     void registerRT(RTParams& s);
     void registerRTAO(RTAOParams& s);
     void registerTAA(TAAParams& s);

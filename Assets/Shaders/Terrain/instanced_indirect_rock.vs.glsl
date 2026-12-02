@@ -16,7 +16,7 @@
 #include "shared.inc.glsl"
 #define TERRAIN_HEIGHT_BINDING 19
 #include "terrain_height.inc.glsl"
-layout (binding = 27) uniform sampler2D u_textures[]; // the forward set's bindless array: the snow site map, the track maps
+layout (binding = 28) uniform sampler2D u_textures[]; // the forward set's bindless array: the snow site map, the track maps
 #define SNOW_DEFORM_READ // snow.inc.glsl: the tracks press the shell
 #include "snow.inc.glsl" // snowRockShell: the snow on the rock's top
 

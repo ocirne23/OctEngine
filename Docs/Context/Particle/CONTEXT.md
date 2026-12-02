@@ -121,7 +121,7 @@ Shaders `particle_begin.cs.glsl` → `particle_emit.cs.glsl` → `particle_sim.c
   [RendererRecord.cpp](../../../Code/RendererVK/Private/RendererRecord.cpp)).
 * **Fog — each particle fogs itself.** The composites blend `layer + scene x T` over the scene colour, and a particle
   writes no depth, so drawn before them a drop in front of the sky was dimmed by the cloud's transmittance. The vertex
-  shader takes the fog from the camera to the particle centre (`particleFog`: the fog's integrated froxel volume +
+  shader takes the fog from the camera to the particle centre (`particleFog` = `volFogTo` of `vol_fog.inc.glsl`, which the smoke apply shares: the fog's integrated froxel volume +
   aerial LUT, bindings 12 / 13, through the centre view as `vol_apply.fs.glsl` does; nothing while "Fog/Enabled" is
   off) and the fragment shader puts the particle under it: `out = F.a x particle + occlusion x F.rgb`, with
   `occlusion = alpha x (1 - additivity)` the blend's destination factor, so an additive particle adds only its fogged

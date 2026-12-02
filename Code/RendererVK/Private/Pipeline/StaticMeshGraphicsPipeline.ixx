@@ -107,6 +107,7 @@ public:
     // Points the sky map binding (20) at GI's per-frame sky bake (GENERAL layout).
     void updateSkyMapDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView skyView, vk::Sampler skySampler);
     void updateCloudShadowDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView shadowView, vk::Sampler shadowSampler);
+    void updateSmokeShadowDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView shadowView, vk::Sampler shadowSampler);
     // Points the terrain-data cascade binding (19) at the active ping-pong image (refreshed per frame).
     void updateTerrainHeightDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView terrainView, vk::Sampler terrainSampler);
     void updateFactionMapDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView factionView, vk::Sampler factionSampler);
@@ -148,7 +149,7 @@ private:
     static constexpr vk::ShaderStageFlags VIEW_PUSH_STAGES = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
         | vk::ShaderStageFlagBits::eTessellationControl | vk::ShaderStageFlagBits::eTessellationEvaluation;
     // The texture array: the set's HIGHEST binding (variable descriptor count). `binding = 27` in the shaders.
-    static constexpr uint32 TEXTURES_BINDING = 27;
+    static constexpr uint32 TEXTURES_BINDING = 28;
 
     void buildPipelineLayout(GraphicsPipelineLayout& layout, uint32 maxTextures);
     // The tessellated terrain from the main layout: its bindings (so the SAME descriptor set binds - the set

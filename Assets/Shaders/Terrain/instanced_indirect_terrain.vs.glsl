@@ -13,7 +13,7 @@
 #define TERRAIN_HEIGHT_BINDING 19
 #include "terrain_height.inc.glsl"
 #include "mesh_vertex.inc.glsl"
-layout (binding = 27) uniform sampler2D u_textures[]; // the forward set's bindless array (TEXTURES_BINDING): the snow site map
+layout (binding = 28) uniform sampler2D u_textures[]; // the forward set's bindless array (TEXTURES_BINDING): the snow site map
 #define SNOW_DEFORM_READ
 #include "snow.inc.glsl" // snowGroundLift: the snow's depth raises the ground; snowDeformAt: the tracks in it
 

@@ -583,6 +583,7 @@ void RendererState::buildFrameUbo(const Camera& cameraIn, const Camera& camera, 
     buildUboRayTracing();
     buildUboClouds(camera);
     buildUboSky();
+    buildUboSmoke();
     buildUboSunShadow(camera);
     // A baked map copied last frame goes live here (BakedWorldMap): this UBO carries its world center/sizes, and a pair's
     // descriptors (refreshed per frame in recordCommandBuffers) switch to the new image with them.
@@ -1014,6 +1015,58 @@ void RendererState::buildUboClouds(const Camera& camera)
         m_cloudShadowV[i] = glm::vec4(0.0f, (float)(-sunSlope.y * invExtent), (float)invExtent, (float)uvCam.y);
         m_cloudShadowA[i] = glm::vec4(0.0f, (float)invFrontUp, 0.0f, (float)(-lever * invFrontUp));
         m_cloudShadowWindow[i] = glm::vec4((float)f.layer, (float)window, (float)(1.0 / glm::min(1.0 / 6.0, 0.5 * window)), 0.0f);
+    }
+}
+
+// THE SMOKE'S SUN OPTICAL-DEPTH VOLUME (SmokePipeline, smoke_shadow.inc.glsl): two cubes in SUN SPACE around the camera
+// (x, y across the light, z away from the sun), each on whole texels of its own grid, so a still sun and a moving camera
+// sample the same world points. Built every frame from this frame's sun, so the boxes follow the sun cycle.
+void RendererState::buildUboSmoke()
+{
+    const SmokeParams& s = Globals::settings.smoke;
+    // THE GROUND FOG's cascades (ground_fog.inc.glsl): squares around the camera, each on whole texels of its own grid.
+    m_groundFogActive = m_sceneViewCount == 1 && s.enabled && s.groundFog && m_terrain.getHeightMap().getWorldSizes().x > 0.0f;
+    if (m_groundFogActive)
+    {
+        const glm::dvec2 camXZ(m_cameraPos.x, m_cameraPos.z);
+        double texel = (double)glm::clamp(s.groundFogTexel, 1.0f, 16.0f);
+        for (uint32 c = 0; c < SmokePipeline::GROUND_FOG_CASCADES; ++c, texel *= 4.0)
+        {
+            const double size = texel * SmokePipeline::GROUND_FOG_RESOLUTION;
+            const glm::dvec2 origin = glm::floor(camXZ / texel) - double(SmokePipeline::GROUND_FOG_RESOLUTION / 2);
+            const glm::dvec2 camUv = (camXZ - origin * texel) / size;
+            m_groundFogOrigins[c] = glm::ivec2(origin);
+            m_groundFogUv[c] = glm::vec4((float)(1.0 / size), (float)camUv.x, (float)camUv.y, (float)texel);
+        }
+    }
+
+    m_smokeShadowActive = s.enabled && s.shadows && (m_smokePipeline.getSlotCount() > 0 || (m_groundFogActive && s.groundFogShadow));
+    if (!m_smokeShadowActive)
+        return;
+
+    const glm::dvec3 z = -glm::dvec3(skySunDirection(m_skyParams));
+    const glm::dvec3 x = glm::normalize(glm::cross(std::abs(z.y) < 0.99 ? glm::dvec3(0.0, 1.0, 0.0) : glm::dvec3(1.0, 0.0, 0.0), z));
+    const glm::dvec3 y = glm::cross(z, x);
+    const glm::dvec3 cam = glm::dvec3(m_cameraPos);
+    const glm::dvec3 camLight(glm::dot(cam, x), glm::dot(cam, y), glm::dot(cam, z));
+    const double sizes[SmokePipeline::SHADOW_CASCADES] = { (double)glm::max(s.shadowNearSize, 16.0f), (double)glm::max(s.shadowFarSize, 128.0f) };
+    for (uint32 c = 0; c < SmokePipeline::SHADOW_CASCADES; ++c)
+    {
+        const double size = sizes[c];
+        const glm::dvec3 cell(size / SmokePipeline::SHADOW_RESOLUTION, size / SmokePipeline::SHADOW_RESOLUTION, size / SmokePipeline::SHADOW_SLICES);
+        const glm::dvec3 minLight = glm::floor(camLight / cell) * cell - 0.5 * size; // the camera at the middle, on whole texels
+        SmokePipeline::ShadowCascade& cascade = m_smokeShadowCascades[c];
+        cascade.origin = glm::vec3(x * minLight.x + y * minLight.y + z * minLight.z);
+        cascade.axisX = glm::vec3(x);
+        cascade.axisY = glm::vec3(y);
+        cascade.axisZ = glm::vec3(z);
+        cascade.texel = (float)cell.x;
+        cascade.slice = (float)cell.z;
+        // uvw of a camera-relative point p: (dot(p, axis) + the camera's own coordinate in the box) / size.
+        const glm::dvec3 camUvw = (camLight - minLight) / size;
+        m_smokeShadowU[c] = glm::vec4(glm::vec3(x / size), (float)camUvw.x);
+        m_smokeShadowV[c] = glm::vec4(glm::vec3(y / size), (float)camUvw.y);
+        m_smokeShadowW[c] = glm::vec4(glm::vec3(z / size), (float)camUvw.z);
     }
 }
 
@@ -2528,6 +2581,34 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("weather_airOffset", [this] { return m_weatherAirOffset; }, UboLive);
         list.add("weather_snowBelow", w.snowBelow);
         list.add("weather_rainAbove", [&w] { return glm::max(w.rainAbove, w.snowBelow + 0.1f); }, w.rainAbove, w.snowBelow);
+    }
+    {
+        // ---- Smoke ("Smoke"; smoke_shadow.inc.glsl): the sun optical-depth volume's lookup per cascade (buildUboSmoke) -
+        // planes over a point relative to the centre view's camera, xyz . p + w = the box's u, v and w (0..1) - and whether
+        // the volume is built this frame. All live.
+        list.addArray("smoke_shadowU", SmokePipeline::SHADOW_CASCADES, [this](uint32 i) { return m_smokeShadowU[i]; }, UboLive);
+        list.addArray("smoke_shadowV", SmokePipeline::SHADOW_CASCADES, [this](uint32 i) { return m_smokeShadowV[i]; }, UboLive);
+        list.addArray("smoke_shadowW", SmokePipeline::SHADOW_CASCADES, [this](uint32 i) { return m_smokeShadowW[i]; }, UboLive);
+        list.add("smoke_shadowActive", [this] { return m_smokeShadowActive; }, UboLive);
+        // ---- Ground fog ("Smoke/Ground fog"; ground_fog.inc.glsl): the thickness map's lookup per cascade (buildUboSmoke:
+        // uv of a point relative to the centre view's camera = p.xz x .x + .yz; .w = the texel, m), whether the map lives
+        // and whether it is in the sun optical-depth volume (live), the layer's look and its march.
+        const SmokeParams& s = Globals::settings.smoke;
+        list.addArray("groundFog_uv", SmokePipeline::GROUND_FOG_CASCADES, [this](uint32 i) { return m_groundFogUv[i]; }, UboLive);
+        list.add("groundFog_active", [this] { return m_groundFogActive; }, UboLive);
+        list.add("groundFog_shadow", [this, &s] { return m_groundFogActive && m_smokeShadowActive && s.groundFogShadow; }, UboLive);
+        list.add("groundFog_albedo", [&s] { return s.groundFogAlbedo * s.groundFogAlbedoIntensity; }, s.groundFogAlbedo, s.groundFogAlbedoIntensity);
+        list.add("groundFog_extinction", [&s] { return glm::max(s.groundFogExtinction, 0.0f); }, s.groundFogExtinction);
+        list.add("groundFog_topSoftness", [&s] { return glm::clamp(s.groundFogTopSoftness, 0.02f, 1.0f); }, s.groundFogTopSoftness);
+        list.add("groundFog_topNoise", [&s] { return glm::clamp(s.groundFogTopNoise, 0.0f, 1.0f); }, s.groundFogTopNoise);
+        list.add("groundFog_invNoiseSize", [&s] { return 1.0f / glm::max(s.groundFogNoiseSize, 1.0f); }, s.groundFogNoiseSize);        // The highest top a column can have: the max thickness x the noise's top factor (the readers' early out).
+        list.add("groundFog_maxTop", [&s] { return glm::max(s.groundFogMaxThickness, 1.0f) * (1.0f + 0.5f * glm::clamp(s.groundFogTopNoise, 0.0f, 1.0f)); },
+            s.groundFogMaxThickness, s.groundFogTopNoise);
+        list.add("groundFog_maxDistance", [&s] { return glm::max(s.groundFogMaxDistance, 1.0f); }, s.groundFogMaxDistance);
+        list.add("groundFog_step", [&s] { return glm::max(s.groundFogStep, 0.1f); }, s.groundFogStep);
+        list.add("groundFog_stepGrowth", [&s] { return glm::max(s.groundFogStepGrowth, 0.0f); }, s.groundFogStepGrowth);
+        list.add("groundFog_maxSteps", [&s] { return oc::max(s.groundFogMaxSteps, 1); }, s.groundFogMaxSteps);
+        list.add("groundFog_terrainShadow", s.groundFogTerrainShadow);
     }
     {
         // ---- Snow ("Weather/Snow"; snow.inc.glsl): the snowpack table this slot reads (advanceWeather -> uploadSnowTable),

@@ -15,10 +15,14 @@
 // the history weight and the max distance from the push constant, the scale (TREE_TEMPORAL_SCALE: 1 = full res, 2 =
 // half res) and the checkerboard (TREE_TEMPORAL_CHECKER) baked. u_outMeanDistance only at full res (at half res the
 // upsample writes the full-res pair).
+//
+// SMOKE_TEMPORAL (SmokePipeline's instance): the same pass over the smoke march (smoke_march.cs.glsl): half res, no
+// checkerboard, no wind (the reprojection does not follow the smoke's own motion); the history weight and the spatial
+// mean's share from the push constant.
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-#ifdef TREE_TEMPORAL
+#if defined(TREE_TEMPORAL) || defined(SMOKE_TEMPORAL)
 #undef CLOUD_CHECKERBOARD // the preamble's cloud toggles do not apply
 #undef CLOUD_DEBUG_MODE
 #endif
@@ -54,6 +58,17 @@ const float LIMIT_MATCH = 0.15;
 #define u_historyWeight 0.0 // the far trees keep no history: this pass only reconstructs (half res, the pixel skip)
 #define TT_SPATIAL 0.0      // ... and no spatial mean
 #define TT_REJECTED_MEAN false
+#elif defined(SMOKE_TEMPORAL)
+layout (push_constant) uniform SmokeTemporalPC
+{
+    uint u_viewIndex;
+    uint u_width;
+    uint u_height;
+    float u_historyWeight;
+    float u_spatialFilter;
+};
+#define TT_SPATIAL u_spatialFilter
+#define TT_REJECTED_MEAN true
 #else
 // THE SPATIAL MEAN (the clouds): a marched pixel's value and its matching neighbours' (the same ones as its clamp range).
 // "Spatial filter" blends the current value toward it before the history blend, and a pixel whose history is REJECTED
@@ -231,8 +246,8 @@ void main()
 
     const vec3 dir = normalize(viewRelFromDepth(uvJ, 1.0));
     const float tCloud = exp2(curDepth.y);
-#ifdef TREE_TEMPORAL
-    const vec3 prevWorld = u_viewPos + dir * tCloud; // trees do not move
+#if defined(TREE_TEMPORAL) || defined(SMOKE_TEMPORAL)
+    const vec3 prevWorld = u_viewPos + dir * tCloud; // trees do not move; the smoke's motion is not followed
 #else
     const vec3 prevWorld = u_viewPos + dir * tCloud - u_clouds_windStep;
 #endif
@@ -264,7 +279,7 @@ void main()
         {
             const vec4 pad = (hi - lo) * 0.1 + vec4(0.002);
             hist = clamp(hist, lo - pad, hi + pad);
-#ifdef TREE_TEMPORAL
+#if defined(TREE_TEMPORAL) || defined(SMOKE_TEMPORAL)
             result = mix(cur, hist, u_historyWeight);
 #else
             result = mix(cur, hist, u_clouds_temporalBlend);
