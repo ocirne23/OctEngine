@@ -67,9 +67,11 @@ public:
 
     // THE DISTURBERS and THE SOURCES of this frame. beginFrame resets them; add: any thread after it, the first
     // MAX_SMOKE_DISTURBERS / MAX_SMOKE_SOURCES (the rest are dropped).
-    void beginFrame() { m_disturberCount = 0; m_sourceCount = 0; }
+    void beginFrame() { m_disturberCount = 0; m_sourceCount = 0; m_blastCount = 0; }
     void addDisturber(uint32 frameIdx, const RendererVKLayout::SmokeDisturber& disturber);
     void addSource(uint32 frameIdx, const RendererVKLayout::SmokeSource& source);
+    // THE BLASTS of this frame's step (main, before prepareFrame; the first MAX_SMOKE_BLASTS).
+    void addBlast(uint32 frameIdx, const RendererVKLayout::SmokeBlast& blast);
 
     struct FrameParams
     {
@@ -88,10 +90,12 @@ public:
         float turbulenceSize = 1.0f; // m, > 0
         float dissipation = 0.0f;    // 1/s: the density's decay
         float damping = 0.0f;        // 1/s: the velocity's decay
+        float expansionThinning = 1.0f; // 0..1: how much the density thins where the velocity field expands (its divergence)
+        float pressureKeep = 1.0f;   // 0..1: the share of the last step's pressure the solve starts from
+        bool restrictMean = false;   // the restriction's density: the mean of the 8 finer cells, not the densest
         float sourceMinCells = 1.5f; // a source's least radius in a cascade, in that cascade's cells (>= 1.5)
-        // >= 0: THE GROUND FOG IS IN THE CLIPMAP - the density is held at or above the fog's, and a density under it
-        // comes back at this rate (1/s). < 0: it is not.
-        float fogRestore = -1.0f;
+        // THE GROUND FOG IS IN THE CLIPMAP: a cell that comes in takes the fog's density, and the fog's share does not decay.
+        bool fogInClipmap = false;
         float fogVariation = 0.0f;     // 0..1: how much the fog's density in the clipmap varies (a noise that goes with the wind)
         float fogVariationSize = 3.0f; // m: that noise's size
     };
@@ -282,6 +286,7 @@ private:
     oc::array<bool, RendererVKLayout::MAX_SMOKE_VOLUMES> m_scrolled{};
     bool m_frameScrolled = false;
     bool m_frameStep = false;
+    float m_pressureKeep = 1.0f; // FrameParams::pressureKeep of this frame
     oc::array<ComputePipeline, NUM_SIM_PASSES> m_simPipelines;
     // The ground map pass: a cascade whose box moved, and one cascade per stepped frame in turn (the terrain data
     // streams in). One set per frame slot and cascade.
@@ -297,6 +302,9 @@ private:
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_sources; // SmokeSource[MAX_SMOKE_SOURCES], read by device address
     oc::array<oc::span<RendererVKLayout::SmokeSource>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedSources;
     uint32 m_sourceCount = 0;
+    oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_blasts; // SmokeBlast[MAX_SMOKE_BLASTS], read by device address
+    oc::array<oc::span<RendererVKLayout::SmokeBlast>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedBlasts;
+    uint32 m_blastCount = 0;
     ComputePipeline m_shadowPipeline;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_shadowSets;
     uint32 m_shadowSetsDirty = 0; // as m_volumeSetsDirty, for the shadow build's set

@@ -784,12 +784,18 @@ export struct SmokeParams
     float simTurbulenceSize = 3.0f;  // m: the size of its eddies
     float simDissipation = 0.1f;     // 1/s: the density's decay
     float simDamping = 0.33f;        // 1/s: the velocity's decay
+    float simExpansionThinning = 1.0f; // 0..1: the density thins where the air expands (0: the advection alone, which multiplies smoke there)
     bool  simCameraDisturbs = true;  // the camera moves the smoke (a disturber at its position, with its velocity)
     float simCameraRadius = 1.0f;    // m
     bool  debugSource = false;       // a smoke source 6 m in front of the camera of the frame that turns it on
     float debugSourceRate = 1.0f;    // density per second
     float debugSourceHeat = 5.0f;    // temperature per second
     float debugSourceRadius = 2.0f;  // m
+    bool  debugBlast = false;        // one blast (Renderer::addSmokeBlast) 12 m in front of the camera, on the frame that turns it on
+    float debugBlastRadius = 8.0f;   // m
+    float debugBlastDuration = 0.3f; // s
+    float debugPressureKeep = 1.0f;  // 0..1: the share of the last step's pressure the solve starts from (0 = a cold start each step)
+    bool  debugRestrictMean = false; // a coarser cell takes the mean of its 8 finer cells' density, not the densest
     bool  showBounds = false;      // every cascade's box as debug lines
     // GROUND FOG (SmokePipeline: the thickness map, ground_fog.inc.glsl): a fog layer on the terrain, one thickness (m)
     // per column of a camera clipmap. It forms everywhere, flows down the fog surface's slope and evaporates; the smoke
@@ -816,7 +822,6 @@ export struct SmokeParams
     float groundFogStepGrowth = 0.05f;    // the step grows by this share of the distance
     int   groundFogMaxSteps = 96;       // per ray, in the fog (the volumes' steps come on top)
     bool  groundFogShadow = false;        // the layer is in the sun optical-depth volume: it shades the scene and the smoke
-    float groundFogClipmapRestore = 1.0f; // 1/s: how fast the smoke clipmap's density comes back to the fog's where it is under it
     bool  groundFogTerrainShadow = false; // the terrain's long-range sun shadow on the fog
 };
 

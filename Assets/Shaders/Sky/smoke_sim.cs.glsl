@@ -74,38 +74,51 @@ struct SmokeSource // RendererVKLayout::SmokeSource
 };
 layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer SmokeSourceList { SmokeSource s[]; };
 
+struct SmokeBlast // RendererVKLayout::SmokeBlast
+{
+    vec3 pos;
+    float radius; // m: the core
+    float rate;   // 1/s: the core's volume gained per volume, this step
+    float pad0, pad1, pad2;
+};
+layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer SmokeBlastList { SmokeBlast b[]; };
+
 layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer SmokeSimParams // RendererVKLayout::SmokeSimParams
 {
     vec4 box;         // xyz = the box's min corner (world), w = the cell size (m)
     vec4 wind;        // xyz = the wind (m/s), w = dt (s)
     vec4 forces;      // x = buoyancy (m/s2 at temperature 1), y = the pull toward the wind (0..1 this step), z = turbulence (m/s2), w = time (s)
     vec4 rates;       // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size (1/m)
-    vec4 extra;       // y = the smoke's weight (m/s2 down at density 1), w = a source's least radius (cells)
-    ivec4 cells;      // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map
+    vec4 extra;       // x = how much the density thins where the field expands (0..1), y = the smoke's weight (m/s2 down at density 1), w = a source's least radius (cells)
+    ivec4 cells;      // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map; from bit 8: the blast count
     ivec4 wrap;       // xyz = the box's first cell's texel, w = the disturber count
     ivec4 scroll;     // xyz = the box's min - the last frame's, in cells; w = the source count
     vec4 coarseBox;   // the next coarser cascade: xyz = its min corner
     vec4 coarseWrap;  // xyz = its wrap (0..1)
     vec4 coarseInvSize; // xyz = 1 / its size (m)
-    vec4 fog;         // THE GROUND FOG in the clipmap: x = 1 / the smoke's extinction (m; 0 = none), y = the share restored this step, z = its density's variation (0..1)
+    vec4 fog;         // THE GROUND FOG in the clipmap: x = 1 / the smoke's extinction (m; 0 = none), z = its density's variation (0..1)
     vec4 fogNoise;    // the variation's noise: xyz = its drift (m; it goes with the wind), w = 1 / its size (1/m)
     uvec2 disturbers; // SmokeDisturberList
     uvec2 sources;    // SmokeSourceList
+    uvec2 blasts;     // SmokeBlastList
 };
 
 layout (push_constant) uniform SmokeSimPC
 {
     uvec2 u_params; // SmokeSimParams
+    float u_pressureKeep; // pass 3: the share of the pressure it reads that counts (1; the first iteration: "Pressure kept between steps")
 };
 
-// THE GROUND FOG (ground_fog.inc.glsl) IS IN THE CLIPMAP: the density pass (6) holds the density at or above the fog's
-// (its extinction / the smoke's), so the fog is part of the smoke the simulation moves - a body or a gust parts it, and
-// it comes back at "Clipmap restore". The fog of a column is in the ground map's g, b and a (smoke_ground.cs.glsl).
+// THE GROUND FOG (ground_fog.inc.glsl) IS IN THE CLIPMAP: a cell that comes into a box takes the fog's density (its
+// extinction / the smoke's) in the density pass (6), and that share does not decay. So the fog is part of the smoke the
+// simulation moves - a body, a gust or a blast parts it, and it stays parted until the flow or a scroll fills the place
+// again. The fog of a column is in the ground map's g, b and a (smoke_ground.cs.glsl).
 
 #include "mathutils.inc.glsl"
 
 const int FLAG_COARSEST = 1;
 const int FLAG_NEW = 2;
+const int FLAG_RESTRICT_MEAN = 4; // "Debug/Restriction takes the mean"
 
 SmokeSimParams g_p;
 ivec3 g_size;
@@ -184,6 +197,39 @@ vec2 sourcesAt(vec3 world, vec3 invBox)
 }
 #endif
 
+#if SIM_PASS == 5 || SIM_PASS == 6
+// THE BLASTS (Renderer::addSmokeBlast): inside a blast's core the air EXPANDS at its rate (1/s) for the blast's time.
+// It acts ON THE DENSITY ONLY (passes 5 and 6), in two ways that are one model:
+//   - the density in the core thins by exp(-rate x dt): this makes the hole (a flow that only carries an even fog
+//     outward leaves it even);
+//   - the density's advection takes, on top of the velocity field, the flow such a core makes in the open, away from
+//     the centre: rate x r / 3 inside the core, rate x R^3 / (3 r^2) outside it.
+// THE VELOCITY FIELD DOES NOT HOLD THAT FLOW. Tried it in the field (with the expansion as the pressure solve's target):
+// the field's own advection carried the fast flow outward, the solve built a deep low pressure at the centre against
+// it, and that pressure - the solve starts from the last step's - stayed after the blast and pulled all the fog back in.
+// A CORE SMALLER THAN THE CELLS is widened as a source is, with the same volume gained per second.
+int blastCount() { return g_p.cells.w >> 8; }
+
+// xyz = the blasts' flow (m/s) at a world position, w = their expansion rate (1/s) there.
+vec4 blastAt(vec3 world)
+{
+    vec4 sum = vec4(0.0);
+    SmokeBlastList list = SmokeBlastList(g_p.blasts); // a reference cannot be const
+    for (int i = 0; i < blastCount(); ++i)
+    {
+        const SmokeBlast b = list.b[i];
+        const float radius = max(b.radius, g_p.extra.w * g_p.box.w);
+        const float shrink = b.radius / radius;
+        const float rate = b.rate * shrink * shrink * shrink;
+        const vec3 offset = world - b.pos;
+        const float r = max(length(offset), 1e-3);
+        const float x = r / radius;
+        sum += vec4(offset * (rate * (1.0 / 3.0) / max(x * x * x, 1.0)), rate * (1.0 - smoothstep(0.8 * radius, 1.2 * radius, r)));
+    }
+    return sum;
+}
+#endif
+
 #if SIM_PASS == 6
 // Value noise in [0, 1] of p in lattice units.
 float valueNoise(vec3 p)
@@ -205,7 +251,7 @@ float fogVariation(vec3 p)
 }
 #endif
 
-#if SIM_PASS == 1 || SIM_PASS == 4
+#if SIM_PASS == 1 || SIM_PASS == 4 || SIM_PASS == 5 || SIM_PASS == 6
 // A velocity at cell id (its centre at uvw) against the ground: none under it; within 1.5 cells above it, no part into it.
 vec3 groundVelocity(vec3 v, ivec3 id, vec3 uvw, float cell)
 {
@@ -319,7 +365,12 @@ void main()
 #else
     #define SIM_PRESSURE u_inB
 #endif
-    const float own = texelFetch(SIM_PRESSURE, texel, 0).r;
+#if SIM_PASS == 3
+    const float keep = u_pressureKeep;
+#else
+    const float keep = 1.0;
+#endif
+    const float own = texelFetch(SIM_PRESSURE, texel, 0).r * keep;
     float p[6];
     for (int k = 0; k < 6; ++k)
     {
@@ -331,7 +382,7 @@ void main()
         else if (solidCell(q, cell))
             p[k] = own;
         else
-            p[k] = texelFetch(SIM_PRESSURE, texelOf(q), 0).r;
+            p[k] = texelFetch(SIM_PRESSURE, texelOf(q), 0).r * keep;
     }
 #if SIM_PASS == 3
     // The divergence of pass 1's velocity (u_inB), here and not in a pass and an image of its own: the solve is two
@@ -349,7 +400,10 @@ void main()
 
 #elif SIM_PASS == 5
     // What comes in through a face is the coarser cascade's smoke (the coarsest: none).
-    const vec3 from = uvw - texelFetch(u_inB, texel, 0).xyz * dt * invBox;
+    vec3 velocity = texelFetch(u_inB, texel, 0).xyz;
+    if (blastCount() != 0) // + the blasts' flow, along the ground where it meets it (the same in pass 6)
+        velocity += groundVelocity(blastAt(g_p.box.xyz + (vec3(id) + 0.5) * cell).xyz, id, uvw, cell);
+    const vec3 from = uvw - velocity * dt * invBox;
     float density;
     if (!outsideBox(from))
         density = textureLod(u_inA, texUvw(from, 1.0), 0.0).r;
@@ -359,11 +413,19 @@ void main()
 
 #elif SIM_PASS == 6
     const vec3 world = g_p.box.xyz + (vec3(id) + 0.5) * cell;
-    const vec3 move = texelFetch(u_inC, texel, 0).xyz * dt * invBox;
+    vec3 velocity = texelFetch(u_inC, texel, 0).xyz;
+    vec4 blast = vec4(0.0);
+    if (blastCount() != 0)
+    {
+        blast = blastAt(world);
+        velocity += groundVelocity(blast.xyz, id, uvw, cell);
+    }
+    const vec3 move = velocity * dt * invBox;
     float density = macCormack(vec4(texelFetch(u_inA, texel, 0).r), vec4(texelFetch(u_inB, texel, 0).r), uvw, move).r;
-    // The ground fog's density here is a FLOOR that comes back: the smoke above it decays ("Dissipation"), a density
-    // under it (fog that was pushed away) goes back to it at "Clipmap restore". A CELL THAT CAME IN this frame (the box
-    // moved, a new map: the scroll pass's test) takes the whole floor at once: new ground has its fog from the first frame.
+    // The ground fog's density here is a FLOOR for the decay: the smoke above it decays ("Dissipation"), a density
+    // under it (fog that was pushed away) stays as the flow left it. THE FOG COMES IN AT THE COARSEST CASCADE ONLY: a cell
+    // of it that came in this frame (the box moved, a new map: the scroll pass's test) takes the whole floor. A finer
+    // cascade's new cells hold the coarser one's density (the scroll pass): a hole in the fog stays a hole there.
     // The fog of the column is in the ground map (smoke_ground.cs.glsl): no lookup of the fog's own maps per cell.
     const vec4 column = textureLod(u_ground, uvw.xz, 0.0);
     // THE MEAN over the cell's height above the ground, not the value at its centre: a layer thinner than a cell on a
@@ -383,13 +445,26 @@ void main()
         if (fog > 0.0 && g_p.fog.z > 0.0)
             fog *= 1.0 + g_p.fog.z * fogVariation((world - g_p.fogNoise.xyz) * g_p.fogNoise.w);
     }
-    // So does air that the flow brought in through a face of the COARSEST cascade this step (there is nothing outside
-    // it to read): with the wind into a face, that side's fog was replaced by clear air faster than it came back.
+    // So does air that the flow brought in through a face of the coarsest cascade this step (there is nothing outside
+    // it to read): with the wind into a face, that side's fog would be replaced by clear air.
     const ivec3 was = id + g_p.scroll.xyz; // the cell in the last frame's box
-    const bool cameIn = (g_p.cells.w & FLAG_NEW) != 0 || any(lessThan(was, ivec3(0))) || any(greaterThanEqual(was, size))
-        || (!hasCoarser() && outsideBox(uvw - move));
-    density = density > fog ? fog + (density - fog) * g_p.rates.x : density + (fog - density) * (cameIn ? 1.0 : g_p.fog.y);
+    const bool cameIn = !hasCoarser() && ((g_p.cells.w & FLAG_NEW) != 0 || any(lessThan(was, ivec3(0))) || any(greaterThanEqual(was, size))
+        || outsideBox(uvw - move));
+    density = density > fog ? fog + (density - fog) * g_p.rates.x : (cameIn ? fog : density);
     density += sourcesAt(world, invBox).x;
+    // WHERE THE AIR EXPANDS, ITS SMOKE THINS. The advection only carries the density: in a flow that spreads (behind a
+    // fast body, air that rises off the ground with nothing that flows in under it - the solve's two iterations do not
+    // close such a flow) every cell reads the same dense place, and the smoke multiplied. A blast's core expands by its
+    // rate; the field by its divergence, less what the solve leaves everywhere (0.5 / s: no slow loss of the fog).
+    float expansion = blast.w;
+    if (g_p.extra.x > 0.0)
+    {
+        const float dx = texelFetch(u_inC, texelClamped(id + ivec3(1, 0, 0)), 0).x - texelFetch(u_inC, texelClamped(id - ivec3(1, 0, 0)), 0).x;
+        const float dy = texelFetch(u_inC, texelClamped(id + ivec3(0, 1, 0)), 0).y - texelFetch(u_inC, texelClamped(id - ivec3(0, 1, 0)), 0).y;
+        const float dz = texelFetch(u_inC, texelClamped(id + ivec3(0, 0, 1)), 0).z - texelFetch(u_inC, texelClamped(id - ivec3(0, 0, 1)), 0).z;
+        expansion += g_p.extra.x * max((dx + dy + dz) * (0.5 / cell) - 0.5, 0.0);
+    }
+    density *= exp(-expansion * dt);
     // None under the ground (half a cell of slack: the smoke touches the surface).
     if ((float(id.y) + 1.0) * cell < column.r)
         density = 0.0;
@@ -429,6 +504,8 @@ void main()
     float densest = 0.0;
     for (int k = 0; k < 8; ++k)
         densest = max(densest, texelFetch(u_inB, texelClamped(base + ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1)), 0).r);
+    if ((g_p.cells.w & FLAG_RESTRICT_MEAN) != 0)
+        densest = textureLod(u_inB, at, 0.0).r;
     imageStore(u_outB, coarseTexel, vec4(densest));
 #endif
 }

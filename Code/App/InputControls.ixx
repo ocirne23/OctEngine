@@ -575,6 +575,23 @@ public:
         {
             renderer.setSunLight(-cameraController.getDirection(), glm::vec3(1.0f), 5.0f); // aim the sun along the camera forward
         }
+        if (evt.scancode == SDL_Scancode::SDL_SCANCODE_X && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN
+            && !evt.repeat && (evt.mod & SDL_KMOD_CTRL) == 0) // plain X only - Ctrl+X stays cut
+        {
+            // X: a blast in the smoke (Renderer::addSmokeBlast) where the view meets the world within 200 m, 1 m above it;
+            // nothing in reach: 12 m ahead. Its size and time are the "Smoke/Debug/Debug blast" rows.
+            constexpr float c_reach = 200.0f;
+            // The possessed player aims from its own eye (the fly camera stands still then), past its own body.
+            Entity* player = !playerControl ? nullptr : Globals::networkManager.role() == ENetRole::Client ? findLocalNetPlayer() : playerEntity.get();
+            PhysicsComponent* pc = player ? getComponent<PhysicsComponent>(player) : nullptr;
+            const bool fromPlayer = pc && pc->body.isValid();
+            const glm::vec3 eye = fromPlayer ? pc->body.getPosition() + glm::vec3(0.0f, playerEyeHeight, 0.0f) : cameraController.getPosition();
+            const glm::vec3 dir = cameraController.getDirection();
+            const PhysicsWorld::RayHit hit = Globals::physics.castRayClosest(eye, dir * c_reach, PhysicsLayers::All, fromPlayer ? &pc->body : nullptr);
+            const glm::vec3 at = hit.hit ? eye + dir * (c_reach * hit.fraction) + glm::vec3(0.0f, 1.0f, 0.0f) : eye + dir * 12.0f;
+            const SmokeParams& smoke = Globals::settings.smoke;
+            renderer.addSmokeBlast(at, smoke.debugBlastRadius, smoke.debugBlastDuration);
+        }
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_2 && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
             LightComponent::LightDesc light;

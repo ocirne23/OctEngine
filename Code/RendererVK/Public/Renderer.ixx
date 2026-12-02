@@ -75,6 +75,10 @@ public:
     // MAX_SMOKE_SOURCES): a sphere that adds `rate` density and `heat` temperature per second to the smoke clipmap
     // ("Smoke/Clipmap"; nothing outside its coarsest cascade). The heat makes the smoke rise.
     void addSmokeSource(const glm::vec3& position, float radius, float rate, float heat);
+    // A BLAST in the smoke clipmap (an explosion): ONE call, not per frame. Over `duration` (s, the sim clock) the air at
+    // `position` expands: the smoke and the ground fog within about `radius` (m) thin and go outward, around the terrain.
+    // Any thread; at most MAX_SMOKE_BLASTS (8) at a time, the rest are dropped.
+    void addSmokeBlast(const glm::vec3& position, float radius, float duration = 0.3f);
     void addDecal(const RendererVKLayout::DecalInfo& decal);
     // THE SNOW'S TRACKS (Snow.md "The deformation"): a foot (a ball of `radius` whose BOTTOM moved from `fromFeet` to
     // `toFeet` this frame) or an impact's CRATER (a bowl of `radius`, at most `depth` deep). Presses the snow where it lies

@@ -71,8 +71,32 @@ All on main, in present (the slot's fence waited): `RendererState::updateSmokeFr
   (its position and velocity, "Camera radius (m)"). The testbed's possessed player (key C) is one too
   (`InputControls::disturbPlayerSmoke`: its body's position and velocity, the shape's half height as the radius; main
   calls it after `joinBeginFrameJob`).
+* **THE BLASTS** (`Renderer::addSmokeBlast(position, radius, duration)`, any thread, **ONE call and not per frame**; at
+  most `MAX_SMOKE_BLASTS` = 8 at a time, the rest are dropped): an explosion. The renderer keeps the list
+  (`m_smokeBlasts`) and gives each blast's share of the frame's step to the pipeline until its time (the sim clock) is
+  over; a blast waits while there is no step. The model is ONE thing: for the blast's time the air in the CORE (half the
+  radius) EXPANDS, by 7 x its volume in all, so the air that was in the core then fills the sphere of `radius` (in the
+  open). The rate falls in a line from twice its mean to 0. **IT ACTS ON THE DENSITY ONLY** (passes 5 and 6, `blastAt`
+  in the shader):
+  * the density in the core thins by `exp(-rate x dt)`. **This makes the hole**: a flow that only carries an even fog
+    outward leaves it even;
+  * the density's advection takes, on top of the velocity field, the flow such a core makes in the open (rate x r / 3
+    inside the core, rate x R³ / (3 r²) outside it), less its part into the ground (`groundVelocity`).
+
+  THE VELOCITY FIELD DOES NOT HOLD THAT FLOW, so the air has no motion left when the blast is over. Tried the flow in
+  the field, with the expansion as the pressure solve's target, dropped: the field's own advection carried the fast flow
+  outward, the solve built a deep low pressure at the centre against it, and that pressure (the solve starts from the
+  last step's) stayed after the blast and pulled all the fog back in.
+
+  A core smaller than "Source min radius (cells)" in a cascade is widened as a source is, with the same volume gained
+  per second. The hole in the clipmap's ground fog stays until the flow or a scroll fills it; the fog map and the marched fog outside
+  the clipmap do not change. "Smoke/Debug/Debug blast" makes one 12 m in front of the camera when it turns on, and the
+  testbed's key X makes one where the view meets the world (`InputControls`). No game code calls it.
+* **Two rows for a comparison** ("Smoke/Debug"): "Pressure kept between steps" (the share of the last step's pressure
+  the solve starts from; 1 = all of it, 0 = a cold start each step) and "Restriction takes the mean" (a coarser cell's
+  density: the mean of its 8 finer cells and not the densest).
 * `SmokePipeline::prepareFrame(frameIdx, FrameParams)`: moves the boxes to the scene focus, and writes this frame slot's
-  table, the two lists and the simulation's constants (`RendererVKLayout::SmokeSimParams`, one per cascade, read by the
+  table, the three lists and the simulation's constants (`RendererVKLayout::SmokeSimParams`, one per cascade, read by the
   simulation's passes through a buffer device address: their push block is that address alone). It sets the frame's
   PLAN: which cascades' boxes moved, and whether the simulation steps. **`recordSim` must then run in this frame while
   `hasSimWork()`** (the primary records it, GPU scope "Smoke sim", before every reader).
@@ -105,9 +129,15 @@ step while paused or with "Simulation/Enabled" off; at most 50 ms). The boxes fo
      divergence of pass 1's velocity in place: no divergence pass and no divergence image. More iterations per step
      showed no difference;
   4. the velocity - the pressure gradient: the flow keeps its volume, so it goes around a disturber and rolls up;
-  5. the density advected by the new velocity: the first estimate;
+  5. the density advected by the new velocity (+ the blasts' flow, also in pass 6): the first estimate;
   6. its MacCormack correction, the decay ("Dissipation"), the ground fog's floor (The fog in the smoke clipmap,
-     below), the sources (a source under the ground is lifted onto it) - into a scratch image.
+     below), the sources (a source under the ground is lifted onto it), THE THINNING - into a scratch image.
+     **Where the air expands, its smoke thins** (x `exp(-expansion x dt)`): the advection only carries the density, so
+     in a flow that spreads (behind a fast disturber, air that rises off the ground with nothing that flows in under
+     it; the solve's two iterations do not close such a flow) every cell reads the same dense place and the smoke
+     multiplied. The expansion is a blast's rate in its core + "Thinning where the air expands" x the velocity field's
+     divergence above 0.5 / s (what the solve leaves everywhere: without that margin the fog went thin slowly, and
+     nothing restores it). It only thins: a flow that closes in does not make the smoke denser.
 * **THE CASCADES ARE ONE BODY OF SMOKE.** Three rules join them:
   * **In through a face:** what a cascade's advection (passes 0 and 5) reads from OUTSIDE its box is the next coarser
     cascade's velocity, temperature and density (already stepped this frame). So smoke crosses a cascade's faces both
@@ -351,10 +381,13 @@ and none under an overhang.
     of that profile over the cell's height above the ground (its integral, in closed form), not its value at the
     cell's centre: a layer thinner than a cell on a slope was all or nothing by where the centres lay - bands of dense
     fog along the terrain's contours, each a whole cell high, where the marched fog is too thin to see. The smoke ABOVE that value decays ("Dissipation"), a density UNDER it
-    (fog that was pushed away) goes back to it at "Clipmap restore (1/s)". So the fog does not decay, and smoke on top
-    of it does. **A cell that CAME IN this frame** (the box moved, or a new map: the scroll pass's test) takes the whole
-    floor at once, so new ground has its fog from the first frame; it filled at the restore rate before, a band of
-    thin fog at the side the focus moves to.
+    (fog that was pushed away) stays as the flow left it: NOTHING RESTORES IT. So the fog does not decay, and smoke on
+    top of it does. **THE FOG COMES IN AT THE COARSEST CASCADE ONLY:** a cell of it that CAME IN this frame (the box moved, or a new map:
+    the scroll pass's test) takes the whole floor: this, and the air through its faces (below), is the only way the fog
+    gets into the clipmap. A finer cascade's new cells hold the coarser cascade's density (the scroll pass), so a hole
+    in the fog stays a hole when a finer box moves over it; the cost: new fine cells hold the fog at the coarser cells'
+    height resolution until the flow sharpens it. So a place the clipmap holds does not follow the fog map when the fog there GROWS; it follows it down
+    (the density above the lower floor decays).
   * **The readers draw the fog itself only where the clipmap does not hold it:** x (1 - `smokeClipmapCover`), which is
     1 outside the clipmap and falls to 0 over the coarsest cascade's outer 4 cells - in the march's intervals of the
     COARSEST cascade (the finer boxes lie inside that band, so their intervals do not read the fog map at all)

@@ -774,6 +774,19 @@ protected:
     // "Smoke/Debug/Debug source": its world position, set on the frame the row turns on.
     glm::vec3 m_smokeDebugSourcePos{ 0.0f };
     bool m_smokeDebugSourceOn = false;
+    // THE BLASTS that are going on (Renderer::addSmokeBlast, any thread): updateSmokeFrame gives each one's share of the
+    // frame's step to the pipeline and drops it when its time is over.
+    struct SmokeBlastState
+    {
+        glm::vec3 pos{ 0.0f };
+        float coreRadius = 0.0f; // m
+        float rate = 0.0f;       // 1/s: the mean over the duration (it starts at twice this and falls to 0)
+        float duration = 0.0f;   // s
+        float timeLeft = 0.0f;   // s (the sim clock)
+    };
+    std::mutex m_smokeBlastMutex;
+    oc::vector<SmokeBlastState> m_smokeBlasts;
+    bool m_smokeDebugBlastOn = false;
     bool clutterActive() const; // desktop only
     float clutterRange() const; // m: the farthest type's range x "Range scale", capped by the patch grid; 0 = no clutter
     float clutterPatchSize() const;

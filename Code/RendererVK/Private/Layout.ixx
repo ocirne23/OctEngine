@@ -1205,19 +1205,21 @@ export namespace RendererVKLayout
         glm::vec4 wind;         // xyz = the wind (m/s), w = dt (s)
         glm::vec4 forces;       // x = buoyancy, y = the pull toward the wind this step, z = turbulence, w = time
         glm::vec4 rates;        // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size
-        glm::vec4 extra;        // y = the smoke's weight, w = a source's least radius (cells)
-        glm::ivec4 cells;       // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map (every cell is new)
+        glm::vec4 extra;        // x = how much the density thins where the field expands (0..1), y = the smoke's weight, w = a source's least radius (cells)
+        glm::ivec4 cells;       // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map (every cell is new); from bit 8: the blast count
         glm::ivec4 wrap;        // xyz = the box's first cell's texel, w = the disturber count
         glm::ivec4 scroll;      // xyz = the box's min - the last frame's, in cells; w = the source count
         glm::vec4 coarseBox;    // the next coarser cascade: xyz = its min corner
         glm::vec4 coarseWrap;   // xyz = its wrap (0..1)
         glm::vec4 coarseInvSize; // xyz = 1 / its size (m)
-        glm::vec4 fog;          // the ground fog in the clipmap: x = 1 / the smoke's extinction (0 = none), y = the share restored this step, z = its density's variation (0..1)
+        glm::vec4 fog;          // the ground fog in the clipmap: x = 1 / the smoke's extinction (0 = none), z = its density's variation (0..1)
         glm::vec4 fogNoise;     // the variation's noise: xyz = its drift (m; it goes with the wind), w = 1 / its size (1/m)
         uint64 disturbers;      // SmokeDisturber[]
         uint64 sources;         // SmokeSource[]
+        uint64 blasts;          // SmokeBlast[]
+        uint64 _pad;            // the shader reads an element at 16-byte alignment
     };
-    static_assert(sizeof(SmokeSimParams) == 224);
+    static_assert(sizeof(SmokeSimParams) == 240);
 
     // A body that moves the smoke (Renderer::addSmokeDisturber, per frame; smoke_sim.cs.glsl): inside the sphere the air
     // takes the body's velocity.
@@ -1230,6 +1232,18 @@ export namespace RendererVKLayout
         float strength;         // 0..1
     };
     static_assert(sizeof(SmokeDisturber) == 32);
+
+    // A blast that is going on (Renderer::addSmokeBlast; smoke_sim.cs.glsl): the air inside the core EXPANDS at `rate`, so
+    // the smoke there thins and the smoke around it is carried away from the centre.
+    constexpr uint32 MAX_SMOKE_BLASTS = 8;
+    struct SmokeBlast
+    {
+        glm::vec3 pos;          // world
+        float radius;           // m: the core
+        float rate;             // 1/s: the core's volume gained per volume, this step
+        float _pad0, _pad1, _pad2;
+    };
+    static_assert(sizeof(SmokeBlast) == 32);
 
     // Unified light record for both point and rectangular area lights. width == 0 marks a point
     // light (direction/rotation unused); width > 0 marks an area light whose quad height is encoded

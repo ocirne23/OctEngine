@@ -1502,6 +1502,18 @@ void Renderer::addSmokeSource(const glm::vec3& position, float radius, float rat
         RendererVKLayout::SmokeSource{ .pos = position, .radius = radius, .rate = glm::max(rate, 0.0f), .heat = glm::max(heat, 0.0f) });
 }
 
+// Any thread. The core is half the radius and gains 7 x its volume over the duration: 8 x the volume = twice the radius,
+// so the air that was in the core then fills the sphere of `radius` (in the open; more on the ground).
+void Renderer::addSmokeBlast(const glm::vec3& position, float radius, float duration)
+{
+    if (!m_initialized || !(radius > 0.0f))
+        return;
+    duration = glm::clamp(duration, 0.05f, 5.0f);
+    const std::lock_guard<std::mutex> lock(m_smokeBlastMutex);
+    if (m_smokeBlasts.size() < RendererVKLayout::MAX_SMOKE_BLASTS)
+        m_smokeBlasts.push_back(SmokeBlastState{ .pos = position, .coreRadius = 0.5f * radius, .rate = 7.0f / duration, .duration = duration, .timeLeft = duration });
+}
+
 // The clipmap's scroll and this frame's simulation step, as SmokePipeline::prepareFrame planned them.
 void RendererState::recordSmokeSim(uint32 frameIdx)
 {
@@ -1589,6 +1601,33 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         m_smokePipeline.addDisturber(frameIdx, SmokeDisturber{ .pos = m_cameraPos, .radius = glm::max(s.simCameraRadius, 0.25f), .velocity = m_cameraVelocity, .strength = 1.0f });
 
     // The step's clock: the sim clock's delta (0 while paused: no step), at most 50 ms.
+    const float dt = glm::min((float)Globals::time.getSimDeltaSec(), 0.05f);
+    // "Debug blast": one blast 12 m along the view, on the frame the row turns on.
+    if (s.debugBlast && !m_smokeDebugBlastOn)
+    {
+        const glm::mat4& view = m_frameCamera.viewMatrix;
+        self().addSmokeBlast(m_cameraPos - glm::vec3(view[0][2], view[1][2], view[2][2]) * 12.0f, s.debugBlastRadius, s.debugBlastDuration);
+    }
+    m_smokeDebugBlastOn = s.debugBlast;
+    // THE BLASTS: each one's rate over this step, then its time goes down. The rate falls in a line from twice the mean to
+    // 0 (its mean over the step: the integral of 2 x left / duration), so the push fades out and does not stop at once.
+    // They wait while there is no step; without a clipmap they go.
+    {
+        const std::lock_guard<std::mutex> lock(m_smokeBlastMutex);
+        if (!clipmap)
+            m_smokeBlasts.clear();
+        else if (s.simulate && dt > 0.0f)
+        {
+            for (SmokeBlastState& b : m_smokeBlasts)
+            {
+                const float d = glm::clamp(b.timeLeft, 0.0f, dt);
+                const float rate = b.rate * d * (2.0f * b.timeLeft - d) / (b.duration * dt);
+                m_smokePipeline.addBlast(frameIdx, SmokeBlast{ .pos = b.pos, .radius = b.coreRadius, .rate = rate });
+                b.timeLeft -= dt;
+            }
+            oc::erase_if(m_smokeBlasts, [](const SmokeBlastState& b) { return b.timeLeft <= 0.0f; });
+        }
+    }
     const glm::vec2 wind = m_windParams.direction() * (glm::max(m_windParams.speed, 0.0f) * s.simWindScale);
     m_smokePipeline.prepareFrame(frameIdx, SmokePipeline::FrameParams{
         .centre = self().sceneFocusOrCamera(), // THE scene focus: where the play is, on the ground under a high camera
@@ -1596,7 +1635,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         .extinction = glm::max(s.extinction, 0.0f),
         .simulate = s.simulate,
         .wind = glm::vec3(wind.x, 0.0f, wind.y),
-        .dt = glm::min((float)Globals::time.getSimDeltaSec(), 0.05f),
+        .dt = dt,
         .time = (float)std::fmod(Globals::time.getSimElapsedSec(), 4096.0),
         .buoyancy = glm::max(s.simBuoyancy, 0.0f),
         .weight = glm::max(s.simWeight, 0.0f),
@@ -1606,9 +1645,12 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         .turbulenceSize = glm::max(s.simTurbulenceSize, 0.25f),
         .dissipation = glm::max(s.simDissipation, 0.0f),
         .damping = glm::max(s.simDamping, 0.0f),
+        .expansionThinning = s.simExpansionThinning,
+        .pressureKeep = s.debugPressureKeep,
+        .restrictMean = s.debugRestrictMean,
         .sourceMinCells = s.clipmapSourceMinCells,
         // The same condition as u_groundFog_inClipmap (the readers then draw the fog itself only outside the clipmap).
-        .fogRestore = m_groundFogActive && s.simulate ? glm::max(s.groundFogClipmapRestore, 0.0f) : -1.0f,
+        .fogInClipmap = m_groundFogActive && s.simulate,
         .fogVariation = s.groundFogVariation,
         .fogVariationSize = s.groundFogVariationSize,    });
     // The march's half-res images, on the first frame that needs them (a GPU wait, once per render size).

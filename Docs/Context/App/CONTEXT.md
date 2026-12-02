@@ -407,6 +407,7 @@ All share ONE spawn template (a lone Light component); the values live on the co
 | Key | Action |
 |---|---|
 | L | Aim the sun down the camera forward |
+| X | A blast in the smoke (`Renderer::addSmokeBlast`) where the view meets the world within 200 m, 1 m above it (nothing in reach: 12 m ahead); its size and time are the "Smoke/Debug/Debug blast" rows. Plain X; Ctrl+X stays cut |
 
 ## Player control
 
