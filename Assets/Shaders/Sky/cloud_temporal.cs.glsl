@@ -18,7 +18,7 @@
 //
 // SMOKE_TEMPORAL (SmokePipeline's instance): the same pass over the smoke march (smoke_march.cs.glsl): half res, no
 // checkerboard, no wind (the reprojection does not follow the smoke's own motion); the history weight and the spatial
-// mean's share from the push constant.
+// mean's share are the smoke's own (u_smoke_temporalBlend / u_smoke_spatialFilter).
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -64,10 +64,9 @@ layout (push_constant) uniform SmokeTemporalPC
     uint u_viewIndex;
     uint u_width;
     uint u_height;
-    float u_historyWeight;
-    float u_spatialFilter;
 };
-#define TT_SPATIAL u_spatialFilter
+#define u_historyWeight u_smoke_temporalBlend
+#define TT_SPATIAL u_smoke_spatialFilter
 #define TT_REJECTED_MEAN true
 #else
 // THE SPATIAL MEAN (the clouds): a marched pixel's value and its matching neighbours' (the same ones as its clamp range).

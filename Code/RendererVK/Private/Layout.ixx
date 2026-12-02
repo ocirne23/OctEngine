@@ -584,6 +584,7 @@ export namespace RendererVKLayout
         constexpr oc::string_view c_lod[] = { "LOD" };
         constexpr oc::string_view c_force[] = { "Force" };
         constexpr oc::string_view c_particles[] = { "Particles" };
+        constexpr oc::string_view c_smoke[] = { "Smoke" };
         constexpr oc::string_view c_weather[] = { "Weather" };
         constexpr oc::string_view c_post[] = { "TAA", "Post" };
     }
@@ -605,6 +606,7 @@ export namespace RendererVKLayout
         { "LOD", UboLockSections::c_lod },
         { "Force", UboLockSections::c_force },
         { "Particles", UboLockSections::c_particles },
+        { "Smoke", UboLockSections::c_smoke },
         { "Weather", UboLockSections::c_weather },
         { "Post", UboLockSections::c_post },
     };
@@ -885,9 +887,10 @@ export namespace RendererVKLayout
     constexpr uint32 AERIAL_LUT_Y = 36;
     constexpr uint32 AERIAL_LUT_Z = 32; // = the shader's workgroup, ONE subgroup (its prefix sum): keep it at the warp size
     constexpr uint32 MAX_FOG_VOLUMES = 256;
-    // Smoke volumes (SmokePipeline): world-axis-aligned boxes on a world grid of BRICKS (8 cells per axis), a cell is
-    // SMOKE_CELL_SIZE x 2^LOD metres. The brick is also density mip 3: the march's empty-space test.
-    constexpr uint32 MAX_SMOKE_VOLUMES = 64;
+    // The smoke clipmap (SmokePipeline): nested cubes around the camera, one per cascade, on a world grid of BRICKS (8
+    // cells per axis); a cell is SMOKE_CELL_SIZE x 2^LOD metres, the LOD + 1 per cascade. The brick is also density mip
+    // 3: the march's empty-space test.
+    constexpr uint32 MAX_SMOKE_VOLUMES = 4;       // the cascades
     constexpr uint32 SMOKE_BRICK_CELLS = 8;
     constexpr uint32 SMOKE_MAX_BRICKS = 16;       // per axis: 128 cells
     constexpr uint32 SMOKE_MAX_LOD = 4;
@@ -1160,22 +1163,60 @@ export namespace RendererVKLayout
     };
     constexpr size_t FOG_VOLUME_HEADER_SIZE = sizeof(RendererVKLayout::FogVolumes) - sizeof(RendererVKLayout::FogVolumeInfo) * RendererVKLayout::MAX_FOG_VOLUMES;
 
-    // One smoke volume (SmokePipeline's table; the slot index is also the volume's texture index). A free slot has
-    // cellSize 0. The density texture holds 0..1; the medium's extinction is density x extinction.
+    // One cascade of the smoke clipmap (SmokePipeline's table; the index is the cascade and its texture index, 0 = the
+    // finest). The density texture holds 0..1; the medium's extinction is density x extinction. THE TEXTURE IS TOROIDAL:
+    // a world cell lives at its index modulo the cells per axis, so the texture's uvw of a point is its box uvw + wrap
+    // (REPEAT addressing).
     struct alignas(16) SmokeVolumeInfo
     {
-        glm::vec3 boxMin;       // world (m), on the brick grid of the volume's LOD
-        float cellSize;         // m; 0 = a free slot
-        glm::vec3 invSize;      // 1 / the box's size (m): uvw = (p - boxMin) x invSize
+        glm::vec3 boxMin;       // world (m), on the brick grid of the cascade's LOD
+        float cellSize;         // m
+        glm::vec3 invSize;      // 1 / the box's size (m): the box uvw = (p - boxMin) x invSize
         float extinction;       // 1/m at density 1
+        glm::vec3 wrap;         // the box's first cell's place in the texture (0..1): texture uvw = box uvw + wrap
+        float _pad;
     };
-    static_assert(sizeof(SmokeVolumeInfo) == 32);
+    static_assert(sizeof(SmokeVolumeInfo) == 48);
     struct alignas(16) SmokeVolumes
     {
-        uint32 count;           // the highest used slot + 1
+        uint32 count;           // the cascades
         uint32 _pad0, _pad1, _pad2;
         SmokeVolumeInfo volumes[MAX_SMOKE_VOLUMES];
     };
+
+    // A place that makes smoke (Renderer::addSmokeSource, per frame; smoke_sim.cs.glsl): a sphere that adds density and
+    // temperature per second.
+    constexpr uint32 MAX_SMOKE_SOURCES = 32;
+    struct SmokeSource
+    {
+        glm::vec3 pos;          // world
+        float radius;           // m: full effect inside half of it, none at it
+        float rate;             // density per second
+        float heat;             // temperature per second
+        float _pad0, _pad1;
+    };
+    static_assert(sizeof(SmokeSource) == 32);
+
+    // One cascade's constants for one simulation frame (SmokePipeline: one per cascade in a buffer per frame slot, read by
+    // device address; smoke_sim.cs.glsl SmokeSimParams, scalar layout).
+    struct SmokeSimParams
+    {
+        glm::vec4 box;          // xyz = the box's min corner (world), w = the cell size (m)
+        glm::vec4 wind;         // xyz = the wind (m/s), w = dt (s)
+        glm::vec4 forces;       // x = buoyancy, y = the pull toward the wind this step, z = turbulence, w = time
+        glm::vec4 rates;        // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size
+        glm::vec4 extra;        // x = the vorticity confinement's strength, y = the smoke's weight, z = the restriction's density boost (0..1), w = a source's least radius (cells)
+        glm::ivec4 cells;       // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map (every cell is new)
+        glm::ivec4 wrap;        // xyz = the box's first cell's texel, w = the disturber count
+        glm::ivec4 scroll;      // xyz = the box's min - the last frame's, in cells; w = the source count
+        glm::vec4 coarseBox;    // the next coarser cascade: xyz = its min corner
+        glm::vec4 coarseWrap;   // xyz = its wrap (0..1)
+        glm::vec4 coarseInvSize; // xyz = 1 / its size (m)
+        glm::vec4 fog;          // the ground fog in the clipmap: x = 1 / the smoke's extinction (0 = none), y = the share restored this step
+        uint64 disturbers;      // SmokeDisturber[]
+        uint64 sources;         // SmokeSource[]
+    };
+    static_assert(sizeof(SmokeSimParams) == 208);
 
     // A body that moves the smoke (Renderer::addSmokeDisturber, per frame; smoke_sim.cs.glsl): inside the sphere the air
     // takes the body's velocity.

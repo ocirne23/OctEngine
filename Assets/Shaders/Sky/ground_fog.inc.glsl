@@ -7,21 +7,17 @@
 // to the CENTRE view's camera. A cascade fades to the next one over the outer GROUND_FOG_FADE of its square; the last one
 // fades to no fog.
 // THE DENSITY at a point: "Extinction" below the layer's top, falling to 0 over "Top softness" x the thickness under
-// it. The top is the thickness x a noise that drifts with the wind ("Top noise"; not with GROUND_FOG_NO_NOISE). No fog
-// outside the terrain data's near cascade (terrainNearWeight): only there is the map's ground the drawn ground.
+// it. No fog outside the terrain data's near cascade (terrainNearWeight): only there is the map's ground the drawn
+// ground.
 
 #ifndef GROUND_FOG_INC_GLSL
 #define GROUND_FOG_INC_GLSL
 
 layout (binding = GROUND_FOG_BINDING) uniform sampler2DArray u_groundFog;
 
-const int GROUND_FOG_CASCADES = 3; // SmokePipeline::GROUND_FOG_CASCADES
+const int GROUND_FOG_CASCADES = 2; // SmokePipeline::GROUND_FOG_CASCADES
 const float GROUND_FOG_FADE = 0.1;
 const float GROUND_FOG_OCEAN_DEPTH = 1.5; // m of sea water from which there is no fog (ground_fog_sim.cs.glsl OCEAN_DEPTH)
-
-#ifndef GROUND_FOG_NO_NOISE
-#include "smoke_noise.inc.glsl"
-#endif
 
 // The layer's thickness (m) at worldXZ.
 float groundFogThickness(vec2 worldXZ)
@@ -60,17 +56,10 @@ float groundFogSigma(vec3 p, out float below)
     if (ocean >= 1.0)
         return 0.0;
     const float above = p.y - max(data.x, data.y);
-    below = u_groundFog_maxTop - above;
+    below = u_groundFog_maxThickness - above;
     if (below <= 0.0)
         return 0.0;
-    float top = groundFogThickness(p.xz);
-#ifndef GROUND_FOG_NO_NOISE
-    if (u_groundFog_topNoise > 0.0 && top > 0.0)
-    {
-        const vec3 q = (p - u_weather_windVelocity * u_timeSeconds) * u_groundFog_invNoiseSize;
-        top *= 1.0 + (smokeValueNoise(q, 71u) - 0.5) * u_groundFog_topNoise;
-    }
-#endif
+    const float top = groundFogThickness(p.xz);
     below = top - above;
     if (below <= 0.0)
         return 0.0;

@@ -746,14 +746,16 @@ protected:
     oc::array<RendererVKLayout::RiverMistSourcesGpu*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedRiverMist{};
     uint32 m_riverMistEmitter = UINT32_MAX;
     void uploadRiverMist(uint32 frameIdx);
-    // The smoke volumes' step in present: the debug volume ("Smoke/Debug") follows its rows, the pipeline frees its
-    // retired textures and uploads the table, the boxes go out as debug lines.
+    // The smoke's step in present: the clipmap follows its rows ("Smoke/Clipmap") and the camera, the frame's sources and
+    // disturbers and the simulation's constants go to the pipeline (prepareFrame), the boxes go out as debug lines.
     void updateSmokeFrame(uint32 frameIdx);
-    // The smoke march + apply run this frame: desktop, "Smoke/Enabled", a volume exists (and so the half-res images).
+    // The smoke march + apply run this frame: desktop, "Smoke/Enabled", the clipmap or the ground fog exists (and so the
+    // half-res images).
     bool smokeActive() const;
-    bool smokeSimActive() const;             // a simulated volume exists and the sim clock runs
-    void recordSmokeSim(uint32 frameIdx);    // into the primary: every simulated volume's step
-    void recordSmokeMarch(uint32 frameIdx);  // into the primary, every frame (the volume set changes without a re-record)
+    void recordSmokeSim(uint32 frameIdx);    // into the primary: the clipmap's scroll and step (SmokePipeline::hasSimWork)
+    // One phase of the march (SmokePipeline::recordMarchPhase) into the primary: a pass of the post-scene compute group,
+    // recorded every frame (the volume set changes without a re-record).
+    void recordSmokeMarch(uint32 frameIdx, uint32 phase);
     void recordSmokeApply(uint32 frameIdx);  // the cached scene stage; empty while the pipeline has no images
     // THE SMOKE'S SUN SHADOW this frame (buildUboSmoke): whether the volume is built and read, the cascades' boxes (the
     // build's push block) and their lookup planes over a camera-relative point (u_smoke_shadowU / V / W).
@@ -769,9 +771,9 @@ protected:
     oc::array<glm::vec4, SmokePipeline::GROUND_FOG_CASCADES> m_groundFogUv{};
     float m_groundFogMapTexel = 0.0f; // the texel the map holds now; 0 = no map (the next step starts one)
     void recordSmokeGroundFog(uint32 frameIdx); // into the primary: the map's step
-    uint32 m_smokeDebugSlot = SmokePipeline::INVALID_SLOT;
-    uint32 m_smokeDebugBricks = 0;
-    uint32 m_smokeDebugLod = 0;
+    // "Smoke/Debug/Debug source": its world position, set on the frame the row turns on.
+    glm::vec3 m_smokeDebugSourcePos{ 0.0f };
+    bool m_smokeDebugSourceOn = false;
     bool clutterActive() const; // desktop only
     float clutterRange() const; // m: the farthest type's range x "Range scale", capped by the patch grid; 0 = no clutter
     float clutterPatchSize() const;

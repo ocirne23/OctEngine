@@ -389,6 +389,7 @@ int main(int argc, char* argv[])
             Globals::rendererVK.joinBeginFrameJob();
             Globals::spatialIndex.joinUpdateJob();
             controls.stampPlayerSnow((float)simDeltaSec); // after the begin-frame job reset the frame's snow stamps
+            controls.disturbPlayerSmoke();                // and the frame's smoke disturbers
         }
         else
             Globals::spatialIndex.commitFrame();

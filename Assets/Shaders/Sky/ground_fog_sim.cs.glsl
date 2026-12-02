@@ -10,8 +10,6 @@
 // cascade the fog's volume changes only by the sources; a neighbour with no state is a wall):
 //   - THE FLOW: thickness goes to the neighbour with the lower surface, at "Flow" x the surface's slope, taken from the
 //     higher cell; at most a quarter of the surfaces' difference (4 neighbours cannot overshoot the level).
-//   - THE WIND: thickness goes downwind at the wind x "Wind scale" - not into a neighbour whose ground is above the
-//     upwind cell's fog surface (a ridge holds the fog back).
 //   - THE SOURCES: the formation (everywhere, x the terrain data's regional fog by "Regional fog weight") and the
 //     evaporation.
 // THE MAP FOLLOWS THE CAMERA on whole texels: a texel reads the last step at its own WORLD texel (lastThickness).
@@ -30,7 +28,7 @@ layout (binding = 3, r16f) uniform writeonly image2DArray u_out;
 layout (push_constant) uniform GroundFogSimPC
 {
     ivec4 u_origins[GROUND_FOG_CASCADES]; // xy = this step's first texel on the cascade's world grid, zw = the last step's
-    vec4 u_flow;  // x = cascade 0's texel (m), y = dt (s; 0 = the map only follows the camera), z = "Flow", w = the wind's scale
+    vec4 u_flow;  // x = cascade 0's texel (m), y = dt (s; 0 = the map only follows the camera), z = "Flow"
     vec4 u_rates; // x = the formation this step (m), y = the thickness kept this step, z = the max thickness (m), w = the regional weight
     float u_rest; // the thickness at rest (m): the formation / the evaporation
     float u_new;  // > 0.5: a new map - there is no last step
@@ -38,7 +36,7 @@ layout (push_constant) uniform GroundFogSimPC
 };
 
 const int RES = GROUND_FOG_RESOLUTION;
-const float MAX_SHARE = 0.15; // of a cell's thickness through one face, per transport: 4 x flow + 2 x wind < the whole
+const float MAX_SHARE = 0.15; // of a cell's thickness through one face: 4 faces < the whole
 const float NO_STATE = -1.0;
 const float OCEAN_DEPTH = 1.5; // m of sea water from which a column holds no fog (ground_fog.inc.glsl GROUND_FOG_OCEAN_DEPTH)
 
@@ -119,7 +117,6 @@ void main()
     if (dt > 0.0)
     {
         const float ground = groundOf(data);
-        const vec2 wind = u_weather_windVelocity.xz * u_flow.w;
         float change = 0.0; // the thickness that comes in
         for (int k = 0; k < 4; ++k)
         {
@@ -133,13 +130,6 @@ void main()
             const float from = drop > 0.0 ? h : hn;
             const float flow = min(min(u_flow.z * abs(drop) * from * dt / (cell * cell), 0.25 * abs(drop)), MAX_SHARE * from);
             change -= sign(drop) * flow;
-            // The wind: out of the upwind cell, unless the downwind ground stands above its fog.
-            const float along = dot(wind, vec2(o)); // > 0: toward the neighbour
-            const float upThickness = along > 0.0 ? h : hn;
-            const float upSurface = along > 0.0 ? ground + h : gn + hn;
-            const float downGround = along > 0.0 ? gn : ground;
-            if (downGround < upSurface)
-                change -= clamp(along * dt / cell, -MAX_SHARE, MAX_SHARE) * upThickness;
         }
         h = (h + change) * u_rates.y + u_rates.x * mix(1.0, data.z, u_rates.w);
     }

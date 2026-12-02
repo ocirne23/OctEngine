@@ -273,6 +273,20 @@ public:
         playerSnowIdle = 0.0f;
     }
 
+    // THE POSSESSED PLAYER MOVES THE SMOKE (Renderer::addSmokeDisturber): a sphere around its body, as tall as the shape,
+    // with the body's velocity - the air in it goes with the player. The same player as stampPlayerSnow, and main calls
+    // it at the same place (after joinBeginFrameJob: the frame's disturber list starts in the begin-frame job).
+    void disturbPlayerSmoke()
+    {
+        if (gameMode || !playerControl)
+            return;
+        Entity* player = Globals::networkManager.role() == ENetRole::Client ? findLocalNetPlayer() : playerEntity.get();
+        PhysicsComponent* pc = player ? getComponent<PhysicsComponent>(player) : nullptr;
+        if (!pc || !pc->body.isValid())
+            return;
+        Globals::rendererVK.addSmokeDisturber(pc->body.getPosition(), shapeBottomDistance(player), pc->body.getLinearVelocity());
+    }
+
     // The client's own player entity: the ONE locally-owned primary (proximity-transferred objects
     // are owned too, but they are not the player).
     Entity* findLocalNetPlayer()

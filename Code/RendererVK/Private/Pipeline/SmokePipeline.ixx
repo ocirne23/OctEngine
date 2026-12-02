@@ -9,79 +9,76 @@ import :CommandBuffer;
 import :ComputePipeline;
 import :GraphicsPipeline;
 import :DescriptorSet;
+import :GIProbePipeline;
 import :Layout;
 
-// THE SMOKE VOLUME STORE. A volume is a world-axis-aligned box of density (a 3D R16F texture, 0..1, all mips) in a slot
-// of a fixed table (RendererVKLayout::SmokeVolumes; the slot index is the texture index).
+// THE SMOKE CLIPMAP. The smoke lives in CASCADES: nested cubes around a centre (the camera), cascade 0 the finest, each
+// with twice the cell of the one inside it and the same number of cells per axis. A cascade is a 3D R16F density texture
+// (0..1, all mips) plus its simulation state; the table (RendererVKLayout::SmokeVolumes) holds one entry per cascade.
 // THE GRID: a box starts on a BRICK (8 cells) of its LOD's world grid and is whole bricks in size; a cell is
-// SMOKE_CELL_SIZE x 2^LOD metres. Two volumes of one LOD therefore share their cells: a merge is a copy.
-// THE MIPS: a mip is the mean of its 2x2x2 texels (a linear blit), so mip 3 = one texel per brick, and a mip texel is 0
-// only where every cell under it is 0 - the mip chain is also the occupancy.
-// The outermost cells of a volume hold 0 (the fill's rule): a clamped read outside the box is empty.
-// The store's calls run on main in present (this slot's fence waited); record() goes into the primary.
+// SMOKE_CELL_SIZE x 2^LOD metres. The boxes FOLLOW the centre in whole bricks.
+// THE TEXTURES ARE TOROIDAL: a world cell lives at its index modulo the cells per axis, so a box that moved keeps every
+// cell it still holds in place; only the cells that came in are written (the simulation's scroll pass).
+// THE MIPS: a mip is the mean of its 2x2x2 texels (a linear blit; a brick is whole in the texture for any box, because a
+// box moves in whole bricks), so mip 3 = one texel per brick, and a mip texel is 0 only where every cell under it is 0 -
+// the mip chain is also the occupancy.
+// The frame's calls run on main in present (this slot's fence waited); the records go into the primary.
 // THE MARCH (desktop): three passes over half-res images, as the clouds' (CloudPipeline):
-//   1. march    : smoke_march.cs.glsl - the view ray through every volume it crosses -> in-scatter + transmittance + log2
-//                 distances.
+//   1. march    : smoke_march.cs.glsl - the view ray through the clipmap -> in-scatter + transmittance + log2 distances.
 //   2. temporal : cloud_temporal.cs.glsl (SMOKE_TEMPORAL), ping-ponged per frame slot.
 //   3. apply    : smoke_apply.fs.glsl - a fullscreen draw in the scene-colour pass after the fog apply.
 // The half-res images exist only once the march ran (ensureImages); every image stays in GENERAL for life.
 export class SmokePipeline final
 {
 public:
-    static constexpr uint32 INVALID_SLOT = UINT32_MAX;
-
     SmokePipeline() = default;
     ~SmokePipeline();
     SmokePipeline(const SmokePipeline&) = delete;
 
     void initialize(vk::RenderPass sceneRenderPass);
-    void reloadShaders(vk::RenderPass sceneRenderPass); // the caller has waited for the GPU; the noise volumes are filled again
+    void reloadShaders(vk::RenderPass sceneRenderPass); // the caller has waited for the GPU
 
-    // ---- The store ----
+    // ---- The clipmap ----
 
-    // minBrick: the box's first brick on the LOD's world grid; bricks: its size per axis (1..SMOKE_MAX_BRICKS).
-    // INVALID_SLOT when the table is full. The density is undefined until a fill ran.
-    uint32 createVolume(const glm::ivec3& minBrick, const glm::uvec3& bricks, uint32 lod, float extinction);
-    // The slot is free at once; the texture is destroyed NUM_FRAMES_IN_FLIGHT presents later.
-    void destroyVolume(uint32 slot);
-    void setExtinction(uint32 slot, float extinction);
-    // A noise puff (smoke_fill.cs.glsl), recorded by the next record() - one fill per frame.
-    void fillNoise(uint32 slot, uint32 seed);
-
-    // Once per present: destroys the retired textures, uploads the table when it changed.
-    void updateFrame(uint32 frameIdx);
-    bool hasWork() const { return m_fillsPending != 0; }
-    void record(CommandBuffer& commandBuffer, uint32 frameIdx);
-
-    uint32 getSlotCount() const { return m_table.count; } // the highest used slot + 1
-    bool isUsed(uint32 slot) const { return m_table.volumes[slot].cellSize > 0.0f; }
-    const RendererVKLayout::SmokeVolumeInfo& getInfo(uint32 slot) const { return m_table.volumes[slot]; }
-    glm::uvec3 getCells(uint32 slot) const { return m_volumes[slot].cells; }
+    struct ClipmapConfig
+    {
+        uint32 cascades = 0; // 0 = no clipmap; at most MAX_SMOKE_VOLUMES
+        uint32 bricks = 8;   // a cascade's width (x and z), in bricks of 8 cells (1..SMOKE_MAX_BRICKS)
+        uint32 heightBricks = 4; // its height
+        uint32 firstLod = 0; // cascade 0's LOD (the cell is SMOKE_CELL_SIZE x 2^LOD); + 1 per cascade, up to SMOKE_MAX_LOD
+        bool operator==(const ClipmapConfig&) const = default;
+    };
+    // Present. A change waits for the GPU and makes the cascades again, EMPTY.
+    void setClipmap(const ClipmapConfig& config);
+    uint32 getCascadeCount() const { return m_table.count; }
+    const RendererVKLayout::SmokeVolumeInfo& getInfo(uint32 cascade) const { return m_table.volumes[cascade]; }
+    glm::uvec3 getCells() const // per axis, every cascade
+    {
+        return glm::uvec3(m_config.bricks, m_config.heightBricks, m_config.bricks) * RendererVKLayout::SMOKE_BRICK_CELLS;
+    }
 
     static float cellSize(uint32 lod) { return RendererVKLayout::SMOKE_CELL_SIZE * float(1u << lod); }
 
-    // ---- The simulation ----
-    // A SIMULATED volume has a velocity + temperature field at the density's resolution and moves its density with it
-    // (smoke_sim.cs.glsl: the passes): a MacCormack advection, the wind, buoyancy from the temperature, turbulence,
-    // vorticity confinement, the disturbers, a pressure projection. One step per frame, with the frame's (clamped) sim time. The density is written to a scratch image and copied back, so the
-    // volume's texture and its place in the march's array never change.
+    // ---- The frame: the boxes' place and the simulation (smoke_sim.cs.glsl: the passes) ----
+    // A cascade has a velocity + temperature field at its density's resolution and moves its density with it: a
+    // MacCormack advection, the wind, buoyancy from the temperature, turbulence, vorticity confinement, the disturbers,
+    // a pressure projection, the sources. One step per frame, coarsest cascade first; a cascade's advection reads the
+    // coarser one outside its own box, and after the steps each cascade is copied into the coarser one where it lies.
 
-    // Present. on: makes the state (its images start at 0 in the next recordSim); off: retires it with the frame delay.
-    void setSimulated(uint32 slot, bool on);
-    bool isSimulated(uint32 slot) const { return bool(m_volumes[slot].sim); }
-    // A sphere that adds `rate` density and `heat` temperature per second (world position; 0 = none).
-    void setSource(uint32 slot, const glm::vec3& position, float radius, float rate, float heat);
-
-    // THE DISTURBERS of this frame, for every simulated volume. beginFrame resets them; add: any thread after it, the
-    // first MAX_SMOKE_DISTURBERS (the rest are dropped); flushDisturbers: present.
-    void beginFrame() { m_disturberCount = 0; }
+    // THE DISTURBERS and THE SOURCES of this frame. beginFrame resets them; add: any thread after it, the first
+    // MAX_SMOKE_DISTURBERS / MAX_SMOKE_SOURCES (the rest are dropped).
+    void beginFrame() { m_disturberCount = 0; m_sourceCount = 0; }
     void addDisturber(uint32 frameIdx, const RendererVKLayout::SmokeDisturber& disturber);
-    void flushDisturbers(uint32 frameIdx);
+    void addSource(uint32 frameIdx, const RendererVKLayout::SmokeSource& source);
 
-    struct SimParams
+    struct FrameParams
     {
+        glm::vec3 centre{ 0.0f };    // world: the boxes follow it in whole bricks
+        float belowCentre = 0.5f;    // 0..0.5: the share of the FINEST box's height that lies below the centre; each coarser box starts a brick lower
+        float extinction = 1.0f;    // 1/m at density 1
+        bool simulate = false;       // step the simulation this frame (with dt > 0); else the boxes only follow the centre
         glm::vec3 wind{ 0.0f };      // m/s
-        float dt = 0.0f;             // s, > 0
+        float dt = 0.0f;             // s
         float time = 0.0f;           // s: the turbulence's drift
         float buoyancy = 0.0f;       // m/s2 up at temperature 1
         float weight = 0.0f;         // m/s2 down at density 1
@@ -92,21 +89,24 @@ public:
         float dissipation = 0.0f;    // 1/s: the density's decay
         float damping = 0.0f;        // 1/s: the velocity's decay
         float vorticity = 0.0f;      // the vorticity confinement's strength; 0 = none
-        uint32 pressureIterations = 8;
-        // The ground map's inputs: the frame UBO and the terrain-data cascades (SHADER_READ_ONLY).
-        Buffer* ubo = nullptr;
-        vk::ImageView terrainView;
-        vk::Sampler terrainSampler;
+        float sourceMinCells = 1.5f; // a source's least radius in a cascade, in that cascade's cells (>= 1.5)
+        // >= 0: THE GROUND FOG IS IN THE CLIPMAP - the density is held at or above the fog's, and a density under it
+        // comes back at this rate (1/s). < 0: it is not.
+        float fogRestore = -1.0f;
     };
-    bool hasSimWork() const { return m_simCount != 0; }
-    // Every simulated volume's step, into the primary after record() (a fill) and before every reader.
-    void recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, const SimParams& params);
+    // Present, once per frame: moves the boxes to the centre, and writes this frame slot's table, lists and simulation
+    // constants. recordSim then MUST run this frame while hasSimWork().
+    void prepareFrame(uint32 frameIdx, const FrameParams& params);
+    // This frame has a scroll, a step or the first clear to record.
+    bool hasSimWork() const { return m_table.count != 0 && (m_frameStep || m_frameScrolled || !m_cleared); }
+    // Into the primary, before every reader of the clipmap. ubo + the terrain-data cascades (SHADER_READ_ONLY): the ground maps.
+    void recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo, vk::ImageView terrainView, vk::Sampler terrainSampler);
 
     // ---- The sun shadow ----
     // THE SUN OPTICAL-DEPTH VOLUME (smoke_shadow.inc.glsl): two cascades, boxes in sun space around the camera, stacked
     // along z in ONE 3D image (R16F, GENERAL for life, cleared to 0 at initialize: it is valid for every reader before
-    // the first build and while there is no smoke). A texel = the optical depth of every volume between the box's
-    // sun-side face and the texel. Built whole every frame the shadows are active (recordShadow).
+    // the first build and while there is no smoke). A texel = the optical depth of the smoke between the box's sun-side
+    // face and the texel. Built whole every frame the shadows are active (recordShadow).
 
     static constexpr uint32 SHADOW_CASCADES = 2;
     static constexpr uint32 SHADOW_RESOLUTION = 128; // texels across the light, per axis
@@ -138,16 +138,17 @@ public:
     // its column's ground. Two images: a step (ground_fog_sim.cs.glsl) reads the last one and writes the other. A layer
     // lies on whole texels of its world grid (the origins), so the step also moves the map with the camera.
 
-    static constexpr uint32 GROUND_FOG_CASCADES = 3;
+    // TWO cascades: the fog is drawn to about 1 km (its march's end, and the terrain data's near cascade), which the second
+    // cascade covers; a third one was never on screen.
+    static constexpr uint32 GROUND_FOG_CASCADES = 2;
     static constexpr uint32 GROUND_FOG_RESOLUTION = 256;
     struct GroundFogParams
     {
         oc::array<glm::ivec2, GROUND_FOG_CASCADES> origins; // each cascade's first texel on its world grid, this frame
         float texel = 4.0f;        // m: cascade 0's
         float dt = 0.0f;           // s; 0 = the map only follows the camera
-        bool restart = false;      // a new map: every texel starts at the thickness at rest (formation / evaporation)
+        bool restart = false;      // a new map: every texel starts settled
         float flow = 0.0f;         // m/s per unit slope of the fog's surface
-        float windScale = 0.0f;    // x the UBO's wind
         float formation = 0.0f;    // m/s
         float regional = 0.0f;     // 0..1: the terrain data's regional fog on the formation
         float evaporation = 0.0f;  // 1/s
@@ -181,18 +182,14 @@ public:
         const Buffer& lightTableBuffer;
         vk::ImageView terrainView;     // the terrain-data cascades (SHADER_READ_ONLY): the ground under the ground fog
         vk::Sampler   terrainSampler;
-        float localLights;           // a gain; 0 = none
-        bool  localLightShadows;       // the smoke's own shadow toward a local light
-        glm::vec3 albedo;
-        float maxDistance;
-        float stepCells;
-        float anisotropy;
-        float temporalBlend;
-        float spatialFilter;
-        uint32 maxSteps;
+        Buffer& giGridDataBuffer;      // the GI probes + the sky SH: the ambient light
+        GiVolumeDescriptors giVolume;  // the GI irradiance volume; empty = off (the shader reads the probe buffer)
     };
-    // March + temporal with their barriers (compute, no render pass), every frame the smoke is active: the primary.
-    void recordMarch(CommandBuffer& commandBuffer, uint32 frameIdx, const MarchParams& params);
+    // THE MARCH, PHASED (the renderer's post-scene compute group, Renderer::recordPostSceneCompute): phase 0 = the march,
+    // 1 = the temporal pass; no barriers (the group's). Into the primary, every frame the smoke is active. The march's
+    // tweaks are frame UBO values (u_smoke_*: lockable), not parameters.
+    static constexpr uint32 NUM_MARCH_PHASES = 2;
+    void recordMarchPhase(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 phase, const MarchParams& params);
 
     struct ApplyParams
     {
@@ -213,51 +210,39 @@ private:
         VmaAllocation memory{};
         vk::ImageView view;
     };
-    static constexpr uint32 NUM_SIM_PASSES = 7; // smoke_sim.cs.glsl SIM_PASS
-    // A simulated volume's state, every image at the density's resolution. The velocity of the step's start and end is
-    // velocity[0] ([1] = the advection's estimate, [2] = corrected + forces, before the projection), the solved
-    // pressure is pressure[0] (an even iteration count; it starts the next step's solve). The sets never change: one
-    // per pass.
-    struct SimState
-    {
-        oc::array<Image3D, 3> velocity; // RGBA16F: xyz = m/s, w = the temperature
-        oc::array<Image3D, 2> pressure; // R16F
-        Image3D divergence;             // R16F
-        oc::array<Image3D, 2> scratch;  // R16F: the density's estimate, then the new density (copied back)
-        // THE GROUND MAP (2D, R16F, the grid's x and z): the terrain's height above the box's floor (m),
-        // smoke_ground.cs.glsl. Cleared to "no ground"; written again whenever the volume has its turn (recordSim).
-        Image3D ground;
-        DescriptorSet advectVelocitySet;
-        DescriptorSet forcesSet;
-        DescriptorSet divergenceSet;
-        oc::array<DescriptorSet, 2> jacobiSets; // [i]: reads pressure[i], writes pressure[i ^ 1]
-        DescriptorSet projectSet;
-        DescriptorSet advectDensitySet;
-        DescriptorSet densitySet;
-        bool cleared = false;
-        bool groundWritten = false;
-    };
-    struct Volume
+    struct Volume // a density texture (a cascade's, the dummy) or the sun optical-depth volume
     {
         vk::Image image;
         VmaAllocation memory{};
         vk::ImageView view;        // all mips (sampled)
-        vk::ImageView storageView; // mip 0 (the fill's output)
+        vk::ImageView storageView; // mip 0
         glm::uvec3 cells{ 0 };
         uint32 mipLevels = 0;
-        uint32 noiseSeed = 0;
-        bool fillPending = false;
-        bool isNoise = false;      // filled by fillNoise: a shader reload fills it again
-        oc::unique_ptr<SimState> sim;
-        glm::vec4 source{ 0.0f };  // xyz = world, w = the radius
-        float sourceRate = 0.0f;   // density per second
-        float sourceHeat = 0.0f;   // temperature per second
     };
-    struct Retired
+    // smoke_sim.cs.glsl SIM_PASS: 0..6 = the step (no pass 2: the Jacobi pass computes the divergence itself), 7 = the
+    // scroll, 8 = the restriction into the coarser cascade. One descriptor set per pass, the Jacobi pass twice (its two
+    // directions: the solve is those two iterations), written once - but the density pass (6): it also reads the frame UBO
+    // and the ground fog's maps, so it has a set per frame slot, written every step.
+    static constexpr uint32 NUM_SIM_PASSES = 9;
+    static constexpr uint32 UNUSED_SIM_PASS = 2;
+    enum ESimSet : uint32 { SetAdvectVelocity, SetForces, SetJacobi0, SetJacobi1, SetProject, SetAdvectDensity, SetScroll, SetRestrict, NumSimSets };
+    // A cascade: its density and its simulation state, every image at the density's resolution and toroidal. The velocity
+    // of the step's start and end is velocity[0] ([1] = the advection's estimate, [2] = corrected + forces, before the
+    // projection), the solved pressure is pressure[0] (an even iteration count; it starts the next step's solve). The
+    // sets never change.
+    struct Cascade
     {
-        Volume volume;                // a destroyed volume (with its simulation state), or
-        oc::unique_ptr<SimState> sim; // a simulation state alone (setSimulated off)
-        uint32 framesLeft = 0;
+        Volume density;
+        oc::array<Image3D, 3> velocity; // RGBA16F: xyz = m/s, w = the temperature
+        oc::array<Image3D, 2> pressure; // R16F
+        oc::array<Image3D, 2> scratch; // R16F: the density's estimate, then the new density (copied back)
+        // THE GROUND MAP (2D, R16F, the grid's x and z in BOX space): the terrain's height above the box's floor (m),
+        // smoke_ground.cs.glsl. Written when the box moved, and in turn.
+        Image3D ground;
+        oc::array<DescriptorSet, NumSimSets> sets;
+        oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> densitySets; // pass 6
+        glm::ivec3 minCell{ 0 }; // the box's first cell on the LOD's world grid, as of the last prepareFrame
+        bool placed = false;     // minCell is valid (false: the next frame's map is new)
     };
     struct Image2D
     {
@@ -266,19 +251,19 @@ private:
         vk::ImageView view;
     };
 
-    void buildFillLayout(ComputePipelineLayout& layout);
     void buildSimLayout(ComputePipelineLayout& layout, uint32 pass);
     void buildGroundLayout(ComputePipelineLayout& layout);
     // size.z == 0: a 2D image; with layers > 1 a 2D array.
     void createImage3D(Image3D& image, const glm::uvec3& size, vk::Format format, const char* debugName, uint32 layers = 1);
     void destroyImage3D(Image3D& image);
-    void destroySim(SimState& sim);
-    // The blit chain down the mips of a volume whose mip 0 was just written (a fill, the simulation's copy).
+    void createCascades();
+    void destroyCascades();
+    // The blit chain down the mips of a density texture whose mip 0 was just written.
     void recordMips(vk::CommandBuffer cmd, const Volume& volume);
     void buildShadowLayout(ComputePipelineLayout& layout);
     void buildGroundFogLayout(ComputePipelineLayout& layout);
     void buildMarchLayout(ComputePipelineLayout& layout);
-    // The volume textures of `binding`, when the set of volumes changed since this slot's set was written.
+    // The cascades' density textures of `binding`, when the cascades changed since this slot's set was written.
     void updateVolumeArray(vk::DescriptorSet set, uint32 binding, uint32& dirtyMask, uint32 frameIdx);
     void buildTemporalLayout(ComputePipelineLayout& layout);
     void buildApplyLayout(GraphicsPipelineLayout& layout);
@@ -286,20 +271,29 @@ private:
     void destroyTexture(Volume& volume);
     void createImage2D(Image2D& image, const char* debugName);
     void destroyImage2D(Image2D& image);
-    void markTableDirty() { m_tablesDirty = (1u << RendererVKLayout::NUM_FRAMES_IN_FLIGHT) - 1; }
     void markVolumeSetDirty() { m_volumeSetsDirty = m_shadowSetsDirty = (1u << RendererVKLayout::NUM_FRAMES_IN_FLIGHT) - 1; }
 
-    ComputePipeline m_fillPipeline;
+    ClipmapConfig m_config;
+    oc::array<Cascade, RendererVKLayout::MAX_SMOKE_VOLUMES> m_cascades;
+    bool m_cleared = true; // false: the cascades' images are new - the next recordSim clears them
+    // This frame's plan (prepareFrame): which cascades' boxes moved, and whether the simulation steps.
+    oc::array<bool, RendererVKLayout::MAX_SMOKE_VOLUMES> m_scrolled{};
+    bool m_frameScrolled = false;
+    bool m_frameStep = false;
     oc::array<ComputePipeline, NUM_SIM_PASSES> m_simPipelines;
-    uint32 m_simCount = 0; // the simulated volumes
-    // The ground map pass: ONE volume per frame (one set per frame slot) - a new state first, else the next in turn, so
-    // every map follows the terrain data as it streams in.
+    // The ground map pass: a cascade whose box moved, and one cascade per stepped frame in turn (the terrain data
+    // streams in). One set per frame slot and cascade.
     ComputePipeline m_groundPipeline;
-    oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_groundSets;
+    oc::array<oc::array<DescriptorSet, RendererVKLayout::MAX_SMOKE_VOLUMES>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_groundSets;
     uint32 m_groundCursor = 0;
+    oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_simParams; // SmokeSimParams[MAX_SMOKE_VOLUMES], read by device address
+    oc::array<oc::span<RendererVKLayout::SmokeSimParams>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedSimParams;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_disturbers; // SmokeDisturber[MAX_SMOKE_DISTURBERS], read by device address
     oc::array<oc::span<RendererVKLayout::SmokeDisturber>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedDisturbers;
     uint32 m_disturberCount = 0; // this frame's claims (atomic; may pass the maximum)
+    oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_sources; // SmokeSource[MAX_SMOKE_SOURCES], read by device address
+    oc::array<oc::span<RendererVKLayout::SmokeSource>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedSources;
+    uint32 m_sourceCount = 0;
     ComputePipeline m_shadowPipeline;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_shadowSets;
     uint32 m_shadowSetsDirty = 0; // as m_volumeSetsDirty, for the shadow build's set
@@ -312,21 +306,16 @@ private:
     ComputePipeline m_marchPipeline;
     ComputePipeline m_temporalPipeline;
     GraphicsPipeline m_applyPipeline;
-    oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_fillSets;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_marchSets;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_temporalSets;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_applySets;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_tables;
     oc::array<oc::span<RendererVKLayout::SmokeVolumes>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedTables;
-    uint32 m_tablesDirty = 0;     // frame slots whose table is older than m_table
-    uint32 m_volumeSetsDirty = 0; // frame slots whose march set holds an older set of volume textures
+    uint32 m_volumeSetsDirty = 0; // frame slots whose march set holds an older set of density textures
     RendererVKLayout::SmokeVolumes m_table{};
-    oc::array<Volume, RendererVKLayout::MAX_SMOKE_VOLUMES> m_volumes;
-    Volume m_dummy; // the free slots' texture in the march set (never read: a free slot is skipped)
-    oc::vector<Retired> m_retired;
-    uint32 m_fillsPending = 0;
-    vk::Sampler m_sampler;       // trilinear, clamp (the volumes)
-    vk::Sampler m_linearSampler; // linear, clamp (the half-res images)
+    Volume m_dummy; // the texture of the cascades that do not exist, in the readers' arrays (never read)
+    vk::Sampler m_sampler;       // trilinear, REPEAT (the cascades' densities and simulation state: toroidal)
+    vk::Sampler m_linearSampler; // linear, clamp (the half-res images, the ground maps, the sun volume)
 
     uint32 m_width = 0; // half-res
     uint32 m_height = 0;

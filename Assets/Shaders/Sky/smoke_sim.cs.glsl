@@ -1,45 +1,60 @@
 #version 460
 
-// THE SMOKE SIMULATION of one volume (SmokePipeline::recordSim), one pass per SIM_PASS. Every field lives on the
-// DENSITY's grid (one cell = one density cell). The velocity image holds xyz = the velocity (m/s, world axes) and
+// THE SMOKE SIMULATION of one cascade of the clipmap (SmokePipeline::recordSim), one pass per SIM_PASS. Every field lives
+// on the DENSITY's grid (one cell = one density cell). The velocity image holds xyz = the velocity (m/s, world axes) and
 // w = THE TEMPERATURE (0 = the air's; what makes the smoke rise). One step:
 //   0 ADVECT_VELOCITY : the velocity image advected by its own velocity (semi-Lagrangian) -> the first estimate.
 //   1 FORCES          : the MacCormack correction of that estimate (below), then the forces: buoyancy (up x the
 //                       temperature, down x the density's weight), the pull toward the wind, the turbulence (the curl
 //                       of a noise potential: no divergence), the vorticity confinement (the small eddies keep their
-//                       spin; only near smoke, and it makes no new maximum of the speed), the damping, THE DISTURBERS (spheres with a velocity: a moving body takes the air
-//                       along); the temperature cools and takes the source's heat.
-//   2 DIVERGENCE      : of pass 1's velocity.
-//   3 JACOBI          : one iteration of the pressure solve (p = 0 outside the box: an open boundary).
+//                       spin; only near smoke, and it makes no new maximum of the speed), the damping, THE DISTURBERS
+//                       (spheres with a velocity: a moving body takes the air along); the temperature cools and takes
+//                       THE SOURCES' heat.
+//   3 JACOBI          : one iteration of the pressure solve (p = 0 outside the box: an open boundary), with the
+//                       divergence of pass 1's velocity computed in place. Run twice a step (there is no pass 2).
 //   4 PROJECT         : the velocity - the pressure gradient: the flow keeps its volume, so it goes AROUND a disturber
 //                       and rolls up.
 //   5 ADVECT_DENSITY  : the density advected by the new velocity -> the first estimate.
-//   6 DENSITY         : its MacCormack correction, the decay, the source, and the fade to 0 at the box's faces (the
-//                       outermost cells hold 0: the store's rule) - into a scratch image, copied back.
+//   6 DENSITY         : its MacCormack correction, the decay, the sources - into a scratch image, copied back.
+// And two passes that are not part of a step:
+//   7 SCROLL          : the box moved (whole bricks, with the camera): every cell that was outside the last box takes the
+//                       next coarser cascade's state (the coarsest: nothing).
+//   8 RESTRICT        : dispatched over the next COARSER cascade's cells: a coarser cell inside this box takes the mean
+//                       of this cascade's 8 cells in it (velocity, temperature, density) - the finer cascade is the truth
+//                       where it exists.
+// THE CLIPMAP: the cascades are nested cubes around the camera, each twice the cell of the one inside it. A cascade
+// steps after its coarser one; what its advection reads from outside its box comes from the coarser cascade, so smoke
+// crosses a cascade's faces both ways. The smoke ENDS at the coarsest cascade's faces: nothing comes in there, and the
+// readers fade its density out toward them (smoke_clipmap.inc.glsl smokeEndWeight; the cells themselves hold no fade).
+// THE TEXTURES ARE TOROIDAL: a world cell lives at its index modulo the cells per axis (texelOf / texUvw), so a moved
+// box keeps every cell it still holds in place.
 // THE MACCORMACK CORRECTION: a semi-Lagrangian step blurs (each step is a trilinear read). The estimate is carried BACK
 // along the same velocity; its difference to the field before the step is the step's error, and half of it is added to
 // the estimate. The result is limited to the range of the 8 cells the estimate was read from, so no new maximum or
 // minimum appears. Fine eddies and wisps then last many steps in place of a few.
-// Every pass: binding 0 / 1 / 4 = its inputs, binding 2 = its output, binding 3 = the ground map.
-// THE GROUND (u_ground, smoke_ground.cs.glsl: the terrain's height above the box's floor per column) is SOLID: a cell
-// under it holds no velocity, the cells just above it lose their velocity INTO the ground (the flow slides along the
-// slope), the pressure solve takes a solid neighbour as a wall (the cell's own pressure: no gradient through it), and
-// the density under it is 0.
+// THE GROUND (u_ground, smoke_ground.cs.glsl: the terrain's height above the box's floor per column, in BOX space) is
+// SOLID: a cell under it holds no velocity, the cells just above it lose their velocity INTO the ground (the flow slides
+// along the slope), the pressure solve takes a solid neighbour as a wall (the cell's own pressure: no gradient through
+// it), and the density under it is 0.
 
 layout (local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
-//                                               0: velocity   1: velocity   2: velocity  3: pressure    4: velocity   5: density   6: density
+//                                               0: velocity   1: velocity   3: pressure   4: velocity   5: density   6: density   8: velocity (this cascade's)
 layout (binding = 0) uniform sampler3D u_inA; // (the field)   (before)
-//                                               0: velocity   1: estimate   2: -         3: divergence  4: pressure   5: velocity  6: estimate
+//                                               0: velocity   1: estimate   3: velocity   4: pressure   5: velocity  6: estimate  8: density (this cascade's)
 layout (binding = 1) uniform sampler3D u_inB;
-//                                               0: -          1: density    2: -         3: -           4: -          5: -         6: velocity
+//                                               0: -          1: density    3: -          4: -          5: -         6: velocity
 layout (binding = 4) uniform sampler3D u_inC;
-#if SIM_PASS == 0 || SIM_PASS == 1 || SIM_PASS == 4
-layout (binding = 2, rgba16f) uniform writeonly image3D u_out;
+#if SIM_PASS == 0 || SIM_PASS == 1 || SIM_PASS == 4 || SIM_PASS == 7 || SIM_PASS == 8
+layout (binding = 2, rgba16f) uniform writeonly image3D u_out; // 7: this cascade's velocity; 8: the coarser cascade's velocity
 #else
 layout (binding = 2, r16f) uniform writeonly image3D u_out;
 #endif
 layout (binding = 3) uniform sampler2D u_ground; // m above the box's floor, one texel per column
+layout (binding = 5) uniform sampler3D u_coarseVelocity; // the next coarser cascade's (toroidal, REPEAT)
+layout (binding = 6) uniform sampler3D u_coarseDensity;
+layout (binding = 7, r16f) uniform writeonly image3D u_outB; // 7: this cascade's pressure; 8: the coarser cascade's density
+layout (binding = 8, r16f) uniform writeonly image3D u_outC; // 7: this cascade's density
 
 struct SmokeDisturber // RendererVKLayout::SmokeDisturber
 {
@@ -50,49 +65,125 @@ struct SmokeDisturber // RendererVKLayout::SmokeDisturber
 };
 layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer SmokeDisturberList { SmokeDisturber d[]; };
 
+struct SmokeSource // RendererVKLayout::SmokeSource
+{
+    vec3 pos;
+    float radius;
+    float rate; // density per second
+    float heat; // temperature per second
+    float pad0, pad1;
+};
+layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer SmokeSourceList { SmokeSource s[]; };
+
+layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer SmokeSimParams // RendererVKLayout::SmokeSimParams
+{
+    vec4 box;         // xyz = the box's min corner (world), w = the cell size (m)
+    vec4 wind;        // xyz = the wind (m/s), w = dt (s)
+    vec4 forces;      // x = buoyancy (m/s2 at temperature 1), y = the pull toward the wind (0..1 this step), z = turbulence (m/s2), w = time (s)
+    vec4 rates;       // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size (1/m)
+    vec4 extra;       // x = the vorticity confinement's strength, y = the smoke's weight (m/s2 down at density 1), w = a source's least radius (cells)
+    ivec4 cells;      // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map
+    ivec4 wrap;       // xyz = the box's first cell's texel, w = the disturber count
+    ivec4 scroll;     // xyz = the box's min - the last frame's, in cells; w = the source count
+    vec4 coarseBox;   // the next coarser cascade: xyz = its min corner
+    vec4 coarseWrap;  // xyz = its wrap (0..1)
+    vec4 coarseInvSize; // xyz = 1 / its size (m)
+    vec4 fog;         // THE GROUND FOG in the clipmap: x = 1 / the smoke's extinction (m; 0 = none), y = the share restored this step
+    uvec2 disturbers; // SmokeDisturberList
+    uvec2 sources;    // SmokeSourceList
+};
+
 layout (push_constant) uniform SmokeSimPC
 {
-    vec4 u_box;        // xyz = the box's min corner (world), w = the cell size (m)
-    vec4 u_wind;       // xyz = the wind (m/s), w = dt (s)
-    vec4 u_source;     // xyz = the source's centre (world), w = its radius (m)
-    vec4 u_forces;     // x = buoyancy (m/s2 at temperature 1), y = the pull toward the wind (0..1 this step), z = turbulence (m/s2), w = time (s)
-    vec4 u_rates;      // x = the density kept this step (0..1), y = the source's density this step, z = the velocity kept this step, w = 1 / the turbulence size (1/m)
-    vec4 u_extra;      // x = the vorticity confinement's strength, y = the smoke's weight (m/s2 down at density 1), z = the temperature kept this step, w = the source's heat this step
-    uvec4 u_cells;     // xyz = the cells, w = the disturber count
-    uvec2 u_disturbers; // SmokeDisturberList
+    uvec2 u_params; // SmokeSimParams
 };
+
+#if SIM_PASS == 6
+// THE GROUND FOG (ground_fog.inc.glsl) IS IN THE CLIPMAP: the density pass holds the density at or above the fog's
+// (its extinction / the smoke's), so the fog is part of the smoke the simulation moves - a body or a gust parts it, and
+// it comes back at "Clipmap restore". The frame UBO and the fog's two maps, for this pass alone.
+#define UBO_BINDING 9
+#include "shared.inc.glsl"
+#define TERRAIN_HEIGHT_BINDING 10
+#include "terrain_height.inc.glsl"
+#define GROUND_FOG_BINDING 11
+#include "ground_fog.inc.glsl"
+#endif
 
 #include "mathutils.inc.glsl"
 #include "smoke_noise.inc.glsl"
 
-const float FADE_CELLS = 3.0; // the density's fade to 0 at the faces
+const int FLAG_COARSEST = 1;
+const int FLAG_NEW = 2;
+
+SmokeSimParams g_p;
+ivec3 g_size;
+
+// ---- The toroidal texture: a cell q of the box (0 .. cells - 1) / a box uvw (0..1) to its place in the texture ----
+ivec3 texelOf(ivec3 q) { return (q + g_p.wrap.xyz) % g_size; }
+ivec3 texelClamped(ivec3 q) { return texelOf(clamp(q, ivec3(0), g_size - 1)); }
+// The box uvw kept half of `texels` inside the faces (a trilinear read there would take the opposite face's cells: the
+// texture repeats), then to the texture.
+vec3 texUvw(vec3 uvw, float texels)
+{
+    const vec3 inset = vec3(0.5 * texels) / vec3(g_size);
+    return clamp(uvw, inset, 1.0 - inset) + vec3(g_p.wrap.xyz) / vec3(g_size);
+}
+bool outsideBox(vec3 uvw) { return any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0))); }
+bool hasCoarser() { return (g_p.cells.w & FLAG_COARSEST) == 0; }
+// The coarser cascade's texture uvw of a world point (it has the same cells per axis). Kept half a texel inside its
+// box: a finer box may touch a face of the coarser one, and a read past that face would take the opposite face's cells.
+vec3 coarseUvw(vec3 world)
+{
+    const vec3 inset = vec3(0.5) / vec3(g_size);
+    return clamp((world - g_p.coarseBox.xyz) * g_p.coarseInvSize.xyz, inset, 1.0 - inset) + g_p.coarseWrap.xyz;
+}
 
 #if SIM_PASS == 1 || SIM_PASS == 6
 // The corrected value of a field at a cell: now = the field before the step (u_inA), estimate = its semi-Lagrangian
 // step (u_inB), move = the cell's displacement over the step (uvw). An estimate read from outside the box stays.
-vec4 macCormack(vec4 now, vec4 estimate, vec3 uvw, vec3 move, ivec3 size)
+vec4 macCormack(vec4 now, vec4 estimate, vec3 uvw, vec3 move)
 {
     const vec3 from = uvw - move;
-    if (any(lessThan(from, vec3(0.0))) || any(greaterThan(from, vec3(1.0))))
+    if (outsideBox(from))
         return estimate;
-    const vec4 corrected = estimate + 0.5 * (now - textureLod(u_inB, uvw + move, 0.0));
-    const ivec3 base = ivec3(floor(from * vec3(size) - 0.5));
+    const vec4 corrected = estimate + 0.5 * (now - textureLod(u_inB, texUvw(uvw + move, 1.0), 0.0));
+    const ivec3 base = ivec3(floor(from * vec3(g_size) - 0.5));
     vec4 lo = vec4(1e30), hi = vec4(-1e30);
     for (int k = 0; k < 8; ++k)
     {
-        const vec4 t = texelFetch(u_inA, clamp(base + ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1), ivec3(0), size - 1), 0);
+        const vec4 t = texelFetch(u_inA, texelClamped(base + ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1)), 0);
         lo = min(lo, t);
         hi = max(hi, t);
     }
     return clamp(corrected, lo, hi);
 }
 
-// The source's share (0..1) at a world position. A source under the ground is lifted onto it: no source feeds solid cells.
-float sourceWeight(vec3 world, vec3 invBox)
+// What the sources add at a world position this step: x = density, y = temperature. A source under the ground is
+// lifted onto it: no source feeds solid cells.
+// A SOURCE SMALLER THAN THE CELLS: the sphere is read at the cells' centres, so one under about 1.5 cells in radius fed a
+// cell or none, by where it lay on the grid. It is widened to "Source min radius (cells)" at its full rate: the
+// restriction's rule (a coarser cell takes the densest of the finer ones), so a source makes the same smoke in a coarse
+// cascade as its smoke from a finer cascade becomes there.
+vec2 sourcesAt(vec3 world, vec3 invBox)
 {
-    vec3 centre = u_source.xyz;
-    centre.y = max(centre.y, u_box.y + textureLod(u_ground, (centre.xz - u_box.xz) * invBox.xz, 0.0).r + 0.5 * u_source.w);
-    return 1.0 - smoothstep(0.5 * u_source.w, u_source.w, distance(world, centre));
+    vec2 sum = vec2(0.0);
+    const float smallest = g_p.extra.w * g_p.box.w;
+    SmokeSourceList list = SmokeSourceList(g_p.sources); // a reference cannot be const
+    for (int i = 0; i < g_p.scroll.w; ++i)
+    {
+        const SmokeSource s = list.s[i];
+        const float radius = max(s.radius, smallest);
+        const vec2 across = world.xz - s.pos.xz;
+        if (dot(across, across) >= radius * radius)
+            continue;
+        vec3 centre = s.pos;
+        const vec2 uv = (centre.xz - g_p.box.xz) * invBox.xz;
+        if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
+            centre.y = max(centre.y, g_p.box.y + textureLod(u_ground, uv, 0.0).r + 0.5 * s.radius);
+        sum += vec2(s.rate, s.heat) * (1.0 - smoothstep(0.5 * radius, radius, distance(world, centre)));
+    }
+    return sum * g_p.wind.w;
 }
 #endif
 
@@ -127,7 +218,7 @@ bool solidCell(ivec3 q, float cell)
 // The noise potential's three components at p (lattice units), drifting with time.
 vec3 potential(vec3 p)
 {
-    const vec3 q = p + vec3(0.0, u_forces.w * 0.15, 0.0);
+    const vec3 q = p + vec3(0.0, g_p.forces.w * 0.15, 0.0);
     return vec3(smokeValueNoise(q, 11u), smokeValueNoise(q + 31.7, 23u), smokeValueNoise(q - 17.3, 37u));
 }
 
@@ -143,24 +234,24 @@ vec3 curlNoise(vec3 p)
 
 // The velocity's curl at cell q x 2 cells (the caller's use is scale free), by central differences; the neighbours past a
 // face repeat the face's cell.
-vec3 vorticity(ivec3 q, ivec3 last)
+vec3 vorticity(ivec3 q)
 {
-    q = clamp(q, ivec3(0), last);
-    const vec3 dx = texelFetch(u_inA, min(q + ivec3(1, 0, 0), last), 0).xyz - texelFetch(u_inA, max(q - ivec3(1, 0, 0), ivec3(0)), 0).xyz;
-    const vec3 dy = texelFetch(u_inA, min(q + ivec3(0, 1, 0), last), 0).xyz - texelFetch(u_inA, max(q - ivec3(0, 1, 0), ivec3(0)), 0).xyz;
-    const vec3 dz = texelFetch(u_inA, min(q + ivec3(0, 0, 1), last), 0).xyz - texelFetch(u_inA, max(q - ivec3(0, 0, 1), ivec3(0)), 0).xyz;
+    q = clamp(q, ivec3(0), g_size - 1);
+    const vec3 dx = texelFetch(u_inA, texelClamped(q + ivec3(1, 0, 0)), 0).xyz - texelFetch(u_inA, texelClamped(q - ivec3(1, 0, 0)), 0).xyz;
+    const vec3 dy = texelFetch(u_inA, texelClamped(q + ivec3(0, 1, 0)), 0).xyz - texelFetch(u_inA, texelClamped(q - ivec3(0, 1, 0)), 0).xyz;
+    const vec3 dz = texelFetch(u_inA, texelClamped(q + ivec3(0, 0, 1)), 0).xyz - texelFetch(u_inA, texelClamped(q - ivec3(0, 0, 1)), 0).xyz;
     return vec3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x);
 }
 
 // VORTICITY CONFINEMENT: an acceleration (m/s2) that turns the flow around the places where it already turns most, so
 // the small eddies that the advection smooths away keep their spin.
-vec3 vorticityConfinement(ivec3 id, ivec3 last)
+vec3 vorticityConfinement(ivec3 id)
 {
-    const vec3 w = vorticity(id, last);
+    const vec3 w = vorticity(id);
     const vec3 gradient = vec3(
-        length(vorticity(id + ivec3(1, 0, 0), last)) - length(vorticity(id - ivec3(1, 0, 0), last)),
-        length(vorticity(id + ivec3(0, 1, 0), last)) - length(vorticity(id - ivec3(0, 1, 0), last)),
-        length(vorticity(id + ivec3(0, 0, 1), last)) - length(vorticity(id - ivec3(0, 0, 1), last)));
+        length(vorticity(id + ivec3(1, 0, 0))) - length(vorticity(id - ivec3(1, 0, 0))),
+        length(vorticity(id + ivec3(0, 1, 0))) - length(vorticity(id - ivec3(0, 1, 0))),
+        length(vorticity(id + ivec3(0, 0, 1))) - length(vorticity(id - ivec3(0, 0, 1))));
     const float len = length(gradient);
     if (len < 1e-5)
         return vec3(0.0);
@@ -170,66 +261,67 @@ vec3 vorticityConfinement(ivec3 id, ivec3 last)
 
 void main()
 {
-    const ivec3 id = ivec3(gl_GlobalInvocationID);
-    const ivec3 size = ivec3(u_cells.xyz);
+    g_p = SmokeSimParams(u_params);
+    g_size = g_p.cells.xyz;
+    const ivec3 id = ivec3(gl_GlobalInvocationID); // a cell of the box
+    const ivec3 size = g_size;
     if (any(greaterThanEqual(id, size)))
         return;
-    const float cell = u_box.w;
+    const float cell = g_p.box.w;
     const vec3 uvw = (vec3(id) + 0.5) / vec3(size);
-    const vec3 invBox = 1.0 / (vec3(size) * cell); // 1 / the box's size (m)
-    const float dt = u_wind.w;
+    const vec3 boxSize = vec3(size) * cell;
+    const vec3 invBox = 1.0 / boxSize;
+    const float dt = g_p.wind.w;
+    const ivec3 texel = texelOf(id);
 
 #if SIM_PASS == 0
-    // Past a face the read repeats the face's cell (clamp): the inflow has the edge's velocity and temperature.
-    imageStore(u_out, id, textureLod(u_inA, uvw - texelFetch(u_inB, id, 0).xyz * dt * invBox, 0.0));
+    // What comes in through a face has the coarser cascade's velocity and temperature (the coarsest: the face's cell).
+    const vec3 from = uvw - texelFetch(u_inB, texel, 0).xyz * dt * invBox;
+    vec4 state;
+    if (outsideBox(from) && hasCoarser())
+        state = textureLod(u_coarseVelocity, coarseUvw(g_p.box.xyz + from * boxSize), 0.0);
+    else
+        state = textureLod(u_inA, texUvw(from, 1.0), 0.0);
+    imageStore(u_out, texel, state);
 
 #elif SIM_PASS == 1
-    const vec3 world = u_box.xyz + (vec3(id) + 0.5) * cell;
-    const vec4 now = texelFetch(u_inA, id, 0);
-    const vec4 state = macCormack(now, texelFetch(u_inB, id, 0), uvw, now.xyz * dt * invBox, size);
+    const vec3 world = g_p.box.xyz + (vec3(id) + 0.5) * cell;
+    const vec4 now = texelFetch(u_inA, texel, 0);
+    const vec4 state = macCormack(now, texelFetch(u_inB, texel, 0), uvw, now.xyz * dt * invBox);
     vec3 v = state.xyz;
     // No heat under the ground: nothing moves it there, and the advection above would read it.
     const bool solid = (float(id.y) + 0.5) * cell < textureLod(u_ground, uvw.xz, 0.0).r;
-    const float temperature = solid ? 0.0 : max(state.w * u_extra.z + u_extra.w * sourceWeight(world, invBox), 0.0);
-    v.y += (u_forces.x * temperature - u_extra.y * texelFetch(u_inC, id, 0).r) * dt;
-    v += (u_wind.xyz - v) * u_forces.y;
-    v += curlNoise(world * u_rates.w) * (u_forces.z * dt);
-    // Only where smoke is near (the mean of 4 x 4 x 4 cells: 0 at the box's faces). It adds energy, and each eddy it spins
-    // up makes it stronger, so it is LIMITED: it makes no speed above the fastest of the cell and its 6 neighbours.
-    const float smokeNear = min(textureLod(u_inC, uvw, 2.0).r * 32.0, 1.0);
-    if (u_extra.x > 0.0 && smokeNear > 0.0)
+    const float temperature = solid ? 0.0 : max(state.w * g_p.rates.y + sourcesAt(world, invBox).y, 0.0);
+    v.y += (g_p.forces.x * temperature - g_p.extra.y * texelFetch(u_inC, texel, 0).r) * dt;
+    v += (g_p.wind.xyz - v) * g_p.forces.y;
+    v += curlNoise(world * g_p.rates.w) * (g_p.forces.z * dt);
+    // Only where smoke is near (the mean of 4 x 4 x 4 cells). It adds energy, and each eddy it spins up makes it
+    // stronger, so it is LIMITED: it makes no speed above the fastest of the cell and its 6 neighbours.
+    const float smokeNear = min(textureLod(u_inC, texUvw(uvw, 4.0), 2.0).r * 32.0, 1.0);
+    if (g_p.extra.x > 0.0 && smokeNear > 0.0)
     {
-        const ivec3 last = size - 1;
         float limit = dot(v, v);
         for (int k = 0; k < 6; ++k)
         {
             ivec3 o = ivec3(0);
             o[k >> 1] = (k & 1) * 2 - 1;
-            const vec3 n = texelFetch(u_inA, clamp(id + o, ivec3(0), last), 0).xyz;
+            const vec3 n = texelFetch(u_inA, texelClamped(id + o), 0).xyz;
             limit = max(limit, dot(n, n));
         }
-        v += vorticityConfinement(id, last) * (u_extra.x * smokeNear * dt);
+        v += vorticityConfinement(id) * (g_p.extra.x * smokeNear * dt);
         const float speed2 = dot(v, v);
         if (speed2 > limit)
             v *= sqrt(limit / speed2);
     }
-    v *= u_rates.z;
-    SmokeDisturberList list = SmokeDisturberList(u_disturbers); // a reference cannot be const
-    for (uint i = 0u; i < u_cells.w; ++i)
+    v *= g_p.rates.z;
+    SmokeDisturberList list = SmokeDisturberList(g_p.disturbers); // a reference cannot be const
+    for (int i = 0; i < g_p.wrap.w; ++i)
     {
         const SmokeDisturber d = list.d[i];
         const float w = (1.0 - smoothstep(0.5 * d.radius, d.radius, distance(world, d.pos))) * d.strength;
         v = mix(v, d.velocity, w);
     }
-    imageStore(u_out, id, vec4(groundVelocity(v, id, uvw, cell), temperature));
-
-#elif SIM_PASS == 2
-    // The neighbours past a face repeat the face's cell (clamp): no flow is made up there.
-    const ivec3 last = size - 1;
-    const float dx = texelFetch(u_inA, min(id + ivec3(1, 0, 0), last), 0).x - texelFetch(u_inA, max(id - ivec3(1, 0, 0), ivec3(0)), 0).x;
-    const float dy = texelFetch(u_inA, min(id + ivec3(0, 1, 0), last), 0).y - texelFetch(u_inA, max(id - ivec3(0, 1, 0), ivec3(0)), 0).y;
-    const float dz = texelFetch(u_inA, min(id + ivec3(0, 0, 1), last), 0).z - texelFetch(u_inA, max(id - ivec3(0, 0, 1), ivec3(0)), 0).z;
-    imageStore(u_out, id, vec4((dx + dy + dz) * (0.5 / cell)));
+    imageStore(u_out, texel, vec4(groundVelocity(v, id, uvw, cell), temperature));
 
 #elif SIM_PASS == 3 || SIM_PASS == 4
     // The pressure's six neighbours: 0 outside the box (open), the cell's own pressure in the ground (a wall).
@@ -238,7 +330,7 @@ void main()
 #else
     #define SIM_PRESSURE u_inB
 #endif
-    const float own = texelFetch(SIM_PRESSURE, id, 0).r;
+    const float own = texelFetch(SIM_PRESSURE, texel, 0).r;
     float p[6];
     for (int k = 0; k < 6; ++k)
     {
@@ -250,34 +342,90 @@ void main()
         else if (solidCell(q, cell))
             p[k] = own;
         else
-            p[k] = texelFetch(SIM_PRESSURE, q, 0).r;
+            p[k] = texelFetch(SIM_PRESSURE, texelOf(q), 0).r;
     }
 #if SIM_PASS == 3
-    const float divergence = texelFetch(u_inB, id, 0).r;
-    imageStore(u_out, id, vec4((p[0] + p[1] + p[2] + p[3] + p[4] + p[5] - divergence * cell * cell) * (1.0 / 6.0)));
+    // The divergence of pass 1's velocity (u_inB), here and not in a pass and an image of its own: the solve is two
+    // iterations. The neighbours past a face repeat the face's cell: no flow is made up there.
+    const float dx = texelFetch(u_inB, texelClamped(id + ivec3(1, 0, 0)), 0).x - texelFetch(u_inB, texelClamped(id - ivec3(1, 0, 0)), 0).x;
+    const float dy = texelFetch(u_inB, texelClamped(id + ivec3(0, 1, 0)), 0).y - texelFetch(u_inB, texelClamped(id - ivec3(0, 1, 0)), 0).y;
+    const float dz = texelFetch(u_inB, texelClamped(id + ivec3(0, 0, 1)), 0).z - texelFetch(u_inB, texelClamped(id - ivec3(0, 0, 1)), 0).z;
+    const float divergence = (dx + dy + dz) * (0.5 / cell);
+    imageStore(u_out, texel, vec4((p[0] + p[1] + p[2] + p[3] + p[4] + p[5] - divergence * cell * cell) * (1.0 / 6.0)));
 #else
     const vec3 gradient = vec3(p[1] - p[0], p[3] - p[2], p[5] - p[4]) * (0.5 / cell);
-    const vec4 state = texelFetch(u_inA, id, 0);
-    imageStore(u_out, id, vec4(groundVelocity(state.xyz - gradient, id, uvw, cell), state.w));
+    const vec4 state = texelFetch(u_inA, texel, 0);
+    imageStore(u_out, texel, vec4(groundVelocity(state.xyz - gradient, id, uvw, cell), state.w));
 #endif
 
 #elif SIM_PASS == 5
-    // Nothing comes in through a face.
-    const vec3 from = uvw - texelFetch(u_inB, id, 0).xyz * dt * invBox;
-    imageStore(u_out, id, vec4(any(lessThan(from, vec3(0.0))) || any(greaterThan(from, vec3(1.0))) ? 0.0 : textureLod(u_inA, from, 0.0).r));
+    // What comes in through a face is the coarser cascade's smoke (the coarsest: none).
+    const vec3 from = uvw - texelFetch(u_inB, texel, 0).xyz * dt * invBox;
+    float density;
+    if (!outsideBox(from))
+        density = textureLod(u_inA, texUvw(from, 1.0), 0.0).r;
+    else
+        density = hasCoarser() ? textureLod(u_coarseDensity, coarseUvw(g_p.box.xyz + from * boxSize), 0.0).r : 0.0;
+    imageStore(u_out, texel, vec4(density));
 
-#else
-    const vec3 world = u_box.xyz + (vec3(id) + 0.5) * cell;
-    const vec3 move = texelFetch(u_inC, id, 0).xyz * dt * invBox;
-    float density = macCormack(vec4(texelFetch(u_inA, id, 0).r), vec4(texelFetch(u_inB, id, 0).r), uvw, move, size).r;
-    density *= u_rates.x;
-    density += u_rates.y * sourceWeight(world, invBox);
-    // 0 in the outermost cells, whole from FADE_CELLS inside.
-    const ivec3 edge = min(id, size - 1 - id);
-    density *= clamp(float(min(min(edge.x, edge.y), edge.z)) * (1.0 / FADE_CELLS), 0.0, 1.0);
+#elif SIM_PASS == 6
+    const vec3 world = g_p.box.xyz + (vec3(id) + 0.5) * cell;
+    const vec3 move = texelFetch(u_inC, texel, 0).xyz * dt * invBox;
+    float density = macCormack(vec4(texelFetch(u_inA, texel, 0).r), vec4(texelFetch(u_inB, texel, 0).r), uvw, move).r;
+    // The ground fog's density here is a FLOOR that comes back: the smoke above it decays ("Dissipation"), a density
+    // under it (fog that was pushed away) goes back to it at "Clipmap restore". A CELL THAT CAME IN this frame (the box
+    // moved, a new map: the scroll pass's test) takes the whole floor at once: new ground has its fog from the first frame.
+    float fog = 0.0;
+    if (g_p.fog.x > 0.0)
+    {
+        float below;
+        fog = groundFogSigma(world, below) * g_p.fog.x;
+    }
+    // So does air that the flow brought in through a face of the COARSEST cascade this step (there is nothing outside
+    // it to read): with the wind into a face, that side's fog was replaced by clear air faster than it came back.
+    const ivec3 was = id + g_p.scroll.xyz; // the cell in the last frame's box
+    const bool cameIn = (g_p.cells.w & FLAG_NEW) != 0 || any(lessThan(was, ivec3(0))) || any(greaterThanEqual(was, size))
+        || (!hasCoarser() && outsideBox(uvw - move));
+    density = density > fog ? fog + (density - fog) * g_p.rates.x : density + (fog - density) * (cameIn ? 1.0 : g_p.fog.y);
+    density += sourcesAt(world, invBox).x;
     // None under the ground (half a cell of slack: the smoke touches the surface).
     if ((float(id.y) + 1.0) * cell < textureLod(u_ground, uvw.xz, 0.0).r)
         density = 0.0;
-    imageStore(u_out, id, vec4(clamp(density, 0.0, 1.0)));
+    imageStore(u_out, texel, vec4(clamp(density, 0.0, 1.0)));
+
+#elif SIM_PASS == 7
+    const ivec3 was = id + g_p.scroll.xyz; // the cell in the last frame's box
+    if ((g_p.cells.w & FLAG_NEW) == 0 && all(greaterThanEqual(was, ivec3(0))) && all(lessThan(was, size)))
+        return; // the box still holds it: its texel is the same
+    vec4 state = vec4(0.0);
+    float density = 0.0;
+    if (hasCoarser())
+    {
+        const vec3 at = coarseUvw(g_p.box.xyz + (vec3(id) + 0.5) * cell);
+        state = textureLod(u_coarseVelocity, at, 0.0);
+        density = textureLod(u_coarseDensity, at, 0.0).r;
+    }
+    imageStore(u_out, texel, state);
+    imageStore(u_outB, texel, vec4(0.0));
+    imageStore(u_outC, texel, vec4(density));
+
+#else
+    // id = a cell of the COARSER cascade (the same cells per axis, twice the cell): its centre is the common corner of 8
+    // of this cascade's cells, so one trilinear read there is their mean.
+    const vec3 world = g_p.coarseBox.xyz + (vec3(id) + 0.5) * (2.0 * cell);
+    const vec3 inFine = (world - g_p.box.xyz) * invBox;
+    if (outsideBox(inFine))
+        return;
+    const ivec3 coarseTexel = (id + ivec3(round(g_p.coarseWrap.xyz * vec3(size)))) % size;
+    const vec3 at = inFine + vec3(g_p.wrap.xyz) / vec3(size);
+    imageStore(u_out, coarseTexel, textureLod(u_inA, at, 0.0));
+    // THE DENSITY is THE DENSEST of the 8 cells, not their mean: the mean keeps the smoke's mass, but smoke smaller than
+    // a coarser cell then goes thin at once (a puff of half a cell: an eighth of its density) and is gone from view. Smoke
+    // that fills its 8 cells evenly does not change; small smoke gains mass at each cascade it crosses.
+    const ivec3 base = ivec3(round(inFine * vec3(size))) - 1; // the 8 cells around the common corner
+    float densest = 0.0;
+    for (int k = 0; k < 8; ++k)
+        densest = max(densest, texelFetch(u_inB, texelClamped(base + ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1)), 0).r);
+    imageStore(u_outB, coarseTexel, vec4(densest));
 #endif
 }

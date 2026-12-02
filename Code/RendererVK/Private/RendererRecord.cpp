@@ -1537,17 +1537,24 @@ void RendererState::recordPostSceneCompute(uint32 frameIdx, vk::CommandBuffer pr
         static constexpr const char* AO_PHASES[] = { "RTAO trace", "RTAO temporal", "RTAO blur" };
         static constexpr const char* CLOUD_PHASES[] = { "Cloud march", "Cloud temporal" };
         static constexpr const char* TREE_PHASES[] = { "Far trees march", "Far trees temporal", "Far trees upsample" };
+        static constexpr const char* SMOKE_PHASES[] = { "Smoke march", "Smoke temporal" };
         const uint32 treePhases = treeParams ? m_treeVolume.marchPrepare(primary, *treeParams) : 0u;
-        const oc::array<Pass, 3> passes{
+        const oc::array<Pass, 4> passes{
             Pass{ "RTAO", m_rtaoParams.enabled ? m_rtaoPipeline.numPhases() : 0u, AO_PHASES },
             Pass{ "Cloud march", cloudsEnabled() ? CloudPipeline::NUM_PHASES : 0u, CLOUD_PHASES },
             Pass{ "Far trees", treePhases, TREE_PHASES },
+            Pass{ "Smoke march", smokeActive() ? SmokePipeline::NUM_MARCH_PHASES : 0u, SMOKE_PHASES },
         };
         const auto recordPhase = [&](uint32 pass, uint32 phase)
         {
             if (pass == 2)
             {
                 m_treeVolume.recordMarchPhase(primary, frameIdx, phase, *treeParams);
+                return;
+            }
+            if (pass == 3)
+            {
+                recordSmokeMarch(frameIdx, phase); // straight into the primary
                 return;
             }
             const vk::CommandBuffer secondary = (pass == 0 ? frameData.aoCommandBuffers[phase] : frameData.cloudCommandBuffers[phase]).getCommandBuffer();
@@ -2095,17 +2102,10 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
     recordSceneOpaqueToSampled(vkCommandBuffer, sceneColor, 0);
     m_gpuProfiler.endScope(vkCommandBuffer); // Scene opaque
 
-    // RTAO, the cloud march + temporal and the far-tree march, interleaved: each reads this frame's (now read-only)
-    // depth; the "Cloud apply" / "Far trees apply" scene stages composite the latter two.
+    // RTAO, the cloud march + temporal, the far-tree march and the smoke march + temporal, interleaved: each reads this
+    // frame's (now read-only) depth; the "Cloud apply" / "Far trees apply" / "Smoke apply" scene stages composite the
+    // latter three.
     recordPostSceneCompute(frameIdx, vkCommandBuffer);
-
-    // The smoke march + temporal pass: reads this frame's depth; the "Smoke apply" scene stage composites it.
-    if (smokeActive())
-    {
-        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke march");
-        recordSmokeMarch(frameIdx);
-        m_gpuProfiler.endScope(vkCommandBuffer);
-    }
 
     // The union march's interval pass + the half-res march: their render passes begin/end HERE (a
     // secondary cannot begin one), the draws are cached secondaries (recordForceMarch). Gated like the
@@ -2298,22 +2298,8 @@ void RendererState::recordCommandBuffers()
         vkCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &memoryBarrier });
     }
 
-    // A smoke volume's fill (a new volume; at most one per frame), before every reader of the volumes.
-    if (m_smokePipeline.hasWork())
-    {
-        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke fill");
-        m_smokePipeline.record(commandBuffer, frameIdx);
-        m_gpuProfiler.endScope(vkCommandBuffer);
-    }
-    // The smoke simulation's step, before every reader of the volumes.
-    if (smokeSimActive())
-    {
-        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke sim");
-        recordSmokeSim(frameIdx);
-        m_gpuProfiler.endScope(vkCommandBuffer);
-    }
-    // The ground fog's step (this frame's cascades: buildUboSmoke), before every reader of its map (the sun shadow, the
-    // smoke march). A frame without it drops the map: the next step starts a new one.
+    // The ground fog's step (this frame's cascades: buildUboSmoke), before every reader of its map (the smoke simulation,
+    // the sun shadow, the smoke march). A frame without it drops the map: the next step starts a new one.
     if (m_groundFogActive)
     {
         m_gpuProfiler.beginScope(vkCommandBuffer, "Ground fog");
@@ -2322,6 +2308,13 @@ void RendererState::recordCommandBuffers()
     }
     else
         m_groundFogMapTexel = 0.0f;
+    // The smoke clipmap's scroll and simulation step (as updateSmokeFrame planned them), before every reader of it.
+    if (m_smokePipeline.hasSimWork())
+    {
+        m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke sim");
+        recordSmokeSim(frameIdx);
+        m_gpuProfiler.endScope(vkCommandBuffer);
+    }
     // The smoke's sun optical-depth volume (this frame's cascades: buildUboSmoke), before every reader (the scene, the
     // smoke march).
     if (m_smokeShadowActive)

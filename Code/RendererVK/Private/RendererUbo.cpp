@@ -1040,7 +1040,7 @@ void RendererState::buildUboSmoke()
         }
     }
 
-    m_smokeShadowActive = s.enabled && s.shadows && (m_smokePipeline.getSlotCount() > 0 || (m_groundFogActive && s.groundFogShadow));
+    m_smokeShadowActive = s.enabled && s.shadows && (m_smokePipeline.getCascadeCount() > 0 || (m_groundFogActive && s.groundFogShadow));
     if (!m_smokeShadowActive)
         return;
 
@@ -2590,25 +2590,41 @@ void RendererState::registerUboValues(UboBlock& list)
         list.addArray("smoke_shadowV", SmokePipeline::SHADOW_CASCADES, [this](uint32 i) { return m_smokeShadowV[i]; }, UboLive);
         list.addArray("smoke_shadowW", SmokePipeline::SHADOW_CASCADES, [this](uint32 i) { return m_smokeShadowW[i]; }, UboLive);
         list.add("smoke_shadowActive", [this] { return m_smokeShadowActive; }, UboLive);
-        // ---- Ground fog ("Smoke/Ground fog"; ground_fog.inc.glsl): the thickness map's lookup per cascade (buildUboSmoke:
-        // uv of a point relative to the centre view's camera = p.xz x .x + .yz; .w = the texel, m), whether the map lives
-        // and whether it is in the sun optical-depth volume (live), the layer's look and its march.
+        // THE MARCH's tweaks (smoke_march.cs.glsl, cloud_temporal.cs.glsl SMOKE_TEMPORAL), all lockable: locked, they are
+        // constants in the shaders (a gain of 0 or a switch that is off compiles its path out).
         const SmokeParams& s = Globals::settings.smoke;
+        list.add("smoke_albedo", [&s] { return s.albedo * s.albedoIntensity; }, s.albedo, s.albedoIntensity);
+        list.add("smoke_stepCells", [&s] { return glm::max(s.stepCells, 0.25f); }, s.stepCells);
+        list.add("smoke_stepGrowth", [&s] { return glm::max(s.stepGrowth, 0.0f); }, s.stepGrowth); // a share of the distance
+        list.add("smoke_maxSteps", [&s] { return oc::max(s.maxSteps, 1); }, s.maxSteps);
+        list.add("smoke_anisotropy", [&s] { return glm::clamp(s.anisotropy, -0.9f, 0.9f); }, s.anisotropy);
+        list.add("smoke_localLights", [&s] { return glm::max(s.localLights, 0.0f); }, s.localLights); // a gain; 0 = none
+        list.add("smoke_localLightShadows", s.localLightShadows);
+        list.add("smoke_giAmbient", s.giAmbient); // the ambient light from the GI probes (off: the sky SH alone)
+        list.add("smoke_ambientOcclusion", [&s] { return glm::clamp(s.ambientOcclusion, 0.0f, 1.0f); }, s.ambientOcclusion); // the smoke's own, on the ambient light
+        list.add("smoke_temporalBlend", [&s] { return glm::clamp(s.temporalBlend, 0.0f, 0.98f); }, s.temporalBlend);
+        list.add("smoke_spatialFilter", [&s] { return glm::clamp(s.spatialFilter, 0.0f, 1.0f); }, s.spatialFilter);
+        // ---- Ground fog ("Smoke/Ground fog"; ground_fog.inc.glsl): the thickness map's lookup per cascade (buildUboSmoke:
+        // uv of a point relative to the centre view's camera = p.xz x .x + .yz; .w = the texel, m) and whether the map
+        // lives (live), the layer's look and its march (lockable).
         list.addArray("groundFog_uv", SmokePipeline::GROUND_FOG_CASCADES, [this](uint32 i) { return m_groundFogUv[i]; }, UboLive);
         list.add("groundFog_active", [this] { return m_groundFogActive; }, UboLive);
-        list.add("groundFog_shadow", [this, &s] { return m_groundFogActive && m_smokeShadowActive && s.groundFogShadow; }, UboLive);
+        // The fog is part of the smoke clipmap's density (the simulation holds it there): the readers then draw the fog
+        // itself only where the clipmap does not hold it (smokeClipmapCover). Not with the simulation off or without a
+        // clipmap: nothing would put the fog into it.
+        list.add("groundFog_inClipmap", [this, &s] { return m_groundFogActive && s.simulate && m_smokePipeline.getCascadeCount() > 0; }, UboLive);
+        // "Casts sun shadow" (the fog in the sun optical-depth volume) and "Terrain shadow" (on the fog): lockable
+        // switches - locked off, their code is not in the shaders.
+        list.add("groundFog_castShadow", s.groundFogShadow);
+        list.add("groundFog_terrainShadow", s.groundFogTerrainShadow);
         list.add("groundFog_albedo", [&s] { return s.groundFogAlbedo * s.groundFogAlbedoIntensity; }, s.groundFogAlbedo, s.groundFogAlbedoIntensity);
         list.add("groundFog_extinction", [&s] { return glm::max(s.groundFogExtinction, 0.0f); }, s.groundFogExtinction);
         list.add("groundFog_topSoftness", [&s] { return glm::clamp(s.groundFogTopSoftness, 0.02f, 1.0f); }, s.groundFogTopSoftness);
-        list.add("groundFog_topNoise", [&s] { return glm::clamp(s.groundFogTopNoise, 0.0f, 1.0f); }, s.groundFogTopNoise);
-        list.add("groundFog_invNoiseSize", [&s] { return 1.0f / glm::max(s.groundFogNoiseSize, 1.0f); }, s.groundFogNoiseSize);        // The highest top a column can have: the max thickness x the noise's top factor (the readers' early out).
-        list.add("groundFog_maxTop", [&s] { return glm::max(s.groundFogMaxThickness, 1.0f) * (1.0f + 0.5f * glm::clamp(s.groundFogTopNoise, 0.0f, 1.0f)); },
-            s.groundFogMaxThickness, s.groundFogTopNoise);
+        list.add("groundFog_maxThickness", [&s] { return glm::max(s.groundFogMaxThickness, 1.0f); }, s.groundFogMaxThickness); // the readers' early out
         list.add("groundFog_maxDistance", [&s] { return glm::max(s.groundFogMaxDistance, 1.0f); }, s.groundFogMaxDistance);
         list.add("groundFog_step", [&s] { return glm::max(s.groundFogStep, 0.1f); }, s.groundFogStep);
         list.add("groundFog_stepGrowth", [&s] { return glm::max(s.groundFogStepGrowth, 0.0f); }, s.groundFogStepGrowth);
         list.add("groundFog_maxSteps", [&s] { return oc::max(s.groundFogMaxSteps, 1); }, s.groundFogMaxSteps);
-        list.add("groundFog_terrainShadow", s.groundFogTerrainShadow);
     }
     {
         // ---- Snow ("Weather/Snow"; snow.inc.glsl): the snowpack table this slot reads (advanceWeather -> uploadSnowTable),

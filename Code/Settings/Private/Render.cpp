@@ -294,8 +294,8 @@ void Settings::registerGrass(GrassParams& s)
 void Settings::registerSmoke(SmokeParams& s)
 {
     Tweak::boolean("Smoke", "Enabled", &s.enabled);
-    Tweak::floatVar("Smoke", "Max distance (m)", &s.maxDistance, 16.0f, 4000.0f, 1.0f);
     Tweak::floatVar("Smoke", "Step (cells)", &s.stepCells, 0.25f, 4.0f, 0.05f);
+    Tweak::floatVar("Smoke", "Step growth", &s.stepGrowth, 0.0f, 0.2f, 0.001f);
     Tweak::intVar("Smoke", "Max steps", &s.maxSteps, 8, 512);
     Tweak::floatVar("Smoke", "Temporal blend", &s.temporalBlend, 0.0f, 0.98f, 0.01f);
     Tweak::floatVar("Smoke", "Spatial filter", &s.spatialFilter, 0.0f, 1.0f, 0.01f);
@@ -303,6 +303,8 @@ void Settings::registerSmoke(SmokeParams& s)
     Tweak::color3("Smoke", "Albedo", &s.albedo, &s.albedoIntensity);
     Tweak::floatVar("Smoke", "Local lights", &s.localLights, 0.0f, 16.0f, 0.01f);
     Tweak::boolean("Smoke", "Local light shadows", &s.localLightShadows);
+    Tweak::boolean("Smoke", "GI ambient", &s.giAmbient);
+    Tweak::floatVar("Smoke", "Ambient occlusion", &s.ambientOcclusion, 0.0f, 1.0f, 0.01f);
     Tweak::boolean("Smoke/Shadows", "Enabled", &s.shadows);
     Tweak::floatVar("Smoke/Shadows", "Near size (m)", &s.shadowNearSize, 16.0f, 512.0f, 1.0f);
     Tweak::floatVar("Smoke/Shadows", "Far size (m)", &s.shadowFarSize, 128.0f, 8192.0f, 8.0f);
@@ -317,26 +319,28 @@ void Settings::registerSmoke(SmokeParams& s)
     Tweak::floatVar("Smoke/Simulation", "Dissipation (1/s)", &s.simDissipation, 0.0f, 5.0f, 0.005f);
     Tweak::floatVar("Smoke/Simulation", "Velocity damping (1/s)", &s.simDamping, 0.0f, 10.0f, 0.01f);
     Tweak::floatVar("Smoke/Simulation", "Vorticity", &s.simVorticity, 0.0f, 20.0f, 0.05f);
-    Tweak::intVar("Smoke/Simulation", "Pressure iterations", &s.simPressureIterations, 2, 64);
     Tweak::boolean("Smoke/Simulation", "Camera disturbs", &s.simCameraDisturbs);
     Tweak::floatVar("Smoke/Simulation", "Camera radius (m)", &s.simCameraRadius, 0.25f, 8.0f, 0.05f);
-    Tweak::boolean("Smoke/Debug", "Debug volume simulated", &s.debugSimulate);
+    Tweak::boolean("Smoke/Clipmap", "Enabled", &s.clipmap);
+    Tweak::intVar("Smoke/Clipmap", "Cascades", &s.clipmapCascades, 1, 4);
+    Tweak::intVar("Smoke/Clipmap", "Cascade bricks", &s.clipmapBricks, 4, 16);
+    Tweak::intVar("Smoke/Clipmap", "Cascade height bricks", &s.clipmapHeightBricks, 2, 16);
+    Tweak::floatVar("Smoke/Clipmap", "Share below focus", &s.clipmapBelowFocus, 0.0f, 0.5f, 0.01f);
+    Tweak::intVar("Smoke/Clipmap", "Finest LOD", &s.clipmapFirstLod, 0, 4);
+    Tweak::floatVar("Smoke/Clipmap", "Extinction (1/m)", &s.extinction, 0.0f, 20.0f, 0.01f);
+    Tweak::floatVar("Smoke/Clipmap", "Source min radius (cells)", &s.clipmapSourceMinCells, 1.5f, 8.0f, 0.05f);
+    Tweak::boolean("Smoke/Debug", "Debug source", &s.debugSource);
     Tweak::floatVar("Smoke/Debug", "Debug source rate (1/s)", &s.debugSourceRate, 0.0f, 10.0f, 0.01f);
     Tweak::floatVar("Smoke/Debug", "Debug source heat (1/s)", &s.debugSourceHeat, 0.0f, 20.0f, 0.01f);
     Tweak::floatVar("Smoke/Debug", "Debug source radius (m)", &s.debugSourceRadius, 0.25f, 8.0f, 0.05f);
-    Tweak::floatVar("Smoke/Debug", "Debug volume extinction (1/m)", &s.debugExtinction, 0.0f, 20.0f, 0.01f);
-    Tweak::boolean("Smoke/Debug", "Debug volume", &s.debugVolume);
-    Tweak::intVar("Smoke/Debug", "Debug volume bricks", &s.debugBricks, 1, 16);
-    Tweak::intVar("Smoke/Debug", "Debug volume LOD", &s.debugLod, 0, 4);
     Tweak::boolean("Smoke/Debug", "Show bounds", &s.showBounds);
     Tweak::boolean("Smoke/Ground fog", "Enabled", &s.groundFog);
     Tweak::floatVar("Smoke/Ground fog", "Extinction (1/m)", &s.groundFogExtinction, 0.0f, 0.5f, 0.001f);
     Tweak::color3("Smoke/Ground fog", "Albedo", &s.groundFogAlbedo, &s.groundFogAlbedoIntensity);
     Tweak::floatVar("Smoke/Ground fog", "Top softness", &s.groundFogTopSoftness, 0.02f, 1.0f, 0.01f);
-    Tweak::floatVar("Smoke/Ground fog", "Top noise", &s.groundFogTopNoise, 0.0f, 1.0f, 0.01f);
-    Tweak::floatVar("Smoke/Ground fog", "Noise size (m)", &s.groundFogNoiseSize, 2.0f, 500.0f, 0.5f);
     Tweak::boolean("Smoke/Ground fog", "Casts sun shadow", &s.groundFogShadow);
     Tweak::boolean("Smoke/Ground fog", "Terrain shadow", &s.groundFogTerrainShadow);
+    Tweak::floatVar("Smoke/Ground fog", "Clipmap restore (1/s)", &s.groundFogClipmapRestore, 0.0f, 20.0f, 0.01f);
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Time scale", &s.groundFogSpeed, 0.0f, 500.0f, 0.1f);
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Formation (m/s)", &s.groundFogFormation, 0.0f, 1.0f, 0.001f);
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Regional fog weight", &s.groundFogRegional, 0.0f, 1.0f, 0.01f);
@@ -344,7 +348,6 @@ void Settings::registerSmoke(SmokeParams& s)
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Max thickness (m)", &s.groundFogMaxThickness, 1.0f, 500.0f, 1.0f);
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Start relief (m)", &s.groundFogStartRelief, 0.5f, 200.0f, 0.5f);
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Flow (m/s per slope)", &s.groundFogFlow, 0.0f, 200.0f, 0.1f);
-    Tweak::floatVar("Smoke/Ground fog/Simulation", "Wind scale", &s.groundFogWindScale, 0.0f, 2.0f, 0.01f);
     Tweak::floatVar("Smoke/Ground fog/Simulation", "Texel (m)", &s.groundFogTexel, 1.0f, 16.0f, 0.5f);
     Tweak::floatVar("Smoke/Ground fog/March", "Max distance (m)", &s.groundFogMaxDistance, 100.0f, 30000.0f, 10.0f);
     Tweak::floatVar("Smoke/Ground fog/March", "Step (m)", &s.groundFogStep, 0.25f, 32.0f, 0.05f);

@@ -1,4 +1,4 @@
-// Value noise for the smoke passes (smoke_fill.cs.glsl, smoke_sim.cs.glsl). Requires mathutils.inc.glsl (pcg3d).
+// Value noise for the smoke passes (smoke_sim.cs.glsl, ground_fog.inc.glsl). Requires mathutils.inc.glsl (pcg3d).
 
 #ifndef SMOKE_NOISE_INC_GLSL
 #define SMOKE_NOISE_INC_GLSL

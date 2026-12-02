@@ -44,7 +44,7 @@ feature you touch BEFORE changing it.**
 | [`Scene.md`](Scene.md) | Per-frame instance flow, scene objects (single meshes, THE SKY DRAW, tree records, per-entity tint), texture + mesh streaming, mesh LODs, draw-list compaction |
 | [`Lighting.md`](Lighting.md) | The scene focus, GI (probes, sky map, irradiance volume), RTAO, the sun cycle (time of day / latitude), long-range sun shadows + their cost, **the atmosphere (the march, humidity haze, multiple scattering)**, aerial perspective |
 | [`Clouds.md`](Clouds.md) | Volumetric clouds |
-| [`Smoke.md`](Smoke.md) | Smoke volumes (`SmokePipeline`): the volume store (the brick grid, the density mips as occupancy, the table), the simulation (MacCormack advection, velocity + temperature, pressure, disturbers, the ground), the march (march, temporal, apply), the sun shadow (the sun optical-depth volume and its readers), the ground fog (the thickness map on the terrain, its step, its place in the march), the debug volume |
+| [`Smoke.md`](Smoke.md) | The smoke (`SmokePipeline`): the clipmap (nested cascades around the camera, toroidal textures, the brick grid, the density mips as occupancy, the table and the lookup), the frame (sources, disturbers, `prepareFrame`), the simulation (MacCormack advection, velocity + temperature, pressure, the ground; how the cascades are joined: in through a face, the restriction, the scroll), the march (march, temporal, apply), the sun shadow (the sun optical-depth volume and its readers), the ground fog (the thickness map on the terrain, its step, its place in the march), the debug source |
 | [`Vegetation.md`](Vegetation.md) | Procedural grass, ground clutter, the wind, tree wind, the far-tree volume |
 | [`PostProcess.md`](PostProcess.md) | Motion vectors, TAA bypass, DLSS, motion blur, colour, bloom |
 | [`Terrain.md`](Terrain.md) | Terrain and ocean integration, river and lake water, the rock material, terrain surface water, the rain occlusion map |
@@ -190,10 +190,9 @@ Desktop, as recorded by `recordCommandBuffers` (`recordPrimaryPreScene` + `recor
 
 ```
 GPU Frame
-  Smoke fill                               (only on a frame that fills a smoke volume; see Smoke.md)
-  Smoke sim                                (while a simulated smoke volume exists and the sim clock runs: one step)
-  Ground fog                               (while the ground fog is active: its thickness map's step)
-  Smoke shadow                             (while a smoke volume or the ground fog casts one: the sun optical-depth volume, both cascades)
+  Ground fog                               (while the ground fog is active: its thickness map's step; see Smoke.md)
+  Smoke sim                                (while the smoke clipmap exists and its boxes moved or the sim clock runs: the scroll + one step; it reads the ground fog's map)
+  Smoke shadow                             (while the smoke clipmap or the ground fog casts one: the sun optical-depth volume, both cascades)
   Skinning → Ocean sim (+ its spray step: particle spawn requests)
     → Far tree shadows                     (the far ring's trees as shadow-billboard casters - cull, prefix, scatter; off: emptied; Scene.md)
     → Shadow cull → Shadow draw            (all three skipped under RT sun shadow; FIRST: they borrow the main cull's buffers, see Scene.md)
@@ -211,8 +210,8 @@ GPU Frame
     → Volumetric fog
     → Scene opaque                         (WRITES the scene depth, then parks it read-only; the voxel march pass is inside it)
     → Far tree bake                        (only while a bake runs; see "Far-tree volume")
-    → Post-scene compute                   (RTAO + cloud march + far-tree march, phase by phase; reads this frame's depth; see below)
-    → Smoke march                          (desktop, while a smoke volume exists or the ground fog is active: the march + its temporal pass; see Smoke.md)
+    → Post-scene compute                   (RTAO + cloud march + far-tree march + smoke march, phase by phase; reads this frame's depth; see below.
+                                            The smoke march: desktop, while the smoke clipmap exists or the ground fog is active; see Smoke.md)
     → Force intervals → Force union march  (own render passes in the primary around cached draw secondaries, half-res, gated on the force enable; see Force)
     → Scene forward → TAA | DLSS (mvec pass + the upscale, see "DLSS")
     → Motion blur (desktop, "Post/Motion blur": tile max only; the composite gathers)
@@ -374,14 +373,15 @@ stats). A ReBAR mapping is uncached for CPU READS: a table the CPU also reads in
 ## Barriers and overlap
 
 A compute->compute barrier waits for ALL earlier compute work in the queue. **The post-scene compute group**
-(`recordPostSceneCompute`: RTAO, the cloud march + temporal, the far-tree march) records the three passes PHASE by
-phase (`RTAOPipeline::recordPhase`, `CloudPipeline::recordPhase`, `TreeVolumePipeline::marchPrepare` /
-`recordMarchPhase`; one cached secondary per phase for RTAO and the clouds) with ONE barrier between phases - their
-union - instead of each pass's own. GPU scope "Post-scene compute", with one child scope per PHASE ("Trace + marches",
-"Temporal passes", "Blur + upsample") and inside each one per PASS ("RTAO trace", "Cloud march", "Far trees march",
-...). In practice the passes of a phase still run one after the other (Nsight GPU Trace), so a pass's stamp is exact.
-"Renderer/Overlap compute" off: the same barriers around each pass alone, each in its own scope ("RTAO", "Cloud
-march", "Far trees") - for per-pass timing. **Measured gain: ~0.01-0.02 ms**: those passes each fill the GPU, only
+(`recordPostSceneCompute`: RTAO, the cloud march + temporal, the far-tree march, the smoke march + temporal) records
+the four passes PHASE by phase (`RTAOPipeline::recordPhase`, `CloudPipeline::recordPhase`,
+`TreeVolumePipeline::marchPrepare` / `recordMarchPhase`, `SmokePipeline::recordMarchPhase`; one cached secondary per
+phase for RTAO and the clouds, the far trees and the smoke straight into the primary) with ONE barrier between phases -
+their union - instead of each pass's own. GPU scope "Post-scene compute", with one child scope per PHASE ("Trace +
+marches", "Temporal passes", "Blur + upsample") and inside each one per PASS ("RTAO trace", "Cloud march", "Far trees
+march", "Smoke march", ...). In practice the passes of a phase still run one after the other (Nsight GPU Trace), so a
+pass's stamp is exact. "Renderer/Overlap compute" off: the same barriers around each pass alone, each in its own scope
+("RTAO", "Cloud march", "Far trees", "Smoke march") - for per-pass timing. **Measured gain: ~0.01-0.02 ms**: those passes each fill the GPU, only
 their tails overlap.
 
 **Tried and dropped:** the cloud shadow + sky recorded after the TLAS build (to run beside it) - no overlap in
@@ -415,7 +415,7 @@ Each feature's details are in its topic file (see [The documentation files](#the
 | Directory | Contents |
 |---|---|
 | `Objects/` | Thin Vulkan wrappers: Device, SwapChain, Buffer, ComputePipeline / GraphicsPipeline, AccelerationStructure, SceneColor (colour + THE scene depth), ShadowMap, GpuProfiler, BakedWorldMap, Texture, Shader, `Allocator.ixx` (`GpuAllocator`), **VrEyeTargets** (the two per-eye LDR composite targets, re-created with the swapchain), ... |
-| `Pipeline/` | One class per pass or feature: StaticMeshGraphics, GIProbe, RTAO, Taa, Dlss (its motion vectors), MotionBlur, Bloom, VolumetricFog, Cloud, Smoke (the smoke volume store and its march, see Smoke.md), EyeAdaptation, Composite, Skinning, DebugLine, BeamCard (the beams' glow as cards, see Lighting.md), Particle, Decal, ForceField, OceanSimulation, TerrainWetness, LightGrid, Grass, Clutter, TreeVolume (the far-tree volume), TreeVoxelFar (the far voxel trees), RainOcclusion, IndirectCull, ShadowCull (both own a DrawCompact), ShadowMapGraphics. **Each registers its own tweaks.** |
+| `Pipeline/` | One class per pass or feature: StaticMeshGraphics, GIProbe, RTAO, Taa, Dlss (its motion vectors), MotionBlur, Bloom, VolumetricFog, Cloud, Smoke (the smoke clipmap, its simulation and march, the ground fog; see Smoke.md), EyeAdaptation, Composite, Skinning, DebugLine, BeamCard (the beams' glow as cards, see Lighting.md), Particle, Decal, ForceField, OceanSimulation, TerrainWetness, LightGrid, Grass, Clutter, TreeVolume (the far-tree volume), TreeVoxelFar (the far voxel trees), RainOcclusion, IndirectCull, ShadowCull (both own a DrawCompact), ShadowMapGraphics. **Each registers its own tweaks.** |
 | `Data/` | The GPU-resident scene, carved out of the Renderer. Streaming and managers: MeshDataManager, TextureManager, TextureStreamer, MeshStreamer, StagingManager, ShaderDatabase, GpuCrashTracker (Aftermath, runtime-loaded, optional), TreeRecordPool (see [Scene.md](Scene.md)). Plus the registries the Renderer owns and delegates to — each takes its frame-wide effects as callbacks (`onGpuIdle` before a buffer is re-created, `onInvalidate` to re-record) and knows nothing about the device or the pipelines: |
 | | **`InstanceStream`** — THE per-frame push surface: the six mapped buffers `renderNode` writes into (transforms, pass masks, LOD bias, mesh instances, first instances, mesh count - the slots the draw-list compaction walks), one set per frame slot, the device-local PREVIOUS transforms + masks the motion vectors read (`recordPrevCopy`), plus the lock-free monotonic instance claim, the transform slot free list and the two capacity growths. **A claim past the capacity is never rolled back** — see the header. **BOTH growths run only in `checkFrameCapacities`, never mid-frame:** re-creating the node buffers after some nodes pushed drops their transforms / masks / biases for that frame (a whole-scene one-frame flicker). A node spawned past the node capacity is skipped by `renderNode` until then. |
 | | **`SharedTable<T>`** — an append-only device-local scene table with slot recycling and a CPU mirror: the mesh infos, the materials and the mesh instance offsets are three instances of it. Growth doubles, re-uploads the mirror and re-records. |

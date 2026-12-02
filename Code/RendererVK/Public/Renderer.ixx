@@ -71,6 +71,10 @@ public:
     // (m/s) by `strength` (0..1), full inside half the radius. Any thread, after beginFrame; the first
     // MAX_SMOKE_DISTURBERS (32) of a frame, the rest are dropped.
     void addSmokeDisturber(const glm::vec3& position, float radius, const glm::vec3& velocity, float strength = 1.0f);
+    // A PLACE THAT MAKES SMOKE this frame (per frame, like a disturber; any thread after beginFrame; the first
+    // MAX_SMOKE_SOURCES): a sphere that adds `rate` density and `heat` temperature per second to the smoke clipmap
+    // ("Smoke/Clipmap"; nothing outside its coarsest cascade). The heat makes the smoke rise.
+    void addSmokeSource(const glm::vec3& position, float radius, float rate, float heat);
     void addDecal(const RendererVKLayout::DecalInfo& decal);
     // THE SNOW'S TRACKS (Snow.md "The deformation"): a foot (a ball of `radius` whose BOTTOM moved from `fromFeet` to
     // `toFeet` this frame) or an impact's CRATER (a bowl of `radius`, at most `depth` deep). Presses the snow where it lies
