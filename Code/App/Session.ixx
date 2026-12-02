@@ -148,8 +148,8 @@ export class Session
 {
     // The free-fly camera's start.
     // TEMPORARY (the ground fog's test spot). The start to put back: { 8319.5f, 72.7f, 1801.4f }, { -0.74f, -0.20f, -0.64f }.
-    static inline const glm::vec3 START_POS{ -7467.4f, 160.4f, 13423.3f };
-    static inline const glm::vec3 START_DIR{ 0.79f, 0.06f, -0.61f };
+    static inline const glm::vec3 START_POS{ -8474.1f, 127.6f, 12411.3f };
+    static inline const glm::vec3 START_DIR{ 1.00f, 0.07f, 0.04f };
     // The co-op game's start in the sandbox world: the player's spawn, and the Base site is found around it.
     static inline const glm::vec3 COOP_START_POS{ 8319.5f, 72.7f, 1801.4f };
     static inline const glm::vec3 COOP_START_DIR{ -0.74f, -0.20f, -0.64f };

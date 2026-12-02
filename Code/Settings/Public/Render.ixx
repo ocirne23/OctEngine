@@ -796,7 +796,7 @@ export struct SmokeParams
     // march draws it. Inside the smoke clipmap it is part of the smoke's density (the simulation moves it).
     bool  groundFog = true;
     float groundFogTexel = 2.0f;          // m: the finest cascade's texel (x 4 per cascade; a change starts the map again)
-    float groundFogSpeed = 1.0f;          // x the sim clock: the fog's time runs this much faster
+    float groundFogSpeed = 500.0f;        // x the sim clock: the fog's time runs this much faster
     float groundFogFormation = 0.01f;     // m/s of thickness, everywhere
     float groundFogRegional = 1.0f;       // 0..1: how much the climate's wet air (humidity, less in hot lowlands) scales the formation; 0 = fog in any climate
     float groundFogEvaporation = 0.01f;  // 1/s: the thickness's decay (formation / this = the thickness at rest)
