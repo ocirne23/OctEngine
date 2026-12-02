@@ -101,9 +101,6 @@ void SmokePipeline::buildSimLayout(ComputePipelineLayout& layout, uint32 pass)
     b.push_back(binding(6, vk::DescriptorType::eCombinedImageSampler)); // the coarser cascade's density
     b.push_back(binding(7, vk::DescriptorType::eStorageImage));         // the second output (the scroll, the restriction)
     b.push_back(binding(8, vk::DescriptorType::eStorageImage));         // the third output (the scroll)
-    b.push_back(binding(9, vk::DescriptorType::eUniformBuffer));        // the density pass alone: the frame UBO,
-    b.push_back(binding(10, vk::DescriptorType::eCombinedImageSampler)); // the terrain-data cascades
-    b.push_back(binding(11, vk::DescriptorType::eCombinedImageSampler)); // and the ground fog's thickness map
     layout.pushConstantRanges.push_back(vk::PushConstantRange{ .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = sizeof(SimPC) });
 }
 
@@ -115,6 +112,7 @@ void SmokePipeline::buildGroundLayout(ComputePipelineLayout& layout)
     b.push_back(binding(0, vk::DescriptorType::eUniformBuffer));
     b.push_back(binding(1, vk::DescriptorType::eCombinedImageSampler)); // the terrain-data cascades
     b.push_back(binding(2, vk::DescriptorType::eStorageImage));         // the ground map
+    b.push_back(binding(3, vk::DescriptorType::eCombinedImageSampler)); // the ground fog's thickness map
     layout.pushConstantRanges.push_back(vk::PushConstantRange{ .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = sizeof(GroundPC) });
 }
 
@@ -548,7 +546,7 @@ void SmokePipeline::createCascades()
             createImage3D(image, cells, DENSITY_FORMAT, (name + "/Pressure").c_str());
         for (Image3D& image : c.scratch)
             createImage3D(image, cells, DENSITY_FORMAT, (name + "/Scratch").c_str());
-        createImage3D(c.ground, glm::uvec3(cells.x, cells.z, 0), DENSITY_FORMAT, (name + "/Ground").c_str());
+        createImage3D(c.ground, glm::uvec3(cells.x, cells.z, 0), VELOCITY_FORMAT, (name + "/Ground").c_str()); // r = the terrain, gba = the ground fog
     }
 
     // One set per pass, written once (smoke_sim.cs.glsl: binding 0 / 1 / 4 = the inputs, 2 / 7 / 8 = the outputs, 3 = the
@@ -672,6 +670,7 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
         info.extinction = params.extinction;
         info.wrap = glm::vec3(((minCell % cells) + cells) % cells) / glm::vec3(cells);
     }
+    m_table.cells = glm::vec3(cells);
     for (uint32 k = 0; k < count; ++k)
     {
         const SmokeVolumeInfo& info = m_table.volumes[k];
@@ -684,7 +683,7 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
             .forces = glm::vec4(params.buoyancy, 1.0f - std::exp(-params.windDrag * params.dt), params.turbulence, params.time),
             .rates = glm::vec4(std::exp(-params.dissipation * params.dt), std::exp(-params.cooling * params.dt), std::exp(-params.damping * params.dt),
                 1.0f / params.turbulenceSize),
-            .extra = glm::vec4(params.vorticity, params.weight, 0.0f, glm::max(params.sourceMinCells, 1.5f)),
+            .extra = glm::vec4(0.0f, params.weight, 0.0f, glm::max(params.sourceMinCells, 1.5f)),
             .cells = glm::ivec4(cells, (coarsest ? 1 : 0) | (isNew[k] ? 2 : 0)),
             .wrap = glm::ivec4(((minCell % cells) + cells) % cells, (int)m_disturberCount),
             .scroll = glm::ivec4(scroll[k], (int)m_sourceCount),
@@ -783,12 +782,14 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
         {
             const RendererVKLayout::SmokeVolumeInfo& info = m_table.volumes[k];
             const vk::DescriptorSet vkSet = m_groundSets[frameIdx][k].getDescriptorSet();
-            oc::array<DescriptorSetUpdateInfo, 3> updates{
+            oc::array<DescriptorSetUpdateInfo, 4> updates{
                 DescriptorSetUpdateInfo{ .binding = 0, .type = vk::DescriptorType::eUniformBuffer,
                     .bufferInfos = { vk::DescriptorBufferInfo{ .buffer = ubo.getBuffer(), .range = RendererVKLayout::UBO_RANGE } } },
                 DescriptorSetUpdateInfo{ .binding = 1, .type = vk::DescriptorType::eCombinedImageSampler,
                     .imageInfos = { vk::DescriptorImageInfo{ .sampler = terrainSampler, .imageView = terrainView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal } } },
                 DescriptorSetUpdateInfo{ .binding = 2, .type = vk::DescriptorType::eStorageImage, .imageInfos = { imgInfoGeneral(c.ground.view) } },
+                DescriptorSetUpdateInfo{ .binding = 3, .type = vk::DescriptorType::eCombinedImageSampler,
+                    .imageInfos = { sampledGeneral(m_linearSampler, m_groundFog[m_groundFogCurrent].view) } },
             };
             commandBuffer.cmdUpdateDescriptorSets(m_groundPipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, vkSet, updates);
             cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_groundPipeline.getPipeline());
@@ -818,17 +819,11 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
             const vk::DescriptorSet vkSet = c.densitySets[frameIdx].getDescriptorSet();
             const auto sampled = [this](vk::ImageView view) { return DescriptorSetUpdateInfo{ .type = vk::DescriptorType::eCombinedImageSampler, .imageInfos = { sampledGeneral(m_sampler, view) } }; };
             const auto storage = [](vk::ImageView view) { return DescriptorSetUpdateInfo{ .type = vk::DescriptorType::eStorageImage, .imageInfos = { imgInfoGeneral(view) } }; };
-            oc::array<DescriptorSetUpdateInfo, 12> updates{
+            oc::array<DescriptorSetUpdateInfo, 9> updates{
                 sampled(c.density.view), sampled(c.scratch[0].view), storage(c.scratch[1].view),
                 DescriptorSetUpdateInfo{ .type = vk::DescriptorType::eCombinedImageSampler, .imageInfos = { sampledGeneral(m_linearSampler, c.ground.view) } },
                 sampled(c.velocity[0].view), sampled(coarse.velocity[0].view), sampled(coarse.density.view),
                 storage(c.pressure[1].view), storage(c.pressure[1].view), // not used by this pass
-                DescriptorSetUpdateInfo{ .type = vk::DescriptorType::eUniformBuffer,
-                    .bufferInfos = { vk::DescriptorBufferInfo{ .buffer = ubo.getBuffer(), .range = RendererVKLayout::UBO_RANGE } } },
-                DescriptorSetUpdateInfo{ .type = vk::DescriptorType::eCombinedImageSampler,
-                    .imageInfos = { vk::DescriptorImageInfo{ .sampler = terrainSampler, .imageView = terrainView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal } } },
-                DescriptorSetUpdateInfo{ .type = vk::DescriptorType::eCombinedImageSampler,
-                    .imageInfos = { sampledGeneral(m_linearSampler, m_groundFog[m_groundFogCurrent].view) } },
             };
             for (uint32 i = 0; i < (uint32)updates.size(); ++i)
                 updates[i].binding = i;

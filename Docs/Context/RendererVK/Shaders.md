@@ -377,7 +377,9 @@ the clutter VS 30/0,
 sky.fs 56, aerial_lut 52, particle_sim 56, particle VS 56, rtao 54/0, vol_scatter 56/0,
 vol_apply FS 64/16, cloud_march 72/0, cloud_sky 64/0, cloud_shadow 38/0 (54/0 with the
 vortex on), cloud_temporal 48/0, gi_sky_map 56/0, gi_probe_trace 128/0, gi_volume_bake 55/0, clutter_cull 80/0,
-decal 53/0, force_union FS 72/48 (8 teams; 56/32 with 2). The driver moves its
+decal 53/0, force_union FS 72/48 (8 teams; 56/32 with 2), smoke_march 80/16 (86 KB; its temporal pass 55/0, the
+apply FS 40/0), smoke_sim: advect 29/0 (the density's 31/0), forces 56/0 (11 KB), Jacobi 40/0, project 32/0, density
+44/0 (5 KB), scroll 28/0, restrict 36/0; smoke_shadow 38/0, smoke_ground 26/0, ground_fog_sim 40/0. The driver moves its
 register/spill split by +-16 B on neutral changes, so re-measure before trusting a 16 B difference.
 
 * **The rules:**

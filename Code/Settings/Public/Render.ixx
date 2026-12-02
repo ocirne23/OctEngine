@@ -784,7 +784,6 @@ export struct SmokeParams
     float simTurbulenceSize = 3.0f;  // m: the size of its eddies
     float simDissipation = 0.1f;     // 1/s: the density's decay
     float simDamping = 0.33f;        // 1/s: the velocity's decay
-    float simVorticity = 0.25f;      // the vorticity confinement: the small eddies keep their spin; 0 = none
     bool  simCameraDisturbs = true;  // the camera moves the smoke (a disturber at its position, with its velocity)
     float simCameraRadius = 1.0f;    // m
     bool  debugSource = false;       // a smoke source 6 m in front of the camera of the frame that turns it on

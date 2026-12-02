@@ -85,7 +85,6 @@ layout (push_constant) uniform SmokeMarchPC
 #define u_localLights u_smoke_localLights             // a gain on the local lights; 0 = none (no grid lookup)
 #define u_localLightShadows u_smoke_localLightShadows // > 0.5: the smoke between the sample and a local light
 
-const int MAX_INTERVALS = 2 * MAX_SMOKE_VOLUMES - 1; // per ray: each cascade before and after the finer one, the finest once
 const float BRICK_MIP = SMOKE_BRICK_MIP;
 const float MIN_TRANSMITTANCE = 0.02;
 
@@ -95,8 +94,26 @@ void writeEmpty(ivec2 px, float logLimit)
     imageStore(u_outDepth, px, vec4(logLimit, logLimit, logLimit, 0.0));
 }
 
+// The extinction at q for a sample of cascade v, as the mean over 2^lod of v's cells: cascade v's own mip while q lies in
+// its box (no search for the cascade and no log2 per tap; a finer cascade at q holds the same smoke), else the next
+// coarser cascade's (a tap is at most 22 of v's cells away: it does not leave that one, but for a box on its face).
+float smokeTapSigma(uint v, vec3 q, float lod)
+{
+    vec3 uvw = smokeBoxUvw(v, q);
+    if (!smokeInBox(uvw))
+    {
+        if (++v == u_volumeCount)
+            return 0.0;
+        uvw = smokeBoxUvw(v, q);
+        if (!smokeInBox(uvw))
+            return 0.0;
+        lod = max(lod - 1.0, 0.0);
+    }
+    return smokeDensity(v, q, uvw, lod) * u_volumeInfos[v].extinction;
+}
+
 // The optical depth from p (a sample of cascade v) along L (toward a light, at most `reach` m away): 4 segments of 2,
-// 4, 8 and 16 of v's cells, each read at its middle as the mean over its length, in whatever cascade holds that point.
+// 4, 8 and 16 of v's cells, each read at its middle as the mean over its length (the last one: over a brick).
 float smokeLocalOpticalDepth(uint v, vec3 p, vec3 L, float reach)
 {
     const float cell = u_volumeInfos[v].cellSize;
@@ -105,17 +122,22 @@ float smokeLocalOpticalDepth(uint v, vec3 p, vec3 L, float reach)
     for (int i = 0; i < 4 && start < reach; ++i)
     {
         const float len = min(cell * float(2 << i), reach - start);
-        od += smokeSigmaAt(p + L * (start + 0.5 * len), len) * len;
+        od += smokeTapSigma(v, p + L * (start + 0.5 * len), min(float(i + 1), BRICK_MIP)) * len;
         start += len;
     }
     return od;
 }
 
 // The light of two scattering octaves through an optical depth: the second takes half the light through half the
-// optical depth, with half the anisotropy.
-float smokeScatterPhase(float od, float mu)
+// optical depth, with half the anisotropy. phases = the two octaves' phase values.
+vec2 smokePhases(float mu)
 {
-    return exp(-od) * volPhaseHG(mu, u_anisotropy) + exp(-od * 0.5) * volPhaseHG(mu, u_anisotropy * 0.5) * 0.5;
+    return vec2(volPhaseHG(mu, u_anisotropy), volPhaseHG(mu, u_anisotropy * 0.5) * 0.5);
+}
+float smokeScatter(float od, vec2 phases)
+{
+    const float e = exp(-0.5 * od);
+    return e * (e * phases.x + phases.y);
 }
 
 // Radiance scattered toward the camera from one grid light at a sample of volume v: vol_scatter.cs.glsl's
@@ -149,7 +171,7 @@ vec3 smokeLightScatter(LightInfo light, uint v, vec3 pos, vec3 viewDir)
     if (dot(rad, rad) < 1e-8)
         return vec3(0.0);
     const float od = u_localLightShadows > 0.5 ? smokeLocalOpticalDepth(v, pos, L, dist) : 0.0;
-    return rad * smokeScatterPhase(od, dot(viewDir, L));
+    return rad * smokeScatter(od, smokePhases(dot(viewDir, L)));
 }
 
 // Every local light of the light grid's cell at pos.
@@ -197,7 +219,9 @@ vec3 smokeAmbient(vec3 p, vec3 dir)
 // takes half the light through a quarter of the optical depth, so deep smoke goes dim, not black).
 float smokeAmbientThrough(float od)
 {
-    return (exp(-od) + 0.5 * exp(-0.25 * od)) * (1.0 / 1.5);
+    const float e = exp(-0.25 * od);
+    const float e2 = e * e;
+    return (e2 * e2 + 0.5 * e) * (1.0 / 1.5);
 }
 
 // THE SMOKE'S OWN OCCLUSION of the ambient light at a sample of volume v ("Ambient occlusion": 0 = none): most of that
@@ -205,9 +229,10 @@ float smokeAmbientThrough(float od)
 // rest through the smoke AROUND the sample - the brick mip's mean density (brickDensity) over half a brick.
 float smokeAmbientVisibility(uint v, vec3 p, float brickDensity)
 {
-    const SmokeVolumeInfo info = u_volumeInfos[v];
-    const float odUp = smokeLocalOpticalDepth(v, p, vec3(0.0, 1.0, 0.0), 1e30);
-    const float odAround = brickDensity * info.extinction * info.cellSize * 4.0;
+    const float cell = u_volumeInfos[v].cellSize;
+    // Straight up: 2 segments of 6 and 24 cells (the light is wide, so the mean over 4 cells and over a brick will do).
+    const float odUp = (smokeTapSigma(v, p + vec3(0.0, 3.0 * cell, 0.0), 2.0) * 6.0 + smokeTapSigma(v, p + vec3(0.0, 18.0 * cell, 0.0), BRICK_MIP) * 24.0) * cell;
+    const float odAround = brickDensity * u_volumeInfos[v].extinction * cell * 4.0;
     return mix(1.0, 0.7 * smokeAmbientThrough(odUp) + 0.3 * smokeAmbientThrough(odAround), u_smoke_ambientOcclusion);
 }
 
@@ -232,20 +257,47 @@ void marchAdd(vec3 radiance, float sigma, float len, float t)
         g_front = t;
 }
 
+// What the march holds over its loops is kept small: these are computed again where they are used.
+// The lattice jitter of the temporal pass's 3 x 3 mean (cloud_raymarch.inc.glsl cloudJitter).
+float marchJitter()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    return fract(float(px.x + 3 * px.y) * (1.0 / 9.0) + float(u_frameIndex & 1023u) * 0.61803398875);
+}
+
+vec3 marchSunLight()
+{
+    return u_sunTransmittance * u_sunColor.rgb * u_sunVisible;
+}
+
+// Cascade c's stretch of the ray (x = entry, y = exit), ended by the scene at `limit`; y <= x = the ray misses it.
+vec2 smokeRaySpan(int c, vec3 dir, float limit)
+{
+    const vec3 invDir = 1.0 / (dir + vec3(equal(dir, vec3(0.0))) * 1e-20);
+    const vec3 a = (u_volumeInfos[c].boxMin - u_viewPos) * invDir;
+    const vec3 b = a + invDir / u_volumeInfos[c].invSize;
+    const vec3 tMin = min(a, b), tMax = max(a, b);
+    return vec2(max(max(max(tMin.x, tMin.y), tMin.z), 0.0), min(min(min(tMax.x, tMax.y), tMax.z), limit));
+}
+
 // ---- The ground fog (ground_fog.inc.glsl) ----
 
 // What the fog scatters at p (light x albedo), `below` m under the layer's top: the sun through the fog above p (a flat
 // layer toward the sun, or the sun optical-depth volume where that holds more), the clouds and the terrain's long-range
 // shadow; the ambient colour, less of it deep in the layer.
-vec3 groundFogRadiance(vec3 p, vec3 dir, float below, float mu, vec3 sunLight)
+vec3 groundFogRadiance(vec3 p, vec3 dir, float below)
 {
     const vec3 L = u_sunDirection;
     const float depth = u_groundFog_extinction * below;
-    const float od = max(depth / max(L.y, 0.1), smokeSunOpticalDepth(p));
-    float sunVis = cloudSunTransmittanceBilinear(p);
+    vec3 light = smokeAmbient(p, dir) * (0.3 + 0.7 * exp(-0.5 * depth));
+    float sunVis = u_sunVisible > 0.0 ? cloudSunTransmittanceBilinear(p) : 0.0;
     if (u_groundFog_terrainShadow > 0.5 && sunVis > 0.0)
         sunVis *= terrainSunVisibility(p, L, 16.0, 6, 0.05, 2.0);
-    const vec3 light = sunLight * (sunVis * smokeScatterPhase(od, mu)) + smokeAmbient(p, dir) * (0.3 + 0.7 * exp(-0.5 * depth));
+    if (sunVis > 0.0)
+    {
+        const float od = max(depth / max(L.y, 0.1), smokeSunOpticalDepth(p));
+        light += marchSunLight() * (sunVis * smokeScatter(od, smokePhases(dot(dir, L))));
+    }
     return light * u_groundFog_albedo;
 }
 
@@ -253,9 +305,9 @@ uint g_fogSteps = 0u;
 
 // The fog alone over [t0, t1) of the ray. The step grows with the distance; above the layer it is also half the height
 // above the layer's top (the ray comes down to the fog in few steps).
-void marchGroundFog(vec3 dir, float t0, float t1, float jitter, float mu, vec3 sunLight)
+void marchGroundFog(vec3 dir, float t0, float t1)
 {
-    float t = t0 + jitter * max(u_groundFog_step, t0 * u_groundFog_stepGrowth);
+    float t = t0 + marchJitter() * max(u_groundFog_step, t0 * u_groundFog_stepGrowth);
     for (; t < t1 && g_T > MIN_TRANSMITTANCE && g_fogSteps < uint(u_groundFog_maxSteps); ++g_fogSteps)
     {
         const vec3 p = u_viewPos + dir * t;
@@ -267,7 +319,7 @@ void marchGroundFog(vec3 dir, float t0, float t1, float jitter, float mu, vec3 s
             t += max(stepLen, -0.5 * below);
             continue;
         }
-        marchAdd(groundFogRadiance(p, dir, below, mu, sunLight), sigma, min(stepLen, t1 - t), t);
+        marchAdd(groundFogRadiance(p, dir, below), sigma, min(stepLen, t1 - t), t);
         t += stepLen;
     }
 }
@@ -296,122 +348,116 @@ void main()
     const vec2 uvJ = uv - taaJitterUv(u_taaJitter.xy);
     const float sceneDist = depth > 0.0 ? length(viewRelFromDepth(uvJ, depth)) : 1e30;
     const float logLimit = log2(max(min(sceneDist, u_clouds_maxDistance), 1.0));
-    const float limit = sceneDist; // the clipmap's boxes end the march
 
     const vec3 dir = normalize(viewRelFromDepth(uvJ, 1.0));
-    const vec3 invDir = 1.0 / (dir + vec3(equal(dir, vec3(0.0))) * 1e-20);
     const float pixelAngle = length(normalize(viewRelFromDepth(uvJ + vec2(2.0 * u_screenSize.z, 0.0), 1.0)) - dir);
 
-    // THE RAY'S INTERVALS. The cascades' boxes are nested, so the ray's stretches in them are nested too: a ray that
+    // THE RAY'S STRETCHES. The cascades' boxes are nested, so the ray's stretches in them are nested too: a ray that
     // hits cascade c hits every coarser one. From the coarsest in: cascade c from its entry to the finer one's entry,
     // the finest cascade the ray hits from its entry to its exit, then back out: cascade c from the finer one's exit to
-    // its own. They come out sorted.
-    float tIn[MAX_SMOKE_VOLUMES], tOut[MAX_SMOKE_VOLUMES];
-    int finest = int(u_volumeCount); // the finest cascade the ray crosses; the count = none
-    for (int c = int(u_volumeCount) - 1; c >= 0; --c)
+    // its own. They are sorted and touch, and each one is computed when the march comes to it (no arrays).
+    const int count = int(u_volumeCount);
+    int finest = count; // the finest cascade the ray crosses; the count = none
+    for (int c = count - 1; c >= 0; --c)
     {
-        const SmokeVolumeInfo info = u_volumeInfos[c];
-        const vec3 a = (info.boxMin - u_viewPos) * invDir;
-        const vec3 b = (info.boxMin + 1.0 / info.invSize - u_viewPos) * invDir;
-        const vec3 tMin = min(a, b), tMax = max(a, b);
-        tIn[c] = max(max(max(tMin.x, tMin.y), tMin.z), 0.0);
-        tOut[c] = min(min(min(tMax.x, tMax.y), tMax.z), limit);
-        if (tOut[c] <= tIn[c])
+        const vec2 span = smokeRaySpan(c, dir, sceneDist);
+        if (span.y <= span.x)
             break;
         finest = c;
     }
-    vec2 spans[MAX_INTERVALS];
-    uint spanVolume[MAX_INTERVALS];
-    int spanCount = 0;
-    for (int c = int(u_volumeCount) - 1; c >= finest; --c)
-    {
-        const float end = c > finest ? tIn[c - 1] : tOut[c];
-        if (end > tIn[c])
-        {
-            spans[spanCount] = vec2(tIn[c], end);
-            spanVolume[spanCount++] = uint(c);
-        }
-    }
-    for (int c = finest + 1; c < int(u_volumeCount); ++c)
-    {
-        if (tOut[c] > tOut[c - 1])
-        {
-            spans[spanCount] = vec2(tOut[c - 1], tOut[c]);
-            spanVolume[spanCount++] = uint(c);
-        }
-    }
-    // THE GROUND FOG fills the ray between the volumes (marchGroundFog) and is one more medium inside them.
+    // THE GROUND FOG fills the ray before and after the clipmap (marchGroundFog) and is one more medium inside it.
     const bool fogOn = u_groundFog_active > 0.5;
-    const float fogLimit = fogOn ? min(sceneDist, u_groundFog_maxDistance) : 0.0;
-    if (spanCount == 0 && !fogOn)
+    if (finest == count && !fogOn)
     {
         writeEmpty(px, logLimit);
         return;
     }
-
-    // The lattice jitter of the temporal pass's 3 x 3 mean (cloud_raymarch.inc.glsl cloudJitter).
-    const float jitter = fract(float(px.x + 3 * px.y) * (1.0 / 9.0) + float(u_frameIndex & 1023u) * 0.61803398875);
-    const vec3 L = u_sunDirection;
-    const float mu = dot(dir, L);
-    const vec3 sunLight = u_sunTransmittance * u_sunColor.rgb * u_sunVisible;
+    const float fogLimit = fogOn ? min(sceneDist, u_groundFog_maxDistance) : 0.0;
+    if (fogOn)
+        marchGroundFog(dir, 0.0, finest < count ? min(smokeRaySpan(count - 1, dir, sceneDist).x, fogLimit) : fogLimit);
 
     uint steps = 0u;
-    float fogFrom = 0.0; // the fog is marched up to here
+    const int spanCount = finest < count ? 2 * (count - finest) - 1 : 0;
     for (int s = 0; s < spanCount && g_T > MIN_TRANSMITTANCE && steps < u_maxSteps; ++s)
     {
-        if (fogOn)
-            marchGroundFog(dir, fogFrom, min(spans[s].x, fogLimit), jitter, mu, sunLight);
-        fogFrom = spans[s].y;
-        const uint v = spanVolume[s];
-        const SmokeVolumeInfo info = u_volumeInfos[v];
+        int c = count - 1 - s; // inbound while >= finest
+        vec2 span;
+        if (c >= finest)
+        {
+            span = smokeRaySpan(c, dir, sceneDist);
+            if (c > finest)
+                span.y = smokeRaySpan(c - 1, dir, sceneDist).x;
+        }
+        else
+        {
+            c = 2 * finest - c;
+            span = vec2(smokeRaySpan(c - 1, dir, sceneDist).y, smokeRaySpan(c, dir, sceneDist).y);
+        }
+        if (span.y <= span.x)
+            continue;
+        const uint v = uint(c);
+        // The ground fog as its own medium: only what the clipmap does not hold (its coarsest cascade's faded outer
+        // cells; the finer boxes lie inside that band) - or all of it while the fog is not in the clipmap's density (the
+        // simulation is off).
+        const bool fogHere = fogOn && (u_groundFog_inClipmap < 0.5 || c + 1 == count);
         // THE STEP of this stretch: "Step (cells)" x a cell of the mip that matches the larger of the pixel's footprint and
         // "Step growth" x the distance (both at the stretch's start); the density is read at that mip, so a long step
         // reads the mean over its length and skips nothing.
-        const float wanted = max(pixelAngle * spans[s].x, u_smoke_stepGrowth * spans[s].x / u_stepCells);
-        const float lod = clamp(log2(max(wanted / info.cellSize, 1.0)), 0.0, BRICK_MIP);
-        const float stepLen = info.cellSize * exp2(lod) * u_stepCells;
-        float t = spans[s].x + jitter * stepLen;
-        for (; t < spans[s].y && g_T > MIN_TRANSMITTANCE && steps < u_maxSteps; ++steps)
+        const float cell = u_volumeInfos[v].cellSize;
+        const float wanted = max(pixelAngle * span.x, u_smoke_stepGrowth * span.x / u_stepCells);
+        const float lod = clamp(log2(max(wanted / cell, 1.0)), 0.0, BRICK_MIP);
+        const float stepLen = cell * exp2(lod) * u_stepCells;
+        float t = span.x + marchJitter() * stepLen;
+        // THE AMBIENT LIGHT changes slowly along the ray (the GI's probes are metres apart): one lookup serves 4 steps.
+        vec3 ambient = vec3(-1.0); // < 0: none yet
+        for (; t < span.y && g_T > MIN_TRANSMITTANCE && steps < u_maxSteps; ++steps, t += stepLen)
         {
             // NO EMPTY-SPACE SKIP: one density read per step. The ground fog lies in the clipmap's density, so the bricks
             // near the ground are never empty, and a brick-mip test per step cost more than its longer steps saved.
             const vec3 p = u_viewPos + dir * t;
-            const vec3 uvw = (p - info.boxMin) * info.invSize;
-            const float len = stepLen;
-            const float sigma = smokeDensity(v, p, uvw, lod) * info.extinction;
-            // The ground fog as its own medium: only what the clipmap does not hold (its coarsest cascade's faded outer
-            // cells) - or all of it while the fog is not in the clipmap's density (the simulation is off).
-            float fogBelow = 0.0;
-            float fogSigma = 0.0;
-            if (fogOn && t < fogLimit)
+            const float sigma = smokeDensity(v, p, smokeBoxUvw(v, p), lod) * u_volumeInfos[v].extinction;
+            // Both media in one step: each one's radiance by its share of the extinction.
+            vec3 radiance = vec3(0.0);
+            float total = sigma;
+            if (sigma > 1e-4)
+            {
+                const vec3 L = u_sunDirection;
+                if ((steps & 3u) == 0u || ambient.x < 0.0)
+                    ambient = smokeAmbient(p, dir);
+                vec3 light = ambient;
+                if (u_smoke_ambientOcclusion > 0.0)
+                    light *= smokeAmbientVisibility(v, p, smokeDensity(v, p, smokeBoxUvw(v, p), BRICK_MIP));
+                // No sun (the night, a full cloud shadow): none of its 5 smoke reads.
+                const float sunVis = u_sunVisible > 0.0 ? cloudSunTransmittanceBilinear(p) : 0.0;
+                if (sunVis > 0.0)
+                {
+                    const float od = max(smokeLocalOpticalDepth(v, p, L, 1e30), smokeSunOpticalDepth(p));
+                    light += marchSunLight() * (sunVis * smokeScatter(od, smokePhases(dot(dir, L))));
+                }
+                if (u_localLights > 0.0)
+                    light += smokeLocalLights(v, p, dir) * u_localLights;
+                radiance = light * u_albedo * sigma;
+            }
+            if (fogHere && t < fogLimit)
             {
                 const float share = u_groundFog_inClipmap > 0.5 ? 1.0 - smokeClipmapCover(p) : 1.0;
                 if (share > 0.0)
-                    fogSigma = groundFogSigma(p, fogBelow) * share;
-            }
-            if (sigma + fogSigma > 1e-4)
-            {
-                // Both media in one step: each one's radiance by its share of the extinction.
-                vec3 radiance = vec3(0.0);
-                if (sigma > 1e-4)
                 {
-                    const float od = max(smokeLocalOpticalDepth(v, p, L, 1e30), smokeSunOpticalDepth(p));
-                    const float sunVis = cloudSunTransmittanceBilinear(p);
-                    vec3 light = sunLight * (sunVis * smokeScatterPhase(od, mu));
-                    light += smokeAmbient(p, dir) * (u_smoke_ambientOcclusion > 0.0 ? smokeAmbientVisibility(v, p, smokeDensity(v, p, uvw, BRICK_MIP)) : 1.0);
-                    if (u_localLights > 0.0)
-                        light += smokeLocalLights(v, p, dir) * u_localLights;
-                    radiance = light * u_albedo * sigma;
+                    float fogBelow;
+                    const float fogSigma = groundFogSigma(p, fogBelow) * share;
+                    if (fogSigma > 1e-5)
+                    {
+                        radiance += groundFogRadiance(p, dir, fogBelow) * fogSigma;
+                        total += fogSigma;
+                    }
                 }
-                if (fogSigma > 1e-5)
-                    radiance += groundFogRadiance(p, dir, fogBelow, mu, sunLight) * fogSigma;
-                marchAdd(radiance / (sigma + fogSigma), sigma + fogSigma, len, t);
             }
-            t += len;
+            if (total > 1e-4)
+                marchAdd(radiance / total, total, stepLen, t);
         }
     }
-    if (fogOn)
-        marchGroundFog(dir, fogFrom, fogLimit, jitter, mu, sunLight);
+    if (fogOn && finest < count)
+        marchGroundFog(dir, smokeRaySpan(count - 1, dir, sceneDist).y, fogLimit);
 
     if (g_front < 0.0)
     {

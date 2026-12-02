@@ -61,7 +61,7 @@ public:
 
     // ---- The frame: the boxes' place and the simulation (smoke_sim.cs.glsl: the passes) ----
     // A cascade has a velocity + temperature field at its density's resolution and moves its density with it: a
-    // MacCormack advection, the wind, buoyancy from the temperature, turbulence, vorticity confinement, the disturbers,
+    // MacCormack advection, the wind, buoyancy from the temperature, turbulence, the disturbers,
     // a pressure projection, the sources. One step per frame, coarsest cascade first; a cascade's advection reads the
     // coarser one outside its own box, and after the steps each cascade is copied into the coarser one where it lies.
 
@@ -88,7 +88,6 @@ public:
         float turbulenceSize = 1.0f; // m, > 0
         float dissipation = 0.0f;    // 1/s: the density's decay
         float damping = 0.0f;        // 1/s: the velocity's decay
-        float vorticity = 0.0f;      // the vorticity confinement's strength; 0 = none
         float sourceMinCells = 1.5f; // a source's least radius in a cascade, in that cascade's cells (>= 1.5)
         // >= 0: THE GROUND FOG IS IN THE CLIPMAP - the density is held at or above the fog's, and a density under it
         // comes back at this rate (1/s). < 0: it is not.

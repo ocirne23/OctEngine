@@ -1180,7 +1180,7 @@ export namespace RendererVKLayout
     struct alignas(16) SmokeVolumes
     {
         uint32 count;           // the cascades
-        uint32 _pad0, _pad1, _pad2;
+        glm::vec3 cells;        // the cells per axis (every cascade's): the cells to a face = a box uvw's distance x this
         SmokeVolumeInfo volumes[MAX_SMOKE_VOLUMES];
     };
 
@@ -1205,7 +1205,7 @@ export namespace RendererVKLayout
         glm::vec4 wind;         // xyz = the wind (m/s), w = dt (s)
         glm::vec4 forces;       // x = buoyancy, y = the pull toward the wind this step, z = turbulence, w = time
         glm::vec4 rates;        // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size
-        glm::vec4 extra;        // x = the vorticity confinement's strength, y = the smoke's weight, z = the restriction's density boost (0..1), w = a source's least radius (cells)
+        glm::vec4 extra;        // y = the smoke's weight, w = a source's least radius (cells)
         glm::ivec4 cells;       // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map (every cell is new)
         glm::ivec4 wrap;        // xyz = the box's first cell's texel, w = the disturber count
         glm::ivec4 scroll;      // xyz = the box's min - the last frame's, in cells; w = the source count

@@ -24,7 +24,7 @@ struct SmokeVolumeInfo // RendererVKLayout::SmokeVolumeInfo
 layout (std430, binding = SMOKE_TABLE_BINDING) readonly buffer SmokeVolumes
 {
     uint u_volumeCount; // the cascades
-    uint u_volumePad0, u_volumePad1, u_volumePad2;
+    float u_volumeCellsX, u_volumeCellsY, u_volumeCellsZ; // the cells per axis (every cascade's)
     SmokeVolumeInfo u_volumeInfos[];
 };
 layout (binding = SMOKE_VOLUMES_BINDING) uniform sampler3D u_volumes[MAX_SMOKE_VOLUMES]; // a cascade that does not exist holds a dummy
@@ -50,14 +50,21 @@ float smokeCascadeDensity(uint c, vec3 uvw, float lod)
     return textureLod(u_volumes[nonuniformEXT(c)], uvw + u_volumeInfos[c].wrap, lod).r;
 }
 
+// The cells from a box uvw to the nearest face of its box (< 0 outside; a box need not be a cube). Every cascade has the
+// same cells per axis.
+float smokeFaceCells(vec3 uvw)
+{
+    const vec3 edge = min(uvw, 1.0 - uvw) * vec3(u_volumeCellsX, u_volumeCellsY, u_volumeCellsZ);
+    return min(min(edge.x, edge.y), edge.z);
+}
+
 // THE END OF THE SMOKE: how much of the coarsest cascade's density counts at its box uvw - 0 at its faces, 1 from
 // SMOKE_END_CELLS cells inside. The fade is HERE, in the readers, not in the texture: a fade written into the cells is
 // smeared by every coarser mip (a brick mip's texel is 8 cells) and by the texture's repeat at the faces, so a reader at
 // a coarse mip saw a band many cells wide with too little density.
-float smokeEndWeight(uint c, vec3 uvw)
+float smokeEndWeight(vec3 uvw)
 {
-    const vec3 edge = min(uvw, 1.0 - uvw) / (u_volumeInfos[c].cellSize * u_volumeInfos[c].invSize); // cells to each face
-    return clamp(min(min(edge.x, edge.y), edge.z) * (1.0 / SMOKE_END_CELLS), 0.0, 1.0);
+    return clamp(smokeFaceCells(uvw) * (1.0 / SMOKE_END_CELLS), 0.0, 1.0);
 }
 
 // The density (0..1) at p = box uvw `uvw` of cascade c, at cascade c's mip lod, with the fade to the coarser cascade
@@ -65,22 +72,20 @@ float smokeEndWeight(uint c, vec3 uvw)
 float smokeDensity(uint c, vec3 p, vec3 uvw, float lod)
 {
     float density = smokeCascadeDensity(c, uvw, lod);
+    const float faceCells = smokeFaceCells(uvw);
     if (c + 1u == u_volumeCount)
-        return density * smokeEndWeight(c, uvw);
-    // The distance to the nearest face, in cells (a box need not be a cube).
-    const vec3 edge = min(uvw, 1.0 - uvw) / (u_volumeInfos[c].cellSize * u_volumeInfos[c].invSize);
-    const float weight = min(min(edge.x, edge.y), edge.z) * (1.0 / SMOKE_BLEND_CELLS);
-    if (weight < 1.0)
+        return density * clamp(faceCells * (1.0 / SMOKE_END_CELLS), 0.0, 1.0);
+    if (faceCells < SMOKE_BLEND_CELLS)
     {
         // Half a texel inside the coarser box: this box may touch one of its faces (the texture repeats past it). The
         // coarser one's end weight too: a box that touches the coarsest cascade's face ends with it.
         const float coarseLod = max(lod - 1.0, 0.0);
-        const vec3 inset = 0.5 * exp2(coarseLod) * u_volumeInfos[c + 1u].cellSize * u_volumeInfos[c + 1u].invSize;
+        const vec3 inset = (0.5 * exp2(coarseLod)) / vec3(u_volumeCellsX, u_volumeCellsY, u_volumeCellsZ);
         const vec3 coarseUvw = clamp(smokeBoxUvw(c + 1u, p), inset, 1.0 - inset);
         float coarse = smokeCascadeDensity(c + 1u, coarseUvw, coarseLod);
         if (c + 2u == u_volumeCount)
-            coarse *= smokeEndWeight(c + 1u, coarseUvw);
-        density = mix(coarse, density, clamp(weight, 0.0, 1.0));
+            coarse *= smokeEndWeight(coarseUvw);
+        density = mix(coarse, density, clamp(faceCells * (1.0 / SMOKE_BLEND_CELLS), 0.0, 1.0));
     }
     return density;
 }
@@ -92,7 +97,7 @@ float smokeClipmapCover(vec3 p)
 {
     if (u_volumeCount == 0u)
         return 0.0;
-    return smokeEndWeight(u_volumeCount - 1u, smokeBoxUvw(u_volumeCount - 1u, p)); // 0 outside: the distances are negative
+    return smokeEndWeight(smokeBoxUvw(u_volumeCount - 1u, p)); // 0 outside: the distances are negative
 }
 
 // The extinction (1/m) at any world point, as the mean over about `footprint` m: the finest cascade that holds it and

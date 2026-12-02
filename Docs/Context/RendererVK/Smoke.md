@@ -95,11 +95,11 @@ step while paused or with "Simulation/Enabled" off; at most 50 ms). The boxes fo
   0. the velocity image advected by its own velocity (semi-Lagrangian): the first estimate;
   1. THE MACCORMACK CORRECTION of that estimate (below), then the forces: the buoyancy (up x "Buoyancy" x the
      temperature, down x "Smoke weight" x the density), the pull toward THE wind ("Sky/Wind" x "Wind scale", at "Wind
-     drag"), the turbulence (the curl of a noise potential, so it has no divergence; "Turbulence" / "Turbulence size"),
-     the vorticity confinement ("Vorticity": an acceleration around the places where the flow turns most, N x curl x
-     the cell size; only where smoke is near, from the density's mip 2, and LIMITED: it makes no speed above the fastest
-     of the cell and its 6 neighbours, because a force that grows with the eddies it makes has no other bound), the
-     damping, and the disturbers; the temperature cools ("Cooling") and takes the sources' heat;
+     drag"), the turbulence (the EXACT curl of a value-noise potential, so it has no divergence: `curlLattice`, 8
+     hashes per cell; tried
+     central differences of three value noises, dropped: 144 hashes per cell; "Turbulence" / "Turbulence size"),
+     the damping, and the disturbers; the temperature cools ("Cooling") and takes the sources' heat. Tried a vorticity
+     confinement, dropped: about 49 texture reads per cell (40 % of the step's) for little visible gain;
   3. THE PRESSURE SOLVE: TWO Jacobi iterations (the pass runs twice), started from the last step's pressure, so the
      solve converges over the frames; the pressure is 0 outside the box (an open boundary). The pass computes the
      divergence of pass 1's velocity in place: no divergence pass and no divergence image. More iterations per step
@@ -133,9 +133,10 @@ step while paused or with "Simulation/Enabled" off; at most 50 ms). The boxes fo
   limited to the range of the 8 cells the estimate was read from, so no new maximum or minimum appears. **Tried a
   detail noise in the march** (erosion by a tiling noise that followed the velocity as a flow map), dropped: it reads
   as a texture on the smoke, not as flow.
-* **THE GROUND IS SOLID.** Each cascade has a GROUND MAP (2D `R16F`, one texel per column of the grid, in BOX space, not
-  toroidal): the terrain's height above the box's floor, from the terrain-data cascades
-  (`Shaders/Sky/smoke_ground.cs.glsl`, `terrain_height.inc.glsl`; "no ground" without a terrain map). In the passes: a
+* **THE GROUND IS SOLID.** Each cascade has a GROUND MAP (2D `RGBA16F`, one texel per column of the grid, in BOX space,
+  not toroidal): r = the terrain's height above the box's floor, from the terrain-data cascades
+  (`Shaders/Sky/smoke_ground.cs.glsl`, `terrain_height.inc.glsl`; "no ground" without a terrain map); g, b, a = the
+  column's GROUND FOG (see The fog in the smoke clipmap). In the passes: a
   velocity cell under the ground holds no velocity; within 1.5 cells above it the velocity loses its part INTO the
   ground (the flow slides along the slope; passes 1 and 4); the pressure solve takes a solid neighbour as a wall (the
   cell's own pressure); the density and the temperature under the ground are 0. The map has the terrain data's
@@ -157,6 +158,12 @@ limit). Active (`smokeActive`) on desktop while "Smoke/Enabled" is on and the cl
    each cascade from the finer one's exit to its own (at most 2 x the cascades - 1). Then front to back up to the
    farthest scene surface of the 2x2 block, "Max steps" or transmittance 0.02 (the rest of the range is scaled to 0).
    There is no max distance: the clipmap's boxes end the march.
+   * **THE MARCH HOLDS LITTLE OVER ITS LOOPS** (the register count, see Pipeline statistics in
+     [Shaders.md](Shaders.md)): each interval's slab tests are done when the march comes to it (`smokeRaySpan`; tried
+     arrays of the intervals, dropped: 160 bytes of local memory per thread), and the jitter, the sun's light and the
+     cascade's table row are computed again where they are used. The intervals touch, so the ground fog alone is
+     marched only before the first and after the last. A sample with no sun (the night, a full cloud shadow) reads
+     none of the smoke toward the sun.
    * **THE MARCH'S TWEAKS ARE FRAME UBO VALUES** (`u_smoke_*`: albedo, step, step growth, max steps, anisotropy, local
      lights and their shadows, GI ambient, ambient occlusion; the temporal pass's blend and spatial filter), not push
      constants: the "Smoke" lock section bakes them into the shaders, and a switch or a gain that is locked at 0
@@ -173,13 +180,18 @@ limit). Active (`smokeActive`) on desktop while "Smoke/Enabled" is on and the cl
      "Anisotropy"), plus THE AMBIENT LIGHT (`smokeAmbient`, as the froxel fog's): `u_ambientColor` + the GI irradiance
      toward the camera / PI (`giIrradiance`: the probe field's sky and bounce light with its occlusion, the sky SH
      outside the field; bindings 13 / 14 = the probe buffer / the irradiance volume). "GI ambient" off: the sky SH
-     alone (no occlusion). THE SMOKE'S OWN OCCLUSION of it (`smokeAmbientVisibility`, "Ambient occlusion"; without it
-     a plume is evenly lit): 0.7 of the light through the smoke straight up (the 4 segments below), 0.3 through the
+     alone (no occlusion). ONE AMBIENT LOOKUP SERVES 4 STEPS (the GI lookup is the most expensive part of a lit
+     sample, and its probes are metres apart; this holds 3 more values over the step loop: 80 registers, 72 without).
+     THE SMOKE'S OWN OCCLUSION of it (`smokeAmbientVisibility`, "Ambient occlusion"; without it
+     a plume is evenly lit): 0.7 of the light through the smoke straight up (2 segments of 6 and 24 cells, read at mip 2
+     and at the brick mip), 0.3 through the
      smoke around the sample (the brick mip's mean density over half a brick), each as two octaves (the second: half the
      light through a quarter of the optical depth, so deep smoke goes dim, not black). The smoke toward the sun is the
      LARGER of two optical depths: 4 segments of 2, 4, 8, 16 of the sample's cells, each read at its middle as the mean
-     over its length in whatever cascade holds that point (`smokeSigmaAt`: the fine detail next to the sample), and the
-     sun optical-depth volume (below: the whole way).
+     over its length (the fine detail next to the sample), and the sun optical-depth volume (below: the whole way).
+     A SEGMENT'S READ (`smokeTapSigma`) is the SAMPLE'S cascade at mip 1, 2, 3, 3 - no search for the cascade and no
+     log2 per read; a finer cascade there holds the same smoke - or the next coarser cascade when the point is
+     outside the sample's box.
    * **THE LOCAL LIGHTS** ("Local lights": a gain, 0 = no lookup): every light of the light grid's cell at the sample
      (`light_grid.inc.glsl`, the forward pass's buffers: bindings 8 - 10), with the fog's type rules and falloff
      (`vol_scatter.cs.glsl` `volLightScatter`) and the same two octaves. "Local light shadows": the smoke between the
@@ -307,15 +319,20 @@ and none under an overhang.
 * **THE FOG IN THE SMOKE CLIPMAP** (always, while it can be: `u_groundFog_inClipmap` = the fog is active, the clipmap
   exists and the simulation is on; else the fog is its own medium everywhere): inside the clipmap the fog is PART OF THE SMOKE'S DENSITY, so the simulation moves it - a body
   or a gust parts it, and it closes again.
-  * **The simulation's density pass** (`smoke_sim.cs.glsl` pass 6, which reads the frame UBO and the fog's two maps for
-    this: bindings 9 - 11, a set per frame slot written every step) holds the density at or above the fog's own
-    (`groundFogSigma` / the smoke's "Extinction"): the smoke ABOVE that value decays ("Dissipation"), a density UNDER it
+  * **The simulation's density pass** (`smoke_sim.cs.glsl` pass 6) holds the density at or above the fog's own
+    (`groundFogSigma` / the smoke's "Extinction"). THE FOG OF A COLUMN IS IN THE CASCADE'S GROUND MAP
+    (`smoke_ground.cs.glsl`, which reads the fog's maps: g = the fog's top above the box's floor, b = 1 / the depth over
+    which the density rises, a = the full extinction), so the floor of a cell is one texel and a few operations: the
+    fog at height h = a x clamp((g - h) x b, 0, 1). The map is written when the box moved and else on the cascade's turn
+    (one cascade per frame), so the floor follows the fog's own step a few frames late. Tried `groundFogSigma` per cell
+    (the terrain data + the fog map, for every cell every frame), dropped for its cost. The smoke ABOVE that value decays ("Dissipation"), a density UNDER it
     (fog that was pushed away) goes back to it at "Clipmap restore (1/s)". So the fog does not decay, and smoke on top
     of it does. **A cell that CAME IN this frame** (the box moved, or a new map: the scroll pass's test) takes the whole
     floor at once, so new ground has its fog from the first frame; it filled at the restore rate before, a band of
     thin fog at the side the focus moves to.
   * **The readers draw the fog itself only where the clipmap does not hold it:** x (1 - `smokeClipmapCover`), which is
-    1 outside the clipmap and falls to 0 over the coarsest cascade's outer 4 cells - in the march's clipmap intervals
+    1 outside the clipmap and falls to 0 over the coarsest cascade's outer 4 cells - in the march's intervals of the
+    COARSEST cascade (the finer boxes lie inside that band, so their intervals do not read the fog map at all)
     and in the sun shadow build. `smokeClipmapCover` IS the clipmap's own end weight (`smokeEndWeight`), and the cells
     hold the fog up to the faces, so the two parts sum to the whole fog at every point and every mip. Outside the
     clipmap nothing changes.
