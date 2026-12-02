@@ -744,7 +744,7 @@ export struct FarTreeParams
 export struct SmokeParams
 {
     bool  enabled = true;          // the smoke clipmap, the ground fog and their march + apply (desktop)
-    float stepCells = 1.0f;        // the march step, in cells of the mip the pixel's footprint (or the step growth) selects
+    float stepCells = 2.0f;       // the march step, in cells of the mip the pixel's footprint (or the step growth) selects
     float stepGrowth = 0.05f;     // the step grows to this share of the distance (the density is read at the step's mip); 0 = none
     int   maxSteps = 148;        // per ray, over all the cascades it crosses
     // THE CLIPMAP (SmokePipeline): the smoke lives in nested cubes around the camera, each with twice the cell of the one
@@ -757,7 +757,7 @@ export struct SmokeParams
     // cascade starts one of its bricks below the finer one.
     float clipmapBelowFocus = 0.05f;
     int   clipmapFirstLod = 0;     // the finest cascade's LOD: its cell is 0.25 m x 2^LOD
-    float extinction = 5.0f;       // 1/m at density 1
+    float extinction = 8.0f;       // 1/m at density 1
     float clipmapSourceMinCells = 1.5f; // a source's least radius in a cascade, in that cascade's cells: a smaller source is widened to it
     float temporalBlend = 0.9f;    // the history's weight
     float spatialFilter = 0.5f;    // the 3x3 mean's share of the current value (takes out the step jitter)
@@ -804,7 +804,7 @@ export struct SmokeParams
     float groundFogGate = 0.1f;           // 0..1: taken off the formation's share (wet air x flat floor x low ground): no fog forms below it, thin fog that flows there goes
     float groundFogRelief = 24.0f;        // m: the formation gains its whole rate per this far that the ground lies below the smooth terrain (hollows, valleys)
     float groundFogFlow = 24.0f;          // m/s per unit slope of the fog's surface
-    float groundFogExtinction = 0.03f;   // 1/m inside the layer, where the fog is marched (outside the smoke clipmap)
+    float groundFogExtinction = 0.025f;  // 1/m inside the layer, where the fog is marched (outside the smoke clipmap)
     float groundFogVariation = 1.0f;      // 0..1: how much the fog's density in the smoke clipmap varies from place to place (0 = an even layer)
     float groundFogVariationSize = 3.0f;  // m: the size of those denser and thinner places
     float groundFogClipmapExtinction = 0.05f; // 1/m inside the layer, where the smoke clipmap holds the fog (near the camera)
@@ -812,8 +812,8 @@ export struct SmokeParams
     float groundFogAlbedoIntensity = 1.0f;
     float groundFogTopSoftness = 1.0f;    // the share of the thickness over which the density falls to 0 at the top
     float groundFogMaxDistance = 1100.0f; // m: the march's end in the fog
-    float groundFogStep = 1.0f;           // m: the march step in the fog at the camera
-    float groundFogStepGrowth = 0.02f;    // the step grows by this share of the distance
+    float groundFogStep = 2.0f;          // m: the march step in the fog at the camera
+    float groundFogStepGrowth = 0.05f;    // the step grows by this share of the distance
     int   groundFogMaxSteps = 96;       // per ray, in the fog (the volumes' steps come on top)
     bool  groundFogShadow = false;        // the layer is in the sun optical-depth volume: it shades the scene and the smoke
     float groundFogClipmapRestore = 1.0f; // 1/s: how fast the smoke clipmap's density comes back to the fog's where it is under it
