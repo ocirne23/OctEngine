@@ -2619,6 +2619,9 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("groundFog_terrainShadow", s.groundFogTerrainShadow);
         list.add("groundFog_albedo", [&s] { return s.groundFogAlbedo * s.groundFogAlbedoIntensity; }, s.groundFogAlbedo, s.groundFogAlbedoIntensity);
         list.add("groundFog_extinction", [&s] { return glm::max(s.groundFogExtinction, 0.0f); }, s.groundFogExtinction);
+        // The fog's extinction as the smoke clipmap holds it (smoke_ground.cs.glsl): its own value, so the simulated fog
+        // near the camera and the marched fog past it are tuned apart.
+        list.add("groundFog_clipmapExtinction", [&s] { return glm::max(s.groundFogClipmapExtinction, 0.0f); }, s.groundFogClipmapExtinction);
         list.add("groundFog_topSoftness", [&s] { return glm::clamp(s.groundFogTopSoftness, 0.02f, 1.0f); }, s.groundFogTopSoftness);
         list.add("groundFog_maxThickness", [&s] { return glm::max(s.groundFogMaxThickness, 1.0f); }, s.groundFogMaxThickness); // the readers' early out
         list.add("groundFog_maxDistance", [&s] { return glm::max(s.groundFogMaxDistance, 1.0f); }, s.groundFogMaxDistance);

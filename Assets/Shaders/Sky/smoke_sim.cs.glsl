@@ -87,7 +87,8 @@ layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer S
     vec4 coarseBox;   // the next coarser cascade: xyz = its min corner
     vec4 coarseWrap;  // xyz = its wrap (0..1)
     vec4 coarseInvSize; // xyz = 1 / its size (m)
-    vec4 fog;         // THE GROUND FOG in the clipmap: x = 1 / the smoke's extinction (m; 0 = none), y = the share restored this step
+    vec4 fog;         // THE GROUND FOG in the clipmap: x = 1 / the smoke's extinction (m; 0 = none), y = the share restored this step, z = its density's variation (0..1)
+    vec4 fogNoise;    // the variation's noise: xyz = its drift (m; it goes with the wind), w = 1 / its size (1/m)
     uvec2 disturbers; // SmokeDisturberList
     uvec2 sources;    // SmokeSourceList
 };
@@ -180,6 +181,27 @@ vec2 sourcesAt(vec3 world, vec3 invBox)
         sum += vec2(s.rate, s.heat) * (1.0 - smoothstep(0.5 * radius, radius, distance(world, centre)));
     }
     return sum * g_p.wind.w;
+}
+#endif
+
+#if SIM_PASS == 6
+// Value noise in [0, 1] of p in lattice units.
+float valueNoise(vec3 p)
+{
+    const ivec3 i = ivec3(floor(p));
+    const vec3 f = p - vec3(i);
+    const vec3 u = f * f * (3.0 - 2.0 * f);
+    #define CORNER(cx, cy, cz) (float(pcg3d(uvec3(i + ivec3(cx, cy, cz))).x) * (1.0 / 4294967295.0))
+    const float x0 = mix(CORNER(0, 0, 0), CORNER(1, 0, 0), u.x), x1 = mix(CORNER(0, 1, 0), CORNER(1, 1, 0), u.x);
+    const float x2 = mix(CORNER(0, 0, 1), CORNER(1, 0, 1), u.x), x3 = mix(CORNER(0, 1, 1), CORNER(1, 1, 1), u.x);
+    #undef CORNER
+    return mix(mix(x0, x1, u.y), mix(x2, x3, u.y), u.z);
+}
+
+// The ground fog's density variation at p (in the noise's sizes): -1 .. 1 with the mean 0, two octaves.
+float fogVariation(vec3 p)
+{
+    return (valueNoise(p) + 0.5 * valueNoise(p * 2.03 + 17.0)) * (2.0 / 1.5) - 1.0;
 }
 #endif
 
@@ -344,7 +366,23 @@ void main()
     // moved, a new map: the scroll pass's test) takes the whole floor at once: new ground has its fog from the first frame.
     // The fog of the column is in the ground map (smoke_ground.cs.glsl): no lookup of the fog's own maps per cell.
     const vec4 column = textureLod(u_ground, uvw.xz, 0.0);
-    const float fog = g_p.fog.x * column.a * clamp((column.g - (float(id.y) + 0.5) * cell) * column.b, 0.0, 1.0);
+    // THE MEAN over the cell's height above the ground, not the value at its centre: a layer thinner than a cell on a
+    // slope was all or nothing by where the centres lay (bands of dense fog along the terrain's contours, each a whole
+    // cell high). The profile clamp(u, 0, 1), u = (the top - h) x b, has the integral F(u) = c x (max(u, c) - c / 2),
+    // c = clamp(u, 0, 1).
+    float fog = 0.0;
+    if (g_p.fog.x > 0.0 && column.a > 0.0)
+    {
+        const vec2 u = (column.g - vec2(max(float(id.y) * cell, column.r), float(id.y + 1) * cell)) * column.b;
+        const vec2 c = clamp(u, 0.0, 1.0);
+        const vec2 F = c * (max(u, c) - 0.5 * c);
+        fog = g_p.fog.x * column.a * max(F.x - F.y, 0.0) / (column.b * cell);
+        // NOT AN EVEN LAYER: the floor varies with a noise of a few metres that goes with the wind, as the density itself
+        // does. The flow then draws the denser and thinner places out into wisps; an even floor gave the flow nothing to
+        // move (an even density that is carried along stays even).
+        if (fog > 0.0 && g_p.fog.z > 0.0)
+            fog *= 1.0 + g_p.fog.z * fogVariation((world - g_p.fogNoise.xyz) * g_p.fogNoise.w);
+    }
     // So does air that the flow brought in through a face of the COARSEST cascade this step (there is nothing outside
     // it to read): with the wind into a face, that side's fog was replaced by clear air faster than it came back.
     const ivec3 was = id + g_p.scroll.xyz; // the cell in the last frame's box

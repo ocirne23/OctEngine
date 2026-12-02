@@ -40,13 +40,15 @@ float groundFogThickness(vec2 worldXZ)
     return thickness;
 }
 
-// The fog's extinction (1/m) at p. below = how far p lies under the layer's top (m; < 0: that far above it, at least).
-float groundFogSigma(vec3 p, out float below)
+// The fog's extinction (1/m) at p. below = how far p lies under the layer's top (m; < 0: that far above it, at least);
+// top = the layer's thickness there (m; 0 where it was not read).
+float groundFogSigma(vec3 p, out float below, out float top)
 {
     // Only over the DRAWN ground (the terrain data's near cascade). The far cascade is another surface, up to hundreds of
     // metres off the mesh: a layer on it would hang in the air or fill the view (a fast camera outruns the near cascade).
     const float drawn = terrainNearWeight(p.xz);
     below = 0.0;
+    top = 0.0;
     if (drawn <= 0.0)
         return 0.0;
     const vec4 data = terrainDataAt(p.xz);
@@ -59,11 +61,17 @@ float groundFogSigma(vec3 p, out float below)
     below = u_groundFog_maxThickness - above;
     if (below <= 0.0)
         return 0.0;
-    const float top = groundFogThickness(p.xz);
+    top = groundFogThickness(p.xz);
     below = top - above;
     if (below <= 0.0)
         return 0.0;
     return u_groundFog_extinction * drawn * (1.0 - ocean) * clamp(below / max(top * u_groundFog_topSoftness, 0.25), 0.0, 1.0);
+}
+
+float groundFogSigma(vec3 p, out float below)
+{
+    float top;
+    return groundFogSigma(p, below, top);
 }
 
 #endif

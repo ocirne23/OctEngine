@@ -8,7 +8,7 @@
 //   the density pass's fog floor is this one texel and a few operations per cell:
 //   g = the fog's top above the box's floor (m)
 //   b = 1 / the depth under the top over which the fog's density rises to the full value (1/m)
-//   a = the fog's full extinction there (1/m); 0 = no fog
+//   a = the fog's full extinction there (1/m; "Clipmap extinction", not the marched fog's); 0 = no fog
 // The fog's density at a height h above the floor = a x clamp((g - h) x b, 0, 1).
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -47,7 +47,7 @@ void main()
             const float top = groundFogThickness(xz);
             if (top > 0.0 && ocean < 1.0)
                 column.gba = vec3(clamp(max(data.x, data.y) + top - u_box.y, SMOKE_NO_GROUND, -SMOKE_NO_GROUND),
-                                  1.0 / max(top * u_groundFog_topSoftness, 0.25), u_groundFog_extinction * drawn * (1.0 - ocean));
+                                  1.0 / max(top * u_groundFog_topSoftness, 0.25), u_groundFog_clipmapExtinction * drawn * (1.0 - ocean));
         }
     }
     imageStore(u_out, id, column);

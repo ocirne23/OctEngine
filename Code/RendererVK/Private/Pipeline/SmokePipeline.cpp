@@ -45,7 +45,8 @@ namespace
         glm::vec4 rates; // the formation this step, the thickness kept this step, the max thickness, the regional weight
         float rest;      // the thickness at rest
         float isNew;     // > 0.5: a new map
-        float relief;    // "Start relief" (m)
+        float relief;    // "Relief" (m)
+        float gate;      // "Formation gate" (0..1)
     };
     // smoke_march.cs.glsl and cloud_temporal.cs.glsl SMOKE_TEMPORAL: what sizes the dispatch. The march's and the temporal
     // pass's tweaks ride the frame UBO (u_smoke_*), so a lock bakes them.
@@ -617,6 +618,8 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
 
     const uint32 count = m_table.count;
     m_frameStep = count != 0 && params.simulate && params.dt > 0.0f;
+    if (m_frameStep)
+        m_fogDrift += glm::dvec3(params.wind) * double(params.dt);
     m_frameScrolled = false;
     const glm::ivec3 cells = glm::ivec3(getCells());
     const glm::ivec3 bricks = cells / int(SMOKE_BRICK_CELLS);
@@ -691,7 +694,8 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
             .coarseWrap = glm::vec4(coarse.wrap, 0.0f),
             .coarseInvSize = glm::vec4(coarse.invSize, 0.0f),
             .fog = glm::vec4(params.fogRestore >= 0.0f && params.extinction > 0.0f ? 1.0f / params.extinction : 0.0f,
-                1.0f - std::exp(-glm::max(params.fogRestore, 0.0f) * params.dt), 0.0f, 0.0f),
+                1.0f - std::exp(-glm::max(params.fogRestore, 0.0f) * params.dt), glm::clamp(params.fogVariation, 0.0f, 1.0f), 0.0f),
+            .fogNoise = glm::vec4(glm::vec3(m_fogDrift), 1.0f / glm::max(params.fogVariationSize, 0.25f)),
             .disturbers = m_disturbers[frameIdx].getDeviceAddress(),
             .sources = m_sources[frameIdx].getDeviceAddress(),
         };
@@ -960,7 +964,8 @@ void SmokePipeline::recordGroundFog(CommandBuffer& commandBuffer, uint32 frameId
         .rates = glm::vec4(params.formation * params.dt, std::exp(-params.evaporation * params.dt), params.maxThickness, params.regional),
         .rest = params.evaporation > 0.0f ? oc::min(params.formation / params.evaporation, params.maxThickness) : params.maxThickness,
         .isNew = params.restart ? 1.0f : 0.0f,
-        .relief = oc::max(params.startRelief, 0.5f),
+        .relief = oc::max(params.relief, 0.5f),
+        .gate = oc::clamp(params.gate, 0.0f, 1.0f),
     };
     for (uint32 c = 0; c < GROUND_FOG_CASCADES; ++c)
         pc.origins[c] = glm::ivec4(params.origins[c], m_groundFogOrigins[c]);

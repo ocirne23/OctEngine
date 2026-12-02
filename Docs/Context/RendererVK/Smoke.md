@@ -270,8 +270,19 @@ and none under an overhang.
   (inside a cascade the fog's volume changes only by the sources):
   * THE FLOW: thickness goes to the neighbour with the lower surface, at "Flow (m/s per slope)" x the surface's slope,
     out of the higher cell; at most a quarter of the surfaces' difference.
-  * THE SOURCES: "Formation (m/s)" everywhere (x the terrain data's regional fog by "Regional fog weight") and
-    "Evaporation (1/s)"; the thickness stays under "Max thickness (m)".
+  * THE SOURCES: "Formation (m/s)" x THE FORMATION'S SHARE of the column (`formationAt`), and "Evaporation (1/s)"; the
+    thickness stays under "Max thickness (m)". The share is the froxel fog's POOLED-FOG rule (Procedural's
+    `fogThicknessOf`, see Regional fog in [Generator.md](../Procedural/Generator.md)), computed in the step: WET AIR
+    (`wetAir`, from the climate layer: the humidity from 0.55 to 1, x 0.4 at a sea-level temperature of 30 C; by "Wet
+    air weight") x A FLAT FLOOR (the ground's slope over the texel's 4 neighbours: 1 under 0.04, 0 from 0.2 on)
+    x THE LOW GROUND (`lowland`: where the ground lies against the terrain data's macro altitude, the ground without
+    its ridges and valleys - 0 on it and above it, 1 per "Relief (m)" below it up to 4) - "Formation
+    gate". FOG FORMS IN HOLLOWS AND VALLEYS, and flows from there. Tried the terrain data's regional fog value as the
+    weight, dropped: it is the larger of the pooled fog and a thin HAZE over the whole wet region on any ground, and
+    the two cannot be told apart in it - most of the grassland held a layer. The froxel fog's slow patches (not every
+    hollow at once) are not in the rule: that noise is on the CPU only.
+    THE GATE makes the share NEGATIVE where little would form: no fog forms there, and fog that flows there is taken
+    away at that rate in m/s (a thin layer goes in a finite time; the evaporation alone only thins it).
   * A share limit per face keeps a step stable at any time step: a large "Time scale" makes the fog slower than asked,
     not unstable.
 * **The map follows the camera** inside the step: a texel reads the last map at its own WORLD texel. A texel that was
@@ -288,10 +299,8 @@ and none under an overhang.
   with no state is a wall; the lookup reads it as no fog.
 * **A TEXEL WITH NO LAST STATE STARTS SETTLED** (`settledThickness`): a new map, a texel that came into the coarsest
   cascade, a texel whose coarser cascade has no state, ground that the near cascade now covers. The column's own
-  thickness at rest (formation / evaporation, x the regional fog by its weight) x a FACTOR from where its ground lies
-  against the MACRO surface (the terrain data's macro altitude: the ground without its ridges and valleys): 1 on it, 0
-  from "Start relief (m)" above it (a bare ridge), up to 4 below it (a valley holds what its slopes shed), under "Max
-  thickness (m)". This is the fog after it has drained; a start at the plain rest thickness took minutes to fill the
+  thickness at rest (formation / evaporation x the formation's share, above; none where the share is under the gate),
+  under "Max thickness (m)". This is the fog after it has drained; a start at the plain rest thickness took minutes to fill the
   valleys. Tried the valley's depth in metres on top of the rest thickness, dropped: a region with little regional fog
   started with full valleys.
 * **The clock:** the sim clock's delta (at most 50 ms) x "Time scale"; at 0 (a pause) the step only moves the map. A
@@ -299,7 +308,7 @@ and none under an overhang.
   drops the map.
 * **The lookup** (`Shaders/Sky/ground_fog.inc.glsl`, after `terrain_height.inc.glsl`; the includer defines
   `GROUND_FOG_BINDING`): `groundFogThickness(worldXZ)` (the finest cascade that holds the point, faded to the next one
-  over the outer 10 % of its square; the last one fades to no fog) and `groundFogSigma(p, below)`: "Extinction (1/m)"
+  over the outer 10 % of its square; the last one fades to no fog) and `groundFogSigma(p, below)`: "March extinction (1/m)"
   under the layer's top, falling to 0 over "Top softness" x the thickness below the top. Tried a value noise on the
   top and wisps (the clouds' detail noise carving the density into strands along the wind), both dropped: not the look
   that was wanted - the detail comes from the simulation, where the fog is in the smoke clipmap.
@@ -309,9 +318,15 @@ and none under an overhang.
   2.7 km from the camera, by where the near cascade's centre is (Procedural's "Data map range (m)").
 * **In the march** (`smoke_march.cs.glsl`, bindings 11 / 12 = the terrain data / the map): the fog fills the ray outside
   the clipmap's intervals (`marchGroundFog`, up to "March/Max distance (m)") and is one more medium inside them (each
-  medium's radiance by its share of the step's extinction). The fog's step is "Step (m)", grows by "Step growth" x the
-  distance, and above the layer it is also half the height above the top, so a ray from above reaches the fog in few
-  steps; "Max steps" per ray. THE LIGHT (`groundFogRadiance`): the sun through the fog above the sample (a flat layer
+  medium's radiance by its share of the step's extinction). The fog's step is "Step (m)" and grows by "Step growth" x the
+  distance; "Max steps" per ray. ABOVE THE LAYER (a camera high in the sky: most of the ray) the march JUMPS by the
+  height above the layer's top / (the ray's fall + a top that rises at most 1 m per m along the ground): a jump is one
+  terrain read and no light, and 4 of them count as one step, so a high camera does not use up "Max steps" in the air.
+  IN THE LAYER a steep ray takes at least 4 samples through the layer's thickness, down to a quarter of "Step (m)": a
+  step that grew with the distance was longer than the whole layer from high up (all or nothing per pixel). EVERY STEP
+  IS JITTERED in its own length (the sample lies anywhere in the step). Tried the jitter at the ray's start alone,
+  dropped: after the jumps the samples lay at the same depths in the layer for every pixel at one view angle - rings
+  around the point under the camera, which moved with it. THE LIGHT (`groundFogRadiance`): the sun through the fog above the sample (a flat layer
   toward the sun, or the sun optical-depth volume where that holds more), x the cloud shadow, x the terrain's long-range
   sun shadow (`terrainSunVisibility`; "Terrain shadow", a LOCKABLE switch: locked off, the march is not in the shader),
   with the smoke's two octaves; plus the smoke's ambient light
@@ -320,12 +335,22 @@ and none under an overhang.
   exists and the simulation is on; else the fog is its own medium everywhere): inside the clipmap the fog is PART OF THE SMOKE'S DENSITY, so the simulation moves it - a body
   or a gust parts it, and it closes again.
   * **The simulation's density pass** (`smoke_sim.cs.glsl` pass 6) holds the density at or above the fog's own
-    (`groundFogSigma` / the smoke's "Extinction"). THE FOG OF A COLUMN IS IN THE CASCADE'S GROUND MAP
+    (the fog's profile x "Clipmap extinction (1/m)" / the smoke's "Extinction"). THE FOG HAS TWO EXTINCTIONS: the
+    clipmap's own and the marched fog's ("March extinction (1/m)"), so the simulated fog near the camera and the fog
+    past the clipmap are tuned apart; the readers' fade at the clipmap's end blends them.
+    THE FLOOR IS NOT EVEN ("Clipmap variation", 0 = even): x (1 + the variation x a two-octave value noise of
+    "Clipmap variation size (m)" that goes with the wind: the pipeline sums wind x dt into its drift). The flow draws
+    the denser and thinner places out; an even density that is carried along stays even, so the flow had nothing to
+    show. The density itself moves with the wind too, so the floor and the density do not work against each other.
+    THE FOG OF A COLUMN IS IN THE CASCADE'S GROUND MAP
     (`smoke_ground.cs.glsl`, which reads the fog's maps: g = the fog's top above the box's floor, b = 1 / the depth over
     which the density rises, a = the full extinction), so the floor of a cell is one texel and a few operations: the
     fog at height h = a x clamp((g - h) x b, 0, 1). The map is written when the box moved and else on the cascade's turn
     (one cascade per frame), so the floor follows the fog's own step a few frames late. Tried `groundFogSigma` per cell
-    (the terrain data + the fog map, for every cell every frame), dropped for its cost. The smoke ABOVE that value decays ("Dissipation"), a density UNDER it
+    (the terrain data + the fog map, for every cell every frame), dropped for its cost. THE FLOOR IS THE MEAN
+    of that profile over the cell's height above the ground (its integral, in closed form), not its value at the
+    cell's centre: a layer thinner than a cell on a slope was all or nothing by where the centres lay - bands of dense
+    fog along the terrain's contours, each a whole cell high, where the marched fog is too thin to see. The smoke ABOVE that value decays ("Dissipation"), a density UNDER it
     (fog that was pushed away) goes back to it at "Clipmap restore (1/s)". So the fog does not decay, and smoke on top
     of it does. **A cell that CAME IN this frame** (the box moved, or a new map: the scroll pass's test) takes the whole
     floor at once, so new ground has its fog from the first frame; it filled at the restore rate before, a band of

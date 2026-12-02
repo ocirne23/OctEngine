@@ -10,11 +10,11 @@
 // cascade the fog's volume changes only by the sources; a neighbour with no state is a wall):
 //   - THE FLOW: thickness goes to the neighbour with the lower surface, at "Flow" x the surface's slope, taken from the
 //     higher cell; at most a quarter of the surfaces' difference (4 neighbours cannot overshoot the level).
-//   - THE SOURCES: the formation (everywhere, x the terrain data's regional fog by "Regional fog weight") and the
+//   - THE SOURCES: the formation (x the column's share: wet air x a flat floor x low ground, formationAt) and the
 //     evaporation.
 // THE MAP FOLLOWS THE CAMERA on whole texels: a texel reads the last step at its own WORLD texel (lastThickness).
 // A TEXEL WITH NO LAST STATE (a new map, a texel that came into the coarsest cascade, ground that the near cascade now
-// covers) starts SETTLED (settledThickness): the fog as it lies after it has drained, not a layer that must drain first.
+// covers) starts SETTLED: the fog as it lies after it has drained, not a layer that must drain first.
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -29,10 +29,11 @@ layout (push_constant) uniform GroundFogSimPC
 {
     ivec4 u_origins[GROUND_FOG_CASCADES]; // xy = this step's first texel on the cascade's world grid, zw = the last step's
     vec4 u_flow;  // x = cascade 0's texel (m), y = dt (s; 0 = the map only follows the camera), z = "Flow"
-    vec4 u_rates; // x = the formation this step (m), y = the thickness kept this step, z = the max thickness (m), w = the regional weight
+    vec4 u_rates; // x = the formation this step (m), y = the thickness kept this step, z = the max thickness (m), w = "Wet air weight"
     float u_rest; // the thickness at rest (m): the formation / the evaporation
     float u_new;  // > 0.5: a new map - there is no last step
-    float u_relief; // "Start relief" (m, > 0): settledThickness
+    float u_relief; // "Relief" (m, > 0): lowland
+    float u_gate;   // "Formation gate" (0..1): formationAt
 };
 
 const int RES = GROUND_FOG_RESOLUTION;
@@ -48,17 +49,34 @@ float groundOf(vec4 data) { return max(data.x, data.y); }
 // Whether the map's ground at worldXZ is the drawn ground.
 bool drawnAt(vec2 worldXZ) { return terrainNearWeight(worldXZ) > 0.5; }
 
-// THE SETTLED FOG on a column: the column's own thickness at rest (the formation there / the evaporation), x a factor
-// from where the ground lies against the MACRO surface (the terrain data's macro altitude: the ground without its
-// ridges and valleys) - 1 on it, 0 from "Start relief" above it (a bare ridge), up to SETTLED_MAX below it (a valley
-// holds what its slopes shed). A FACTOR, not metres on top: the fog a place holds stays in proportion to what forms
-// there, so a region with little fog starts with little fog in its valleys too.
-const float SETTLED_MAX = 4.0;
-float settledThickness(vec4 data)
+// FOG FORMS IN LOW GROUND: how much of the formation a column gets, from where its ground lies against the MACRO
+// surface (the terrain data's macro altitude: the ground without its ridges and valleys) - 0 on it and above it (a
+// plain, a ridge: else the whole land has a layer), 1 per "Relief" m below it up to LOWLAND_MAX (a hollow, a valley).
+const float LOWLAND_MAX = 4.0;
+float lowland(vec4 data)
 {
-    const float rest = u_rest * mix(1.0, data.z, u_rates.w);
     const float macro = u_terrain_mapSeaLevel + max(data.w, 0.0);
-    return min(rest * clamp(1.0 + (macro - groundOf(data)) / u_relief, 0.0, SETTLED_MAX), u_rates.z);
+    return clamp((macro - groundOf(data)) / u_relief, 0.0, LOWLAND_MAX);
+}
+
+// WET AIR: fog needs air near saturation, and hot lowlands rarely cool to the dew point. The froxel fog's own rule
+// (Procedural's TerrainGenV3::fogThicknessOf, with its default "Fog min humidity"), from the climate layer.
+const float FOG_HUMIDITY_MIN = 0.55;
+float wetAir(vec2 worldXZ)
+{
+    const vec4 climate = terrainClimateFastAt(worldXZ); // z = the sea-level temperature (C), w = the humidity
+    return smoothstep(FOG_HUMIDITY_MIN, 1.0, climate.w) * (1.0 - 0.6 * smoothstep(22.0, 30.0, climate.z));
+}
+
+// The formation's share at a column, as the froxel fog's POOLED fog (cold air drains into hollows): the wet air (by
+// "Wet air weight") x A FLAT FLOOR (slope = the ground's, m per m: none from 0.2 on - a slope sheds its fog, it does
+// not make it) x the low ground, LESS THE GATE. NOT the terrain data's regional fog value: that holds a thin haze over
+// the whole wet region too, on any ground, and the two cannot be told apart in it - most of the land had a layer.
+// Below the gate the share is NEGATIVE: no fog forms there, and fog that flows there is taken away at that rate (a loss
+// in m/s, not a share of the thickness: a thin layer goes in a finite time).
+float formationAt(vec4 data, vec2 worldXZ, float slope)
+{
+    return mix(1.0, wetAir(worldXZ), u_rates.w) * (1.0 - smoothstep(0.04, 0.2, slope)) * lowland(data) - u_gate;
 }
 
 // The last step's thickness at texel q of cascade c's grid of THIS step; NO_STATE where there is none.
@@ -110,9 +128,14 @@ void main()
         return;
     }
     const vec4 data = terrainDataAt(world);
+    // The 4 neighbours' ground (-x, +x, -z, +z): the flow's, and the ground's slope for the formation.
+    const vec4 around = vec4(groundOf(terrainDataAt(world - vec2(cell, 0.0))), groundOf(terrainDataAt(world + vec2(cell, 0.0))),
+                             groundOf(terrainDataAt(world - vec2(0.0, cell))), groundOf(terrainDataAt(world + vec2(0.0, cell))));
+    const float formation = formationAt(data, world, length(around.yw - around.xz) / (2.0 * cell));
     float h = lastThickness(c, q);
+    // A TEXEL WITH NO LAST STATE starts SETTLED: its own thickness at rest (the formation there / the evaporation).
     if (h < 0.0)
-        h = settledThickness(data);
+        h = clamp(u_rest * formation, 0.0, u_rates.z);
     const float dt = u_flow.y;
     if (dt > 0.0)
     {
@@ -124,14 +147,14 @@ void main()
             const float hn = lastThickness(c, q + o);
             if (hn < 0.0)
                 continue; // no state there: a wall
-            const float gn = groundOf(terrainDataAt(world + vec2(o) * cell));
+            const float gn = around[k];
             // The flow: out of the cell with the higher surface.
             const float drop = (ground + h) - (gn + hn); // > 0: toward the neighbour
             const float from = drop > 0.0 ? h : hn;
             const float flow = min(min(u_flow.z * abs(drop) * from * dt / (cell * cell), 0.25 * abs(drop)), MAX_SHARE * from);
             change -= sign(drop) * flow;
         }
-        h = (h + change) * u_rates.y + u_rates.x * mix(1.0, data.z, u_rates.w);
+        h = (h + change) * u_rates.y + u_rates.x * formation;
     }
     // THE OCEAN IS A SINK (the water at sea level, whole from OCEAN_DEPTH m of water on): the readers draw no fog on it
     // (ground_fog.inc.glsl), and it is the lowest surface there is - all the land's fog would collect on it.

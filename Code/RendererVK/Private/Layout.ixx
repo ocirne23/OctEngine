@@ -1212,11 +1212,12 @@ export namespace RendererVKLayout
         glm::vec4 coarseBox;    // the next coarser cascade: xyz = its min corner
         glm::vec4 coarseWrap;   // xyz = its wrap (0..1)
         glm::vec4 coarseInvSize; // xyz = 1 / its size (m)
-        glm::vec4 fog;          // the ground fog in the clipmap: x = 1 / the smoke's extinction (0 = none), y = the share restored this step
+        glm::vec4 fog;          // the ground fog in the clipmap: x = 1 / the smoke's extinction (0 = none), y = the share restored this step, z = its density's variation (0..1)
+        glm::vec4 fogNoise;     // the variation's noise: xyz = its drift (m; it goes with the wind), w = 1 / its size (1/m)
         uint64 disturbers;      // SmokeDisturber[]
         uint64 sources;         // SmokeSource[]
     };
-    static_assert(sizeof(SmokeSimParams) == 208);
+    static_assert(sizeof(SmokeSimParams) == 224);
 
     // A body that moves the smoke (Renderer::addSmokeDisturber, per frame; smoke_sim.cs.glsl): inside the sphere the air
     // takes the body's velocity.

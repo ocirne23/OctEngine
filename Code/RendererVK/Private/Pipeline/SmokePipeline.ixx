@@ -92,6 +92,8 @@ public:
         // >= 0: THE GROUND FOG IS IN THE CLIPMAP - the density is held at or above the fog's, and a density under it
         // comes back at this rate (1/s). < 0: it is not.
         float fogRestore = -1.0f;
+        float fogVariation = 0.0f;     // 0..1: how much the fog's density in the clipmap varies (a noise that goes with the wind)
+        float fogVariationSize = 3.0f; // m: that noise's size
     };
     // Present, once per frame: moves the boxes to the centre, and writes this frame slot's table, lists and simulation
     // constants. recordSim then MUST run this frame while hasSimWork().
@@ -149,10 +151,11 @@ public:
         bool restart = false;      // a new map: every texel starts settled
         float flow = 0.0f;         // m/s per unit slope of the fog's surface
         float formation = 0.0f;    // m/s
-        float regional = 0.0f;     // 0..1: the terrain data's regional fog on the formation
+        float regional = 0.0f;     // 0..1: the climate's wet air on the formation ("Wet air weight")
         float evaporation = 0.0f;  // 1/s
         float maxThickness = 0.0f; // m
-        float startRelief = 24.0f; // m: a texel with no last state starts bare from this far above the macro surface
+        float relief = 24.0f;      // m: the formation gains its whole rate per this far that the ground lies below the macro surface
+        float gate = 0.1f;       // 0..1: taken off the formation's share: no fog forms below it, and fog that flows there goes
         Buffer& ubo;
         vk::ImageView terrainView; // the terrain-data cascades (SHADER_READ_ONLY)
         vk::Sampler terrainSampler;
@@ -285,6 +288,7 @@ private:
     ComputePipeline m_groundPipeline;
     oc::array<oc::array<DescriptorSet, RendererVKLayout::MAX_SMOKE_VOLUMES>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_groundSets;
     uint32 m_groundCursor = 0;
+    glm::dvec3 m_fogDrift{ 0.0 }; // m: the wind's path so far - the ground fog's variation noise goes with it
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_simParams; // SmokeSimParams[MAX_SMOKE_VOLUMES], read by device address
     oc::array<oc::span<RendererVKLayout::SmokeSimParams>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedSimParams;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_disturbers; // SmokeDisturber[MAX_SMOKE_DISTURBERS], read by device address

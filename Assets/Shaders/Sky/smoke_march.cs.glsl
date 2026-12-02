@@ -303,24 +303,39 @@ vec3 groundFogRadiance(vec3 p, vec3 dir, float below)
 
 uint g_fogSteps = 0u;
 
-// The fog alone over [t0, t1) of the ray. The step grows with the distance; above the layer it is also half the height
-// above the layer's top (the ray comes down to the fog in few steps).
+// The fog alone over [t0, t1) of the ray. The step grows with the distance.
+// ABOVE THE LAYER (a camera high in the sky: most of the ray) the march JUMPS: the layer's top is `-below` under the
+// sample, and the ray comes nearer to it by at most (the ray's fall + a top that rises 1 m per m along the ground) per
+// metre, so that far there is no fog. A jump is a terrain read and no light: 4 of them count as one step of "Max steps".
+// IN THE LAYER a steep ray takes at least 4 samples through the layer's thickness (a step that grew with the distance
+// was longer than the whole layer from high up: all or nothing per pixel), down to a quarter of "Step (m)".
+// EVERY STEP IS JITTERED in its own length (the sample lies anywhere in [t, t + len)), not the ray's start alone: after
+// the jumps a ray's samples lay at the same depths in the layer for every pixel at one view angle, so the fog showed
+// rings around the point under the camera, where one more sample fitted into the layer.
 void marchGroundFog(vec3 dir, float t0, float t1)
 {
-    float t = t0 + marchJitter() * max(u_groundFog_step, t0 * u_groundFog_stepGrowth);
-    for (; t < t1 && g_T > MIN_TRANSMITTANCE && g_fogSteps < uint(u_groundFog_maxSteps); ++g_fogSteps)
+    const float closing = max(length(dir.xz) - dir.y, 0.25);
+    float t = t0;
+    float len = max(u_groundFog_step, t * u_groundFog_stepGrowth);
+    uint jumps = 0u;
+    while (t < t1 && g_T > MIN_TRANSMITTANCE && g_fogSteps < uint(u_groundFog_maxSteps))
     {
-        const vec3 p = u_viewPos + dir * t;
-        const float stepLen = max(u_groundFog_step, t * u_groundFog_stepGrowth);
-        float below;
-        const float sigma = groundFogSigma(p, below);
+        len = min(len, t1 - t);
+        const float at = t + marchJitter() * len;
+        const vec3 p = u_viewPos + dir * at;
+        float below, top;
+        const float sigma = groundFogSigma(p, below, top);
         if (sigma <= 1e-5)
         {
-            t += max(stepLen, -0.5 * below);
+            t = max(t + len, at - below / closing);
+            len = max(u_groundFog_step, t * u_groundFog_stepGrowth);
+            g_fogSteps += (++jumps & 3u) == 0u ? 1u : 0u;
             continue;
         }
-        marchAdd(groundFogRadiance(p, dir, below), sigma, min(stepLen, t1 - t), t);
-        t += stepLen;
+        marchAdd(groundFogRadiance(p, dir, below), sigma, len, at);
+        t += len;
+        len = max(min(max(u_groundFog_step, t * u_groundFog_stepGrowth), top / (4.0 * max(abs(dir.y), 1e-3))), 0.25 * u_groundFog_step);
+        ++g_fogSteps;
     }
 }
 

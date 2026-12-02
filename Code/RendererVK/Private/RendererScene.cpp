@@ -1531,7 +1531,8 @@ void RendererState::recordSmokeGroundFog(uint32 frameIdx)
         .regional = glm::clamp(s.groundFogRegional, 0.0f, 1.0f),
         .evaporation = evaporation,
         .maxThickness = maxThickness,
-        .startRelief = s.groundFogStartRelief,
+        .relief = s.groundFogRelief,
+        .gate = s.groundFogGate,
         .ubo = m_perFrameData[frameIdx].ubo,
         .terrainView = m_terrain.getHeightMap().getView(),
         .terrainSampler = m_terrain.getHeightMap().getSampler(),
@@ -1608,7 +1609,8 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         .sourceMinCells = s.clipmapSourceMinCells,
         // The same condition as u_groundFog_inClipmap (the readers then draw the fog itself only outside the clipmap).
         .fogRestore = m_groundFogActive && s.simulate ? glm::max(s.groundFogClipmapRestore, 0.0f) : -1.0f,
-    });
+        .fogVariation = s.groundFogVariation,
+        .fogVariationSize = s.groundFogVariationSize,    });
     // The march's half-res images, on the first frame that needs them (a GPU wait, once per render size).
     if (m_sceneViewCount == 1 && s.enabled && (clipmap || s.groundFog) && m_smokePipeline.ensureImages())
         setHaveToRecordCommandBuffers(); // the apply's cached secondary

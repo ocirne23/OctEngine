@@ -778,9 +778,9 @@ export struct SmokeParams
     float simWindScale = 2.0f;      // x THE wind ("Sky/Wind")
     float simWindDrag = 0.5f;        // 1/s: how fast the air in a volume takes the wind's velocity
     float simBuoyancy = 5.0f;        // m/s2 upward at temperature 1
-    float simWeight = 3.0f;          // m/s2 downward at density 1: cold smoke settles
+    float simWeight = 10.0f;         // m/s2 downward at density 1: cold smoke settles
     float simCooling = 0.5f;         // 1/s: the temperature's decay
-    float simTurbulence = 0.25f;     // m/s2
+    float simTurbulence = 0.5f;     // m/s2
     float simTurbulenceSize = 3.0f;  // m: the size of its eddies
     float simDissipation = 0.1f;     // 1/s: the density's decay
     float simDamping = 0.33f;        // 1/s: the velocity's decay
@@ -798,16 +798,20 @@ export struct SmokeParams
     float groundFogTexel = 2.0f;          // m: the finest cascade's texel (x 4 per cascade; a change starts the map again)
     float groundFogSpeed = 1.0f;          // x the sim clock: the fog's time runs this much faster
     float groundFogFormation = 0.01f;     // m/s of thickness, everywhere
-    float groundFogRegional = 1.0f;       // 0..1: how much the terrain data's regional fog scales the formation
-    float groundFogEvaporation = 0.001f;  // 1/s: the thickness's decay (formation / this = the thickness at rest)
+    float groundFogRegional = 1.0f;       // 0..1: how much the climate's wet air (humidity, less in hot lowlands) scales the formation; 0 = fog in any climate
+    float groundFogEvaporation = 0.01f;  // 1/s: the thickness's decay (formation / this = the thickness at rest)
     float groundFogMaxThickness = 32.0f;  // m
-    float groundFogStartRelief = 24.0f;   // m: new ground starts bare from this far above the smooth terrain, fuller below it
+    float groundFogGate = 0.1f;           // 0..1: taken off the formation's share (wet air x flat floor x low ground): no fog forms below it, thin fog that flows there goes
+    float groundFogRelief = 24.0f;        // m: the formation gains its whole rate per this far that the ground lies below the smooth terrain (hollows, valleys)
     float groundFogFlow = 24.0f;          // m/s per unit slope of the fog's surface
-    float groundFogExtinction = 0.04f;    // 1/m inside the layer
+    float groundFogExtinction = 0.03f;   // 1/m inside the layer, where the fog is marched (outside the smoke clipmap)
+    float groundFogVariation = 1.0f;      // 0..1: how much the fog's density in the smoke clipmap varies from place to place (0 = an even layer)
+    float groundFogVariationSize = 3.0f;  // m: the size of those denser and thinner places
+    float groundFogClipmapExtinction = 0.05f; // 1/m inside the layer, where the smoke clipmap holds the fog (near the camera)
     glm::vec3 groundFogAlbedo = glm::vec3(1.0f);
     float groundFogAlbedoIntensity = 1.0f;
     float groundFogTopSoftness = 1.0f;    // the share of the thickness over which the density falls to 0 at the top
-    float groundFogMaxDistance = 1024.0f; // m: the march's end in the fog
+    float groundFogMaxDistance = 1100.0f; // m: the march's end in the fog
     float groundFogStep = 1.0f;           // m: the march step in the fog at the camera
     float groundFogStepGrowth = 0.02f;    // the step grows by this share of the distance
     int   groundFogMaxSteps = 96;       // per ray, in the fog (the volumes' steps come on top)
@@ -853,7 +857,7 @@ export struct FogParams
                                    // structure (local lights, fog volumes, noise)
     bool  farField = true;         // extend the fog past `range` analytically instead of with more slices
                                    // (vol_apply's volFarField); unbounded, so the horizon fully fogs
-    float farFieldDensity = 1.0f;  // far-field deviations from the near field's own fog. At 1/1 the two are
+    float farFieldDensity = 1.5f;  // far-field deviations from the near field's own fog. At 1/1 the two are
     float farFieldThickness = 1.0f; // one continuous medium; near fog is usually authored far thicker than
                                    // anything readable over tens of km, hence the knobs. Thickness scales
                                    // heightFalloff's scale height (> 1 = thicker at range)
