@@ -358,23 +358,23 @@ the ocean's model units**: the bodies are the world's.
   * `GameProjectileComponent::drawImpactLights`: an impact on the water, or on the bed under at most 3 m of it, makes a
     splash.
 * **THE WINDOWS**: `OCEAN_WAKE_LEVELS` (3) levels of `OCEAN_FFT_SIZE`² texels around THE SCENE FOCUS, level l's texel =
-  "Texel (m)" x 4^l (0.125 / 0.5 / 2 m: 64 m / 256 m / 1 km), on whole texels (`advanceWakeField`, in the UBO build).
+  "Texel (m)" x 4^l (0.2 / 0.8 / 3.2 m: 102 m / 410 m / 1.6 km), on whole texels (`advanceWakeField`, in the UBO build).
   They follow the focus only while the sim clock runs: a paused simulation holds its state where it is.
 * **THE LEVELS ARE BANDS, AND THE SURFACE TAKES THEIR SUM.** Each level is a wave equation on (height, vertical
-  velocity) with its OWN wave speed. AT REST: a deep-water wave 8 texels long, x "Wave speed" (1.25 / 2.5 / 5 m/s). So
+  velocity) with its OWN wave speed. AT REST: a deep-water wave 8 texels long, x "Wave speed" (1.6 / 3.2 / 6.3 m/s). So
   short waves go slowly and long ones fast, as on real water, with a 5-tap stencil per texel. One wave speed for all
   levels gives ripples that leave a walking unit at the speed of a ship's wake.
-* **A LEVEL'S WAVE SPEED FOLLOWS THE FASTEST LARGE BODY IN ITS WINDOW** ("Wave front angle (deg)", 25; `m_wakeSpeed`,
+* **A LEVEL'S WAVE SPEED FOLLOWS THE FASTEST LARGE BODY IN ITS WINDOW** ("Wave front angle (deg)", 60; `m_wakeSpeed`,
   `prepareWakeFrame`): the body's speed x the sine of the angle, never under the rest speed. A body faster than a
   level's waves leaves them behind as a V whose half angle has the sine wave speed / body speed, with all the
-  pushed water on the V's front: at the rest speeds a ship at 20 m/s keeps its waves within 7 - 14 degrees of its track,
+  pushed water on the V's front: at the rest speeds a ship at 20 m/s keeps its waves within 9 - 18 degrees of its track,
   and they are gone 20 m from the hull, inside its foam. With the speed tied to the body, its bow wave is a V of that
   angle at any speed, and it reaches 80 m and more. The body = the fastest of the ones at least half as large as the
   largest in the window (a unit that runs past a ship at rest does not count). The speed rises to a faster body's within
   half a second and falls back over several (the waves on their way keep their speed). **Its cap is the level's
-  stability bound at the LONGEST step** (0.5 x texel x 30: 1.9 / 7.5 / 30 m/s), not at the frame's own step: the waves
-  do not go faster at a higher frame rate. So level 0 (the finest ripples) stays slow under a ship, and past 18 m/s
-  level 1's front is narrower than the angle.
+  stability bound at the LONGEST step** (0.5 x texel x 30: 3 / 12 / 48 m/s), not at the frame's own step: the waves
+  do not go faster at a higher frame rate. So level 0 (the finest ripples) stays slow under a ship, and a level's front
+  is narrower than the angle past its cap / the angle's sine (level 1: 14 m/s, level 2: 55 m/s).
 * **A body is its FOOTPRINT** on the surface (a rounded rectangle) x how deep its bottom reaches under the surface
   (at most its height; a body all under the water fades out). F(R) = that depth inside the footprint with an edge R wide,
   x a volume rule (a body much smaller than R has the share (inradius / R)², not a disc of R). The softnesses are
@@ -382,7 +382,7 @@ the ocean's model units**: the bodies are the world's.
   * **the depression** = that band x `press` x "Hull depression", taken off the level's height. The sum over the
     levels a point lies in is the sharpest F they hold: the hull's exact outline near the focus, a softer one far away.
   * **the source** = the band of F at twice the softness, NOW less where the body was a step ago (its velocity x dt),
-    x "Strength" (1.6: a ship's bow wave is about 1.5 m high beside the hull and 1 m at 20 m), added to the height. The water a moving body pushes aside piles up ahead of it and is missing behind
+    x "Strength" (1.5), added to the height. The water a moving body pushes aside piles up ahead of it and is missing behind
     it; the wave equation carries both away: the bow wave and the wake. A body at rest makes no wave, and a stamp that
     comes or goes makes none either (no state per body). Per softness the LARGEST footprint counts, not the sum: the
     boxes of one hull overlap.
@@ -391,7 +391,7 @@ the ocean's model units**: the bodies are the world's.
   of the texel's BIN; the wave step (symplectic Euler; dt = the sim delta, at most 1/30 s: a lower frame rate
   makes the wake slower, not unstable); a soft limit at "Max height (m)" (3: h / sqrt(1 + (h / max)²)); the damping ("Damping (per wavelength)",
   0.07: short waves die sooner in time, all after the same number of wavelengths - a level-1 front falls to a third
-  over about 60 m, a level-2 front over 230 m); the window's
+  over about 100 m, a level-2 front over 400 m); the window's
   outer 24 texels take the waves away (no reflection). It writes the state (`RG16F`, layer = level x 2 + slot, as the
   foam's) and **the maps' wake layer** (`3 x CASCADES + FOAM_LEVELS + level`): x = the height to ADD to the surface,
   yz = its slope, w = the CHURN (below). The blit mips it with the rest, so every maps sampler reads it, with no new binding.

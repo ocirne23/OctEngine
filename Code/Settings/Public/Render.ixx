@@ -1110,19 +1110,19 @@ export struct OceanSprayParams
 export struct OceanWakeParams
 {
     bool  enabled = true;
-    float texel = 0.125f;      // m: level 0's texel; x 4 per level, 512^2 texels each (64 m / 256 m / 1 km windows)
-    float strength = 1.6f;     // scale on the water a moving body pushes aside (its waves' height)
+    float texel = 0.2f;        // m: level 0's texel; x 4 per level, 512^2 texels each (102 m / 410 m / 1.6 km windows)
+    float strength = 1.5f;     // scale on the water a moving body pushes aside (its waves' height)
     float maxHeight = 3.0f;    // m: a level's waves are soft-limited to this
     float speed = 1.0f;        // scale on the waves' speed at rest (1 = a deep-water wave 8 texels long, per level)
     // THE WAVE FRONT of a fast body: a level's wave speed rises to the body's speed x the sine of this, so its bow wave
     // leaves it as a V of this half angle at any speed (at the levels' own speed a fast ship's waves stay on its track).
-    float frontAngle = 25.0f;  // deg
+    float frontAngle = 60.0f;  // deg
     float damping = 0.07f;     // the share of a wave's height lost per wavelength it travels
     float press = 1.0f;        // 0..1: how much of a hull's volume under the surface shows as a depression
     float foam = 0.7f;         // 0..1: the most foam the churned water leaves in the ocean's foam field (less = gone sooner)
-    float foamRate = 0.04f;    // foam amount per m/s of water pushed up
-    float foamSlope = 0.6f;    // the wave front's slope from which its crest foams
-    float linger = 30.0f;      // s after the last body left the water: then the simulation stops
+    float foamRate = 0.05f;    // foam amount per m/s of water pushed up
+    float foamSlope = 0.08f;   // the wave front's slope from which its crest foams
+    float linger = 50.0f;      // s after the last body left the water: then the simulation stops
 };
 
 // Forcefield bubbles (Force library / ForceFieldPipeline / force_*.glsl). The Force library registers
