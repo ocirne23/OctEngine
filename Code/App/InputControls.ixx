@@ -273,9 +273,9 @@ public:
         playerSnowIdle = 0.0f;
     }
 
-    // THE POSSESSED PLAYER MOVES THE SMOKE (Renderer::addSmokeDisturber): a sphere around its body, as tall as the shape,
-    // with the body's velocity - the air in it goes with the player. The same player as stampPlayerSnow, and main calls
-    // it at the same place (after joinBeginFrameJob: the frame's disturber list starts in the begin-frame job).
+    // THE POSSESSED PLAYER MOVES THE SMOKE (Renderer::addDisturber): its body's box with the body's velocity - the air in the
+    // sphere around it goes with the player. The AIR only: in the water its PhysicsComponent adds the body itself
+    // (PhysicsComponent::disturbWater). The same player as stampPlayerSnow, and main calls it at the same place.
     void disturbPlayerSmoke()
     {
         if (gameMode || !playerControl)
@@ -284,7 +284,9 @@ public:
         PhysicsComponent* pc = player ? getComponent<PhysicsComponent>(player) : nullptr;
         if (!pc || !pc->body.isValid())
             return;
-        Globals::rendererVK.addSmokeDisturber(pc->body.getPosition(), shapeBottomDistance(player), pc->body.getLinearVelocity());
+        const float foot = shapeFootRadius(player);
+        Globals::rendererVK.addDisturber(RendererVKLayout::Disturber{ .centre = pc->body.getPosition(),
+            .halfExtents = glm::vec3(foot, shapeBottomDistance(player), foot), .cornerRadius = foot, .velocity = pc->body.getLinearVelocity() });
     }
 
     // The client's own player entity: the ONE locally-owned primary (proximity-transferred objects

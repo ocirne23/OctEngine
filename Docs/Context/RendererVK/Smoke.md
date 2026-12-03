@@ -59,18 +59,21 @@ All on main, in present (the slot's fence waited): `RendererState::updateSmokeFr
 
 * `setClipmap` from the "Smoke/Clipmap" rows ("Smoke/Enabled" off or "Clipmap/Enabled" off: no cascades).
 * **THE SOURCES** (`Renderer::addSmokeSource(position, radius, rate, heat)`, any thread after beginFrame, the first
-  `MAX_SMOKE_SOURCES` = 32 of a frame): spheres that add density and temperature per second. PER FRAME, like the
-  disturbers: a caller adds its source every frame it burns. Nothing but the debug source calls it. **A source smaller
+  `MAX_SMOKE_SOURCES` = 32 of a frame): spheres that add density and temperature per second. PER FRAME: a caller adds
+  its source every frame it burns. Nothing but the debug source calls it. **A source smaller
   than a cascade's cells** (a radius under "Clipmap/Source min radius (cells)" N, at least 1.5) is widened to N cells in
   that cascade, at its full rate: the sphere is read at the cells' centres, so a small one fed a cell or none by where
   it lay on the grid. A wider source also gives the coarse grid a shape it can hold: smoke under about two cells wide
   spreads and thins within a second. The full rate is the restriction's rule (the densest of the finer cells): a source
   makes the same smoke in a coarse cascade as its smoke from a finer cascade becomes there.
-* **THE DISTURBERS** (`Renderer::addSmokeDisturber(position, radius, velocity, strength)`, the same rules,
-  `MAX_SMOKE_DISTURBERS` = 32): spheres in which the air takes the body's velocity. "Camera disturbs" adds the camera
-  (its position and velocity, "Camera radius (m)"). The testbed's possessed player (key C) is one too
-  (`InputControls::disturbPlayerSmoke`: its body's position and velocity, the shape's half height as the radius; main
-  calls it after `joinBeginFrameJob`).
+* **THE DISTURBERS** (`MAX_SMOKE_DISTURBERS` = 32): spheres in which the air takes the body's velocity. **They come
+  from THE FRAME'S DISTURBER LIST, shared with the water** (`Renderer::addDisturber(RendererVKLayout::Disturber)`: one
+  record per moving body per frame, any thread, at any time between two presents; the water's half is The wake field in
+  [Ocean.md](../Procedural/Ocean.md)). `updateSmokeFrame` takes the records with `air` > 0 inside the coarsest
+  cascade's reach, THE NEAREST TO THE FOCUS first, each as a sphere around the body's middle (radius = its largest half
+  extent, strength = `air`). "Camera disturbs" adds the camera first (its position and velocity, "Camera radius (m)").
+  Who adds a record: the testbed's possessed player (key C; `InputControls::disturbPlayerSmoke`: its body's box and
+  velocity) and every physics body in the water (`PhysicsComponent::disturbWater`).
 * **THE BLASTS** (`Renderer::addSmokeBlast(position, radius, duration)`, any thread, **ONE call and not per frame**; at
   most `MAX_SMOKE_BLASTS` = 8 at a time, the rest are dropped): an explosion. The renderer keeps the list
   (`m_smokeBlasts`) and gives each blast's share of the frame's step to the pipeline until its time (the sim clock) is

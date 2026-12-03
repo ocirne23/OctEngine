@@ -55,7 +55,9 @@ export struct PhysicsComponent
                               // bubble gate): true while the entity's distance tier is <= SimLodConfig::
                               // buoyancyMaxTier, always outside the LOD. A never-visited far body stays off.
     bool poseHeld : 1 = false; // set by snapPose: the next update() leaves the entity pose as it is
-	uint8 _unused2 : 4; // ends the run-time byte
+    bool wet : 1 = false;      // IN THE WATER at the last buoyancy read (applyBuoyancy): update() adds the body to the
+                               // frame's disturbers while it is set (disturbWater)
+	uint8 _unused2 : 3; // ends the run-time byte
 
     struct SpawnInfo
     {
@@ -110,6 +112,8 @@ export struct PhysicsComponent
     // mass (the off-centre probes give righting torque and tumbling damping for free). Reads
     // only; the writes ride the body-command queue and land at the next drain, before the step.
     void applyBuoyancy(uint32 steps);
+    // The body as a disturber of the water and the air (Renderer::addDisturber): one water sample, two box3d reads.
+    void disturbWater() const;
 
 private:
     void holdPose(const glm::vec3& pos);

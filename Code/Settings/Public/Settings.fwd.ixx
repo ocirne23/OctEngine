@@ -31,6 +31,7 @@ export extern "C++"
     struct MeshLodParams;
     struct ParticleParams;
     struct OceanSprayParams;
+    struct OceanWakeParams;
     struct ForceFieldParams;
     struct GiGridConfig;
     struct GiSettings;

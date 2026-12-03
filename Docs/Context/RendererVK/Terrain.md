@@ -348,6 +348,7 @@ Procedural pushes the world-scale params in; the terrain state lives in `Terrain
      | `OCEAN_CASCADES + c` | dh/dx, dh/dz, and their squares (the LEAN second moments) | a normal |
      | `2 * OCEAN_CASCADES + c` | dDx/dx, dDz/dz, dDx/dz (the fold Jacobian's terms), the vertical acceleration | a fold / foam test |
      | `3 * OCEAN_CASCADES + l` | the foam field's level `l` | `oceanSampleFoamField` |
+     | `3 * OCEAN_CASCADES + OCEAN_FOAM_LEVELS + l` | the wake field's level `l`: the height to add, its slope, the churn | `oceanWakeAt` |
 
      **One layer per use**: the foam pass, the spray and the caustics take ONE tap per cascade, the ocean FS and the film
      two. A new signal goes into the layer of the readers that need it, not into a free channel elsewhere.
@@ -355,12 +356,19 @@ Procedural pushes the world-scale params in; the terrain state lives in `Terrain
      transforms `-k h~`, so the pass stores `g (dDx/dx + dDz/dz)`. Exact in deep water; too strong by `1 / tanh(kD)` for
      a wave longer than ~2x "Depth" (3 % at 3x the depth), and such a wave has next to no acceleration. A ninth signal
      would cost a third layer through both FFT passes.
+
+     **THE WAKE FIELD's step** (`ocean_wake.cs.glsl`: the waves and the depression of the bodies in the water) runs
+     beside the column pass, with no barrier between them, and writes its own layers of the maps. Its frame is a buffer
+     per frame slot, by device address; an idle frame returns at its first read. See The wake field in
+     [Ocean.md](../Procedural/Ocean.md).
   4. **Foam field** (`ocean_foam.cs.glsl`, see [Ocean.md](../Procedural/Ocean.md)), then the **mip chain** (blits) and
      the **CPU readback** (the displacement layers' mip 2).
   5. **Spray** (below).
 
   Work per frame: 0.2 M spectrum texels, 2,304 FFT workgroups of 256 threads x 8 butterfly stages, 9 map layers written
-  once. Registers: spectrum 35, FFT 33 (rows) / 34 (columns), foam 30, spray 40. **Tried and dropped:** one store per
+  once. Registers: spectrum 35, FFT 33 (rows) / 34 (columns), foam 30, spray 40, the wake step 39 (6.0 KB).
+  **The foam pass reads the wake's churn FIRST** (one value across the cascades' taps and the last-state branch): read
+  after the taps it was 34 registers, with the last state loaded first 38. **Tried and dropped:** one store per
   layer inside the spectrum's band branch (2 registers more than two stores after it); one layer per thread in the FFT
   (24 registers, but twice the threads and no shared twiddle).
   **Not done on purpose:** a slow cascade at half rate. The large cascade's waves travel ~0.2 m per frame at 60 fps, so
@@ -413,6 +421,9 @@ the GGX glint, the light-grid lights. **Its RT toggles and ranges are the ocean'
   (`Renderer::setRiverNearCovered`, live: RiverSystem's distance around the camera within which every near cell is
   built) - sunk alone, a camera inside a deep channel saw the flat ribbon below as a second water layer. Where a cell is
   not built yet the sunk light surface still shows (no hole). The VS passes the dense mark as `out_dense` (location 3).
+* **THE WAKE FIELD** (the bodies in the water: The wake field in [Ocean.md](../Procedural/Ocean.md)): the dense
+  ribbons and lake grids add its height in the VS (out to the dense waves' range, up to the banks; a trough keeps the
+  waves' floor), and the FS adds its slope everywhere a wake window reaches.
 * **SMALL RIVERS**: the vertex normal's y carries the channel's centre depth (engine m, lakes 1e4); size = it / "Full
   size depth (m)" (at most 1). The waves scale by size (the VS height and the FS slope, `out_waveSize`, location 4: a
   fading stream head has none), the flow by mix("Small river flow", 1, size) (the ripples' drift and the waves' drag),

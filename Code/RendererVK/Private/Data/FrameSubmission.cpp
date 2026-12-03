@@ -26,7 +26,15 @@ void FrameSubmission::initialize(oc::function<void()> onGpuIdle, oc::function<vo
             vk::MemoryPropertyFlagBits::eHostVisible, false, "SnowDeformers", BufferHostAccess::eSequentialWrite);
         s.mappedSnowDeformers = s.snowDeformers.mapMemory<RendererVKLayout::SnowDeformer>();
     }
+    m_disturbers.resize(RendererVKLayout::MAX_DISTURBERS);
     createLightGridBuffers();
+}
+
+void FrameSubmission::addDisturber(const RendererVKLayout::Disturber& disturber)
+{
+    const uint32 idx = oc::atomic_ref<uint32>(m_disturberCount).fetch_add(1);
+    if (idx < m_disturbers.size())
+        m_disturbers[idx] = disturber;
 }
 
 void FrameSubmission::createLightGridBuffers()

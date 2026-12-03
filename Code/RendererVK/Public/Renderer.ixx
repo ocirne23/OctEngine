@@ -67,10 +67,17 @@ public:
     // Any thread, after beginFrame; the first BeamCardPipeline::MAX_CARDS (256) of a frame, the rest are dropped.
     void addBeamCard(const RendererVKLayout::LightInfo& beam);
     void addFogVolume(const RendererVKLayout::FogVolumeInfo& fogVolume);
-    // A body that moves the smoke this frame (SmokePipeline's simulation): inside the sphere the air takes `velocity`
-    // (m/s) by `strength` (0..1), full inside half the radius. Any thread, after beginFrame; the first
-    // MAX_SMOKE_DISTURBERS (32) of a frame, the rest are dropped.
-    void addSmokeDisturber(const glm::vec3& position, float radius, const glm::vec3& velocity, float strength = 1.0f);
+    // A BODY THAT MOVES THROUGH THE AIR AND THE WATER this frame: ONE call per body per frame feeds both simulations.
+    //  - THE SMOKE (Smoke.md "The disturbers"): the air inside the body's sphere takes its velocity by `air`. The
+    //    MAX_SMOKE_DISTURBERS (32) nearest the scene focus inside the smoke clipmap.
+    //  - THE WATER (Ocean.md "The wake field"), where `waterSurface` is set: the body pushes its volume under the surface
+    //    aside (the waves, the foam) and presses the surface down by `press`. The MAX_WAKE_STAMPS (512) largest inside
+    //    the wake's windows.
+    // Any thread, at any time between two presents; the first MAX_DISTURBERS (1024), the rest are dropped.
+    void addDisturber(const RendererVKLayout::Disturber& body);
+    // A ONE-SHOT SPLASH in the water at `position` (on the surface): a dent of `radius`, `depth` deep, that goes out as
+    // rings. ONE call, not per frame. Any thread; it counts as a disturber of the frame.
+    void addWaterSplash(const glm::vec3& position, float radius, float depth);
     // A PLACE THAT MAKES SMOKE this frame (per frame, like a disturber; any thread after beginFrame; the first
     // MAX_SMOKE_SOURCES): a sphere that adds `rate` density and `heat` temperature per second to the smoke clipmap
     // ("Smoke/Clipmap"; nothing outside its coarsest cascade). The heat makes the smoke rise.

@@ -400,6 +400,67 @@ export namespace RendererVKLayout
     constexpr uint32 OCEAN_FFT_SIZE = 512; // FFT grid resolution per cascade (power of two)
     constexpr uint32 OCEAN_CASCADES = 3;   // spectral band-split cascades (different patch sizes)
     constexpr uint32 OCEAN_FOAM_LEVELS = 3; // world-space foam field clipmap levels (texel x 4 per level)
+
+    // ---- THE DISTURBERS (Renderer::addDisturber) and THE WAKE FIELD (OceanSimulationPipeline's wake step, ocean_wake.cs.glsl) ----
+    // A BODY THAT MOVES THROUGH THE AIR AND THE WATER this frame: ONE record feeds both simulations. The smoke takes its
+    // velocity inside its sphere (SmokeDisturber), the water takes its volume under the surface (WakeStamp). CPU side only.
+    constexpr float DISTURBER_NO_WATER = -3.0e38f; // Disturber::waterSurface: the body is not in the water
+    struct Disturber
+    {
+        glm::vec3 centre{ 0.0f };      // the body's middle (world)
+        float yaw = 0.0f;              // rad about +Y: its box's turn
+        glm::vec3 halfExtents{ 0.5f }; // its box along its own axes (y up); a capsule: its radius, its half height, its radius
+        float cornerRadius = 0.0f;     // m: rounds the footprint's corners (= the radius for a round body)
+        glm::vec3 velocity{ 0.0f };    // m/s
+        float waterSurface = DISTURBER_NO_WATER; // the water surface's world Y at the body (PhysicsWorld::sampleWaterHeight)
+        float air = 1.0f;              // 0..1: how much of the air inside takes its velocity (0 = no smoke disturber)
+        float press = 0.0f;            // 0..1: how much of its volume under the surface shows as a DEPRESSION (a hull: 1; legs: 0)
+        float wake = 1.0f;             // scale on the waves it makes
+        uint32 splash = 0;             // 1 = a ONE-SHOT splash at `centre`: halfExtents.x = its radius, .y = its depth (m)
+    };
+    constexpr uint32 MAX_DISTURBERS = 1024;      // a frame's bodies (the tail drops)
+
+    constexpr uint32 OCEAN_WAKE_LEVELS = 3;      // the wake field's clipmap levels (texel x 4 per level), OCEAN_FFT_SIZE^2 texels each
+    constexpr uint32 OCEAN_WAKE_TILE = 32;       // texels: the side of a level's stamp BIN (a workgroup lies in one bin)
+    constexpr uint32 OCEAN_WAKE_TILES = OCEAN_FFT_SIZE / OCEAN_WAKE_TILE; // bins per axis
+    constexpr uint32 OCEAN_WAKE_TILE_WORDS = 24; // a bin: its stamp count, then up to 23 stamp indices
+    constexpr uint32 MAX_WAKE_STAMPS = 512;      // the frame's disturbers in the water, inside the windows (the largest first)
+    // One disturber in the water (64 B, scalar; ocean_wake.cs.glsl): its FOOTPRINT on the surface (a rounded rectangle)
+    // and its amounts. EVERYTHING A TEXEL DOES NOT CHANGE IS IN HERE ALREADY (the settings' scales, the step's dt): the
+    // pass runs per texel per stamp.
+    struct WakeStamp
+    {
+        glm::vec2 centre{ 0.0f };   // world x / z
+        glm::vec2 axis{ 1.0f, 0.0f }; // (cos, sin) of its yaw
+        glm::vec2 core{ 0.0f };     // the footprint's half extents along its axes, less its corners' radius
+        float corner = 0.0f;        // the corners' radius (a splash: 1 / its radius squared)
+        float inr2 = 0.0f;          // the smaller half extent, squared: the footprint's volume rule at a wide softness
+        glm::vec2 back{ 0.0f };     // its velocity x dt in the footprint's own axes (m): the way to where it was a step ago
+        float press = 0.0f;         // m: the depression at its middle = its depth x its press x "Hull depression" (a splash: its depth)
+        float push = 0.0f;          // m: the water it pushes aside = its depth x its wake scale x "Strength"
+        float hull = 0.0f;          // 0..1: a hull (its press, full from 0.25 m of depth): no foam under it
+        uint32 kind = 0;            // 0 = a body, 1 = a splash
+        float _pad0 = 0.0f, _pad1 = 0.0f;
+    };
+    static_assert(sizeof(WakeStamp) == 64);
+    struct WakeLevel
+    {
+        glm::vec4 originShift{ 0.0f }; // xy = the window's min corner (world x / z), zw = the whole texels it moved since the state was written
+        glm::vec4 wave{ 0.0f };        // x = the texel (m), y = wave speed^2 x dt / texel^2, z = the share of the velocity kept this step, w = 0.5 / texel
+        glm::vec4 soft{ 0.0f };        // R = the level's finest footprint softness (m; it reads R, 2 R, and the next level's 4 R, 8 R): x = 1 / (2 R), y = 0.1 R^2, z = 1 with a next level, w = the widest it reads
+    };
+    // One frame of the wake step (a host-visible buffer per frame slot, read by device address; OceanSimulationPipeline::
+    // prepareWakeFrame): the constants, the stamps, then the bins (level-major, row-major: OCEAN_WAKE_TILE_WORDS uints each).
+    struct WakeFrame
+    {
+        glm::vec4 params{ 0.0f };      // x = 0 idle (the pass returns) / 1 a step / 2 a hold (the state moves to the other slot), y = dt, z = 1 / the max height squared, w = the share kept per step at the window's edge
+        glm::vec4 params2{ 0.0f };     // x = the foam per m of water pushed up this step ("Foam per speed" / dt), y = the foam's slope threshold
+        WakeLevel levels[OCEAN_WAKE_LEVELS];
+        WakeStamp stamps[MAX_WAKE_STAMPS];
+        uint32 bins[OCEAN_WAKE_LEVELS * OCEAN_WAKE_TILES * OCEAN_WAKE_TILES * OCEAN_WAKE_TILE_WORDS];
+    };
+    static_assert(sizeof(WakeFrame) == 32 + 48 * OCEAN_WAKE_LEVELS + 64 * MAX_WAKE_STAMPS
+        + 4 * OCEAN_WAKE_LEVELS * OCEAN_WAKE_TILES * OCEAN_WAKE_TILES * OCEAN_WAKE_TILE_WORDS, "ocean_wake.cs.glsl reads it in scalar layout");
     constexpr uint32 MAX_TERRAIN_SPLAT_MATERIALS = 24; // UBO capacity for terrain splat materials (ground + rock + beach + snow)
     static_assert(MAX_TERRAIN_SPLAT_MATERIALS % 4 == 0, "terrainSplatHeightTex packs four slots per uvec4");
 
@@ -1221,8 +1282,8 @@ export namespace RendererVKLayout
     };
     static_assert(sizeof(SmokeSimParams) == 240);
 
-    // A body that moves the smoke (Renderer::addSmokeDisturber, per frame; smoke_sim.cs.glsl): inside the sphere the air
-    // takes the body's velocity.
+    // A body that moves the smoke (the frame's Disturbers that move the air, and the camera: RendererState::updateSmokeFrame;
+    // smoke_sim.cs.glsl): inside the sphere the air takes the body's velocity.
     constexpr uint32 MAX_SMOKE_DISTURBERS = 32;
     struct SmokeDisturber
     {

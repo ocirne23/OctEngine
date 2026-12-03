@@ -1484,13 +1484,20 @@ bool RendererState::smokeActive() const
         m_smokePipeline.hasImages();
 }
 
-// Any thread, after beginFrame.
-void Renderer::addSmokeDisturber(const glm::vec3& position, float radius, const glm::vec3& velocity, float strength)
+// Any thread, at any time between two presents (FrameSubmission's CPU list: present reads it, then empties it).
+void Renderer::addDisturber(const RendererVKLayout::Disturber& body)
 {
-    if (!m_initialized || radius <= 0.0f)
+    if (!m_initialized || !(glm::min(body.halfExtents.x, glm::min(body.halfExtents.y, body.halfExtents.z)) > 0.0f))
+        return; // also drops NaN extents
+    m_submission.addDisturber(body);
+}
+
+void Renderer::addWaterSplash(const glm::vec3& position, float radius, float depth)
+{
+    if (!m_initialized || !(radius > 0.01f) || !(depth > 0.0f))
         return;
-    m_smokePipeline.addDisturber(m_swapChain.getCurrentFrameIndex(),
-        RendererVKLayout::SmokeDisturber{ .pos = position, .radius = radius, .velocity = velocity, .strength = glm::clamp(strength, 0.0f, 1.0f) });
+    m_submission.addDisturber(RendererVKLayout::Disturber{ .centre = position, .halfExtents = glm::vec3(glm::min(radius, 16.0f), glm::min(depth, 4.0f), radius),
+        .waterSurface = position.y, .air = 0.0f, .splash = 1 });
 }
 
 // Any thread, after beginFrame.
@@ -1597,8 +1604,51 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         m_smokePipeline.addSource(frameIdx, SmokeSource{ .pos = m_smokeDebugSourcePos, .radius = glm::max(s.debugSourceRadius, 0.25f),
             .rate = glm::max(s.debugSourceRate, 0.0f), .heat = glm::max(s.debugSourceHeat, 0.0f) });
     // The camera as a disturber: it takes the smoke along as it moves through it.
+    uint32 smokeDisturbers = 0;
     if (clipmap && s.simCameraDisturbs)
+    {
         m_smokePipeline.addDisturber(frameIdx, SmokeDisturber{ .pos = m_cameraPos, .radius = glm::max(s.simCameraRadius, 0.25f), .velocity = m_cameraVelocity, .strength = 1.0f });
+        ++smokeDisturbers;
+    }
+    // THE FRAME'S DISTURBERS (Renderer::addDisturber) that move the air: a sphere around each body, the nearest to the focus
+    // first, inside the coarsest cascade's reach (its half width from the focus; the box is centred on it within a brick).
+    if (clipmap)
+    {
+        const glm::vec3 focus = self().sceneFocusOrCamera();
+        const uint32 lod = (uint32)oc::clamp(s.clipmapFirstLod, 0, (int)SMOKE_MAX_LOD) + m_smokePipeline.getCascadeCount() - 1;
+        const float reach = 0.5f * (float)oc::clamp(s.clipmapBricks, 4, (int)SMOKE_MAX_BRICKS) * (float)SMOKE_BRICK_CELLS * SMOKE_CELL_SIZE * (float)(1u << oc::min(lod, SMOKE_MAX_LOD));
+        struct Near { float distSq; uint32 index; };
+        Near nearest[MAX_SMOKE_DISTURBERS];
+        uint32 count = 0;
+        const uint32 room = MAX_SMOKE_DISTURBERS - smokeDisturbers;
+        const oc::span<const Disturber> bodies = m_submission.getDisturbers();
+        for (uint32 i = 0; i < (uint32)bodies.size(); ++i)
+        {
+            const Disturber& b = bodies[i];
+            if (!(b.air > 0.0f) || b.splash != 0)
+                continue;
+            const glm::vec3 d = b.centre - focus;
+            const float distSq = glm::dot(d, d);
+            if (!(glm::max(glm::abs(d.x), glm::abs(d.z)) < reach)) // also drops a NaN centre
+                continue;
+            uint32 at = count < room ? count++ : room; // the insertion sort's slot: past the end = it must beat the farthest
+            if (at == room)
+            {
+                if (room == 0 || distSq >= nearest[room - 1].distSq)
+                    continue;
+                at = room - 1;
+            }
+            for (; at > 0 && nearest[at - 1].distSq > distSq; --at)
+                nearest[at] = nearest[at - 1];
+            nearest[at] = Near{ distSq, i };
+        }
+        for (uint32 i = 0; i < count; ++i)
+        {
+            const Disturber& b = bodies[nearest[i].index];
+            m_smokePipeline.addDisturber(frameIdx, SmokeDisturber{ .pos = b.centre, .radius = glm::max(b.halfExtents.x, glm::max(b.halfExtents.y, b.halfExtents.z)),
+                .velocity = b.velocity, .strength = glm::clamp(b.air, 0.0f, 1.0f) });
+        }
+    }
 
     // The step's clock: the sim clock's delta (0 while paused: no step), at most 50 ms.
     const float dt = glm::min((float)Globals::time.getSimDeltaSec(), 0.05f);

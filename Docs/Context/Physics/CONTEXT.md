@@ -332,7 +332,7 @@ and are never rendered.
 ### Size: 64 bytes, `static_assert`ed
 
 The component is inline in every physics entity (16-byte slots), so it holds only per-body state.
-**The 64 bytes are full: a new member costs a whole 16-byte slot** (4 run-time flag bits are spare).
+**The 64 bytes are full: a new member costs a whole 16-byte slot** (3 run-time flag bits are spare).
 
 * ONE stored pose: `lastPos` / `lastRot` / `lastStep` / `shownAlpha` (see *The pose between two
   steps*). The pose before it lives in the entity pose.
@@ -350,7 +350,7 @@ The component is inline in every physics entity (16-byte slots), so it holds onl
   byte — **a new spawn bit must come out of `_unused`, so that the sum stays 8.**
   1. `bodyType` / `lockRotation`: spawn constants. **Never write them after `spawn()`**; other
      workers read them (`unpark`'s overlap probe).
-  2. `enabled` / `suspended` / `buoyant` / `poseHeld`: run-time, written by the entity's own job or
+  2. `enabled` / `suspended` / `buoyant` / `poseHeld` / `wet`: run-time, written by the entity's own job or
      by main outside the pass. (`enabled` is written only by `spawn()`; it sits in this byte so a
      later setter is safe.) **Known and deliberately left:** the `unpark` probe of ANOTHER worker reads
      `suspended` while the owner rewrites the byte for `buoyant` / `poseHeld`. The rewrite keeps
@@ -448,6 +448,14 @@ from box3d's mass at spawn).
   give righting torque and tumbling damping.
 
 A whole body above the local surface (1 m margin) costs one sampler call either way.
+
+**The body in the water is a DISTURBER** (`wet`, `disturbWater`): `applyBuoyancy` sets the `wet` bit (the bottom under
+the surface, the top not sunk deeper than the body is tall), and while it is set `update` adds the body to the frame's
+disturbers EVERY frame (`Renderer::addDisturber`: its world box, its velocity, the water at its middle) - the wake
+field makes its waves and the smoke takes its velocity (The wake field in
+[`Docs/Context/Procedural/Ocean.md`](../Procedural/Ocean.md)). One water sample and two box3d reads per wet body per
+frame; a body on land pays nothing. The tier's buoyancy gate and an inactive water clear the bit. The edge dry -> wet
+with a fall over 1.5 m/s adds a splash (`Renderer::addWaterSplash`).
 
 ## Contact and sensor events
 

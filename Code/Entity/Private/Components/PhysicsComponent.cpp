@@ -5,6 +5,7 @@ import Core.glm;
 import Core.Transform;
 import :Entity;
 import Physics;
+import RendererVK; // the water's disturbers (disturbWater)
 import Spatial;
 import Threading;
 
@@ -107,6 +108,21 @@ void PhysicsComponent::applyBuoyancy(uint32 steps)
     body.getAABB(lo, hi);
     // Early out: whole body above the local surface (1m margin covers the wave slope across the AABB).
     const float waterAtCenter = physics.sampleWaterHeight((lo.x + hi.x) * 0.5f, (lo.z + hi.z) * 0.5f);
+    // IN THE WATER (`wet`, the gate of the per-frame disturbWater): the bottom under the surface, the top not sunk deeper
+    // than the body is tall (the surface shows nothing of such a body). A body that comes down into the water makes a
+    // SPLASH, once, at this edge.
+    const bool nowWet = lo.y < waterAtCenter && 2.0f * hi.y - lo.y + 0.5f > waterAtCenter;
+    if (nowWet && !wet)
+    {
+        const float fall = -body.getLinearVelocity().y;
+        if (fall > 1.5f)
+        {
+            const float radius = 0.5f * glm::min(hi.x - lo.x, hi.z - lo.z);
+            Globals::rendererVK.addWaterSplash(glm::vec3((lo.x + hi.x) * 0.5f, waterAtCenter, (lo.z + hi.z) * 0.5f), 1.5f * radius,
+                glm::min(0.06f * fall, 0.6f) * glm::min(hi.y - lo.y, 2.0f));
+        }
+    }
+    wet = nowWet;
     if (lo.y > waterAtCenter + 1.0f)
         return;
 
@@ -161,6 +177,23 @@ void PhysicsComponent::applyBuoyancy(uint32 steps)
         return;
     Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::ApplyForce, force * scale);
     Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::ApplyTorque, torque * scale);
+}
+
+// THE BODY IN THE WATER as a disturber (Renderer::addDisturber; every frame while `wet`): its world box and velocity with
+// the water surface at its middle, so the wake field makes its waves and the smoke takes its velocity. A character (a
+// locked body) pushes less water than its capsule's column: legs, not a solid. No depression: the water meets the mesh.
+void PhysicsComponent::disturbWater() const
+{
+    glm::vec3 lo, hi;
+    body.getAABB(lo, hi);
+    const glm::vec3 centre = (lo + hi) * 0.5f, half = (hi - lo) * 0.5f;
+    const float water = Globals::physics.sampleWaterHeight(centre.x, centre.z);
+    if (!(water > lo.y))
+        return;
+    const float foot = glm::min(half.x, half.z);
+    Globals::rendererVK.addDisturber(RendererVKLayout::Disturber{ .centre = centre, .halfExtents = half,
+        .cornerRadius = lockRotation ? foot : 0.25f * foot, .velocity = body.getLinearVelocity(), .waterSurface = water,
+        .wake = lockRotation ? 0.4f : 1.0f });
 }
 
 void PhysicsComponent::update(Entity& entity, const Transform& parentWorld)
@@ -245,14 +278,23 @@ void PhysicsComponent::update(Entity& entity, const Transform& parentWorld)
         {
             const uint16 owed = uint16(stepCount - buoyancyStep);
             if (!buoyant || owed > c_maxBuoyancyCatchUpSteps)
+            {
                 buoyancyStep = stepCount; // gated off by the tier, or back from a gap: no catch-up
+                wet = wet && buoyant;     // the tier's gate is the disturber's too
+            }
             else if (owed != 0
                 && (!Globals::jobSystem.frameHasPhysicsStep() || Globals::jobSystem.prevFrameHadPhysicsStep()))
             {
                 buoyancyStep = stepCount;
                 if (Globals::physics.isWaterActive()) // once per step, never per frame: it calls the ocean
                     applyBuoyancy(owed);
+                else
+                    wet = false;
             }
+            // THE WATER'S DISTURBER, every frame while the last buoyancy read found the body in the water: a body on
+            // land pays nothing for it.
+            if (wet)
+                disturbWater();
         }
     }
 }

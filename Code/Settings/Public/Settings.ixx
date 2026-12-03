@@ -55,6 +55,7 @@ export struct EngineSettings
     MeshLodParams lod;
     ParticleParams particles;
     OceanSprayParams oceanSpray;
+    OceanWakeParams oceanWake;
     ForceFieldParams force;
     GiSettings gi;
     TextureStreamingSettings textureStreaming;

@@ -40,6 +40,13 @@ import Settings.fwd;
 //                 clipmap levels in drifted rest coordinates, one foam amount per texel -
 //                 inject on breaking, decay per frame, scroll with the camera. Written into the maps' last
 //                 layers (layer 3 * CASCADES + level) so every maps sampler reads it, mipped.
+//   wake        : THE WAKE FIELD (ocean_wake.cs.glsl, beside the column FFT): what the frame's disturbers
+//                 (Renderer::addDisturber: bodies in the water) do to the surface. OCEAN_WAKE_LEVELS windows
+//                 around the scene focus in WORLD coordinates, each a wave equation with its own wave speed
+//                 (a band of wavelengths) plus the bodies' depression. Written into the maps' layers after the
+//                 foam's (layer 3 * CASCADES + FOAM_LEVELS + level: height, slope, churn), so every maps
+//                 sampler reads it, mipped. Its frame (stamps, bins, constants) is a buffer per frame slot,
+//                 read by device address: prepareWakeFrame fills it in present.
 //   4. mip chain: blit-downsample the maps so distant water samples prefiltered slopes (no shimmer).
 // OCEAN_CASCADES band-split patches (each keeps a disjoint wavenumber range) break up tiling; the raster
 // passes sum all cascades (ocean_wave.inc.glsl).
@@ -100,6 +107,20 @@ public:
     // Its results (u_ocean_foamLevels / foamDrift): a level's origin (xy, m) and the whole texels it moved (zw).
     const glm::vec4& getFoamLevel(uint32 level) const { return m_foamLevels[level]; }
     glm::vec2 getFoamDrift() const { return m_foamDrift; }
+    // ---- THE WAKE FIELD ("Ocean/Wake", Ocean.md) ----
+    // Its windows for the frame the UBO is built for (once per built frame, before the UBO's values are read): each
+    // level's window around the focus on whole texels. They follow the focus only while the sim clock runs (dt > 0): a
+    // paused simulation holds its state, so its windows stay where the state is.
+    void advanceWakeField(const glm::vec3& focus, float dt);
+    // A level's window: xy = its min corner (world x / z), z = 1 / its size, w = its texel (m). (u_ocean_wakeLevels holds
+    // log2 of the texel in w.)
+    const glm::vec4& getWakeLevel(uint32 level) const { return m_wakeLevels[level]; }
+    // u_ocean_wakeActive: the readers' weight (0 = no wake: they take no tap); it fades out before the simulation stops.
+    float getWakeWeight() const { return m_wakeWeight; }
+    // Present (this slot's fence waited): the frame's disturbers in the water become this slot's stamps and bins, with
+    // the step's constants; decides step / hold / idle. dt = the sim clock's delta.
+    void prepareWakeFrame(uint32 frameIdx, oc::span<const RendererVKLayout::Disturber> bodies, float dt);
+
     // Records the whole per-frame simulation. ubo = that frame slot's main UBO (time + ocean params).
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo, const SprayParams& spray);
     // Points the spray step's terrain-data binding (UPDATE_AFTER_BIND) at the active ping-pong image;
@@ -132,9 +153,11 @@ private:
     // 2 packed-complex-pair layers per cascade: the 8 signals.
     static constexpr uint32 SPECTRUM_LAYERS = CASCADES * 2;
     static constexpr uint32 FOAM_LEVELS = RendererVKLayout::OCEAN_FOAM_LEVELS;
-    // displacement + slopes + fold per cascade, then the foam field's levels
-    static constexpr uint32 MAPS_LAYERS = CASCADES * 3 + FOAM_LEVELS;
+    static constexpr uint32 WAKE_LEVELS = RendererVKLayout::OCEAN_WAKE_LEVELS;
+    // displacement + slopes + fold per cascade, then the foam field's levels, then the wake field's
+    static constexpr uint32 MAPS_LAYERS = CASCADES * 3 + FOAM_LEVELS + WAKE_LEVELS;
 
+    void buildWakeLayout(ComputePipelineLayout& layout);
     void buildSpectrumLayout(ComputePipelineLayout& layout);
     void buildFftLayout(ComputePipelineLayout& layout, bool columns);
     void buildFoamLayout(ComputePipelineLayout& layout);
@@ -186,6 +209,31 @@ private:
     oc::array<glm::vec4, FOAM_LEVELS> m_foamLevels{};
     float m_foamTexel = 0.0f;
     bool m_foamValid = false; // false after a frame with the ocean off (no simulation ran: stale state)
+
+    // THE WAKE FIELD. Its state (RG16F: the waves' height and vertical velocity; layer = level * 2 + slot, ping/pong
+    // like the foam's; GENERAL, cleared once at init), its pass, and its frame per slot (RendererVKLayout::WakeFrame).
+    ComputePipeline m_wakePipeline;
+    oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_wakeSets; // maps mip 0 + the state
+    vk::Image m_wakeImage{};
+    VmaAllocation m_wakeMemory{};
+    vk::ImageView m_wakeView{};
+    oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_wakeFrames;
+    oc::array<RendererVKLayout::WakeFrame*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedWakeFrames{};
+    oc::array<bool, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_wakeFrameIdle{}; // the slot's buffer says idle already
+    oc::array<glm::vec4, WAKE_LEVELS> m_wakeLevels{};        // advanceWakeField: the windows the readers use
+    oc::array<glm::ivec2, WAKE_LEVELS> m_wakeOriginCells{};  // ... as whole texels
+    oc::array<glm::ivec2, WAKE_LEVELS> m_wakeStateCells{};   // the windows the STATE was last written in
+    oc::array<float, WAKE_LEVELS> m_wakeSpeed{};             // the levels' wave speed (m/s): it follows the fastest large body
+    float m_wakeTexel = 0.0f;       // level 0's texel the windows are addressed with
+    float m_wakeStateTexel = 0.0f;  // ... and the state's (a change starts the field over)
+    bool m_wakeWindowsValid = false;
+    bool m_wakeRunning = false;     // the state holds the last frame's step (else the next one starts from rest)
+    bool m_wakeOutputValid = false; // the maps' wake layers hold a step of this run
+    float m_wakeIdleSec = 1.0e9f;   // sim seconds since a body was in the water
+    float m_wakeWeight = 0.0f;
+    oc::vector<uint32> m_wakeBins;  // prepareWakeFrame's scratch (the mapped frame is write-only)
+    struct WakeOrder { float size; uint32 index; };
+    oc::vector<WakeOrder> m_wakeOrder;
 
     // Displacement readback (see getDisplacementReadback). Host-visible + coherent, persistently mapped.
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_readbackBuffers;

@@ -18,6 +18,7 @@
 #include "terrain_height.inc.glsl"
 #define RIVER_WAVE_TEX(uvLayer) texture(u_oceanMaps, uvLayer)
 #include "river_wave.inc.glsl"
+#include "ocean_wake.inc.glsl"
 
 #define WATER_ABSORPTION u_river_absorption
 #include "water_scene.inc.glsl" // the bindings, the BRDF terms, the sky lookups, traceScene / shadeHit
@@ -176,8 +177,11 @@ void main()
     const vec2 flow = lake ? vec2(0.05, 0.03) * u_river_flowSpeed : in_flow.xz * u_river_flowSpeed;
     const float whitewaterIn = lake ? 0.0 : in_flow.y;
     const float strength = u_river_rippleStrength * (lake ? u_river_lakeRipple : 1.0 + in_flow.y);
-    const vec2 slope = riverWaveSlope(in_pos.xz, flow, whitewaterIn) * ((lake ? u_river_lakeRipple : 1.0) * in_waveSize)
-                     + rippleSlope(in_pos.xz, flow, u_timeSeconds) * strength;
+    vec2 slope = riverWaveSlope(in_pos.xz, flow, whitewaterIn) * ((lake ? u_river_lakeRipple : 1.0) * in_waveSize)
+               + rippleSlope(in_pos.xz, flow, u_timeSeconds) * strength;
+    // THE WAKE FIELD (ocean_wake.inc.glsl): the waves of the bodies in the water, as on the sea.
+    if (u_ocean_wakeActive > 0.0)
+        slope += oceanWakeAt(in_pos.xz, length(fwidth(in_pos.xz))).yz;
     vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
     const float variance = normalVariance(N);
 

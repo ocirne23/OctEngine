@@ -30,6 +30,7 @@ void Settings::registerAll()
     registerParticles(s.particles);
     registerSmoke(s.smoke);
     registerOceanSpray(s.oceanSpray);
+    registerOceanWake(s.oceanWake);
     registerMeshStreaming(s.meshStreaming);
     registerTextureStreaming(s.textureStreaming);
 

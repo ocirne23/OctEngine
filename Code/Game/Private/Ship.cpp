@@ -5,6 +5,7 @@ import Core.glm;
 import Core.Transform;
 import Entity;
 import Physics;
+import RendererVK; // the hull as a disturber of the water (disturbWater)
 import Settings;
 import :Ship;
 
@@ -27,6 +28,34 @@ namespace
         return value < target ? glm::min(value + step, target) : glm::max(value - step, target);
     }
     static_assert(c_rowCount == GameShip::DeckRows);
+
+    // THE HULL'S TIERS under the outline (airship.obj's): the deck tier (y 0 .. -2), then two tiers that step in by a
+    // tile each side and start further back at the bow than at the stern (the stem rakes). y = a tier's middle. The keel
+    // (y -6 .. -7) runs under the rows c_keelRows.
+    struct Tier { int shrink, trimBow, trimStern; float y; };
+    constexpr Tier c_tiers[] = { { 0, 0, 0, -1.0f }, { 1, 2, 1, -3.0f }, { 2, 5, 2, -5.0f } };
+    constexpr int c_keelBowRow = 6, c_keelSternRow = c_rowCount - 4; // the keel's first row, and the row after its last
+    int tierHalfTiles(const Tier& t, int row)
+    {
+        return row < 0 || row >= c_rowCount || row < t.trimBow || row >= c_rowCount - t.trimStern ? 0 : glm::max(c_rows[row] - t.shrink, 1);
+    }
+    // Every RUN of rows of one half-width `h` (> 0) of every tier: fn(tier, first row, last row, h). A run is one box of
+    // the body (makeBody) and one disturber of the water (disturbWater).
+    template <typename Fn>
+    void forEachHullRun(Fn&& fn)
+    {
+        for (const Tier& t : c_tiers)
+            for (int i = 0; i < c_rowCount;)
+            {
+                const int h = tierHalfTiles(t, i);
+                int j = i;
+                while (j + 1 < c_rowCount && tierHalfTiles(t, j + 1) == h)
+                    ++j;
+                if (h > 0)
+                    fn(t, i, j, h);
+                i = j + 1;
+            }
+    }
 }
 
 int GameShip::rowHalfTiles(int row)
@@ -165,30 +194,14 @@ void GameShip::makeBody()
         s.friction = 0.9f;
         return s;
     };
-    struct Tier { int shrink, trimBow, trimStern; float y; };
-    constexpr Tier c_tiers[] = { { 0, 0, 0, -1.0f }, { 1, 2, 1, -3.0f }, { 2, 5, 2, -5.0f } };
-    const auto halfTiles = [](const Tier& t, int row)
-    {
-        return row < t.trimBow || row >= c_rowCount - t.trimStern ? 0 : glm::max(c_rows[row] - t.shrink, 1);
-    };
     const float z0 = -DeckHalfLength;
     oc::vector<PhysicsShape> shapes;
-    for (const Tier& t : c_tiers)
+    forEachHullRun([&](const Tier& t, int i, int j, int h)
     {
-        for (int i = 0; i < c_rowCount;)
-        {
-            const int h = halfTiles(t, i);
-            int j = i;
-            while (j + 1 < c_rowCount && halfTiles(t, j + 1) == h)
-                ++j;
-            const float hx = h * c_tile + 0.5f * c_tile, za = z0 + i * c_tile, zb = z0 + (j + 1) * c_tile; // the tiles -h .. h
-            const float zc = 0.5f * (za + zb), hz = 0.5f * (zb - za);
-            if (h > 0)
-                shapes.push_back(box(glm::vec3(hx, 1.0f, hz), glm::vec3(DeckCentreX, t.y, zc)));
-            i = j + 1;
-        }
-    }
-    const float keelA = z0 + 6 * c_tile, keelB = z0 + (c_rowCount - 4) * c_tile;
+        const float hx = h * c_tile + 0.5f * c_tile, za = z0 + i * c_tile, zb = z0 + (j + 1) * c_tile; // the tiles -h .. h
+        shapes.push_back(box(glm::vec3(hx, 1.0f, 0.5f * (zb - za)), glm::vec3(DeckCentreX, t.y, 0.5f * (za + zb))));
+    });
+    const float keelA = z0 + c_keelBowRow * c_tile, keelB = z0 + c_keelSternRow * c_tile;
     shapes.push_back(box(glm::vec3(1.0f, 0.5f, 0.5f * (keelB - keelA)), glm::vec3(DeckCentreX, -6.5f, 0.5f * (keelA + keelB))));   // the keel
     for (const Box& b : m_structureBoxes) // the structures on the deck (while it flies)
         shapes.push_back(box(b.half, b.center));
@@ -420,6 +433,39 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
         * glm::angleAxis(glm::radians(m_bank), glm::vec3(0.0f, 0.0f, 1.0f));
 
     driveBody(next, nextRot, glm::vec3(m_vel.x, m_vy, m_vel.y), glm::radians(m_yawRate));
+    disturbWater(next, m_sailing ? waterMean : centre.water);
+}
+
+// THE HULL IN THE WATER (Renderer::addDisturber; the wake field, Docs/Context/Procedural/Ocean.md): every run of the hull's
+// tiers and the keel whose bottom is under the water, as a box from the deck top down to that bottom - the water takes the
+// hull's volume (the bow wave, the wake, the foam) and its surface is PRESSED down to the hull, so no wave stands inside
+// it. A run narrower than its neighbour reaches 4 m into it: the boxes then overlap along the hull, and the wake's soft
+// footprints (the largest per texel) have no notch where two runs meet. Yaw only: the pitch and the bank are a few degrees.
+void GameShip::disturbWater(const glm::vec3& deckPos, float water) const
+{
+    const float deepest = deckPos.y - KeelDepth;
+    if (!(water > deepest) || water < -1e30f)
+        return;
+    const glm::quat yawRot = glm::angleAxis(m_yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::vec3 velocity(m_vel.x, m_vy, m_vel.y);
+    const auto add = [&](float halfX, float za, float zb, float bottom)
+    {
+        if (deckPos.y + bottom >= water)
+            return;
+        Globals::rendererVK.addDisturber(RendererVKLayout::Disturber{
+            .centre = deckPos + yawRot * glm::vec3(DeckCentreX, 0.5f * bottom, 0.5f * (za + zb)), .yaw = m_yaw,
+            .halfExtents = glm::vec3(halfX, -0.5f * bottom, 0.5f * (zb - za)), .cornerRadius = 0.5f, .velocity = velocity,
+            .waterSurface = water, .air = 0.0f, .press = 1.0f });
+    };
+    constexpr float c_overlap = 4.0f;
+    const float z0 = -DeckHalfLength;
+    forEachHullRun([&](const Tier& t, int i, int j, int h)
+    {
+        const float za = z0 + i * c_tile - (tierHalfTiles(t, i - 1) > h ? c_overlap : 0.0f);
+        const float zb = z0 + (j + 1) * c_tile + (tierHalfTiles(t, j + 1) > h ? c_overlap : 0.0f);
+        add(h * c_tile + 0.5f * c_tile, za, zb, t.y - 1.0f);
+    });
+    add(1.0f, z0 + c_keelBowRow * c_tile, z0 + c_keelSternRow * c_tile, -KeelDepth);
 }
 
 // LANDING: the settle toward the landed pose (the flight is off), then the pose held. A FAR site first: TRAVEL over to

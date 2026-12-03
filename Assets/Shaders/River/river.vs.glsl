@@ -18,6 +18,7 @@
 #include "shared.inc.glsl"
 #define RIVER_WAVE_TEX(uvLayer) textureLod(u_oceanMaps, uvLayer, 0.0)
 #include "river_wave.inc.glsl"
+#include "ocean_wake.inc.glsl"
 
 #ifdef STEREO
 layout (push_constant) uniform ViewPC { uint u_viewIndex; };
@@ -71,6 +72,11 @@ void main()
         // with its slow drift and "Lake ripple" (as river.fs.glsl shades it), out to its shore (the ground cuts the shoreline).
         const float near = R > 0.0 ? 1.0 - smoothstep(0.7 * R, R, dist) : 0.0;
         const float bank = lake ? 1.0 : 1.0 - smoothstep(0.6, 1.0, abs(in_posU.w));
+        // THE WAKE FIELD (ocean_wake.inc.glsl): the waves and the depression of the bodies in the water, out to the dense
+        // waves' range but up to the banks (that is where a body wades). No deeper than the waves' own trough floor.
+        // Before the waves: they read the vertex's x / z only.
+        if (u_ocean_wakeActive > 0.0 && near > 0.0)
+            out_pos.y += max(oceanWakeAt(out_pos.xz, 0.5).x, -0.7 * in_normalV.z) * near;
         if (near * bank > 0.0)
         {
             const vec2 waveFlow = lake ? vec2(0.05, 0.03) * u_river_flowSpeed : flow.xz * u_river_flowSpeed;

@@ -592,6 +592,8 @@ void RendererState::buildFrameUbo(const Camera& cameraIn, const Camera& camera, 
     // The world-space foam field: drift over the SIM delta (frozen with the pause, like the waves), levels around the
     // camera (the water nearest the eye is where the detail shows). Once per built frame, in frame order.
     m_oceanSimPipeline.advanceFoamField(m_cameraPos, oc::min((float)Globals::time.getSimDeltaSec(), 0.25f));
+    // The wake field's windows: around the scene focus (the play, where the bodies in the water are), while the sim runs.
+    m_oceanSimPipeline.advanceWakeField(self().sceneFocusOrCamera(), (float)Globals::time.getSimDeltaSec());
     buildUboForce();
     buildUboTerrain();
     buildUboGrass(camera);
@@ -1755,6 +1757,14 @@ void RendererState::registerUboValues(UboBlock& list)
         // Live: the wind, the sea level, the readback, the camera, the foam field's levels (advanceFoamField).
         // xy = a foam level's origin (drifted coords of texel (0,0)'s corner, m), zw = the whole texels it moved since last frame.
         list.addArray("ocean_foamLevels", OCEAN_FOAM_LEVELS, [this](uint32 i) { return m_oceanSimPipeline.getFoamLevel(i); }, UboLive);
+        // THE WAKE FIELD (ocean_wake.inc.glsl): a level's window - xy = its min corner (world x / z), z = 1 / its size, w =
+        // log2 of its texel (m): a reader's mip is log2(its footprint) less this - and the readers' weight (0 = no wake: no tap).
+        list.addArray("ocean_wakeLevels", OCEAN_WAKE_LEVELS, [this](uint32 i)
+            {
+                const glm::vec4& level = m_oceanSimPipeline.getWakeLevel(i);
+                return glm::vec4(level.x, level.y, level.z, level.w > 0.0f ? std::log2(level.w) : 0.0f);
+            }, UboLive);
+        list.add("ocean_wakeActive", [this] { return m_oceanSimPipeline.getWakeWeight(); }, UboLive);
         // The bubble cloud's per-frame factors (ocean_bubbles.inc.glsl oceanBubbleRadianceFrame): the sun's and the sky's
         // path down to "Bubble depth" x the albedo - nothing per pixel, so the ocean pays one exp per pixel, not three.
         list.add("ocean_bubbleSun", [this]
@@ -1897,6 +1907,8 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("ocean_sprayForward", [this, &spray] { return spray.forward * self().getOceanWorldScale(); }, spray.forward, o.worldScale);
         list.add("ocean_sprayHeight", [this, &spray] { return spray.height * self().getOceanWorldScale(); }, spray.height, o.worldScale);
         list.add("ocean_worldScale", [this] { return self().getOceanWorldScale(); }, o.worldScale);
+        const OceanWakeParams& wake = Globals::settings.oceanWake;
+        list.add("ocean_wakeFoam", [&wake] { return glm::clamp(wake.foam, 0.0f, 1.0f); }, wake.foam); // the most foam the churn leaves in the foam field
     }
     {
         // ---- Terrain (all live): the streamer, the baked height map, the splat material set, the wetness tick (m_wetTick)

@@ -20,6 +20,7 @@
 #include "mesh_vertex.inc.glsl"
 #define TERRAIN_HEIGHT_BINDING 19
 #include "ocean_wave.inc.glsl"
+#include "ocean_wake.inc.glsl"
 #include "ocean_bubbles.inc.glsl"
 #include "ocean_foam_field.inc.glsl"
 #define TERRAIN_WET_BINDING 18
@@ -229,6 +230,11 @@ void main()
     vec2 slope, slopeVar, shoreHW, detailSlope;
     float jacobian, jacobianRaw, accel, foamJacobian;
     oceanSampleSurface(in_uv, slope, jacobian, jacobianRaw, slopeVar, accel, shoreHW, detailSlope, foamJacobian);
+    // THE WAKE FIELD (ocean_wake.inc.glsl): the bodies' waves and a hull's depression tilt the surface (the VS added their
+    // height). At the pixel's OWN x / z, not the rest lattice's: the bodies are at world positions. Folded into the slope
+    // at once, so nothing more stays live. Its foam is in the foam field already (ocean_foam.cs.glsl).
+    if (u_ocean_wakeActive > 0.0)
+        slope += oceanWakeAt(in_pos.xz, length(fwidth(in_uv))).yz;
     const float ns = u_ocean_normalStrength;
     vec3 N = normalize(vec3(-slope.x * ns, 1.0, -slope.y * ns));
 

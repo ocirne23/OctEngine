@@ -726,6 +726,22 @@ void Settings::registerOceanSpray(OceanSprayParams& s)
     Tweak::floatVar("Ocean", "Spray height offset", &s.height, -2.0f, 2.0f, 0.01f);
 }
 
+void Settings::registerOceanWake(OceanWakeParams& s)
+{
+    Tweak::boolean("Ocean/Wake", "Enabled", &s.enabled);
+    Tweak::floatVar("Ocean/Wake", "Texel (m)", &s.texel, 0.03125f, 1.0f, 0.03125f);
+    Tweak::floatVar("Ocean/Wake", "Strength", &s.strength, 0.0f, 4.0f, 0.01f);
+    Tweak::floatVar("Ocean/Wake", "Max height (m)", &s.maxHeight, 0.05f, 10.0f, 0.05f);
+    Tweak::floatVar("Ocean/Wake", "Wave speed", &s.speed, 0.25f, 4.0f, 0.01f);
+    Tweak::floatVar("Ocean/Wake", "Wave front angle (deg)", &s.frontAngle, 0.0f, 60.0f, 0.5f);
+    Tweak::floatVar("Ocean/Wake", "Damping (per wavelength)", &s.damping, 0.0f, 4.0f, 0.005f);
+    Tweak::floatVar("Ocean/Wake", "Hull depression", &s.press, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Ocean/Wake", "Foam", &s.foam, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Ocean/Wake", "Foam per speed (s/m)", &s.foamRate, 0.0f, 2.0f, 0.005f);
+    Tweak::floatVar("Ocean/Wake", "Foam slope", &s.foamSlope, 0.01f, 2.0f, 0.01f);
+    Tweak::floatVar("Ocean/Wake", "Linger (s)", &s.linger, 6.0f, 300.0f, 1.0f);
+}
+
 void Settings::registerMeshStreaming(MeshStreamingSettings& s)
 {
     Tweak::boolean("Mesh Streaming", "Enabled", &s.enabled);

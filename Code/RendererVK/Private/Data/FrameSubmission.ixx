@@ -42,6 +42,12 @@ public:
     uint32 addFogVolume(uint32 frameIdx, const RendererVKLayout::FogVolumeInfo& fogVolume);
     uint32 claimDecal();
     uint32 addSnowDeformer(uint32 frameIdx, const RendererVKLayout::SnowDeformer& deformer);
+    // THE DISTURBERS (Renderer::addDisturber): the bodies that move through the air and the water. A plain CPU list, not a
+    // frame slot's: present reads it (the smoke's disturbers, the wake's stamps) and then empties it (clearDisturbers), so
+    // an add is valid at any time between two presents.
+    void addDisturber(const RendererVKLayout::Disturber& disturber);
+    oc::span<const RendererVKLayout::Disturber> getDisturbers() const { return { m_disturbers.data(), oc::min((size_t)m_disturberCount, m_disturbers.size()) }; }
+    void clearDisturbers() { m_disturberCount = 0; }
 
     // ---- Per-frame bookkeeping ----
     void beginFrame() { m_lightCount = 0; m_fogVolumeCount = 0; m_decalCount = 0; m_snowDeformerCount = 0; }
@@ -81,6 +87,8 @@ private:
     uint32 m_fogVolumeCount = 0;
     uint32 m_decalCount = 0;
     uint32 m_snowDeformerCount = 0;
+    uint32 m_disturberCount = 0;
+    oc::vector<RendererVKLayout::Disturber> m_disturbers; // MAX_DISTURBERS, sized once in initialize
 
     LightGridComputePipeline::Demand m_gridDemand; // what the job measured
     bool m_gridNeedsGrow = false;

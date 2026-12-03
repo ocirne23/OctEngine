@@ -37,9 +37,21 @@ void GameProjectileComponent::drawImpactLights()
 {
     const double now = Globals::time.getElapsedSec();
     const std::lock_guard lock(g_impactMutex);
+    const bool water = Globals::physics.isWaterActive();
     for (int i = 0; i < g_craterCount; ++i)
         if (now - g_craters[i].born < c_craterSeconds)
-            Globals::rendererVK.addSnowCrater(g_craters[i].pos, g_craters[i].radius, glm::min(0.1f + 0.25f * g_craters[i].radius, 1.0f));
+        {
+            const Crater& c = g_craters[i];
+            Globals::rendererVK.addSnowCrater(c.pos, c.radius, glm::min(0.1f + 0.25f * c.radius, 1.0f));
+            // AN IMPACT IN THE WATER (on it, or on the bed under at most 3 m of it): a splash on the surface over it
+            // (Renderer::addWaterSplash: a dent that goes out as rings).
+            if (water)
+            {
+                const float surface = Globals::physics.sampleWaterHeight(c.pos.x, c.pos.z);
+                if (surface > c.pos.y - 0.25f && surface < c.pos.y + 3.0f)
+                    Globals::rendererVK.addWaterSplash(glm::vec3(c.pos.x, surface, c.pos.z), c.radius, glm::min(0.15f + 0.2f * c.radius, 0.8f));
+            }
+        }
     g_craterCount = 0;
     for (const ImpactLight& impact : g_impacts)
     {

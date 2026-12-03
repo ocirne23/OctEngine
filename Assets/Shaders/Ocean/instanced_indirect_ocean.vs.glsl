@@ -15,6 +15,7 @@
 
 #define TERRAIN_HEIGHT_BINDING 19
 #include "ocean_wave.inc.glsl"
+#include "ocean_wake.inc.glsl"
 
 #ifdef STEREO
 // VR renders one eye per pass (the DGC execution set forbids multiview): view index 1 = left, 2 = right.
@@ -90,7 +91,15 @@ void main()
         out_pos.y += u_ocean_horizonLevelOffset;
     }
     else
+    {
         out_pos += oceanSampleDisplacement(basePos.xz, ringCell, ringMorph, shoreHW);
+        // THE WAKE FIELD (ocean_wake.inc.glsl): the bodies' waves and a hull's depression, at the vertex's DISPLACED x / z
+        // (the bodies are at world positions), band-limited to the ring's cell like the displacement (+ 1 mip across the
+        // CDLOD morph, so adjacent rings meet). Height only. NOT in the CPU buoyancy mirror: a body does not float on its
+        // own wake (Ocean.md).
+        if (u_ocean_wakeActive > 0.0)
+            out_pos.y += oceanWakeAt(out_pos.xz, ringCell * (1.0 + ringMorph)).x;
+    }
     out_uv  = basePos.xz;
 
     // Same TAA sub-pixel jitter for both VR eyes and desktop.

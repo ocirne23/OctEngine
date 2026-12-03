@@ -1011,6 +1011,7 @@ void Renderer::present()
         m_debugLineVerts.forEach([](oc::vector<DebugLinePipeline::LineVertex>& verts) { verts.clear(); });
         m_grassGround.clear(); // one frame only (setGrassGround)
         m_terrainRayNodes.clear(); // likewise (setTerrainRayNodes)
+        m_submission.clearDisturbers(); // likewise (addDisturber)
         Globals::openXR.endFrame(nullptr, nullptr, {}, vk::ImageLayout::eUndefined); // balance the begun XR frame
         return;
     }
@@ -1028,6 +1029,7 @@ void Renderer::present()
         m_debugLineVerts.forEach([](oc::vector<DebugLinePipeline::LineVertex>& verts) { verts.clear(); });
         m_grassGround.clear();
         m_terrainRayNodes.clear();
+        m_submission.clearDisturbers();
         Globals::openXR.endFrame(nullptr, nullptr, {}, vk::ImageLayout::eUndefined); // balance the begun XR frame
         return;
     }
@@ -1065,7 +1067,10 @@ void Renderer::present()
     updateTreeVoxelFar(frameIdx); // the far voxel trees' chunk list (this slot's record table, the near set's chunks)
     uploadRiverWaterMap(frameIdx); // the inland water map, when it changed
     uploadRiverMist(frameIdx);     // the river mist sources, when they changed
-    updateSmokeFrame(frameIdx);    // the smoke volumes' table, the debug volume, the boxes as debug lines
+    updateSmokeFrame(frameIdx);    // the smoke volumes' table, the debug volume, the boxes as debug lines; its share of the disturbers
+    // THE WAKE FIELD's frame: the disturbers in the water as this slot's stamps and bins (the ocean simulation's wake step).
+    m_oceanSimPipeline.prepareWakeFrame(frameIdx, m_submission.getDisturbers(), (float)Globals::time.getSimDeltaSec());
+    m_submission.clearDisturbers(); // both readers are done: the next add belongs to the next present
     ProfileScope bucketScope("Instance buckets + flushes", EProfileCategory::Renderer);
     // Bucket layout for the GPU culls: instances are pushed referencing LOD0, and the cull redirects
     // each one to its selected level - so every member of a LOD chain gets a bucket sized to the

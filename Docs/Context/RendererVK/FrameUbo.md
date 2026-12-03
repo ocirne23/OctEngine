@@ -34,7 +34,8 @@ and its place stay: neither says live or lockable.
   a side effect, carries over from the last frame or comes out of one calculation with several results: `m_views`
   (prev mvps), `m_taaJitter`, `m_cameraVelocity`, `m_rainOcclusion`, `m_giFullBake` / `m_giUboPrevFocus`, the cloud
   wind / evolve offsets and shadow recentre (`m_cloudShadow*`), `m_sunCascadeViewProj` + `m_cascadeSunSizeTexels`, the
-  force bake box (`m_forceBake*`), `m_wetTick`, `m_grassNear`, the foam field (`OceanSimulationPipeline::advanceFoamField`).
+  force bake box (`m_forceBake*`), `m_wetTick`, `m_grassNear`, the foam field (`OceanSimulationPipeline::advanceFoamField`), the wake field's windows
+  (`advanceWakeField`).
   Everything else a lambda computes itself from the params and getters. Then `evaluate()` runs every lambda once, in
   registration order (~600 virtual calls). CPU code that needs one of these values reads the frame state, never the
   block (`m_views[VIEW_CENTER].reprojClip`, `m_taaJitter`, `m_rainOcclusion`, `m_uboFrameIndex`).

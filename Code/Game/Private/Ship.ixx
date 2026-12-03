@@ -97,6 +97,7 @@ public:
 
 private:
     void makeBody();
+    void disturbWater(const glm::vec3& deckPos, float water) const; // the hull's boxes under the water, as disturbers
     void tickGrounded(float dt, const GroundFn& ground);
     float m_travelY = 0.0f; // the settle's cruise height on the way to a far site (land(); it rises over the ground ahead)
     // The body to the state's pose: its own velocity (and the yaw rate in rad/s as its spin) plus a gentle pull.
