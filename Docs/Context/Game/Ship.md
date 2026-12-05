@@ -23,7 +23,7 @@ bases), combat support and progression; cargo, combat and multiplayer sync are n
 
 | Part | Rule |
 |---|---|
-| Throttle | A LEVER, not a pedal: W raises it toward full, S lowers it toward reverse (-0.35), released it HOLDS ("Throttle rate (/s)" 0.8). Nobody at the helm: it eases back to stop. **X BRAKES** (`Input::brake`): the lever goes to stop at 4x the rate and the hull loses "Brake (m/s2)" (5) of its forward speed per second until it stands (never past zero). The thrust ("Thrust (m/s2)" 3, reverse a third) pushes along the bow against a QUADRATIC drag sized so they meet at "Max speed (m/s)" (30), plus a little linear drag. |
+| Throttle | A LEVER, not a pedal: W raises it toward full, S lowers it toward reverse (-0.35), released it HOLDS ("Throttle rate (/s)" 0.8). Nobody at the helm: it eases back to stop. **X BRAKES** (`Input::brake`): the lever goes to stop at 4x the rate and the hull loses "Brake (m/s2)" (5) of its forward speed per second until it stands (never past zero). The thrust ("Thrust (m/s2)" 3, reverse a third) pushes along the bow against a QUADRATIC drag sized so they meet at "Max speed (m/s)" (30), plus a little linear drag. **The drag is stepped implicitly** (`vf = (vf + thrust dt) / (1 + rate dt)`): with an explicit step a speed far over the cap (a lowered "Max speed", the sea's cap) overshot past zero, grew to inf and put NaN into the ship's body, which crashed box3d's contacts. |
 | Keel | The sideways slip dies at "Side drag (/s)" (1.2), and the velocity turns with the hull. |
 | Rudder | A / D: the spin rate goes toward "Turn rate (deg/s)" (21.5) x (0.35 + 0.65 x the speed share) at "Turn accel (deg/s2)" (14.5), and dies at "Turn drag (/s)" with no rudder - the hull's weight. |
 | Height | Space / Ctrl move the WANTED height of the keel over the ground at "Climb rate (m/s)" (4), between "Min height (m)" (1) and "Max height (m)" (80, the limit). The ground is the HIGHEST of 7 samples under the hull (`groundY`: the terrain layer) and 2 ahead along the velocity ("Look ahead (s)" 2.5) - so it climbs before a hill. Water that is not deep counts as a surface. A spring-damper ("Vertical stiffness" 0.9, "Vertical damping" 1.4, "Max vertical accel (m/s2)" 3) moves it there: slow to start, slow to stop. Under the FLOOR (the keel 0.5 m over the surface under it; afloat 1.5 m under the float height) it is PUSHED up (3x the depth per second, at most 12 m/s), never moved: a snap was a teleport. |
@@ -78,15 +78,20 @@ y 0 = the deck top; x, z on the deck's tiles by `snapToGrid`'s rule). Every tick
   deck then sank slowly).
 * **THE HELM: F** (a tap: F held for a second clears the RALLY FLAG instead, and an F tap anywhere else sets it - see
   Hotbar.md) with the crosshair ON THE BEACON (`onFTap`: `hoveredStructure` is the ship's Base) takes it, from anywhere -
-  the deck, the ground, under a flying hull (the aim meets the deck from below): the player is teleported to
-  `helmLocal()` (the tile right behind the Beacon, x 1 z 3; no wheel is drawn) when it is not there, so BOARDING a
-  flying ship is the same tap. `m_helmGrace` (0.5 s) holds the "too far from the helm" check while the queued teleport
-  lands. The HUD counter "Ship" says "F: pilot" while the crosshair is on the Beacon (the labels' hover). F again lets
+  the deck, the ground, under a flying hull (the aim meets the deck from below): the next `tickShip` SEATS the player
+  at `helmLocal()` (the tile right behind the Beacon, x 1 z 3; no wheel is drawn), so BOARDING a flying ship is the same
+  tap. The HUD counter "Ship" says "F: pilot" while the crosshair is on the Beacon (the labels' hover). F again lets
   go; to get off, walk or jump over the rail (a landed ship: through an entrance, or down its stairs).
+* **THE SEAT** (`GamePlayer::setSeat`, from `tickShip` after the ship's tick, before the step): every tick the body is
+  PUT at the helm - its feet on the deck at the ship's new pose, the teleport contract (`snapPose`: it shows exactly
+  there, so it rides with the drawn ship), the deck's velocity there (`pointVelocity`) - and `tickMovement` leaves it
+  alone (it stands, facing the camera). Nothing throws the pilot off: a hit, a unit, the shield push or the ship's turn
+  last one step at most. Tried a pull toward the helm on top of the deck's velocity, dropped because a hard turn or a
+  push threw the player off the ship. A DEATH unseats it (the respawn) and that lets go of the helm (`m_helmSeated`);
+  so does F, a load and a ship that is gone. Let go, it goes on with the deck's velocity and walks on the deck again.
   **At the helm**: WASD and Space / Ctrl are the ship's (`setControlsLocked`: the player's walk, jump and sprint are off), X brakes, L places a landing / takes off - and so does every other BUILD KEY (Tab, Q, E: there is no
-  building at the helm; while the landing ghost is up, Q / E turn it), the build keys are off and an open build UI closes, the player is held at its place (a pull toward it on
-  top of the deck's velocity), and the camera orbits the SHIP's middle at "Camera distance (m)" (55, at least;
-  `GameCamera::applyThirdPerson`'s `minDistance`). More than 8 m from the place lets go by itself. The counter is SHORT
+  building at the helm; while the landing ghost is up, Q / E turn it), the build keys are off and an open build UI closes, the player sits in the seat (above), and the camera orbits the SHIP's middle at "Camera distance (m)" (55, at least;
+  `GameCamera::applyThirdPerson`'s `minDistance`). The counter is SHORT
   ("fly 60% 12m/s 23m" / "sail 60% 8m/s" / "landing" / "landed  L: lift", or for 3 s why it cannot land: the counter
   column is narrow, and a long line ran over its own label).
 

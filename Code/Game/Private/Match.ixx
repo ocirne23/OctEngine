@@ -302,7 +302,7 @@ private:
     void onFTap(const Camera& camera);
     void setRally(bool active, const glm::vec3& pos);
     bool m_landKeyWasDown = false;
-    float m_helmGrace = 0.0f; // s after boarding: the teleport is queued, so "too far from the wheel" waits
+    bool m_helmSeated = false; // tickShip seated the player last tick: an unseated player now (a death) lets go of the helm
     uint32 m_shipBoxRevision = ~0u; // StructureSystem::shipRevision of the ship body's structure boxes
     const char* m_shipNote = nullptr; // a short HUD note (why it cannot land), shown for m_shipNoteTimer s
     float m_shipNoteTimer = 0.0f;

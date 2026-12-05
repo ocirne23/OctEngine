@@ -365,14 +365,18 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
     const float thrust = s.thrust * (m_throttle >= 0.0f ? m_throttle : m_throttle * (1.0f / 3.0f) / 0.35f);
     float vf = glm::dot(glm::vec3(m_vel.x, 0.0f, m_vel.y), fwd);
     float vs = glm::dot(glm::vec3(m_vel.x, 0.0f, m_vel.y), right);
+    // THE DRAG as a rate on vf (quadratic + a little linear), stepped IMPLICITLY: the explicit step overshoots past zero
+    // and grows when the speed is far over the cap (a lowered "Max speed", the sea's cap) - inf, then NaN in the body.
     const float drag = s.thrust / (cap * cap);
-    float accForward = thrust - drag * vf * glm::abs(vf) - 0.05f * vf;
+    float dragRate = drag * glm::abs(vf) + 0.05f;
     // A hill it cannot climb in time: the ground ahead stands over the keel by more than it can rise to -> brake.
     const float keel = m_pos.y - KeelDepth;
     const float wall = ahead + s.minHeight * 0.5f - keel;
     if (wall > 6.0f && vf > 0.0f)
-        accForward -= glm::min(wall - 6.0f, 6.0f) * 0.6f * vf;
-    vf += accForward * dt;
+        dragRate += glm::min(wall - 6.0f, 6.0f) * 0.6f;
+    const float vfBefore = vf;
+    vf = (vf + thrust * dt) / (1.0f + dragRate * dt);
+    const float accForward = (vf - vfBefore) / dt; // the look (the pitch) reads it
     if (braking) // never past zero: it stops, it does not back up
         vf = vf > 0.0f ? glm::max(vf - s.brake * dt, 0.0f) : glm::min(vf + s.brake * dt, 0.0f);
     vs *= std::exp(-s.sideDrag * dt);

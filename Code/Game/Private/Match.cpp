@@ -486,7 +486,6 @@ void GameMatch::tickBaseSite(float deltaSec)
         m_playerStart = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 1.5f, 0.0f)); // on board, at the helm
         spawnLocalPlayer();
         m_piloting = true;
-        m_helmGrace = 0.5f;
         Log::info(oc::format("Sandbox world: the ship (the Base) flies over the start at ({:.0f}, {:.1f}, {:.0f})", centre.x, centre.y, centre.z));
         if (m_scenarioWaitsForSite)
         {
@@ -1141,7 +1140,8 @@ void GameMatch::tickShip(float deltaSec)
     m_shipNoteTimer = glm::max(m_shipNoteTimer - deltaSec, 0.0f);
     if (!m_ship.exists())
     {
-        m_piloting = false;
+        m_piloting = m_helmSeated = false;
+        m_player.clearSeat();
         m_player.setPlatform(glm::vec3(0.0f), false);
         m_player.setControlsLocked(false);
         m_structures.setShipPose(false, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false);
@@ -1185,22 +1185,23 @@ void GameMatch::tickShip(float deltaSec)
             if (ref.type == EStructureType::Base && ref.onShip && ref.state->team == 0)
                 m_basePos = ref.entity->pos - glm::vec3(0.0f, StructureSystem::spawnHeightOf(EStructureType::Base), 0.0f);
 
-    // The own player on the deck goes with it; at the helm it is also held at the wheel (it does not walk there).
+    // The own player on the deck goes with it; at the helm it is SEATED: put at the helm every tick (GamePlayer::setSeat),
+    // so nothing throws it off. A death unseats it (the respawn): that lets go of the helm.
     if (!m_player.entity())
         return;
-    const glm::vec3 pos = m_player.bodyPos();
-    const glm::vec3 helm = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 2.0f, 0.0f));
-    m_helmGrace = glm::max(m_helmGrace - deltaSec, 0.0f);
-    if (m_piloting && m_helmGrace <= 0.0f && glm::distance(pos, helm) > 8.0f)
-        m_piloting = false; // knocked off the helm (or it fell off the ship)
-    const bool onDeck = m_ship.onDeck(pos);
-    glm::vec3 platform = onDeck ? m_ship.pointVelocity(pos) : glm::vec3(0.0f);
+    if (m_piloting && m_helmSeated && !m_player.seated())
+        m_piloting = false;
+    m_helmSeated = m_piloting;
     if (m_piloting)
     {
-        const glm::vec3 pull = (helm - pos) * 4.0f;
-        platform += glm::vec3(pull.x, 0.0f, pull.z);
+        const glm::vec3 feet = m_ship.toWorld(GameShip::helmLocal());
+        m_player.setSeat(feet, m_ship.pointVelocity(feet));
     }
-    m_player.setPlatform(platform, onDeck || m_piloting);
+    else
+        m_player.clearSeat();
+    const glm::vec3 pos = m_player.bodyPos();
+    const bool onDeck = m_ship.onDeck(pos);
+    m_player.setPlatform(onDeck ? m_ship.pointVelocity(pos) : glm::vec3(0.0f), onDeck);
     m_player.setControlsLocked(m_piloting);
 }
 

@@ -610,13 +610,7 @@ void GameMatch::onFTap(const Camera& camera)
         const int hover = hoveredStructure(camera);
         if (hover >= 0 && m_structures.structureType(hover) == EStructureType::Base && m_structures.structureOnShip(hover))
         {
-            const glm::vec3 helm = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 2.0f, 0.0f));
-            if (glm::distance(m_player.bodyPos(), helm) >= 4.0f)
-            {
-                m_player.teleport(helm); // onto its place behind the Beacon
-                m_helmGrace = 0.5f;
-            }
-            m_piloting = true;
+            m_piloting = true; // the next tickShip seats it at its place behind the Beacon (from anywhere: boarding)
             if (m_buildUi)
                 setMode(EPlayerMode::Select);
             return;

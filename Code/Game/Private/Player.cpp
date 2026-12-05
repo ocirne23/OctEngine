@@ -111,6 +111,12 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     PhysicsComponent* pc = m_entity ? getComponent<PhysicsComponent>(m_entity.get()) : nullptr;
     if (!pc || pc->bodyType != EPhysicsBodyType::Dynamic || !pc->body.isValid())
         return;
+    if (m_seated) // the seat placed the body this tick (setSeat): it stands, facing the camera
+    {
+        if (m_directControl)
+            m_locomotion.update(*m_entity, glm::vec3(0.0f), std::atan2(cameraForwardPlanar.x, cameraForwardPlanar.z), deltaSec);
+        return;
+    }
 
     glm::vec3 move(0.0f);
     if (!inputOk)
@@ -350,6 +356,7 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
         m_shieldCollapsed = false;
         m_graceTimer = s.spawnGraceSec;
         m_hasMoveTarget = false; // do not walk back to where we died
+        m_seated = false;        // off the helm (GameMatch::tickShip lets go)
     }
     // Publish into the capsule's PUPPET GameUnitComponent - the state's network surface. The
     // entity snapshot/claim game blob packs from and applies to it (change-detected server-side,
@@ -401,6 +408,22 @@ void GamePlayer::teleport(const glm::vec3& pos)
     pc->body.setLinearVelocity(glm::vec3(0.0f));
     pc->snapPose(*m_entity, pos, rot);
     m_hasMoveTarget = false;
+}
+
+void GamePlayer::setSeat(const glm::vec3& feet, const glm::vec3& velocity)
+{
+    PhysicsComponent* pc = m_entity ? getComponent<PhysicsComponent>(m_entity.get()) : nullptr;
+    if (!pc || pc->bodyType != EPhysicsBodyType::Dynamic || !pc->body.isValid())
+        return;
+    // The teleport contract (see teleport): queued for this frame's step, the shown pose written at once - the body shows
+    // the seat exactly, so it rides with the ship's drawn pose. The step then moves it with the deck until the next put.
+    const glm::vec3 pos = feet + glm::vec3(0.0f, shapeBottomDistance(m_entity.get()) + 0.05f, 0.0f);
+    const glm::quat rot = pc->body.getRotation();
+    Globals::physics.teleportBody(pc->body, pos, rot);
+    pc->body.setLinearVelocity(velocity);
+    pc->snapPose(*m_entity, pos, rot);
+    m_hasMoveTarget = false;
+    m_seated = true;
 }
 
 glm::vec3 GamePlayer::interpolatedPos() const

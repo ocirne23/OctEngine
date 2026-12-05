@@ -105,7 +105,8 @@ void GameMatch::loadGame(oc::string_view path)
     // world at once).
     if (const AssetNode* n = root.find("ShipPos"); n && m_ship.exists())
     {
-        m_piloting = false;
+        m_piloting = m_helmSeated = false;
+        m_player.clearSeat();
         // Lift the present deck out of the world first (its cells, its stairs), so a landed load joins it at the new
         // place (tickShipStructures acts on the edge only).
         m_structures.setShipPose(true, m_ship.position(), m_ship.rotation(), false);

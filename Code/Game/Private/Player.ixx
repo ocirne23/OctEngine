@@ -82,6 +82,12 @@ public:
     // on it (the walk is relative to it), and the controls locked while it steers the ship (WASD / Space are the ship's).
     void setPlatform(const glm::vec3& velocity, bool on) { m_platformVel = velocity; m_onPlatform = on; }
     void setControlsLocked(bool locked) { m_controlsLocked = locked; }
+    // THE SEAT (the ship's helm, GameMatch::tickShip, before tickMovement): the body is PUT there every tick - its feet on
+    // `feet`, the deck's `velocity` - so nothing throws it off (a hit, a unit, the ship's turn or climb); tickMovement
+    // leaves it alone. Cleared, it goes on from there with the deck's velocity. A death clears it (the respawn).
+    void setSeat(const glm::vec3& feet, const glm::vec3& velocity);
+    void clearSeat() { m_seated = false; }
+    bool seated() const { return m_seated; }
     float regenScale() const { return m_regenScale; }
 
     // Hard move of the capsule (F10 load). Follows the respawn TELEPORT CONTRACT: physics
@@ -139,6 +145,7 @@ private:
     glm::vec3 m_platformVel{ 0.0f };
     bool m_onPlatform = false;
     bool m_controlsLocked = false;
+    bool m_seated = false;
     float m_lastPressure = 0.0f;
     float m_lastDensity = 0.0f;
     float m_outputHistory[3] = { 1.5f, 1.5f, 1.5f }; // outputs of recent ticks - the applied-force
