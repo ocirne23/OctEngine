@@ -42,7 +42,7 @@ page and mode slots get a one-liner instead.
 
 | Slot | Root page | Category page |
 |---|---|---|
-| Q / W / E / R / A (slots 0–4) | **EMPL / UNIT / STRC / PROD / RSRC** — the five build pages (`c_buildCategories`, below) | the category's items, in order (slots 0–8) |
+| Q / W / E / R / A / S (slots 0–5) | **EMPL / UNIT / STRC / PROD / RSRC / AREA** — the six build pages (`c_buildCategories`, below) | the category's items, in order (slots 0–8) |
 | X (slot 9) | **DEL** — toggles Delete mode: one demolish, then straight back to Select (the held press starts no box select: `m_boxSelectBlocked`, set by `setMode`) | **DEL** (category pages cap at 9 items so X stays Delete) |
 | C (slot 10) | **CNCL** — leaves Delete mode, back to Select | **CNCL** — straight back to Select |
 | V (slot 11) | — | — |
@@ -69,26 +69,28 @@ a centred bar of wide slots on a dark plate, only as many as are assigned, the a
 OPEN PAGE's items**, slot k on number key k + 1 (1 .. 9, 0, -, =), with their affordable counts and hover cards
 (`activateSlot` arms one: `armPageItem`). **The PAGES are a TAB STRIP over the bar** (`GameHud::setTabs`, drawn by the
 overlay, clicks through `tabAtScreenPos` → `activateTab`: shows that page with nothing armed): Emplacement, Unit,
-Structure, Production, Resource (`c_buildBarTabs` 5), the open one in gold. Tried the tabs as the bar's first slots,
+Structure, Production, Resource, Areas (`c_buildBarTabs` 6), the open one in gold. Tried the tabs as the bar's first slots,
 dropped because the number keys and their labels then fell on the tabs.
 
-**THE BUILD PAGES** (`buildCategoryItems`, MatchInput.cpp; the same five on the flat maps' root page):
+**THE BUILD PAGES** (`buildCategoryItems`, MatchInput.cpp; the same six on the flat maps' root page):
 
 | Page | Items, in slot order |
 |---|---|
 | Emplacement (`c_emplacementItems`) | Lantern (Emitter) · Great lantern (Bastion) · Tower (Turret) · Searchlight · Cannon · Builder's hut (Constructor) |
 | Unit (`c_unitItems`) | Barracks · Armory · Mage tower · Healer's hut (MedicStation) |
 | Structure (`c_structureItems`) | Road (CableConveyor; over water its stroke places the Bridge by itself, so the Bridge has no slot) · Walkway · Wall · Gate · Resist ward · Absorb ward · Retaliate ward (The wards in [Economy.md](Economy.md)) |
-| Production (`c_productionItems`) | Quarry · Lumberyard · Stone works (Fabricator) · Hearth (Generator) · Mirror (Solar) · Ammo works |
-| Resource (`c_resourceItems`) | House · Storehouse (Mineral silo: it banks stone AND wood - `fuelCapacityOf`, a Storage port in both media; the Fuel tank is off the hotbar) · Crystal store (Battery) · Lens · Ammo store |
+| Production (`c_productionItems`) | Quarry · Lumberyard · Farm · Stone works (Fabricator) · Hearth (Generator) · Mirror (Solar) · Ammo works |
+| Resource (`c_resourceItems`) | Beacon (Base: once, the sandbox world) · House · Storehouse (Mineral silo: it banks stone AND wood - `fuelCapacityOf`, a Storage port in both media; the Fuel tank is off the hotbar) · Crystal store (Battery) · Lens · Ammo store |
+| Areas (`c_areaItems`) | Field · Mine · Timber: painted TILES, not buildings - hold and drag a box, Shift + drag erases (The areas and the harvest in [Economy.md](Economy.md)) |
 
 | Key | What |
 |---|---|
-| **Tab** | `toggleBuildUi`: opens the build UI on the LAST armed item (Tab + a click builds again). While it is open: the NEXT PAGE (Emplacement → Unit → Structure → Production → Resource → Emplacement), **Shift+Tab the previous one**, armed on that page's last item. |
+| **Tab** | `toggleBuildUi`: opens the build UI on the LAST armed item (Tab + a click builds again). While it is open: the NEXT PAGE (Emplacement → Unit → Structure → Production → Resource → Areas → Emplacement), **Shift+Tab the previous one**, armed on that page's last item. |
 | **Q / E** | `stepSelection`: the previous / next item in ONE list over all pages (past a page's end comes the next page), wrapping. Opens the build UI. |
 | **1 .. 9, 0, -, =** | the item slots of the open page (slot k = key k + 1). Opens the build UI. |
 | **R** | With a ROTATED placement armed (`isRotatedPlacement`: the Cannon): turns it an eighth of a turn (`m_buildTurn`; kept across placements). The ghost shows the arc it fires in. On the flat maps R is a grid key too: with a rotated piece armed it turns instead. |
-| **X** | Delete mode (opens the build UI: a click needs the cursor), and back to the page from it. |
+| **Z X C V B N** | THE PAGE KEYS (`updateModeSwitching`): open the build UI on that page - Emplacement, Unit, Structure, Production, Resource, Areas - armed on the page's last item, like Tab. The tab strip shows each key before the page's name. Not at the helm (X is the ship's brake there). |
+| **G** | Delete mode (opens the build UI: a click needs the cursor), and back to the page from it. |
 | **RMB** | CLOSES the build UI at once, whatever is armed or half done (`updateGameInput`). The item stays the page's last one, so Tab arms it again. |
 | **Esc** | `cancelOneLevel`: the two-click step, then the armed item, then the bar. |
 
@@ -149,7 +151,7 @@ its chain, a finished demolish. Tab does not close it. The HUD counter "Build" n
   > Force system's bubble light
   > ("Force/Glow/Bubble light …" tweaks): one light per bubble, sized by the bubble radius (overlapping large
   > bubbles share one light, see the emitter glow below).
-  > **THE ENERGY STORE IS THE RELOAD BAR** (the barracks rule; there is no fire timer):
+  > **THE ENERGY STORE IS THE RELOAD BAR** (as a barracks' food store is its build bar; there is no fire timer):
   > `stampTuning` sets its energy capacity to "Turret shot energy" (0.5: light on beams fills it in
   > fractions. **With "Light beams" off it must be a WHOLE number: the cable transport delivers whole cells and a
   > consumer asks for `floor(capacity − store)`, so 0.5 never fills and 1.5 stalls one cell short**) and its intake
@@ -198,10 +200,9 @@ until the giver is empty or the taker is full:
 
 Every priority feeds its consumers; producers deliver to the nearest store as before.
 
-Each spawn pays the type's "\<Type\> spawn energy" from the energy store, whose capacity IS that
-cost and which fills at the capped "Barracks energy intake/s" (a TOTAL over all its power links) —
-**full store = a unit, so the bar over the barracks is the build progress and the price IS the build
-time** (cost / intake). The spawn check carries a 0.01 epsilon so a fill that lands a rounding step
+Each spawn pays the type's "\<Type\> food cost" from the FOOD store, whose capacity IS that
+cost and which the walkers fill by road from a Storehouse (Who uses food in [Economy.md](Economy.md)) —
+**full store = a unit, so the bar over the barracks is the build progress**. It uses no light. The spawn check carries a 0.01 epsilon so a fill that lands a rounding step
 short of the cap still counts.
 
 It holds the type's "\<Type\> population" against the **POPULATION CAP = "Barracks population" (20) +
@@ -295,13 +296,13 @@ One placement burst caps at `c_cableMaxSegments` 32 cells.
 
 ### The Bases
 
-They exist from game start only (`spawnBase`; `isPlaceableType` keeps the Base off placement), one per team. In the
-sandbox world with the ship on, the Base stands ON THE SHIP's deck (`spawnShipBase`): it flies with it, out of reach,
-and is part of the base where the ship lands ([Ship.md](Ship.md)).
+One per team. **On the flat maps** they exist from game start (`spawnBase`). **In the sandbox world the players PLACE
+theirs** (the Resource page's first item; a blueprint, with no place range), and from then on the team builds only on
+the land around it - see The Base's land in [Economy.md](Economy.md). A second Base is refused (`baseFit`).
 
-* Respawn anchor.
-* A passive trickle of Minerals at "Base income mult" (0.25) of a full-yield Quarry.
-* MINERAL + ENERGY storage, **no fuel**: spawned with a full energy store and "Start minerals"; power cables attach.
+* "Base stone/s" (0.5): a passive trickle of Minerals.
+* MINERAL + ENERGY storage, **no fuel**: it starts to work with a full energy store and "Start minerals" (`stockBase`:
+  at the spawn, or when a placed one is built); power cables attach.
 * **Its SHIELD runs on EMITTER RULES, and the Base GENERATES EXACTLY THE FIELD'S STANDING DRAW** —
   `hasShieldEmitter` includes Base in the production tick, `strainable`, mirror and save: unit siege drain,
   latching dark when starved, output and reach from the "Base shield output" / "Base shield reach" tweaks (which
@@ -310,8 +311,8 @@ and is part of the base where the ship lands ([Ship.md](Ship.md)).
   surcharge. Only enemies leaning on the field drain the store. Dark, the field draws nothing and the same
   generation refills the store to the restart charge.
 * DAMAGEABLE but **the death sweep never destroys it**: at 0 hp it stands dead until repaired.
-  Constructors heal it at its `costs` entry (100) — **never placed, so that entry only prices
-  repairs**; `investMaterials` admits Base alongside placeables. Delete mode refuses it.
+  Constructors heal it at its `costs` entry ("Beacon cost" 100, also a placed Base's build price). Delete mode
+  refuses a built Base; it removes a Base BLUEPRINT (a misplaced one).
 
 > **A destroyed Base would soft-lock the respawn.**
 

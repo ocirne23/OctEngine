@@ -47,7 +47,7 @@ namespace
     constexpr bool isCrewState(uint8 s) { return s >= Walker_CrewToCannon; }
     constexpr const char* c_guardPrefab = "Entities/Game/guard.pre";
     constexpr const char* c_magePrefab = "Entities/Game/mage.pre";
-    constexpr float c_guardRepost = 4.0f; // s with nothing to shoot before a guard looks for a better post
+    constexpr float c_guardRepost = 2.0f; // s with nothing to shoot before a guard looks for a better post
 
     // The buildings that ARM workers: the Armory and the Beacon (bows: guards), the Mage tower (staffs: mages).
     constexpr bool armsGuards(EStructureType t)
@@ -174,11 +174,22 @@ float StructureSystem::transportAmount(int sourceIdx, int targetIdx, int good) c
     const Ref& target = m_frame[targetIdx];
     const GameStructureComponent& s = *source.state;
     const GameStructureComponent& t = *target.state;
+    const bool harvest = isHarvestGood(source.type, good);
     if (sourceIdx == targetIdx || s.team != t.team || s.blueprint || t.blueprint || s.capacity[good] <= 0.0f || t.capacity[good] <= 0.0f
-        || transportRoleOf(source.type, good) != ETransportRole::Storage || transportRoleOf(target.type, good) != ETransportRole::Storage)
+        || (!harvest && transportRoleOf(source.type, good) != ETransportRole::Storage)
+        || transportRoleOf(target.type, good) != ETransportRole::Storage)
         return 0.0f;
     const float held = t.store[good] + target.goodsIncoming[good]; // with what is on its way there
     const float cart = glm::max(m_settings.carrierCartLoad, 1.0f);
+    // A HARVEST building's FULL store (a cart's worth, or all it holds) goes to the nearest storage with room, whatever
+    // the fills and the priorities.
+    if (harvest)
+    {
+        if (s.store[good] < glm::min(cart, s.capacity[good]) - 1e-3f)
+            return 0.0f;
+        const float amount = glm::min(cart, glm::min(s.store[good], t.capacity[good] - held));
+        return amount >= glm::min(cart, s.capacity[good]) * c_minCart ? amount : 0.0f;
+    }
     // THE STORE PRIORITY: from a lower rank (Drain, then Balance) to a higher one (Fill) a cart takes all it can, whatever
     // the fills; never the other way. Equal ranks level their fills.
     const int rankS = storeRank(source), rankT = storeRank(target);
@@ -210,6 +221,11 @@ bool StructureSystem::carrierAccepts(int sourceIdx, int targetIdx, int good, boo
     const GameStructureComponent& t = *target.state;
     if (t.team != m_frame[sourceIdx].state->team)
         return false;
+    if (work == CarrierWork_Feed) // an URGENT NEED (a hungry house, a hearth short of wood): the first job of a store that holds the good
+    {
+        isConsumer = true;
+        return urgentNeed(target, good);
+    }
     // WORK (ECarrierWork): a BLUEPRINT at the road takes STONE until it is built - a building, and a piece of the
     // road itself (the search looks at what every road cell touches, so the blueprint piece at the end of a built
     // road is found); a DAMAGED structure at the road takes stone until it is whole.
@@ -231,14 +247,18 @@ bool StructureSystem::carrierAccepts(int sourceIdx, int targetIdx, int good, boo
     // ONLY WHERE THE LOAD FITS IN FULL: the load the source would send (a full one, or all of a smaller store) against
     // the target's room, less what other walkers already carry to it. A hearth that misses one wood is no target for
     // five: the walker would bring four back. (A target smaller than a load takes what its whole store holds.)
-    // MUNITIONS go in whole ones: a load as big as the room (at least one) - a cannon is topped up, not only refilled when empty.
+    // MUNITIONS and FOOD go in whole ones: a load as big as the room (at least one) - a cannon or a house is topped up, not
+    // only refilled when empty, and a barracks' food store (its unit's cost) is filled to the last one.
+    const bool whole = good == GoodMunitions || good == GoodFood;
     const float load = glm::min(glm::max(m_settings.carrierLoad, 1.0f), m_frame[sourceIdx].state->store[good]);
     const float room = t.capacity[good] - t.store[good] - target.goodsIncoming[good];
-    const float fit = good == GoodMunitions ? glm::min(load, glm::floor(room + 1e-3f)) : glm::min(load, t.capacity[good]);
-    const bool fits = (good == GoodMunitions ? fit >= 1.0f : fit > 0.0f) && room >= fit - 1e-3f;
-    // A storage tops up a consumer only under half full; a DRAINING one (EStorePriority::Drain) fills it whenever the load fits.
+    const float fit = whole ? glm::min(load, glm::floor(room + 1e-3f)) : glm::min(load, t.capacity[good]);
+    const bool fits = (whole ? fit >= 1.0f : fit > 0.0f) && room >= fit - 1e-3f;
+    // A storage tops up a consumer only under half full; a DRAINING one (EStorePriority::Drain) fills it whenever the load
+    // fits, and a BARRACKS takes food whenever it fits (its store is the build bar).
     if (consumersOnly)
-        return isConsumer && fits && (t.store[good] < t.capacity[good] * 0.5f || storeRank(m_frame[sourceIdx]) == 0);
+        return isConsumer && fits && (t.store[good] < t.capacity[good] * 0.5f || storeRank(m_frame[sourceIdx]) == 0
+            || (good == GoodFood && isBarracksType(target.type)));
     return fits;
 }
 
@@ -379,8 +399,43 @@ bool StructureSystem::guardDeckAt(int cx, int cz) const
 bool StructureSystem::guardWanted(int index, uint8 team) const
 {
     const Ref& ref = m_frame[index];
-    return armsGuards(ref.type) && !ref.state->blueprint && ref.state->team == team && ref.alarm > 0.0f
+    return armsGuards(ref.type) && !ref.state->blueprint && ref.state->team == team && ref.alarm > 0.0f && ref.guardHold <= 0.0f
         && (int)ref.guards < (ref.type == EStructureType::MageTower ? m_settings.mageCount : m_settings.armoryGuards);
+}
+
+StructureSystem::WorkerBreakdown StructureSystem::workerBreakdown(uint8 team) const
+{
+    WorkerBreakdown out;
+    if (team >= GameMaxTeams)
+        return out;
+    out.workers = m_workers[team];
+    int harvestJobs = 0;
+    for (const Ref& ref : m_frame)
+        if (ref.state->team == team && !ref.state->blueprint && isHarvestType(ref.type))
+        {
+            harvestJobs += glm::max(workersNeeded(ref.type), 0);
+            out.harvest += ref.gatherers;
+        }
+    // The other production: its jobs (the team's jobs less the harvest's share of them), as far as the workers go.
+    const int harvestKept = (int)glm::round((float)harvestJobs * (1.0f - m_harvestCut[team]));
+    out.production = (int)glm::round((float)glm::max(m_jobs[team] - harvestKept, 0) * staffing(team));
+    for (const Walker& w : m_walkers)
+    {
+        if (w.team != team)
+            continue;
+        if (isCrewState(w.state))
+            ++out.crews;
+        else if (isGuardState(w.state))
+            ++out.guards;
+        else if (w.state == Walker_Working || ((w.work == CarrierWork_Build || w.work == CarrierWork_Repair) && w.load > 0.0f))
+            ++out.building;
+        else if (w.load > 0.0f)
+            ++out.carrying;
+        else
+            ++out.waiting;
+    }
+    out.home = glm::max(out.workers - out.harvest - out.production - out.carrying - out.building - out.guards - out.crews - out.waiting, 0);
+    return out;
 }
 
 // An alarmed, built Cannon of the team that has fewer crew than "Crew" (not on the flying ship: no road leads there), and
@@ -413,6 +468,27 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
     const Ref& armory = m_frame[armoryIdx];
     const glm::vec2 centre(armory.entity->pos.x, armory.entity->pos.z), threat(armory.threat.x, armory.threat.z);
     const float rangeSq = m_settings.armoryPostRange * m_settings.armoryPostRange;
+    // THE ENEMIES the posts are scored against: the living enemy units around the Armory (a sample: the first c_enemies
+    // the search gives), out to its post range + the longest reach a post can have. A post IN REACH of one of them (flat,
+    // this guard's own reach: a mage's is shorter, a Watch post's longer) is one it can attack from.
+    constexpr int c_enemies = 48;
+    constexpr float c_reachShare = 0.9f; // of the reach: a post at the very edge loses its target at the first step back
+    const float baseReach = (self < m_walkers.size() && m_walkers[self].mage ? m_settings.mageRange : m_settings.guardRange) * c_reachShare;
+    const float watchMult = glm::max(m_settings.watchPostRangeMult, 1.0f);
+    oc::small_vector<glm::vec3, c_enemies> enemies;
+    {
+        const float radius = m_settings.armoryPostRange + baseReach * watchMult;
+        Globals::spatialIndex.forEachInSphere(glm::dvec3(armory.entity->pos), radius, SpatialLayer_Render, [&](uint64 user)
+        {
+            Entity* other = reinterpret_cast<Entity*>(user);
+            const GameUnitComponent* unit = getComponent<GameUnitComponent>(other);
+            if (unit && !unit->puppet && unit->team != armory.state->team && unit->alive())
+                enemies.push_back(glm::vec3(other->pos));
+            return (int)enemies.size() < c_enemies;
+        });
+    }
+    const uint64 sightMask = PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate") | PhysicsLayers::bit("Terrain")
+        | PhysicsLayers::bit("Vegetation");
     oc::small_vector<uint64, 32> taken;
     for (size_t k = 0; k < m_walkers.size(); ++k)
         if (const Walker& w = m_walkers[k]; k != self && (w.state == Walker_GuardToPost || w.state == Walker_Guarding) && !w.path.empty())
@@ -450,12 +526,36 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
         const Visit cell = open[i]; // a copy: visit() grows the vector
         const glm::vec2 pos(((float)cell.cx + 0.5f) * GridCellSize, ((float)cell.cz + 0.5f) * GridCellSize);
         if (glm::dot(pos - centre, pos - centre) <= rangeSq && oc::find(taken.begin(), taken.end(), cellKey(cell.cx, cell.cz)) == taken.end())
-            if (const float score = glm::distance(pos, threat) - (watchPostAt(cell.cx, cell.cz) ? 20000.0f : guardDeckAt(cell.cx, cell.cz) ? 10000.0f : 0.0f);
-                score < bestScore)
+        {
+            // THE SCORE (the lowest wins). FIRST a post it can ATTACK from: an enemy in its reach there. Then the kind of
+            // place: a Watch post, a high place (a deck, a ward's top, the ship's rail: it shoots over the walls), any
+            // road cell. Then the nearest to an enemy - so with no post in reach it goes as near to them as its kind of
+            // place lets it. (No enemy seen: the Armory's threat, some enemy in its alarm range.)
+            // ON A PLAIN ROAD CELL a guard needs a CLEAR LINE to shoot (Walker_Guarding): such a cell counts as in reach
+            // only with one to its nearest enemy (one ray, cast only for a cell that would win).
+            const bool watch = watchPostAt(cell.cx, cell.cz), high = watch || guardDeckAt(cell.cx, cell.cz);
+            float enemyDist = enemies.empty() ? glm::distance(pos, threat) : FLT_MAX;
+            const glm::vec3* nearest = nullptr;
+            for (const glm::vec3& e : enemies)
+                if (const float d = glm::distance(pos, glm::vec2(e.x, e.z)); d < enemyDist)
+                {
+                    enemyDist = d;
+                    nearest = &e;
+                }
+            bool inReach = nearest && enemyDist <= baseReach * (watch ? watchMult : 1.0f);
+            const float kind = watch ? 0.0f : high ? 10000.0f : 20000.0f;
+            if (inReach && !high && kind + enemyDist < bestScore)
+            {
+                const glm::vec3 eyes(pos.x, cell.y + c_walkHeight + 1.3f, pos.y);
+                inReach = !Globals::physics.castRayClosest(eyes, *nearest + glm::vec3(0.0f, 0.5f, 0.0f) - eyes, sightMask, nullptr, true).hit;
+            }
+            const float score = (inReach ? 0.0f : 100000.0f) + kind + enemyDist;
+            if (score < bestScore)
             {
                 bestScore = score;
                 best = i;
             }
+        }
         if (cell.top) // a Watch post: a post, not a way through
             continue;
         for (const glm::ivec2& n : c_neighbours)
@@ -689,14 +789,14 @@ bool StructureSystem::carrierSendGood(int index, int good, bool& consumersOnly) 
 {
     const Ref& ref = m_frame[index];
     const GameStructureComponent& s = *ref.state;
-    if (s.capacity[good] <= 0.0f)
+    if (s.capacity[good] <= 0.0f || isHarvestGood(ref.type, good)) // (a harvest building's good leaves as a cart: transportAmount)
         return false;
     const float loadSize = glm::max(m_settings.carrierLoad, 1.0f);
     const ETransportRole role = transportRoleOf(ref.type, good);
     consumersOnly = role == ETransportRole::Storage;
     if (role == ETransportRole::Producer)
         return s.store[good] >= glm::min(loadSize, s.capacity[good] * 0.5f);
-    return role == ETransportRole::Storage && s.store[good] >= loadSize;
+    return role == ETransportRole::Storage && s.store[good] >= (good == GoodFood ? 1.0f : loadSize); // (food goes in whole ones, as many as the room)
 }
 
 // Stone a walker can take to a blueprint: any store of it but a consumer's own buffer.
@@ -721,7 +821,7 @@ float StructureSystem::carrierJobCost(int index, uint8 team) const
     if ((ref.buildReady || ref.repairReady) && ref.walkersIdle == 0)
         return c_minorJobCells;
     if (ref.walkers == 0)
-        for (int good = 1; good <= GoodMunitions; ++good)
+        for (int good = 1; good <= GoodLast; ++good)
             if (s.capacity[good] > 0.0f && transportRoleOf(ref.type, good) == ETransportRole::Producer)
                 return c_minorJobCells;
     return -1.0f;
@@ -753,6 +853,15 @@ void StructureSystem::carrierHousePass()
                     || crewAmmoSource(i, glm::ivec2(0), (uint8)ref.state->team, scratch) >= 0;
             }
             crewsWanted[ref.state->team] |= crewWanted(i, (uint8)ref.state->team);
+            // CAN A WORKER COME: a House or the Beacon of its team on the gun's road (the badge "No road to the workers").
+            ref.homeReachable = true;
+            if (ref.alarm > 0.0f && ref.crew == 0)
+                ref.homeReachable = roadSearch(i, glm::ivec2(0), [&](int index)
+                {
+                    const Ref& home = m_frame[index];
+                    return (home.type == EStructureType::House || home.type == EStructureType::Base) && !home.state->blueprint
+                        && home.state->team == ref.state->team ? 2 : 0;
+                }, scratch) >= 0;
             continue;
         }
         if (!armsGuards(ref.type) || ref.state->blueprint || ref.state->team >= GameMaxTeams)
@@ -785,7 +894,7 @@ void StructureSystem::carrierHousePass()
         ref.transportUrgent = false;
         if (isCableOrCrossing(ref.type) || ref.state->blueprint)
             continue;
-        for (int good = 1; good <= GoodMunitions && !ref.sendReady; ++good)
+        for (int good = 1; good <= GoodLast && !ref.sendReady; ++good)
         {
             bool consumersOnly = false;
             if (carrierSendGood(i, good, consumersOnly))
@@ -814,17 +923,18 @@ void StructureSystem::carrierHousePass()
     int storages[GameMaxTeams][GameStructureComponent::NumStores] = {};
     for (const Ref& ref : m_frame)
         if (!ref.state->blueprint && ref.state->team < GameMaxTeams)
-            for (int good = 1; good <= GoodMunitions; ++good)
+            for (int good = 1; good <= GoodLast; ++good)
                 storages[ref.state->team][good] += ref.state->capacity[good] > 0.0f && transportRoleOf(ref.type, good) == ETransportRole::Storage ? 1 : 0;
     for (int i = 0; i < (int)m_frame.size(); ++i)
     {
         Ref& ref = m_frame[i];
         if (ref.state->blueprint || ref.state->team >= GameMaxTeams)
             continue;
-        for (int good = 1; good <= GoodMunitions && !ref.transportReady; ++good)
-            if (storages[ref.state->team][good] >= 2 && ref.state->capacity[good] > 0.0f
-                && transportRoleOf(ref.type, good) == ETransportRole::Storage
-                && ref.state->store[good] >= glm::max(m_settings.carrierCartLoad, 1.0f) * 0.2f)
+        for (int good = 1; good <= GoodLast && !ref.transportReady; ++good)
+            if (ref.state->capacity[good] > 0.0f
+                && (isHarvestGood(ref.type, good) ? storages[ref.state->team][good] >= 1 // a harvest building's full store: transportAmount
+                    : storages[ref.state->team][good] >= 2 && transportRoleOf(ref.type, good) == ETransportRole::Storage
+                        && ref.state->store[good] >= glm::max(m_settings.carrierCartLoad, 1.0f) * 0.2f))
                 if (const int target = findRoadTarget(i, i, glm::ivec2(0), good, false, CarrierWork_Transport, scratch); target >= 0)
                 {
                     // URGENT: the nearest such store is emptier by "Cart urgent fill gap" or more (with what is on its way).
@@ -836,6 +946,23 @@ void StructureSystem::carrierHousePass()
                 }
     }
 
+    bool urgent[GameMaxTeams][GameStructureComponent::NumStores] = {}; // a team with an urgent need of the good (urgentNeed)
+    bool hungry[GameMaxTeams] = {};                                    // ... of any good
+    for (const Ref& ref : m_frame)
+        for (const int good : c_urgentGoods)
+            if (ref.state->team < GameMaxTeams && urgentNeed(ref, good))
+                urgent[ref.state->team][good] = hungry[ref.state->team] = true;
+    const auto feedJob = [&](int index, uint8 team)
+    {
+        const Ref& ref = m_frame[index];
+        const GameStructureComponent& s = *ref.state;
+        if (s.blueprint || s.team != team || ref.walkers != 0)
+            return false;
+        for (const int good : c_urgentGoods)
+            if (urgent[team][good] && s.capacity[good] > 0.0f && s.store[good] >= 1.0f && transportRoleOf(ref.type, good) != ETransportRole::Consumer)
+                return true;
+        return false;
+    };
     int freeLeft[GameMaxTeams];
     for (int t = 0; t < GameMaxTeams; ++t)
         freeLeft[t] = glm::max(m_workers[t] - m_jobs[t], 0);
@@ -846,7 +973,7 @@ void StructureSystem::carrierHousePass()
             continue;
         const uint8 team = (uint8)ref.state->team;
         const uint32 homeId = ref.state->structureId;
-        const int housed = glm::max(ref.type == EStructureType::Base ? m_settings.baseWorkers : m_settings.houseWorkers, 0);
+        const int housed = glm::max(ref.type == EStructureType::Base ? m_settings.baseWorkers : houseWorkersOf(ref), 0);
         const int allowed = touchesRoad(i) ? glm::min(housed, freeLeft[team]) : 0;
         int active = 0;
         for (const Walker& w : m_walkers)
@@ -862,14 +989,29 @@ void StructureSystem::carrierHousePass()
         if (active >= allowed || freeLeft[team] <= 0)
             continue;
         Walker w;
-        // A GUARD first: an alarmed Armory on this road that is short of guards. Then a CREW for an alarmed Cannon. Then
+        // A CREW first: an alarmed Cannon or Ballista on this road that is short of crew. Then a GUARD for an alarmed Armory. Then
         // the carrier jobs.
-        int job = guardsWanted[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return guardWanted(index, team) ? 2 : 0; }, w.path) : -1;
-        const bool guard = job >= 0 && !w.path.empty();
-        if (!guard)
+        // FOOD BEFORE THE ALARM: while a house of the team has no food, a building that holds food and has no walker gets
+        // one first (the walker feeds the house from there: tickCarriers).
+        // A HUNGRY HOUSE'S OWN WORKER (a new house is empty) goes for food for its house first: to the nearest building
+        // that holds food, whoever waits there (tickCarriers loads it for its home, whatever its place in line).
+        int job = houseHungry(ref) ? roadSearch(i, glm::ivec2(0), [&](int index)
+        {
+            const Ref& from = m_frame[index];
+            return !from.state->blueprint && from.state->team == team && from.state->capacity[GoodFood] > 0.0f && from.state->store[GoodFood] >= 1.0f
+                && transportRoleOf(from.type, GoodFood) != ETransportRole::Consumer ? 2 : 0;
+        }, w.path) : -1;
+        if (job < 0 || w.path.empty())
+            job = hungry[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return feedJob(index, team) ? 2 : 0; }, w.path) : -1;
+        const bool feeder = job >= 0 && !w.path.empty();
+        // THE GUNS BEFORE THE POSTS: a crew for an alarmed Cannon or Ballista, then a guard for an Armory or a Mage tower.
+        if (!feeder)
             job = crewsWanted[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return crewWanted(index, team) ? 2 : 0; }, w.path) : -1;
-        const bool crew = !guard && job >= 0 && !w.path.empty();
-        if (!guard && !crew)
+        const bool crew = !feeder && job >= 0 && !w.path.empty();
+        if (!feeder && !crew)
+            job = guardsWanted[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return guardWanted(index, team) ? 2 : 0; }, w.path) : -1;
+        const bool guard = !feeder && !crew && job >= 0 && !w.path.empty();
+        if (!feeder && !guard && !crew)
             job = roadSearchBest(i, glm::ivec2(0), [&](int index, int steps) -> float
             {
                 const float cost = carrierJobCost(index, team);
@@ -968,6 +1110,7 @@ void StructureSystem::tickCarriers(float deltaSec)
         ref.walkers = ref.walkersIdle = ref.waitRank = ref.homeWalkers = ref.guards = 0;
         ref.crew = ref.crewAtGun = ref.crewFetching = 0;
         ref.alarm = glm::max(ref.alarm - deltaSec, 0.0f);
+        ref.guardHold = ref.alarm > 0.0f ? glm::max(ref.guardHold - deltaSec, 0.0f) : 0.0f; // (a new alarm calls at once)
         ref.buildIncoming = 0.0f;
         for (float& incoming : ref.goodsIncoming)
             incoming = 0.0f;
@@ -1049,9 +1192,23 @@ void StructureSystem::tickCarriers(float deltaSec)
             urgentJobsOpen[team] += cost == 0.0f ? 1 : 0;
         }
         if (!ref.state->blueprint)
-            for (int good = 1; good <= GoodMunitions; ++good)
+            for (int good = 1; good <= GoodLast; ++good)
                 storages[team][good] += ref.state->capacity[good] > 0.0f && transportRoleOf(ref.type, good) == ETransportRole::Storage ? 1 : 0;
     }
+
+    // A team with an URGENT NEED of a good (urgentNeed: a hungry house, a hearth short of wood): the buildings that hold
+    // the good look for it first.
+    bool urgent[GameMaxTeams][GameStructureComponent::NumStores] = {};
+    for (const Ref& ref : m_frame)
+        for (const int good : c_urgentGoods)
+            if (ref.state->team < GameMaxTeams && urgentNeed(ref, good))
+                urgent[ref.state->team][good] = true;
+    // Whether a building holds a good its team needs urgently (and is no consumer of it).
+    const auto holdsUrgent = [&](const Ref& ref, uint8 team, int good)
+    {
+        return urgent[team][good] && ref.state->capacity[good] > 0.0f && ref.state->store[good] >= 1.0f
+            && transportRoleOf(ref.type, good) != ETransportRole::Consumer;
+    };
 
     const float loadSize = glm::max(m_settings.carrierLoad, 1.0f);
     const float speed = glm::max(m_settings.carrierSpeed, 0.1f);
@@ -1327,14 +1484,41 @@ void StructureSystem::tickCarriers(float deltaSec)
                     }
                     const float arc = arrowArc(eyes, aim);
                     m_arrowHits.push_back({ EntityPtr(victimEntity), m_settings.guardDamage, arrowFlightTime(eyes, aim, arc) });
-                    m_guardShots.push_back({ eyes, aim, arc });
+                    // THE DRAWN ARROW lands a little off the aim (a look only: the hit and its time are the aim's), so the
+                    // arrows of many guards do not all go into one point of the unit: up to 0.7 x its body radius to the
+                    // side and half of it up or down, by a hash of the shot's count.
+                    const auto unit01 = [](uint32 h)
+                    {
+                        h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+                        return (float)(h & 0xFFFFu) / 65535.0f;
+                    };
+                    const uint32 seed = ++m_guardShotSeed * 3u;
+                    const float spread = glm::max(victim->bodyRadius, 0.2f);
+                    const float angle = unit01(seed) * glm::two_pi<float>(), radius = std::sqrt(unit01(seed + 1u)) * 0.7f * spread;
+                    const glm::vec3 look = aim + glm::vec3(std::cos(angle) * radius, (unit01(seed + 2u) - 0.5f) * spread, std::sin(angle) * radius);
+                    m_guardShots.push_back({ eyes, look, arc });
                 }
                 if (w.entity && d.x * d.x + d.z * d.z > 1e-6f)
                     w.entity->rot = glm::angleAxis(std::atan2(-d.x, -d.z), glm::vec3(0.0f, 1.0f, 0.0f));
                 w.idle = 0.0f;
+                w.noTarget = 0.0f;
                 continue;
             }
             w.idle += w.wait;
+            // NOTHING TO SHOOT for "Guard leaves with no target": no post of this Armory reaches the enemy. It gives its
+            // bow back and is a free worker again (another Armory may call it), and this Armory calls no new guard for
+            // "Wait after a guard left".
+            w.noTarget += w.wait;
+            if (m_settings.guardGiveUp > 0.0f && w.noTarget >= m_settings.guardGiveUp)
+            {
+                m_frame[job].guardHold = glm::max(m_settings.armoryRecallWait, 0.0f);
+                w.noTarget = 0.0f;
+                setGuardLook(w, false);
+                w.mage = false;
+                if (!(seekJob(false) || goHome()))
+                    removeWalker(k--);
+                continue;
+            }
             if (w.idle >= c_guardRepost)
             {
                 w.idle = 0.0f;
@@ -1422,9 +1606,41 @@ void StructureSystem::tickCarriers(float deltaSec)
             if (w.wait > 0.0f)
                 continue;
             w.wait = c_retrySeconds;
-            if (guardsWanted[team] && seekArmory()) // the alarm: a waiting worker goes for a bow before any load
+            // ITS OWN HOUSE IS HUNGRY (a new house is empty), and this building holds food: it takes food home, whatever
+            // its place in line here, before everything else.
+            if (home >= 0 && houseHungry(m_frame[home]) && jobRef.state->capacity[GoodFood] > 0.0f && jobRef.state->store[GoodFood] >= 1.0f
+                && transportRoleOf(jobRef.type, GoodFood) != ETransportRole::Consumer)
+            {
+                oc::vector<glm::vec3> path;
+                Ref& to = m_frame[home];
+                const float room = glm::floor(to.state->capacity[GoodFood] - to.state->store[GoodFood] - to.goodsIncoming[GoodFood] + 1e-3f);
+                const float load = glm::min(glm::min(glm::max(m_settings.carrierLoad, 1.0f), glm::floor(jobRef.state->store[GoodFood])), room);
+                if (load >= 1.0f && roadSearch(-1, hereCell, [&](int index) { return index == home ? 2 : 0; }, path) >= 0 && !path.empty())
+                {
+                    w.load = load;
+                    jobRef.state->store[GoodFood] -= load;
+                    to.goodsIncoming[GoodFood] += load;
+                    w.good = (uint8)GoodFood;
+                    w.work = CarrierWork_Goods;
+                    w.targetId = to.state->structureId;
+                    w.path = oc::move(path);
+                    w.along = 0.0f;
+                    w.idle = 0.0f;
+                    w.state = Walker_Delivering;
+                    if (jobRef.walkersIdle > 0)
+                        --jobRef.walkersIdle;
+                    continue;
+                }
+            }
+            // THE URGENT NEEDS BEFORE THE ALARM: the first in line at a building that holds food stays for a hungry house (a
+            // house with no food gives one worker: the alarm would take the walkers that keep the team's workers alive),
+            // and one at a building that holds wood for a hearth short of it (the light the defence runs on).
+            bool feeds = false;
+            for (const int good : c_urgentGoods)
+                feeds = feeds || (rank == 0 && holdsUrgent(jobRef, team, good));
+            if (!feeds && crewsWanted[team] && seekCannon()) // the alarm: a waiting worker goes to man a gun before any load
                 continue;
-            if (crewsWanted[team] && seekCannon()) // ... and to man a cannon
+            if (!feeds && guardsWanted[team] && seekArmory()) // ... and then for a bow
                 continue;
             if (rank == 0) // the first in line loads
             {
@@ -1434,12 +1650,14 @@ void StructureSystem::tickCarriers(float deltaSec)
                 // it is URGENT (Ref::transportUrgent: "Cart urgent fill gap").
                 const auto tryCart = [&]
                 {
-                    for (int good = 1; good <= GoodMunitions && w.state == Walker_Waiting; ++good)
+                    for (int good = 1; good <= GoodLast && w.state == Walker_Waiting; ++good)
                     {
                         // (transportAmount's own early outs, before the search: a storage of the good with a cart's
                         // fifth in it, and a second storage of it in the team.)
-                        if (storages[team][good] < 2 || s.capacity[good] <= 0.0f || transportRoleOf(jobRef.type, good) != ETransportRole::Storage
-                            || s.store[good] < glm::max(m_settings.carrierCartLoad, 1.0f) * 0.2f)
+                        if (s.capacity[good] <= 0.0f
+                            || (isHarvestGood(jobRef.type, good) ? storages[team][good] < 1
+                                : storages[team][good] < 2 || transportRoleOf(jobRef.type, good) != ETransportRole::Storage
+                                    || s.store[good] < glm::max(m_settings.carrierCartLoad, 1.0f) * 0.2f))
                             continue;
                         oc::vector<glm::vec3> path;
                         const int target = findRoadTarget(job, -1, hereCell, good, false, CarrierWork_Transport, path);
@@ -1459,20 +1677,16 @@ void StructureSystem::tickCarriers(float deltaSec)
                             --jobRef.walkersIdle;
                     }
                 };
-                if (jobRef.transportUrgent)
-                    tryCart();
-                for (int good = 1; good <= GoodMunitions && w.state == Walker_Waiting; ++good)
+                // A load of `good` on foot to the nearest taker that the search (`searchWork`) finds.
+                const auto tryLoad = [&](int good, bool consumersOnly, int searchWork)
                 {
-                    bool consumersOnly = false;
-                    if (!carrierSendGood(job, good, consumersOnly))
-                        continue;
                     oc::vector<glm::vec3> path;
-                    const int target = findRoadTarget(job, -1, hereCell, good, consumersOnly, CarrierWork_Goods, path);
+                    const int target = findRoadTarget(job, -1, hereCell, good, consumersOnly, searchWork, path);
                     if (target < 0 || path.empty())
-                        continue;
+                        return;
                     const Ref& to = m_frame[target];
                     w.load = glm::min(glm::min(loadSize, s.store[good]), to.state->capacity[good]); // it fits in full (carrierAccepts)
-                    if (good == GoodMunitions) // whole munitions, as many as the room
+                    if (good == GoodMunitions || good == GoodFood) // whole ones, as many as the room
                         w.load = glm::min(w.load, glm::floor(to.state->capacity[good] - to.state->store[good] - to.goodsIncoming[good] + 1e-3f));
                     s.store[good] -= w.load;
                     m_frame[target].goodsIncoming[good] += w.load;
@@ -1485,6 +1699,19 @@ void StructureSystem::tickCarriers(float deltaSec)
                     w.state = Walker_Delivering;
                     if (jobRef.walkersIdle > 0)
                         --jobRef.walkersIdle;
+                };
+                // FIRST OF ALL, THE URGENT NEEDS: food for a hungry house, then wood for a hearth short of it, from any
+                // building that holds the good and is no consumer of it.
+                for (const int good : c_urgentGoods)
+                    if (w.state == Walker_Waiting && holdsUrgent(jobRef, team, good))
+                        tryLoad(good, true, CarrierWork_Feed);
+                if (jobRef.transportUrgent && w.state == Walker_Waiting)
+                    tryCart();
+                for (int good = 1; good <= GoodLast && w.state == Walker_Waiting; ++good)
+                {
+                    bool consumersOnly = false;
+                    if (carrierSendGood(job, good, consumersOnly))
+                        tryLoad(good, consumersOnly, CarrierWork_Goods);
                 }
                 if (!jobRef.transportUrgent)
                     tryCart();
@@ -1522,7 +1749,7 @@ void StructureSystem::tickCarriers(float deltaSec)
             // after c_idleLeave - a producer's own walker only for a load or a cart that waits elsewhere (its producer
             // fills again), any other for any job. Long idle (and not a producer's own walker): home.
             bool producer = false;
-            for (int good = 1; good <= GoodMunitions; ++good)
+            for (int good = 1; good <= GoodLast; ++good)
                 producer = producer || (jobRef.state->capacity[good] > 0.0f && transportRoleOf(jobRef.type, good) == ETransportRole::Producer);
             if (rank > 0 ? seekJob(false) : (w.idle > c_idleLeave && seekJob(/*urgentOnly*/ producer)))
                 continue;
@@ -1667,6 +1894,7 @@ void StructureSystem::tickCarriers(float deltaSec)
         case Walker_GuardToArmory: // at the Armory: the bow, then the walk to a post (none free: it guards here)
         {
             setGuardLook(w, true);
+            w.noTarget = 0.0f;
             oc::vector<glm::vec3> path;
             if (job >= 0 && guardPost(hereCell, job, k, path) && path.size() > 1)
             {

@@ -46,6 +46,7 @@ GameMatch::GameMatch(bool enabled, bool coop) : m_coop(coop), m_enabled(enabled)
     Globals::settings.game.unitParams.flatGround = !m_sandboxWorld;
     stampLightRules(); // the neutral values outside the sandbox world (a PvP match after a co-op one)
     m_structures.setTerrainGround(m_sandboxWorld);
+    m_structures.setBaseLand(m_sandboxWorld); // the players place the Base, and build only on its land
     m_player.setDirectControl(m_sandboxWorld);
     if (m_sandboxWorld)
         m_player.setKillFloor(-1000.0f);
@@ -200,8 +201,8 @@ GameMatch::~GameMatch()
     if (m_rallyMarker)
         Globals::world.removeRootEntity(m_rallyMarker.get());
     m_rallyMarker = EntityPtr();
-    Globals::gameHud.removeCounter("Ship");
-    Globals::gameHud.removeCounter("Flag");
+    Globals::gameHud.removeCounter("Hint|Ship");
+    Globals::gameHud.removeCounter("Hint|Flag");
     Globals::gameHud.setTabs({}, -1); // the build bar's tab strip
     Globals::rendererVK.clearSceneFocus(); // back to camera-based cascades and RTAO falloff for the sandbox/menu
     // The ctor's top-down preset off again. The debug mode stays as it is NOW: it is a baked shader
@@ -224,7 +225,7 @@ GameMatch::~GameMatch()
     }
     restoreBeacon();
     if (m_coop)
-        setCoopWeather(false); // the co-op weather ends with the match (a no-op with "Co-op weather" off)
+        setCoopWeather(false, /*matchEnd*/ true); // the co-op weather ends with the match (a no-op with "Co-op weather" off)
     Globals::settings.game.unitParams.fieldPush = true; // the light rules' runtime params back to neutral
     Globals::settings.game.unitParams.sunBurnTeam = -1;
     Globals::settings.game.unitParams.shadowTeam = -1;
@@ -241,8 +242,8 @@ GameMatch::~GameMatch()
     Globals::settings.game.structures.solarDaylight = 1.0f;
     Globals::settings.game.structures.fieldNight = 1.0f;
     Globals::gameHud.setCrosshair(false);
-    Globals::gameHud.removeCounter("Sun");
-    Globals::gameHud.removeCounter("Can't build");
+    Globals::gameHud.removeCounter("World|Sun");
+    Globals::gameHud.removeCounter("Hint|Can't build");
     // The tweaks are global settings (registered once at startup). This object's one listener (the time of day):
     Tweak::removeListeners(this);
     // StructureSystem drops its own listeners in its dtor.
@@ -259,7 +260,7 @@ GameMatch::~GameMatch()
     m_selectedUnits.clear();
     m_terrainRoot = {}; // co-op rocks + barrier segments (children)
     m_ground = {};      // corridor walls are its children
-    m_outposts.clear(); // the enemy outposts' buildings
+    m_outposts.clear();
     Globals::world.setOnRootEntityRemoved(nullptr); // before the wipe: the callback captures this object
     m_npcs.clear();
 }
@@ -273,8 +274,8 @@ void GameMatch::spawnWorld()
     m_weatherNight = -1; // the co-op weather is set at the first update (setCoopWeather)
     if (m_coop)
     {
-        // CO-OP: the sandbox world - one shared Base wherever tickBaseSite finds ground near the anchor. Waves come at
-        // night (tickWaves: the first at dusk).
+        // CO-OP: the sandbox world - the players place their one Base themselves. Waves come at night, once it is built
+        // (tickWaves: the first at dusk).
         m_basePos = m_worldAnchor;
         m_playerStart = m_worldAnchor;
         m_waveTimer = 0.0f;
@@ -321,6 +322,17 @@ void GameMatch::spawnWorld()
             if (const int index = m_structures.structureIndexById(id); index >= 0)
                 sendRoute(index);
         };
+        m_structures.onAreaOp = [this](const StructureSystem::AreaOp& op) { sendAreaOp(op); };
+        m_structures.onAreasCleared = [] { Globals::networkManager.fireNetworkEvent("GAc"); };
+        m_structures.onAreaState = [](int cx, int cz, bool bare)
+        {
+            uint8 buffer[12];
+            NetWriter writer(buffer);
+            writer.write<int32>(cx);
+            writer.write<int32>(cz);
+            writer.write<uint8>(bare ? 1u : 0u);
+            Globals::networkManager.fireNetworkEvent("GAh", writer.data());
+        };
         m_structures.onUnitTypeChanged = [this](uint32 id)
         {
             if (const int index = m_structures.structureIndexById(id); index >= 0)
@@ -330,6 +342,7 @@ void GameMatch::spawnWorld()
         Globals::networkManager.setEventFilter([](uint32, oc::string_view name, oc::span<const uint8> data, Entity*)
         {
             return (name.size() >= 2 && name[0] == 'G' && name[1] == 'q' && data.size() <= 64)
+                || (name == "GqA" && data.size() <= 160) // an area box: its header + a bit per cell (30 x 30)
                 || (name == "ChM" && data.size() <= 256);
         });
     }
@@ -417,15 +430,15 @@ void GameMatch::spawnWorld()
 
     if (m_sandboxWorld)
         Log::info("Game mode (sandbox world): WASD walk, Space jumps, LShift sprints, the mouse looks, LMB at the "
-                  "crosshair places / inspects. BUILD: Tab steps through the pages (Emplacement, Unit, Structure, "
-                  "Production, Resource), Q / E pick the item, LMB places, RMB or Esc cancels, X deletes. The number "
+                  "crosshair places / inspects. BUILD: Z X C V B N open a page (Emplacement, Unit, Structure, "
+                  "Production, Resource, Areas), Tab steps through them, Q / E pick the item, LMB places, RMB or Esc cancels, G deletes. The number "
                   "row arms a slot directly. Buildings need flat, dry ground without trees or rocks");
     else
         Log::info("Game mode: SELECT by default (click inspects, RMB moves the "
                   "player). Grid hotkeys QWER/ASDF/ZXCV or click the slots: Q/W/E/R/A = the build pages, "
                   "X = delete, C = cancel. Roads are physical: paint (press + drag) a run between buildings");
     if (m_coop && m_settings.coopEnemies)
-        Log::info("CO-OP: defend the Beacon - the demons come at night");
+        Log::info("CO-OP: place the Beacon (Tab, the Resource page) and defend it - the demons come at night once it stands");
     else if (m_coop)
         Log::info("CO-OP: no enemies (\"Game/Coop/Spawn enemies\" is off) - build in peace");
 }
@@ -456,19 +469,17 @@ void GameMatch::tickBaseSite(float deltaSec)
     if (anchorGround != -FLT_MAX && m_siteGroundTimer < c_settleSec)
         return;
 
-    // The player starts ON the anchor (the sandbox camera's start). The Base: the nearest site on rings around a point
-    // ahead of it along the start view, so it stands in sight, where the Base passes the full ground test and its
-    // footprint (plus a margin) stays off the player's spot.
-    const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+    // The player starts ON the anchor (the sandbox camera's start). NO BASE: the players place it (a blueprint, from
+    // the ship or on foot), and only then the land around it is theirs to build on.
     const float startY = anchorGround == -FLT_MAX ? m_worldAnchor.y : anchorGround;
     m_playerStart = glm::vec3(m_worldAnchor.x, startY + 1.5f, m_worldAnchor.z);
     glm::vec2 ahead(m_worldAnchorDir.x, m_worldAnchorDir.z);
     ahead = glm::dot(ahead, ahead) > 1e-6f ? glm::normalize(ahead) : glm::vec2(0.0f, -1.0f);
     if (Globals::settings.game.ship.enabled)
     {
-        // THE SHIP IS THE BASE, and the game starts IN THE AIR: the ship flies 50 m over the start (its deck's middle
-        // line over the anchor, the bow along the view) with the Beacon on its deck, and the player is at the helm -
-        // the first thing to do is pick a landing site (L). The respawn point stays on the ground at the anchor.
+        // THE GAME STARTS IN THE AIR, ON THE SHIP: it flies 50 m over the start (its deck's middle line over the anchor,
+        // the bow along the view), and the player is at the helm - the first things to do are to pick a place for the
+        // Base and a landing site (L). The respawn point stays on the ground at the anchor.
         constexpr float c_startHeight = 50.0f; // the deck over the ground at the anchor
         const float yaw = std::atan2(-ahead.x, -ahead.y);
         const glm::quat shipRot = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -479,14 +490,13 @@ void GameMatch::tickBaseSite(float deltaSec)
         m_ship.setWantedHeight(c_startHeight - GameShip::KeelDepth); // it hovers there until the pilot moves it
         m_structures.setShipPose(true, m_ship.position(), m_ship.rotation(), false);
         m_structures.tickShipStructures();
-        m_structures.spawnShipBase();
         m_structures.ensureShipRails();
-        m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z); // the ground under it (the waves' and the fields' reference until it lands)
+        m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z); // the ground under it (the reference until a Base stands)
         m_player.setRespawnPos(m_playerStart);
         m_playerStart = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 1.5f, 0.0f)); // on board, at the helm
         spawnLocalPlayer();
         m_piloting = true;
-        Log::info(oc::format("Sandbox world: the ship (the Base) flies over the start at ({:.0f}, {:.1f}, {:.0f})", centre.x, centre.y, centre.z));
+        Log::info(oc::format("Sandbox world: the ship flies over the start at ({:.0f}, {:.1f}, {:.0f})", centre.x, centre.y, centre.z));
         if (m_scenarioWaitsForSite)
         {
             m_scenarioWaitsForSite = false;
@@ -494,61 +504,48 @@ void GameMatch::tickBaseSite(float deltaSec)
         }
         return;
     }
-    constexpr float c_baseAhead = 14.0f;
-    const glm::vec3 searchCenter = m_worldAnchor + glm::vec3(ahead.x, 0.0f, ahead.y) * c_baseAhead;
-    const float keepClear = StructureSystem::footprintCellsOf(EStructureType::Base) * StructureSystem::GridCellSize * 0.5f + 2.0f;
-    bool found = false;
-    glm::vec3 site = StructureSystem::snapToGrid(EStructureType::Base, searchCenter);
-    float siteY = groundY(site.x, site.z, startY);
-    constexpr float c_ringStep = 4.0f;
-    constexpr int c_rings = 14; // 56 m: inside the collider ring around the waiting camera
-    for (int ring = 0; ring <= c_rings && !found; ++ring)
-    {
-        const int probes = ring == 0 ? 1 : 6 * ring;
-        for (int k = 0; k < probes && !found; ++k)
-        {
-            const float a = (float)k / (float)probes * glm::two_pi<float>();
-            const glm::vec3 p = StructureSystem::snapToGrid(EStructureType::Base, searchCenter
-                + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * (c_ringStep * (float)ring));
-            if (glm::max(glm::abs(p.x - m_playerStart.x), glm::abs(p.z - m_playerStart.z)) < keepClear)
-                continue;
-            float y = 0.0f;
-            if (m_structures.groundFit(EStructureType::Base, p, identity, y) != StructureSystem::EGroundFit::Ok)
-                continue;
-            site = p;
-            siteY = y;
-            found = true;
-        }
-    }
-    if (!found)
-        Log::warning("Sandbox world: no flat, dry, tree-free Base site near the start - the Base goes ahead of it anyway");
-    m_siteFound = true;
-    m_basePos = glm::vec3(site.x, siteY, site.z);
-    m_structures.spawnBase(m_basePos); // (no ship: "Game/Ship" "Enabled" off - the Beacon stands on the land)
+    m_siteFound = true; // (no ship: "Game/Ship" "Enabled" off - the player starts on foot)
+    m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z);
     m_player.setRespawnPos(m_playerStart);
     spawnLocalPlayer();
-    Log::info(oc::format("Sandbox world: the Base stands at ({:.0f}, {:.1f}, {:.0f})", m_basePos.x, m_basePos.y, m_basePos.z));
-    if (m_scenarioWaitsForSite) // a --scenario that came before the site: the load replaces this Base and moves the player
+    Log::info(oc::format("Sandbox world: the player starts at ({:.0f}, {:.1f}, {:.0f})", m_playerStart.x, m_playerStart.y, m_playerStart.z));
+    if (m_scenarioWaitsForSite) // a --scenario that came before the site: the load moves the player
     {
         m_scenarioWaitsForSite = false;
         runScenario(m_scenarioSave);
     }
 }
 
-// main.cpp calls this where the tree records are readable (see setHarvestSource): the answer to the ghost's probe.
+// main.cpp calls this where the tree records are readable (see setHarvestSource): the answer to the build input's probe.
 void GameMatch::surveyHarvest()
 {
-    m_structures.resolveHarvestYields(); // the yards that stand: shared again after one came or went
-    HarvestProbe& probe = m_harvestProbe;
+    SurveyProbe& probe = m_survey;
     if (!probe.wanted)
     {
-        probe.type = EStructureType::Count; // no ghost this frame: the next one asks again
-        probe.known = false;
+        probe.known = false; // nobody asked this frame: the next one asks again
         return;
     }
     probe.wanted = false;
     if (!probe.known)
-        probe.known = m_structures.harvestYield(probe.type, probe.pos, probe.yield);
+        probe.known = m_structures.surveyRecords(probe.centre, probe.radius, probe.records);
+}
+
+const oc::vector<StructureSystem::SurveyRecord>* GameMatch::askSurvey(const glm::vec2& centre, float radius)
+{
+    SurveyProbe& probe = m_survey;
+    if (!m_structures.hasHarvestSource()) // the flat maps: no trees, no rocks
+    {
+        probe.records.clear();
+        return &probe.records;
+    }
+    if (probe.centre != centre || probe.radius != radius)
+    {
+        probe.centre = centre;
+        probe.radius = radius;
+        probe.known = false;
+    }
+    probe.wanted = true;
+    return probe.known ? &probe.records : nullptr;
 }
 
 // ---- the frame ----
@@ -837,15 +834,19 @@ void GameMatch::update(float deltaSec)
     // THE WEATHER's own dusk / dawn edge (authority): independent of the waves, so a peaceful match has it too, and
     // m_weatherNight -1 (a new match, a load) sets the weather of the time it is now.
     if (m_coop && Globals::networkManager.role() != ENetRole::Client)
-    {
-        const int night = Globals::settings.sky.sunHeight() < 0.0f ? 1 : 0;
-        if (night != m_weatherNight)
-        {
-            m_weatherNight = night;
-            setCoopWeather(night != 0);
-        }
-    }
-    if (m_coop && m_settings.coopEnemies && m_siteFound)
+        tickCoopWeather(deltaSec);
+    // THE BASE (the sandbox world: the players placed it): the waves' home, the fields' bake slice and the physics focus
+    // follow it. NO WAVE comes while no built Base stands: before that the players have nothing to defend.
+    bool baseBuilt = !m_sandboxWorld;
+    if (m_sandboxWorld)
+        for (const StructureSystem::Ref& ref : m_structures.structures())
+            if (ref.type == EStructureType::Base && ref.state->team == 0)
+            {
+                m_basePos = ref.entity->pos - glm::vec3(0.0f, StructureSystem::spawnHeightOf(EStructureType::Base), 0.0f);
+                baseBuilt = !ref.state->blueprint;
+                break;
+            }
+    if (m_coop && m_settings.coopEnemies && m_siteFound && baseBuilt)
     {
         ProfileScope coopScope("Coop waves", EProfileCategory::Game);
         tickWaves(deltaSec);
@@ -1180,10 +1181,6 @@ void GameMatch::tickShip(float deltaSec)
         m_shipHome = m_ship.landedPos();
         m_shipHomeTurns = m_ship.quarterTurns();
     }
-    if (m_ship.landed()) // the Beacon stands on the land: the fields' bake slice and the waves' home follow it there
-        for (const StructureSystem::Ref& ref : m_structures.structures())
-            if (ref.type == EStructureType::Base && ref.onShip && ref.state->team == 0)
-                m_basePos = ref.entity->pos - glm::vec3(0.0f, StructureSystem::spawnHeightOf(EStructureType::Base), 0.0f);
 
     // The own player on the deck goes with it; at the helm it is SEATED: put at the helm every tick (GamePlayer::setSeat),
     // so nothing throws it off. A death unseats it (the respawn): that lets go of the helm.
@@ -1300,7 +1297,7 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
     const PhysicsWorld::RayHit hit = Globals::physics.castRayClosest(ray.origin, ray.dir * c_reach, PhysicsLayers::bit("Terrain"));
     if (!hit.hit)
     {
-        hud.setCounterText("Ship", "aim at the ground", glm::vec3(1.0f, 0.9f, 0.5f));
+        hud.setCounterText("Hint|Ship", "aim at the ground", glm::vec3(1.0f, 0.9f, 0.5f));
         return;
     }
     // The ghost's centre is the deck's middle line under the crosshair (the origin is 1 m off it, on a tile corner).
@@ -1332,9 +1329,9 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
     drawShipFootprint(shown, m_landPlaceTurns, packColor(why ? glm::vec3(1.0f, 0.3f, 0.2f)
         : outOfReach ? glm::vec3(1.0f, 0.85f, 0.3f) : home ? glm::vec3(0.4f, 0.8f, 1.0f) : glm::vec3(0.3f, 1.0f, 0.4f)));
     if (outOfReach)
-        hud.setCounterText("Ship", oc::format("fly closer: {:.0f} m", distance - reach), glm::vec3(1.0f, 0.85f, 0.4f));
+        hud.setCounterText("Hint|Ship", oc::format("fly closer: {:.0f} m", distance - reach), glm::vec3(1.0f, 0.85f, 0.4f));
     else
-        hud.setCounterText("Ship", why ? why : home ? "LMB: land home" : "LMB: land  Q/E: turn",
+        hud.setCounterText("Hint|Ship", why ? why : home ? "LMB: land home" : "LMB: land  Q/E: turn",
             why ? glm::vec3(1.0f, 0.45f, 0.35f) : glm::vec3(0.6f, 1.0f, 0.6f));
     if (confirmEdge && !why && !outOfReach)
     {
@@ -1368,11 +1365,11 @@ void GameMatch::drawShipFootprint(const glm::vec3& centre, int turns, uint32 col
     Globals::rendererVK.addDebugLine(world(GameShip::DeckCentreX, 0.0f), world(GameShip::DeckCentreX, -GameShip::DeckHalfLength - 6.0f), color);
 }
 
-void GameMatch::requestShipPlace(EStructureType type, const glm::vec3& local, float yield, int turn)
+void GameMatch::requestShipPlace(EStructureType type, const glm::vec3& local, int turn)
 {
     if (m_isClient)
         return; // the ship is the authority's (a client sees none)
-    m_structures.queueShipPlaceRequest(type, local, yield, (uint8)m_team, turn);
+    m_structures.queueShipPlaceRequest(type, local, (uint8)m_team, turn);
 }
 
 void GameMatch::drawShipGhost(EStructureType type, const glm::vec3& local, uint32 color) const
@@ -1398,15 +1395,15 @@ void GameMatch::updateShipHud()
     GameHud& hud = Globals::gameHud;
     if (!m_ship.exists() || !m_player.entity())
     {
-        hud.removeCounter("Ship");
+        hud.removeCounter("Hint|Ship");
         return;
     }
     if (m_piloting && m_landPlacing)
         return; // updateLandPlacement writes the counter
     if (m_piloting && m_shipNoteTimer > 0.0f && m_shipNote)
-        hud.setCounterText("Ship", m_shipNote, glm::vec3(1.0f, 0.45f, 0.35f));
+        hud.setCounterText("Hint|Ship", m_shipNote, glm::vec3(1.0f, 0.45f, 0.35f));
     else if (m_piloting && m_ship.grounded())
-        hud.setCounterText("Ship", m_ship.landed() ? "landed  L: lift" : "landing  L: lift", glm::vec3(0.6f, 1.0f, 0.6f));
+        hud.setCounterText("Hint|Ship", m_ship.landed() ? "landed  L: lift" : "landing  L: lift", glm::vec3(0.6f, 1.0f, 0.6f));
     else if (m_piloting)
     {
         // Short: the counter's column is narrow (a long line ran over its own label).
@@ -1415,13 +1412,12 @@ void GameMatch::updateShipHud()
             snprintf(text, sizeof(text), "sail %d%% %.0fm/s", (int)glm::round(m_ship.throttle() * 100.0f), m_ship.speed());
         else
             snprintf(text, sizeof(text), "fly %d%% %.0fm/s %.0fm", (int)glm::round(m_ship.throttle() * 100.0f), m_ship.speed(), m_ship.height());
-        hud.setCounterText("Ship", text, m_ship.sailing() ? glm::vec3(0.5f, 0.75f, 1.0f) : glm::vec3(1.0f, 0.9f, 0.5f));
+        hud.setCounterText("Hint|Ship", text, m_ship.sailing() ? glm::vec3(0.5f, 0.75f, 1.0f) : glm::vec3(1.0f, 0.9f, 0.5f));
     }
-    else if (const int hover = m_labelsHoverId ? m_structures.structureIndexById(m_labelsHoverId) : -1; hover >= 0
-        && m_structures.structureType(hover) == EStructureType::Base && m_structures.structureOnShip(hover))
-        hud.setCounterText("Ship", "F: pilot", glm::vec3(1.0f, 0.9f, 0.5f)); // the crosshair on the Beacon (last frame's hover)
+    else if (m_ship.onDeck(m_player.bodyPos()))
+        hud.setCounterText("Hint|Ship", "F at the deck: pilot", glm::vec3(1.0f, 0.9f, 0.5f)); // on board (F with the crosshair on the deck)
     else
-        hud.removeCounter("Ship");
+        hud.removeCounter("Hint|Ship");
 }
 
 void GameMatch::tickFollowers(float deltaSec)
@@ -1543,28 +1539,73 @@ void GameMatch::tickMedicHealing(float deltaSec)
 void GameMatch::updateHud()
 {
     GameHud& hud = Globals::gameHud;
-    hud.setBar("Health", m_player.health(), m_player.healthMax(), glm::vec3(0.9f, 0.25f, 0.2f));
+    // THE STATUS PANEL's entries are "Group|Label" (GameHudOverlay draws a group under its title); the group "Hint" is
+    // the hint lines at the top centre (the keys, why a placement fails: MatchInput, the ship).
     // The player-facing names are the setting's: the staff's light (the shield battery), the carried stone (materials).
-    hud.setBar("Staff light", m_player.energy(), m_player.energyMax(), glm::vec3(1.0f, 0.85f, 0.4f));
-    hud.setBar("Stone", m_player.materials(), m_player.materialsMax(), glm::vec3(0.7f, 0.68f, 0.64f)); // carried inventory
-    // (Pressure, density, shield radius, minerals and fuel are deliberately NOT counters: they
-    // read on the structure labels and the tweaks, and the HUD column is kept to what a player
-    // acts on each second.)
-    hud.setBar("Stored light", m_structures.gridEnergy(), glm::max(m_structures.gridEnergyCapacity(), 1.0f),
+    hud.setBar("Player|Health", m_player.health(), m_player.healthMax(), glm::vec3(0.9f, 0.25f, 0.2f));
+    hud.setBar("Player|Staff light", m_player.energy(), m_player.energyMax(), glm::vec3(1.0f, 0.85f, 0.4f));
+    hud.setBar("Player|Stone", m_player.materials(), m_player.materialsMax(), glm::vec3(0.7f, 0.68f, 0.64f)); // carried inventory
+    // (Pressure, density and the shield radius are deliberately NOT counters: they read on the structure labels and the
+    // tweaks, and the panel is kept to what a player acts on.)
+    hud.setBar("Light|Stored", m_structures.gridEnergy(), glm::max(m_structures.gridEnergyCapacity(), 1.0f),
         glm::vec3(1.0f, 0.9f, 0.3f));
-    hud.setCounter("Light in/s", m_structures.energyGenPerSec(), 1, glm::vec3(1.0f, 0.9f, 0.3f));
-    hud.setCounter("Light out/s", m_structures.energyUsePerSec(), 1, glm::vec3(1.0f, 0.9f, 0.3f));
     {
-        // The team's jobs against its workers: red when production runs slow for want of houses. The free workers
-        // carry goods on the road: "+ n" of them are out now.
-        const int jobs = m_structures.teamJobs((uint8)m_team), workers = m_structures.teamWorkers((uint8)m_team);
-        const int carriers = m_structures.teamCarriers((uint8)m_team);
         char text[48];
-        if (carriers > 0)
-            snprintf(text, sizeof(text), "%d + %d / %d", jobs, carriers, workers);
+        snprintf(text, sizeof(text), "+%.1f / -%.1f", m_structures.energyGenPerSec(), m_structures.energyUsePerSec());
+        hud.setCounterText("Light|In / out per s", text, glm::vec3(1.0f, 0.9f, 0.3f));
+    }
+    {
+        // THE WORKERS: all of them (red, with the number it is short of, when production runs slow for want of houses
+        // with food), and what they do now, two kinds to a row. The breakdown is the authority's (a client has no walkers).
+        const int jobs = m_structures.teamJobs((uint8)m_team), workers = m_structures.teamWorkers((uint8)m_team);
+        const glm::vec3 plain(0.8f, 0.9f, 0.75f);
+        char text[48];
+        if (jobs > workers)
+            snprintf(text, sizeof(text), "%d (short %d)", workers, jobs - workers);
         else
-            snprintf(text, sizeof(text), "%d / %d", jobs, workers);
-        hud.setCounterText("Workers", text, jobs > workers ? glm::vec3(1.0f, 0.4f, 0.3f) : glm::vec3(0.8f, 0.9f, 0.75f));
+            snprintf(text, sizeof(text), "%d", workers);
+        hud.setCounterText("Workers|All", text, jobs > workers ? glm::vec3(1.0f, 0.4f, 0.3f) : plain);
+        if (!m_isClient)
+        {
+            const StructureSystem::WorkerBreakdown b = m_structures.workerBreakdown((uint8)m_team);
+            const auto pair = [&](const char* name, int first, int second, const glm::vec3& color)
+            {
+                snprintf(text, sizeof(text), "%d / %d", first, second);
+                hud.setCounterText(name, text, color);
+            };
+            pair("Workers|Harvest / production", b.harvest, b.production, plain);
+            pair("Workers|Carrying / building", b.carrying, b.building, plain);
+            pair("Workers|Guards / gun crews", b.guards, b.crews, b.guards + b.crews > 0 ? glm::vec3(1.0f, 0.6f, 0.4f) : plain);
+            pair("Workers|Waiting / at home", b.waiting, b.home, plain);
+        }
+    }
+    {
+        // THE TEAM'S STOCKS: what its stores hold (the Storehouses, the Beacon, the Ammo stores - and the Ammo works' own
+        // buffer), not the buffers of the buildings that make or use a good. Munitions: + what is in the guns. Summed here
+        // from the structures' stores, which every instance has (GSt).
+        float wood = 0.0f, ammo = 0.0f, ammoInGuns = 0.0f;
+        for (const StructureSystem::Ref& s : m_structures.structures())
+        {
+            if (s.state->team != (uint32)m_team || s.state->blueprint)
+                continue;
+            if (s.type == EStructureType::MineralSilo || s.type == EStructureType::FuelTank)
+                wood += s.state->store[1];
+            (isGunType(s.type) ? ammoInGuns : ammo) += s.state->store[GoodMunitions];
+        }
+        hud.setCounter("Stores|Stone", m_structures.minerals((uint8)m_team), 0, glm::vec3(0.7f, 0.68f, 0.64f));
+        hud.setCounter("Stores|Wood", wood, 0, glm::vec3(1.0f, 0.6f, 0.2f));
+        hud.setCounter("Stores|Food", m_structures.food((uint8)m_team), 0, glm::vec3(0.95f, 0.8f, 0.3f));
+        char text[48];
+        snprintf(text, sizeof(text), "%.0f + %.0f in guns", ammo, ammoInGuns);
+        hud.setCounterText("Stores|Munitions", text, glm::vec3(0.55f, 0.9f, 1.0f));
+    }
+    if (m_sandboxWorld) // the players place the Base: say so until one stands
+    {
+        glm::vec3 base(0.0f);
+        if (m_structures.teamBase((uint8)m_team, base))
+            hud.removeCounter("Hint|Beacon");
+        else
+            hud.setCounterText("Hint|Beacon", "not placed (Tab: Resource page)", glm::vec3(1.0f, 0.85f, 0.4f));
     }
     if (m_coop && !m_isClient && m_settings.coopEnemies) // the wave clock is authority state (clients get the GWv log)
     {
@@ -1572,20 +1613,20 @@ void GameMatch::updateHud()
         const int total = (int)m_matchTime;
         char clock[16];
         snprintf(clock, sizeof(clock), "%d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60);
-        hud.setCounterText("Time", clock, glm::vec3(0.9f, 0.9f, 0.9f));
+        hud.setCounterText("World|Time", clock, glm::vec3(0.9f, 0.9f, 0.9f));
         // The light rules: the sun is the wave clock.
         const float hours = Globals::settings.sky.timeOfDay;
         char sun[32];
         snprintf(sun, sizeof(sun), "%s %d  %02d:%02d", m_night ? "Night" : "Day", m_night ? m_nightIndex : m_nightIndex + 1,
             (int)hours % 24, (int)(hours * 60.0f) % 60);
-        hud.setCounterText("Sun", sun, m_night ? glm::vec3(0.6f, 0.5f, 1.0f) : glm::vec3(1.0f, 0.85f, 0.4f));
-        if (m_night)
-            hud.setCounter("Next wave (s)", glm::max(m_waveTimer, 0.0f), 0, glm::vec3(1.0f, 0.45f, 0.3f));
-        else
-            hud.removeCounter("Next wave (s)");
-        hud.setCounter("Next wave power", nextWaveBudget(), 0, glm::vec3(1.0f, 0.45f, 0.3f)); // budget points before the alive cap
+        hud.setCounterText("World|Sun", sun, m_night ? glm::vec3(0.6f, 0.5f, 1.0f) : glm::vec3(1.0f, 0.85f, 0.4f));
         // Live AI bodies against "Max enemy units" - an O(1) roster size, so no caching.
-        hud.setCounter("AI alive", (float)aiAliveCount(), 0, glm::vec3(1.0f, 0.45f, 0.3f));
+        hud.setCounter("Enemy|Alive", (float)aiAliveCount(), 0, glm::vec3(1.0f, 0.45f, 0.3f));
+        hud.setCounter("Enemy|Next wave power", nextWaveBudget(), 0, glm::vec3(1.0f, 0.45f, 0.3f)); // budget points before the alive cap
+        if (m_night)
+            hud.setCounter("Enemy|Next wave in (s)", glm::max(m_waveTimer, 0.0f), 0, glm::vec3(1.0f, 0.45f, 0.3f));
+        else
+            hud.removeCounter("Enemy|Next wave in (s)");
     }
 }
 
@@ -1606,12 +1647,12 @@ void GameMatch::updateGameInput(const Camera& camera)
     if (m_rallyActive) // the flag on the ground: a gold ring, and the HUD says how to clear it
     {
         drawCircle(m_rallyPos + glm::vec3(0.0f, 0.2f, 0.0f), 1.5f, packColor(glm::vec3(1.0f, 0.85f, 0.35f)), 24);
-        Globals::gameHud.setCounterText("Flag", "hold F: clear", glm::vec3(1.0f, 0.85f, 0.35f));
+        Globals::gameHud.setCounterText("Hint|Flag", "hold F: clear", glm::vec3(1.0f, 0.85f, 0.35f));
     }
     else
-        Globals::gameHud.removeCounter("Flag");
-    m_frameGroundFit = StructureSystem::EGroundFit::Ok; // a refused ghost below sets it (the HUD line)
-    m_frameYield = -2;                                  // a Lumberyard / Quarry ghost below sets it (the HUD line)
+        Globals::gameHud.removeCounter("Hint|Flag");
+    m_frameBuildReason = "";  // a refused ghost below sets it (the HUD line)
+    m_frameBuildNote.clear(); // the Base's ghost and an area box below set it (the HUD line)
     m_rmbConsumed = false;
     bool lmbEdge = m_placeClicked;
     bool rmbEdge = m_rmbClicked;
@@ -1678,8 +1719,8 @@ void GameMatch::updateGameInput(const Camera& camera)
     }
     m_lmbReleased = false; // a release the active mode did not consume (box select runs in Select
                            // and in Build with nothing armed)
-    showGroundReason(m_frameGroundFit);
-    showYield(m_frameYield);
+    showBuildReason(m_frameBuildReason);
+    showBuildNote();
     updateShipHud();
 
     // MOVE ORDER (RTS right-click): RMB ALWAYS moves the player. Cancelling rides along on the

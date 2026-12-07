@@ -5,7 +5,7 @@ import Core.glm;
 
 // The game's settings (Code/Game, plus the unit/structure component baselines Entity reads). Array sizes match
 // Game's enums: EStructureType::Count and ENpcType::Count (static_asserts in Game).
-export constexpr int GameStructureTypeCount = 39;
+export constexpr int GameStructureTypeCount = 43;
 export constexpr int GameUnitTypeCount = 13;
 
 // GameMatch: the co-op director, the material loop, base healing, melee, the nav feed and the labels.
@@ -23,8 +23,11 @@ export struct GameMatchSettings
                                           15.0f, 100.0f, 500.0f, 30.0f, 40.0f, // Elite, Giant, Titan, Lobber, Spawner
                                           5.0f, 8.0f, 50.0f };                 // Warrior, Bulwark, Aegis
     int waveMaxAlive = 40000;         // total AI units cap
-    int waveMaxBodies = 2500;         // a wave's queued points buy at most about this many bodies: past it the mix shifts to the costly types
-    int waveTargetAlive = 20000;      // ... and at most this many demons alive with it (a wave's cap = this - the alive, 1/8 .. 1 x the above)
+    int waveMaxBodies = 10000;       // a wave's queued points buy at most about this many bodies: past it the mix shifts to the costly types
+    // THE LOW-TIER MASS: the fodder types (Swarm, Runner, Grunt) keep at least this share of every wave's BODIES; the
+    // body cap's shift to the costly types then works on the other types only (queueWave). 0 = off.
+    float waveFodderShare = 0.6f;
+    int waveTargetAlive = 20000;     // ... and at most this many demons alive with it (a wave's cap = this - the alive, 1/8 .. 1 x the above)
     float waveSpawnAreaPerUnit = 6.0f; // m² of blob per body (~2.8 m mean spacing at 6)
     float labelMaxDistance = 120.0f;  // world labels beyond this are not built
     float labelBarDistance = 45.0f;   // m from the CAMERA: a building farther than this shows no bars (health / build, stores); its badge stays
@@ -48,13 +51,18 @@ export struct GameMatchSettings
     // The fields do not push a demon, so the demons are slower: everywhere, and more inside a player field.
     float demonSpeed = 0.7f;          // x every demon's MoveSpeed
     float demonFieldSpeed = 0.5f;     // x that again inside a player field
-    // THE WEATHER (co-op): at each dusk the authority rolls the night's weather into the Synced "Weather" rows (the
-    // precipitation and the temperature offset), and clears it at dawn; rain or snow follows the climate. Off: the
-    // "Weather" rows stay as they are set.
+    // THE WEATHER (co-op): the authority runs it in SPELLS into the Synced "Weather" rows. Each spell lasts a random time
+    // and is dry or wet: wet by the chance of the time of day, its precipitation at random between "min" and "max"
+    // (mostly light: the square of the roll), eased in over a few seconds. So a night has dry stretches, showers and now
+    // and then a storm, and a day may have a shower. The temperature offset is the night's (rolled at dusk, 0 by day).
+    // Rain or snow follows the climate. Off: the "Weather" rows stay as they are set.
     bool coopWeather = true;
-    float stormChance = 0.5f;         // the chance that a night brings precipitation
-    float stormMin = 0.3f;            // its precipitation, at random between these
-    float stormMax = 1.0f;
+    float rainChanceNight = 0.35f;    // the chance that a spell at night is wet
+    float rainChanceDay = 0.08f;      // ... and by day
+    float rainMin = 0.12f;            // a wet spell's precipitation, between these (the square of the roll: mostly light)
+    float rainMax = 1.0f;
+    float weatherSpellMin = 60.0f;    // s: a spell lasts a random time between these
+    float weatherSpellMax = 240.0f;
     float nightColdMin = -6.0f;       // C: the night's temperature offset, at random between these
     float nightColdMax = 0.0f;
     // THE BEACON (the sandbox world): the Base's power holds a hole in the clouds (the clouds' vortex, centred on the
@@ -186,7 +194,7 @@ export struct GameStructureSettings
         75.0f,  // Turret
         25.0f,  // MineralSilo
         50.0f,  // Constructor
-        100.0f, // Base (spawned, never placed - this entry only prices its REPAIRS)
+        100.0f, // Base (the sandbox world: the players place it; the flat maps spawn it)
         2.0f,   // CablePower (per segment)
         2.0f,   // CablePipe
         2.0f,   // CableConveyor
@@ -212,6 +220,10 @@ export struct GameStructureSettings
         50.0f,  // WardRetaliate
         30.0f,  // WatchPost
         45.0f,  // Ballista
+        25.0f,  // Farm
+        0.0f,   // AreaField (an area tile is painted, not built)
+        0.0f,   // AreaMine
+        0.0f,   // AreaTimber
     };
     // HEALTH per type (indexed by EStructureType). A blueprint's health is its build progress, and the build and repair
     // price is the type's cost over this health, so a tougher building costs the same to build. For scale: a Grunt
@@ -258,6 +270,10 @@ export struct GameStructureSettings
         200.0f,  // WardRetaliate
         400.0f,  // WatchPost: a stone tower
         250.0f,  // Ballista
+        200.0f,  // Farm
+        1.0f,    // AreaField (an area tile: no structure, nothing reads this)
+        1.0f,    // AreaMine
+        1.0f,    // AreaTimber
     };
     // THE WARDS (Wards.cpp): a pylon with a light store against a wall; it strengthens the wall and gate segments
     // connected to it (a breadth-first search, wardWalls at most) and pays for it from its store. A ward whose store
@@ -280,7 +296,9 @@ export struct GameStructureSettings
     // around its facing.
     float cannonRange = 45.0f;        // m
     float cannonMinRange = 10.0f;      // m: nothing closer (the shell would land on its own wall)
-    float cannonArcDeg = 150.0f;      // the arc it fires in, centred on its facing
+    float cannonAimPastWall = 2.0f;    // m: with a wall right in front of the target (on the gun's side), the shell lands this far past the target (0 = off)
+    int   cannonWallLobSteps = 2;      // ... and the lob starts this many steps higher (each 1.3x longer in the air; 0 = the lowest clear one)
+    float cannonArcDeg = 120.0f;      // the arc it fires in, centred on its facing
     float cannonFireInterval = 3.0f;  // s between two shots
     float cannonShotSpeed = 20.0f;    // m/s: the shell's horizontal speed (the flight time follows the distance)
     float cannonAmmoCapacity = 10.0f;  // munitions it holds (one per shot)
@@ -294,7 +312,7 @@ export struct GameStructureSettings
     // BOLT (ballistaBolt.pre: its damage and how many demons it goes through). The bolt hurts shadows too; it passes
     // over the own walls and stops in the ground.
     float ballistaRange = 48.0f;         // m
-    float ballistaArcDeg = 120.0f;        // the arc it fires in, centred on its facing
+    float ballistaArcDeg = 175.0f;        // the arc it fires in, centred on its facing
     float ballistaFireInterval = 2.5f;    // s between two shots
     float ballistaBoltSpeed = 45.0f;      // m/s
     float ballistaAmmoCapacity = 10.0f;   // munitions it holds (one per bolt)
@@ -315,19 +333,25 @@ export struct GameStructureSettings
     float rubbleCost = 0.5f;
     float rubbleSafeRadius = 30.0f; // m: rubble is not built up while a living enemy unit is this near (0 = always)
     float startMinerals = 250.0f;
-    // THE HARVEST (the Lumberyard and the Quarry): a yard's YIELD (0..1) is what stands within harvestRadius of it
-    // against the "full" amount; on the flat maps one resource node of its kind in the radius is a full yield. Never
-    // under harvestMinYield. BY SIZE: each tree counts (its size / the world's average tree) ^ harvestSizeExponent, each
-    // rock (its longest axis / harvestRockRef) ^ harvestSizeExponent - so a big boulder or a big tree counts for many.
-    float harvestRadius = 32.0f;
-    float harvestTreesFull = 3.0f;    // average trees
-    float harvestStoneFull = 4.0f;    // reference rocks (a 6 m boulder alone is 4 with the defaults, a 20 m monolith 44)
-    float harvestSizeExponent = 2.0f; // 1 = by length, 2 = by area, 3 = by volume
-    float harvestRockRef = 3.0f;      // m: the rock that counts 1
-    float harvestMinYield = 0.1f;
-    float mineralRate = 2.0f; // the Quarry at full yield (and the Base's trickle, x baseIncomeMult)
-    float fuelRate = 1.0f;    // the Lumberyard at full yield
-    float baseIncomeMult = 0.25f;
+    // THE BASE'S LAND (the sandbox world): a team builds and paints areas only within baseBuildRadius (m, flat) of its
+    // Base, and the Base's ghost lists what stands in that circle.
+    float baseBuildRadius = 100.0f;
+    // THE AREAS AND THE HARVEST (Areas.cpp): the Farm, the Quarry and the Lumberyard make nothing by themselves. Their
+    // workers walk to a painted tile of their area (Field / Mine / Timber) within gatherRange (m, flat) of the building,
+    // work there for gatherTime and carry a load back. A tile holds one worker at a time. A tile that gave its load (and a
+    // new Field tile) REGROWS for areaRegrow before a worker takes it again: a building's income ends at tiles x load / regrow.
+    float gatherRange = 48.0f;
+    float harvestBuffer = 100.0f;                     // the building's store of its good; a full one leaves in a CART to a storage (Carriers.cpp)
+    float areaRegrow[3] = { 120.0f, 120.0f, 120.0f };    // s, by area kind
+    float gatherTime = 12.0f;                         // s of work on the tile for one load
+    float seedTime = 6.0f;                            // s of work to SEED a bare field (a new one, or one that gave its load): then it grows
+    float gatherLoad[3] = { 3.0f, 4.0f, 4.0f };       // by area kind (Field: food, Mine: stone, Timber: wood)
+    float areaReach[3] = { 2.5f, 5.0f, 6.0f };        // m. Field: no tree or rock this near the tile. Mine: a rock, Timber: a tree this near
+    int   areaMaxDrag = 24;                           // tiles along a side of one painted box
+    float foodCapacity = 1000.0f;                     // food: the Storehouse's
+    float foodBaseCapacity = 1000.0f;                  // ... and the Base's (a storage of food too)
+    float startFood = 200.0f;                         // food in a new Base
+    float baseIncome = 0.5f;  // stone/s the Base makes by itself
     float placeRange = 30.0f;
     float cableThroughput[3] = { 20.0f, 4.0f, 4.0f }; // by MEDIUM (energy, fuel, minerals): a segment's OUT-RATE in cells/s
     // The transport tick: fixed rate, `substeps` stencil passes per tick, runs staggered over `spread` groups.
@@ -349,7 +373,7 @@ export struct GameStructureSettings
     float lensBuffer = 40.0f;         // the light a Lens holds: what is on its way through it
     float lensRate = 60.0f;           // light/s a Lens's store moves in its hub network (what it passes to its own producers' and consumers' side)
     float lightBeamRate = 20.0f;      // light/s a producer sends
-    float lightFeedRate = 10.0f;      // light/s a consumer takes (the barracks and the turret keep their own intake)
+    float lightFeedRate = 10.0f;      // light/s a consumer takes (the turret keeps its own intake)
     float lightShareRate = 10.0f;     // light/s between two hubs
     // The look of a link's beam (the nearest few are BeamLights): its glow, its core, how far it lights surfaces.
     float mirrorGlitterRate = 14.0f;  // sparks/s on a mirror's beam in full daylight (Effects/light_glitter.pfx; 0 = none)
@@ -367,7 +391,9 @@ export struct GameStructureSettings
     float cartUrgentFillGap = 0.2f;  // ... and from this gap on the cart goes BEFORE the loads at the pickup
     float carrierSpeed = 3.5f;        // m/s
     // THE ARMORY'S GUARDS (Carriers.cpp): free workers with a bow, while an enemy unit is in the Armory's range.
-    float armoryRange = 75.0f;     // m: an enemy unit this near calls the guards out
+    float armoryRange = 60.0f;     // m: an enemy unit this near calls the guards out
+    float guardGiveUp = 12.0f;     // s at its post with nothing to shoot: the guard gives its bow back and is a free worker again
+    float armoryRecallWait = 20.0f; // s an Armory calls no new guard after one of its guards gave up (no churn of workers to and from it)
     float armoryPostRange = 25.0f;   // m: the posts lie this near the Armory (so each one guards its own part of the base)
     int   armoryGuards = 10;          // guards one Armory arms at most (the Beacon arms as many: it is an armory too)
     float armoryStandDown = 10.0f;    // s with no enemy in range before the guards go back to work
@@ -396,7 +422,6 @@ export struct GameStructureSettings
     float fuelTankCapacity = 1000.0f;    // wood: the Storehouse's (and the Woodshed's)
     float mineralSiloCapacity = 1000.0f; // stone: the Storehouse's
     float mineralBaseCapacity = 250.0f;
-    float barracksEnergyIntake = 2.0f; // energy/s a barracks' transport port takes at most: the BUILD RATE
     float barracksUnitHealthMult = 5.0f;  // x the prefab's HealthMax for a unit a barracks makes (the demons keep theirs)
     float barracksUnitDamageMult = 2.0f;  // x its AttackDamage and StructureDamage
     float barracksUnitShieldDrain = 6.0f; // battery energy/s a barracks unit takes from the enemy unit bubble it stands in
@@ -445,14 +470,18 @@ export struct GameStructureSettings
     // The sandbox world's ground test: the highest minus the lowest terrain sample under a footprint may not pass this.
     // 0 = no slope limit.
     float maxGroundStep = 0.0f;
-    // Per UNIT TYPE (ENpcType order): the ENERGY a barracks pays per spawned unit and the POPULATION the unit holds.
+    // Per UNIT TYPE (ENpcType order): the FOOD a barracks pays per spawned unit and the POPULATION the unit holds.
     float spawnEnergy[GameUnitTypeCount] = { 5.0f, 20.0f, 6.0f, 9.0f, 2.0f, 15.0f, 40.0f, 80.0f, 15.0f, 30.0f, 12.0f, 15.0f, 45.0f };
     int unitPopulation[GameUnitTypeCount] = { 2, 5, 2, 4, 1, 4, 8, 16, 4, 8, 3, 3, 8 };
     // WORKERS: production runs on population, not on light. A team has baseWorkers + houseWorkers for each House; every
     // production building asks for its workers; short of workers, all production of the team slows by workers / jobs.
     int baseWorkers = 10;
     int houseWorkers = 5;
-    int workersHarvest = 2; // a Lumberyard, a Quarry
+    // A HOUSE EATS: it holds houseFood (the carriers bring it from a storage) and uses houseFoodPerMin. With none it gives
+    // ONE worker. An empty house is the first job of a walker at a store that holds food (Carriers.cpp).
+    float houseFood = 10.0f;
+    float houseFoodPerMin = 2.0f;
+    int workersHarvest = 4;// a Lumberyard, a Quarry, a Farm: the workers that walk to its area's tiles
     int workersFabricator = 3;
     int workersConstructor = 2;
     int workersGenerator = 1;

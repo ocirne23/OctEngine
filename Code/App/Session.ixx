@@ -287,8 +287,8 @@ public:
                     float height;
                     return Globals::terrain.surfaceHeightAt(x, z, height) ? height : fallback;
                 });
-            // The harvest: the trees and the rocks a lumberyard / quarry would work (the tree world's records; main.cpp
-            // calls GameMatch::surveyHarvest where they are readable).
+            // The survey: the trees and the rocks in a circle (the Base's land, where Timber / Mine / Field tiles fit) - the
+            // tree world's records; main.cpp calls GameMatch::surveyHarvest where they are readable.
             m_game->setHarvestSource([](float x, float z, float radius, void (*visit)(void* user, float x, float z, float wood, float stone, float weight), void* user)
                 {
                     return Globals::trees.surveyHarvest(glm::vec2(x, z), radius, visit, user);

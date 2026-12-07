@@ -46,16 +46,17 @@ static_assert(oc::size(c_gridNumberKeyLabels) == c_gridSlots);
 // slot's caption.
 static constexpr int c_rootDeleteSlot = 9;     // X
 static constexpr int c_cancelSlot = 10;        // C: straight back to Select (Esc/Tab step back one level instead)
-static constexpr int c_numCategories = 5;
+static constexpr int c_numCategories = 6;
 static_assert(c_numCategories == c_buildBarTabs && c_numCategories <= c_rootDeleteSlot);
-static constexpr const char* c_buildCategories[c_numCategories] = { "EMPL", "UNIT", "STRC", "PROD", "RSRC" }; // slot captions
-static constexpr const char* c_buildCategoryNames[c_numCategories] = { "Emplacement", "Unit", "Structure", "Production", "Resource" };
+static constexpr const char* c_buildCategories[c_numCategories] = { "EMPL", "UNIT", "STRC", "PROD", "RSRC", "AREA" }; // slot captions
+static constexpr const char* c_buildCategoryNames[c_numCategories] = { "Emplacement", "Unit", "Structure", "Production", "Resource", "Areas" };
 static constexpr const char* c_buildCategoryCards[c_numCategories] = { // the slots' and the tabs' hover cards
     "Emplacement\nThe lantern fields, the light towers, the cannon, the ballista and the builder's hut: what holds the demons off.",
     "Unit\nThe barracks, the armory, the mage tower, the watch post and the healer's hut.",
     "Structure\nRoads for the carriers (hold and drag to paint; over water a road becomes a bridge), walkways, walls, gates and the wards that make walls stronger.",
-    "Production\nMaking stone, wood, light and munitions.",
-    "Resource\nHouses for the workers, the storehouse for goods, the crystal store and the lens for light, the ammo store for munitions." };
+    "Production\nMaking stone, wood, food, light and munitions. The quarry, the lumberyard and the farm work the tiles of their area.",
+    "Resource\nThe Beacon (the heart of the base: you build only inside its circle), houses for the workers, the storehouse for goods, the crystal store and the lens for light, the ammo store for munitions.",
+    "Areas\nWhere the workers gather: fields for the farms, mines for the quarries, timber for the lumberyards. Hold and drag a box to paint its tiles; hold Shift and drag to erase. Free, never attacked, and a building placed on a tile replaces it." };
 static constexpr EStructureType c_emplacementItems[] = {
     EStructureType::Emitter,     // LNTN
     EStructureType::Bastion,     // GLNT
@@ -87,17 +88,25 @@ static constexpr EStructureType c_structureItems[] = {
 static constexpr EStructureType c_productionItems[] = {
     EStructureType::Quarry,     // QRRY
     EStructureType::Lumberyard, // LMBR
+    EStructureType::Farm,       // FARM
     EStructureType::Fabricator, // STNW
     EStructureType::Generator,  // HRTH
     EStructureType::Solar,      // MIRR
     EStructureType::AmmoWorks,  // AMMO: munitions from stone + light
 };
 static constexpr EStructureType c_resourceItems[] = {
+    EStructureType::Base,        // BEACN: one per team, and only where the game does not spawn it (the sandbox world)
     EStructureType::House,       // HOUS
     EStructureType::MineralSilo, // STOR: the Storehouse, stone AND wood (the Fuel tank is off the hotbar)
     EStructureType::Battery,     // CRYS
     EStructureType::Lens,        // LENS
     EStructureType::AmmoStore,   // AMST
+};
+// THE AREAS: painted tiles, not structures (updateAreaPaint: hold and drag a box).
+static constexpr EStructureType c_areaItems[] = {
+    EStructureType::AreaField,  // FIELD: for the Farms
+    EStructureType::AreaMine,   // MINE: for the Quarries
+    EStructureType::AreaTimber, // TMBR: for the Lumberyards
 };
 static constexpr float c_wallSegmentSpacing = 2.0f; // one segment per box width along the line
 static constexpr int c_wallMaxSegments = 16;
@@ -111,6 +120,7 @@ static oc::span<const EStructureType> buildCategoryItems(int category)
     case 2: return c_structureItems;
     case 3: return c_productionItems;
     case 4: return c_resourceItems;
+    case 5: return c_areaItems;
     default: return {};
     }
 }
@@ -182,20 +192,14 @@ GameMatch::Aim GameMatch::computeAim(const Camera& camera, EStructureType type) 
         const float dist = glm::length(glm::vec2(aim.pos.x - playerPos.x, aim.pos.z - playerPos.z));
         aim.affordable = isShipPlaceableType(type) && dist <= m_structures.placeRange() + 2.0f
             && m_structures.deckCellsFree(type, aim.local) && !StructureSystem::actorInFootprint(type, aim.pos);
-        if (isHarvestType(aim.type)) // the survey at the tile's place in the world, as on the land
-        {
-            const HarvestProbe& probe = m_harvestProbe;
-            const bool known = probe.known && probe.type == aim.type && probe.pos.x == aim.pos.x && probe.pos.z == aim.pos.z;
-            aim.yield = known ? probe.yield : -1.0f;
-            aim.affordable = aim.affordable && known;
-        }
         return aim;
     }
 
-    // Clamp to build range around the player, flatten to the whitebox ground plane.
+    // Clamp to build range around the player, flatten to the whitebox ground plane. THE BASE has no range: it goes
+    // where the aim meets the ground (from the flying ship too) - the first one starts the base.
     glm::vec2 offset = glm::vec2(pos.x, pos.z) - glm::vec2(playerPos.x, playerPos.z);
     const float dist = glm::length(offset);
-    if (dist > m_structures.placeRange())
+    if (dist > m_structures.placeRange() && type != EStructureType::Base)
         offset *= m_structures.placeRange() / dist;
     aim.pos = glm::vec3(playerPos.x + offset.x, 0.0f, playerPos.z + offset.y);
 
@@ -217,17 +221,10 @@ GameMatch::Aim GameMatch::computeAim(const Camera& camera, EStructureType type) 
     // Placing a blueprint is free - "affordable" now means the footprint is CLEAR: no structure
     // (or reserved node) on those cells, and nobody standing in them (drives the red ghost AND
     // gates the confirm click; placeStructure re-checks both, the MP seam).
-    aim.affordable = aim.ground == StructureSystem::EGroundFit::Ok && m_structures.cellsFree(aim.type, aim.pos)
-        && !StructureSystem::actorInFootprint(aim.type, aim.pos);
-    if (isHarvestType(aim.type))
-    {
-        // A Lumberyard / Quarry places with its YIELD, and that is the survey's answer for this very cell (one frame
-        // after the ghost came here - updateBuildMode asks, surveyHarvest answers).
-        const HarvestProbe& probe = m_harvestProbe;
-        const bool known = probe.known && probe.type == aim.type && probe.pos.x == aim.pos.x && probe.pos.z == aim.pos.z;
-        aim.yield = known ? probe.yield : -1.0f;
-        aim.affordable = aim.affordable && known;
-    }
+    // THE BASE'S LAND (the sandbox world): inside the Base's circle only - and one Base per team.
+    aim.base = m_structures.baseFit(aim.type, aim.pos, (uint8)m_team);
+    aim.affordable = aim.ground == StructureSystem::EGroundFit::Ok && aim.base == StructureSystem::EBaseFit::Ok
+        && m_structures.cellsFree(aim.type, aim.pos) && !StructureSystem::actorInFootprint(aim.type, aim.pos);
     return aim;
 }
 
@@ -412,10 +409,11 @@ void GameMatch::cancelOneLevel()
 {
     if (m_mode == EPlayerMode::Build && m_buildSelection >= 0)
     {
-        if (m_wallPlacing || m_cablePainting)
+        if (m_wallPlacing || m_cablePainting || m_areaDragging)
         {
             m_wallPlacing = false;
             m_cablePainting = false;
+            m_areaDragging = false;
         }
         else
             disarmBuild();
@@ -533,13 +531,14 @@ void GameMatch::refreshBuildBar()
 {
     GameHud& hud = Globals::gameHud;
     const char* const* c_pageNames = c_buildCategoryNames;
-    static constexpr oc::string_view c_tabLabels[c_buildBarTabs] = { "Emplacement", "Unit", "Structure", "Production", "Resource" };
+    static constexpr oc::string_view c_tabLabels[c_buildBarTabs] = { "Z Emplacement", "X Unit", "C Structure", "V Production", "B Resource",
+        "N Areas" }; // (with the page keys: updateModeSwitching)
     if (!m_buildUi)
     {
         for (int i = 0; i < GameHud::NumSlots; ++i)
             hud.clearSlot(i); // no assigned slot = no bar
         hud.setTabs({}, -1);
-        hud.setCounterText("Build", "Tab: build   X: delete", glm::vec3(0.7f, 0.7f, 0.7f));
+        hud.setCounterText("Hint|Build", "Tab or Z-N: build   G: delete", glm::vec3(0.7f, 0.7f, 0.7f));
         return;
     }
     const int page = buildBarPage();
@@ -560,14 +559,17 @@ void GameMatch::refreshBuildBar()
     hud.selectSlot(armed ? m_buildSelection : -1);
     char text[128];
     if (m_mode == EPlayerMode::Delete)
-        snprintf(text, sizeof(text), "Delete: click a structure   X: back   RMB: close");
+        snprintf(text, sizeof(text), "Delete: click a structure   G: back   RMB: close");
+    else if (armed && isAreaType(items[m_buildSelection]))
+        snprintf(text, sizeof(text), "%s: %s   LMB drag a box, Shift+drag erases, Q/E item, Tab page, RMB close",
+            c_pageNames[page], structureTypeName(items[m_buildSelection]));
     else if (armed)
         snprintf(text, sizeof(text), "%s: %s (%.0f stone)   LMB place,%s Q/E item, Tab page, RMB close, MMB look",
             c_pageNames[page], structureTypeName(items[m_buildSelection]), m_structures.mineralCost(items[m_buildSelection]),
             isRotatedPlacement(items[m_buildSelection]) ? " R turn," : "");
     else
-        snprintf(text, sizeof(text), "%s: 1-%d, Q/E or click an item   Tab page, X delete, RMB close", c_pageNames[page], (int)items.size());
-    hud.setCounterText("Build", text, m_mode == EPlayerMode::Delete ? glm::vec3(1.0f, 0.4f, 0.3f) : glm::vec3(1.0f, 0.85f, 0.45f));
+        snprintf(text, sizeof(text), "%s: 1-%d, Q/E or click an item   Z-N or Tab page, G delete, RMB close", c_pageNames[page], (int)items.size());
+    hud.setCounterText("Hint|Build", text, m_mode == EPlayerMode::Delete ? glm::vec3(1.0f, 0.4f, 0.3f) : glm::vec3(1.0f, 0.85f, 0.45f));
 }
 
 void GameMatch::stepSelection(int direction)
@@ -594,10 +596,9 @@ void GameMatch::stepSelection(int direction)
     armPageItem(page, selection);
 }
 
-// F TAPPED: the ship first, else the rally flag. At the helm: let go. With the crosshair ON THE BEACON (the ship's Base,
-// `hoveredStructure`; from under a flying hull too - the aim meets the deck): take the helm - the player goes to its
-// place behind the Beacon (up the ship's side when it was not on board). Anywhere else: the RALLY FLAG where the
-// crosshair aims.
+// F TAPPED: the ship first, else the rally flag. At the helm: let go. With the crosshair ON THE SHIP'S DECK (from under a
+// flying hull too - the aim meets the deck): take the helm - the player goes to its place there (up the ship's side when
+// it was not on board). Anywhere else: the RALLY FLAG where the crosshair aims.
 void GameMatch::onFTap(const Camera& camera)
 {
     if (m_ship.exists() && m_player.entity())
@@ -607,10 +608,11 @@ void GameMatch::onFTap(const Camera& camera)
             m_piloting = false;
             return;
         }
-        const int hover = hoveredStructure(camera);
-        if (hover >= 0 && m_structures.structureType(hover) == EStructureType::Base && m_structures.structureOnShip(hover))
+        glm::vec3 deckAim(0.0f);
+        bool onDeck = false;
+        if (aimGroundPoint(camera, deckAim, &onDeck) && onDeck)
         {
-            m_piloting = true; // the next tickShip seats it at its place behind the Beacon (from anywhere: boarding)
+            m_piloting = true; // the next tickShip seats it at the helm (from anywhere: boarding)
             if (m_buildUi)
                 setMode(EPlayerMode::Select);
             return;
@@ -664,15 +666,29 @@ void GameMatch::updateModeSwitching()
         if (landKey && !m_landKeyWasDown)
             toggleShipLanding();
         m_landKeyWasDown = landKey;
+        // THE PAGE KEYS: Z X C V B N open the build UI on that page (Emplacement .. Areas), armed on the page's last
+        // item, like Tab. Not at the helm (X is the ship's brake there).
+        static constexpr SDL_Scancode c_pageKeys[c_buildBarTabs] = { SDL_Scancode::SDL_SCANCODE_Z, SDL_Scancode::SDL_SCANCODE_X,
+            SDL_Scancode::SDL_SCANCODE_C, SDL_Scancode::SDL_SCANCODE_V, SDL_Scancode::SDL_SCANCODE_B, SDL_Scancode::SDL_SCANCODE_N };
+        for (int page = 0; page < c_buildBarTabs; ++page)
+        {
+            const bool down = focused && !m_piloting && input.isKeyDown(c_pageKeys[page]) && (SDL_GetModState() & SDL_KMOD_CTRL) == 0;
+            if (down && !m_pageKeyWasDown[page])
+            {
+                m_buildUi = true;
+                armPageItem(page, m_pageSelection[page]);
+            }
+            m_pageKeyWasDown[page] = down;
+        }
         static constexpr SDL_Scancode c_buildKeys[4] = { SDL_Scancode::SDL_SCANCODE_TAB, SDL_Scancode::SDL_SCANCODE_Q,
-            SDL_Scancode::SDL_SCANCODE_E, SDL_Scancode::SDL_SCANCODE_X };
+            SDL_Scancode::SDL_SCANCODE_E, SDL_Scancode::SDL_SCANCODE_G };
         for (int k = 0; k < 4; ++k)
         {
             const bool down = focused && input.isKeyDown(c_buildKeys[k]) && (SDL_GetModState() & SDL_KMOD_CTRL) == 0;
             if (m_piloting)
             {
                 // AT THE HELM a build key is L (no building there): the landing placement, or take off. While the
-                // landing ghost is up, Q / E turn it (updateLandPlacement) instead. X is the ship's BRAKE there (tickShip).
+                // landing ghost is up, Q / E turn it (updateLandPlacement) instead. G (delete) does nothing there.
                 const bool turnKey = k == 1 || k == 2;
                 if (down && !m_buildKeyWasDown[k] && !(m_landPlacing && turnKey) && k != 3)
                 {
@@ -689,7 +705,7 @@ void GameMatch::updateModeSwitching()
                 case 0: toggleBuildUi(); break;
                 case 1: stepSelection(-1); break;
                 case 2: stepSelection(1); break;
-                default: // X: Delete mode, and back to the page from it
+                default: // G: Delete mode, and back to the page from it
                     if (m_mode == EPlayerMode::Delete)
                     {
                         setMode(EPlayerMode::Build);
@@ -761,32 +777,26 @@ void GameMatch::updateModeSwitching()
     m_loadKeyWasDown = loadDown;
 }
 
-void GameMatch::showGroundReason(StructureSystem::EGroundFit fit)
+void GameMatch::showBuildReason(const char* reason)
 {
-    if (fit == m_shownGroundFit)
-        return; // the HUD only hears the edges
-    m_shownGroundFit = fit;
-    if (fit == StructureSystem::EGroundFit::Ok)
-        Globals::gameHud.removeCounter("Can't build");
+    if (reason == m_shownBuildReason)
+        return; // the HUD only hears the edges (the reasons are static strings)
+    m_shownBuildReason = reason;
+    if (!reason || !reason[0])
+        Globals::gameHud.removeCounter("Hint|Can't build");
     else
-        Globals::gameHud.setCounterText("Can't build", StructureSystem::groundFitReason(fit), glm::vec3(1.0f, 0.4f, 0.3f));
+        Globals::gameHud.setCounterText("Hint|Can't build", reason, glm::vec3(1.0f, 0.4f, 0.3f));
 }
 
-void GameMatch::showYield(int percent)
+void GameMatch::showBuildNote()
 {
-    if (percent == m_shownYield)
+    if (m_frameBuildNote == m_shownBuildNote)
         return; // the HUD only hears the changes
-    m_shownYield = percent;
-    if (percent == -2)
-        Globals::gameHud.removeCounter("Yield");
-    else if (percent < 0)
-        Globals::gameHud.setCounterText("Yield", "surveying...", glm::vec3(0.7f, 0.7f, 0.7f));
+    m_shownBuildNote = m_frameBuildNote;
+    if (m_shownBuildNote.empty())
+        Globals::gameHud.removeCounter("Hint|Land");
     else
-    {
-        char text[16];
-        snprintf(text, sizeof(text), "%d %%", percent);
-        Globals::gameHud.setCounterText("Yield", text, glm::mix(glm::vec3(1.0f, 0.4f, 0.3f), glm::vec3(0.4f, 1.0f, 0.5f), (float)percent * 0.01f));
-    }
+        Globals::gameHud.setCounterText("Hint|Land", m_shownBuildNote.c_str(), glm::vec3(1.0f, 0.85f, 0.45f));
 }
 
 void GameMatch::disarmBuild()
@@ -860,7 +870,7 @@ void GameMatch::placeCableLine(EStructureType armed, const glm::vec3& from, cons
             if (m_structures.planCrossing(crossing, next, crossingRotation(dir), (uint8)m_team).valid
                 && !StructureSystem::actorInFootprint(crossing, next) && fitGround(crossing, at, crossingRotation(dir)))
             {
-                requestPlace(crossing, at, -1, glm::vec3(dir.x, 0.0f, dir.y));
+                requestPlace(crossing, at, glm::vec3(dir.x, 0.0f, dir.y));
                 // points[i] and the cell beyond `next` are the crossing's END cells: never cables.
                 const glm::vec3 farEnd = next + glm::vec3(dir.x, 0.0f, dir.y) * step;
                 i += i + 2 < count && sameCell(points[i + 2], farEnd) ? 2 : 1;
@@ -870,7 +880,7 @@ void GameMatch::placeCableLine(EStructureType armed, const glm::vec3& from, cons
         glm::vec3 at = points[i];
         const EStructureType piece = roadPieceAt(armed, at);
         if (m_structures.cellsFree(piece, at) && fitGround(piece, at))
-            requestPlace(piece, at, 1.0f, glm::vec3(0.0f));
+            requestPlace(piece, at, glm::vec3(0.0f));
     }
     m_cablePendingValid = false;
     m_cablePaintLast = points[count - 1];
@@ -881,7 +891,7 @@ void GameMatch::finishCableStroke(EStructureType armed)
     glm::vec3 at = m_cablePending;
     const EStructureType piece = roadPieceAt(armed, at);
     if (m_cablePendingValid && m_structures.cellsFree(piece, at) && fitGround(piece, at))
-        requestPlace(piece, at, 1.0f, glm::vec3(0.0f));
+        requestPlace(piece, at, glm::vec3(0.0f));
     m_cablePendingValid = false;
     m_cablePainting = false;
 }
@@ -908,7 +918,8 @@ void GameMatch::updateCablePlacement(const Camera& camera, EStructureType armed,
         updateSelectionClick(camera, confirmEdge, /*allowPick*/ true);
         return;
     }
-    m_frameGroundFit = aim.ground;
+    m_frameBuildReason = aim.ground != StructureSystem::EGroundFit::Ok ? StructureSystem::groundFitReason(aim.ground)
+                                                                        : StructureSystem::baseFitReason(aim.base);
     const uint32 color = packColor(aim.affordable ? glm::vec3(0.3f, 1.0f, 0.4f) : glm::vec3(1.0f, 0.3f, 0.2f));
     drawStructureGhost(aim.type, aim.pos, color);
     if (confirmEdge && aim.affordable)
@@ -936,6 +947,14 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
     // RMB CANCELS, one step at a time: a half-finished flow (Wall line, cable paint stroke) drops first, and the next RMB disarms the item itself. Only once nothing
     // is armed does RMB go back to its Select-mode meaning (barracks route / move order) above.
     const EStructureType armed = buildCategoryItems(m_buildCategory)[m_buildSelection];
+
+    // An AREA is a box of tiles (press, drag, release).
+    if (isAreaType(armed))
+    {
+        updateAreaPaint(camera, armed, confirmEdge, cancelEdge);
+        return;
+    }
+    m_areaDragging = false;
 
     // Cable segments have their own paint input (press + drag).
     if (isCableType(armed))
@@ -996,7 +1015,7 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
             }
             if (release)
                 for (int s = 0; s < count; ++s)
-                    requestPlace(armed, points[s], 1.0f, glm::vec3(0.0f));
+                    requestPlace(armed, points[s], glm::vec3(0.0f));
         }
         if (release)
             m_wallPlacing = false; // a release off the ground (no valid end) just drops the stroke
@@ -1016,7 +1035,8 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
         updateSelectionClick(camera, confirmEdge, /*allowPick*/ true);
         return;
     }
-    m_frameGroundFit = aim.ground; // the HUD names a refused ground
+    m_frameBuildReason = aim.ground != StructureSystem::EGroundFit::Ok ? StructureSystem::groundFitReason(aim.ground)
+                                                                        : StructureSystem::baseFitReason(aim.base); // the HUD names a refusal
     const uint32 color = packColor(aim.affordable ? glm::vec3(0.3f, 1.0f, 0.4f) : glm::vec3(1.0f, 0.3f, 0.2f));
     if (aim.ship)
         drawShipGhost(aim.type, aim.local, color); // on the deck: turned and tilted with the ship
@@ -1073,25 +1093,44 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
         drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.medicHealRadius(), color, 48);
     if (aim.type == EStructureType::Armory || aim.type == EStructureType::MageTower) // where its guards / mages stand
         drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.armoryPostRange(), color, 48);
-    if (isHarvestType(aim.type))
+    if (isHarvestType(aim.type) && !aim.ship)
     {
-        // The range it works, hued by the yield it would have here (red = little, green = full; grey = no answer
-        // yet). The probe for this cell: surveyHarvest answers it later this frame.
-        HarvestProbe& probe = m_harvestProbe;
-        if (probe.type != aim.type || probe.pos.x != aim.pos.x || probe.pos.z != aim.pos.z)
+        // How far its workers walk, in its area's colour, and the tiles of that area it would reach from here.
+        const EAreaKind kind = harvestAreaOf(aim.type);
+        m_structures.drawGroundRing(aim.pos, m_structures.gatherRange(), packColor(StructureSystem::areaColor(kind)), 64);
+        const float range = m_structures.gatherRange();
+        const glm::ivec2 lo = StructureSystem::areaCell(aim.pos.x - range, aim.pos.z - range), hi = StructureSystem::areaCell(aim.pos.x + range, aim.pos.z + range);
+        int tiles = 0;
+        if (m_structures.areaTileCount() > 0)
+            for (int cz = lo.y; cz <= hi.y; ++cz)
+                for (int cx = lo.x; cx <= hi.x; ++cx)
+                    if (const StructureSystem::AreaTile* tile = m_structures.areaAt(cx, cz); tile && tile->kind == kind && tile->team == (uint8)m_team)
+                    {
+                        const glm::vec3 c = StructureSystem::cellCentre(cx, cz);
+                        tiles += (c.x - aim.pos.x) * (c.x - aim.pos.x) + (c.z - aim.pos.z) * (c.z - aim.pos.z) <= range * range ? 1 : 0;
+                    }
+        m_frameBuildNote = oc::format("{} {} tiles in reach", tiles, structureTypeName(areaTypeOf(kind)));
+    }
+    if (aim.type == EStructureType::Base && !aim.ship)
+    {
+        // THE BASE'S LAND: the circle the team will build in, and what stands in it (the survey answers a frame later).
+        const float radius = m_structures.baseBuildRadius();
+        m_structures.drawGroundRing(aim.pos, radius, color, 128);
+        if (const oc::vector<StructureSystem::SurveyRecord>* records = askSurvey(glm::vec2(aim.pos.x, aim.pos.z), radius))
         {
-            probe.type = aim.type;
-            probe.pos = aim.pos;
-            probe.known = false;
+            int trees = 0, rocks = 0;
+            for (const StructureSystem::SurveyRecord& r : *records)
+            {
+                trees += r.wood > 0.0f ? 1 : 0;
+                rocks += r.stone > 0.0f ? 1 : 0;
+            }
+            m_frameBuildNote = oc::format("{} trees, {} rocks", trees, rocks);
         }
-        probe.wanted = true;
-        m_frameYield = aim.yield < 0.0f ? -1 : (int)glm::round(aim.yield * 100.0f);
-        m_yieldGhostPos = aim.pos;
-        const glm::vec3 hue = aim.yield < 0.0f ? glm::vec3(0.6f) : glm::mix(glm::vec3(1.0f, 0.4f, 0.3f), glm::vec3(0.4f, 1.0f, 0.5f), aim.yield);
-        drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.harvestRadius(), packColor(hue), 64);
+        else
+            m_frameBuildNote = "surveying...";
     }
     if (confirmEdge && aim.affordable && aim.ship)
-        requestShipPlace(aim.type, aim.local, aim.yield, isRotatedPlacement(aim.type) ? m_buildTurn : 0); // one piece (no wall line on the deck)
+        requestShipPlace(aim.type, aim.local, isRotatedPlacement(aim.type) ? m_buildTurn : 0); // one piece (no wall line on the deck)
     else if (confirmEdge && aim.affordable)
     {
         if (isLineType(aim.type))
@@ -1100,11 +1139,123 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
             m_wallStart = aim.pos;
         }
         else
-            requestPlace(aim.type, aim.pos, aim.yield, isRotatedPlacement(aim.type) ? buildFacing() : glm::vec3(0.0f));
+            requestPlace(aim.type, aim.pos, isRotatedPlacement(aim.type) ? buildFacing() : glm::vec3(0.0f));
     }
     // A click the placement REFUSES (occupied cells - i.e. on a building) inspects it instead of
     // doing nothing; a click that can place always places.
     updateSelectionClick(camera, confirmEdge, /*allowPick*/ !aim.affordable);
+}
+
+// AN AREA BOX. The press anchors a corner at the aimed cell, the drag sizes the box (at most "Max painted box side" tiles
+// a side), and the release paints every tile of the box that fits the kind (StructureSystem::areaCellFit: the Base's
+// land, dry free ground, and the kind's rule against the trees and rocks around - the survey, one frame behind). SHIFT
+// held at the press: the box ERASES the team's tiles of every kind. RMB drops the box, then the item.
+void GameMatch::updateAreaPaint(const Camera& camera, EStructureType armed, bool confirmEdge, bool cancelEdge)
+{
+    if (cancelEdge)
+    {
+        if (m_areaDragging)
+            m_areaDragging = false;
+        else
+            disarmBuild();
+        return; // NOT consumed: the same press also walks the player
+    }
+    const EAreaKind kind = areaKindOf(armed);
+    glm::vec3 pos(0.0f);
+    bool onDeck = false;
+    if (!aimGroundPoint(camera, pos, &onDeck) || onDeck)
+    {
+        if (!m_lmbDown)
+            m_areaDragging = false; // a release off the ground drops the box
+        return;
+    }
+    const glm::ivec2 cell = StructureSystem::areaCell(pos.x, pos.z);
+    if (confirmEdge && !m_areaDragging)
+    {
+        m_areaDragging = true;
+        m_areaStart = cell;
+        m_areaErase = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    }
+    const bool erase = m_areaDragging ? m_areaErase : (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    const int maxSide = glm::clamp(Globals::settings.game.structures.areaMaxDrag, 1, StructureSystem::AreaMaxSide);
+    const glm::ivec2 start = m_areaDragging ? m_areaStart : cell;
+    const glm::ivec2 end = glm::clamp(cell, start - (maxSide - 1), start + (maxSide - 1));
+    const glm::ivec2 lo = glm::min(start, end), hi = glm::max(start, end);
+    const glm::ivec2 size = hi - lo + 1;
+
+    StructureSystem::AreaOp op;
+    op.kind = kind;
+    op.erase = erase;
+    op.team = (uint8)m_team;
+    op.origin = lo;
+    op.w = (uint8)size.x;
+    op.h = (uint8)size.y;
+    op.mask.assign((size_t)(size.x * size.y + 7) / 8, 0);
+
+    // The survey around the box: its half diagonal, the kind's reach and room for a large rock's own size.
+    const glm::vec3 cLo = StructureSystem::cellCentre(lo.x, lo.y), cHi = StructureSystem::cellCentre(hi.x, hi.y);
+    const glm::vec2 centre((cLo.x + cHi.x) * 0.5f, (cLo.z + cHi.z) * 0.5f);
+    const float radius = glm::ceil(glm::distance(glm::vec2(cLo.x, cLo.z), glm::vec2(cHi.x, cHi.z)) * 0.5f) + 24.0f;
+    const oc::vector<StructureSystem::SurveyRecord>* records = erase ? nullptr : askSurvey(centre, radius);
+    glm::vec3 base(0.0f);
+    const bool hasBase = m_structures.teamBase((uint8)m_team, base);
+    const uint32 fitColor = packColor(erase ? glm::vec3(1.0f, 0.3f, 0.2f) : StructureSystem::areaColor(kind));
+    const float half = StructureSystem::GridCellSize * 0.5f - 0.15f;
+    int count = 0;
+    const char* why = "";
+    if (erase || records)
+        for (int z = 0; z < size.y; ++z)
+            for (int x = 0; x < size.x; ++x)
+            {
+                const int cx = lo.x + x, cz = lo.y + z;
+                float y = 0.0f;
+                bool mark = false;
+                if (erase)
+                {
+                    const StructureSystem::AreaTile* tile = m_structures.areaAt(cx, cz);
+                    mark = tile && tile->team == (uint8)m_team;
+                    y = tile ? tile->y : 0.0f;
+                }
+                else
+                {
+                    const StructureSystem::EAreaFit fit = m_structures.areaCellFit(kind, cx, cz, (uint8)m_team, *records, hasBase, base, y);
+                    mark = fit == StructureSystem::EAreaFit::Ok;
+                    if (fit == StructureSystem::EAreaFit::OffLand)
+                        why = hasBase ? "outside the Beacon's circle" : "place the Beacon first";
+                    if (mark)
+                        op.setBit(x, z);
+                }
+                if (!mark)
+                    continue;
+                ++count;
+                const glm::vec3 c = StructureSystem::cellCentre(cx, cz) + glm::vec3(0.0f, y + 0.25f, 0.0f); // a cross on the tile
+                Globals::rendererVK.addDebugLine(c + glm::vec3(-half, 0.0f, -half), c + glm::vec3(half, 0.0f, half), fitColor);
+                Globals::rendererVK.addDebugLine(c + glm::vec3(-half, 0.0f, half), c + glm::vec3(half, 0.0f, -half), fitColor);
+            }
+    // The box itself, on the ground under the cursor.
+    {
+        const float y = pos.y + 0.3f;
+        const float e = StructureSystem::GridCellSize * 0.5f;
+        const glm::vec3 a(cLo.x - e, y, cLo.z - e), b(cHi.x + e, y, cLo.z - e), c(cHi.x + e, y, cHi.z + e), d(cLo.x - e, y, cHi.z + e);
+        const uint32 boxColor = packColor(glm::vec3(1.0f));
+        Globals::rendererVK.addDebugLine(a, b, boxColor);
+        Globals::rendererVK.addDebugLine(b, c, boxColor);
+        Globals::rendererVK.addDebugLine(c, d, boxColor);
+        Globals::rendererVK.addDebugLine(d, a, boxColor);
+    }
+    if (!erase && !records)
+        m_frameBuildNote = "surveying...";
+    else
+        m_frameBuildNote = oc::format("{} {} x {}: {} tiles", erase ? "erase" : structureTypeName(armed), size.x, size.y, count);
+    if (count == 0 && !erase && records)
+        m_frameBuildReason = why[0] ? why : kind == EAreaKind::Field ? "no open ground here" : kind == EAreaKind::Mine ? "no rock near" : "no tree near";
+
+    if (m_areaDragging && !m_lmbDown) // the release
+    {
+        m_areaDragging = false;
+        if (count > 0)
+            requestAreaOp(op);
+    }
 }
 
 void GameMatch::updateDeleteMode(const Camera& camera, bool confirmEdge)
@@ -1112,8 +1263,8 @@ void GameMatch::updateDeleteMode(const Camera& camera, bool confirmEdge)
     const int hover = hoveredStructure(camera);
     if (hover < 0)
         return;
-    const bool deletable = m_structures.structureType(hover) != EStructureType::Base
-        && m_structures.structureType(hover) != EStructureType::ShipRail;
+    const bool deletable = (m_structures.structureType(hover) != EStructureType::Base || m_structures.structureBlueprint(hover))
+        && m_structures.structureType(hover) != EStructureType::ShipRail; // (a Base: only its blueprint)
     drawCircle(m_structures.structureGroundPos(hover) + glm::vec3(0.0f, 0.3f, 0.0f), 1.6f,
         packColor(deletable ? glm::vec3(1.0f, 0.25f, 0.2f) : glm::vec3(0.5f, 0.5f, 0.5f)), 20);
     if (confirmEdge && deletable)

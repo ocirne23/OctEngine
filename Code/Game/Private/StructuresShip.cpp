@@ -54,15 +54,15 @@ bool StructureSystem::deckCellsFree(EStructureType type, const glm::vec3& p) con
     return true;
 }
 
-void StructureSystem::queueShipPlaceRequest(EStructureType type, const glm::vec3& snappedLocal, float yield, uint8 team, int turn)
+void StructureSystem::queueShipPlaceRequest(EStructureType type, const glm::vec3& snappedLocal, uint8 team, int turn)
 {
-    PlaceRequest request{ type, snappedLocal, glm::vec3(0.0f), yield, team };
+    PlaceRequest request{ type, snappedLocal, glm::vec3(0.0f), team };
     request.ship = true;
     request.turn = turn;
     m_requests.push_back(request);
 }
 
-void StructureSystem::placeShipStructure(EStructureType type, const glm::vec3& local, float yield, uint8 team, int turn)
+void StructureSystem::placeShipStructure(EStructureType type, const glm::vec3& local, uint8 team, int turn)
 {
     if (!m_shipExists || !isShipPlaceableType(type) || (int)team >= GameMaxTeams)
         return;
@@ -70,15 +70,15 @@ void StructureSystem::placeShipStructure(EStructureType type, const glm::vec3& l
     if (!deckCellsFree(type, p) || actorInFootprint(type, shipToWorld(p)))
         return; // raced the ghost: refused like a land placement
     // (No GPl: clients see no ship. CHEAT "Free instant build" skips the blueprint like on land.)
-    spawnShipStructure(m_nextStructureId++, type, p, team, /*built*/ m_settings.cheatInstantBuild, yield,
+    spawnShipStructure(m_nextStructureId++, type, p, team, /*built*/ m_settings.cheatInstantBuild,
         isRotatedPlacement(type) ? turn : 0);
 }
 
-int StructureSystem::spawnShipStructure(uint32 id, EStructureType type, const glm::vec3& local, uint8 team, bool built, float yield, int turn)
+int StructureSystem::spawnShipStructure(uint32 id, EStructureType type, const glm::vec3& local, uint8 team, bool built, int turn)
 {
     const glm::vec3 pos = shipToWorld(local + glm::vec3(0.0f, spawnHeightOf(type), 0.0f));
     const glm::quat rot = m_shipRot * glm::angleAxis((float)(turn & 7) * glm::quarter_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
-    const int index = spawnStructure(id, type, pos, rot, team, built, yield, /*insert*/ m_shipJoined, /*onShip*/ true);
+    const int index = spawnStructure(id, type, pos, rot, team, built, /*insert*/ m_shipJoined, /*onShip*/ true);
     if (index < 0)
         return -1;
     Ref& ref = m_frame[index];
@@ -396,20 +396,6 @@ void StructureSystem::applyRailSides(const Ref& s)
             for (int a = 0; a < 4; ++a)
                 if (oc::string_view(child->getName()) == c_names[a])
                     child->setEnabled((sides & (1 << a)) != 0);
-}
-
-void StructureSystem::spawnShipBase(uint8 team)
-{
-    if (!m_shipExists)
-        return;
-    const glm::ivec2 cell = GameShip::baseCell();
-    const glm::vec3 local(((float)cell.x + 0.5f) * GridCellSize, 0.0f, ((float)cell.y + 0.5f) * GridCellSize);
-    const int index = spawnShipStructure(m_nextStructureId++, EStructureType::Base, local, team, /*built*/ true);
-    if (index >= 0) // the starting war chest + a FULL shield battery, as spawnBase
-    {
-        m_frame[index].state->store[2] = glm::min(m_settings.startMinerals, m_settings.mineralBaseCapacity);
-        m_frame[index].state->store[0] = m_frame[index].state->capacity[0];
-    }
 }
 
 void StructureSystem::ensureShipRails(uint8 team)

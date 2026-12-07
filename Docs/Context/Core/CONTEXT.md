@@ -271,8 +271,10 @@ draws it once per frame over the viewport.
 | Element | Notes |
 |---|---|
 | **Hotbar** | `NumSlots` = 12. Default keys `1`..`9`, `0`, `-`, `=` in one row; `setHotbarLayout(columns, keyLabels)` folds it into a GRID — the RTS QWER/ASDF/ZXCV pattern. `HudSlot{ label, count, used, tooltip }`; count > 0 draws a stack number, a non-empty `tooltip` is a hover card. **A one-row BAR draws only up to its last assigned slot**, and may carry a **TAB STRIP** over it (`setTabs(labels, selected)`, at most `MaxTabs` 8; empty = none; the overlay reports the rects, `tabAtScreenPos` hit-tests them): the game's build pages. |
-| **Bars** | `HudBar{ name, value, maxValue, color }` — keyed by display name, insertion order is display order. |
-| **Counters** | `HudCounter{ name, value, decimals, text, color }`, stacked from the top left; a non-empty `text` shows instead of the number. |
+| **Bars** | `HudBar{ name, value, maxValue, color }` — keyed by name, insertion order is display order. |
+| **Counters** | `HudCounter{ name, value, decimals, text, color }`; a non-empty `text` shows instead of the number. |
+| **The status panel** | The bars and counters draw in ONE panel at the top left (a dark background). **A name may be `Group\|Label`**: the entries of a group stand together under the group's title (its bars, then its counters), the groups in the order of their first entry; names with no group come first, with no title. A counter whose value does not fit beside its label puts the value on a line of its own. A bar's value shows whole numbers when both are whole or the max is 100 or more. |
+| **Hint lines** | The counters of the group **`Hint`** are not in the panel: each is a "Label  value" line in a dark pill at the TOP CENTRE, one under the other (what the keys do now, why a placement fails). |
 | **World labels** | `HudWorldLabel` — gameplay **PRE-PROJECTS** the world position into viewport pixels (`Camera::worldToScreen`) and **replaces the whole list every frame**: no keys, no persistence, and off-screen entities are simply not submitted. Title, info lines, up to THREE stacked bars, a `warning` badge, and an `emphasized` flag for the selected entity. |
 | **Popup** | `HudPopup` — a world-anchored BUTTON ROW (the barracks unit-type picker), rebuilt every frame like the labels. |
 | **Crosshair** | `setCrosshair(bool)` — a small cross at the viewport center (the co-op sandbox world aims there). |

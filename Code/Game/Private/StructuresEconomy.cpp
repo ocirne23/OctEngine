@@ -182,7 +182,7 @@ float StructureSystem::investMaterials(const Ref& s, float amount, float repairH
     // blueprint and repairs a damaged structure. A full-health blueprint flips to BUILT. Heals
     // against the COMPONENT's healthMax (cables are softer than buildings).
     if (amount <= 0.0f || !isRepairableType(s.type))
-        return 0.0f; // the Base and the ship's rail are never placed, but they repair at their m_settings.costs entry like the rest
+        return 0.0f;
     const float healthMax = glm::max(s.state->healthMax, 1e-3f);
     const float materialsPerHp = glm::max(m_settings.costs[(int)s.type], 0.01f) / healthMax;
     // A REPAIR has a health rate of its own (repairHealCap): by the stone price alone, a cheap structure with much
@@ -197,6 +197,8 @@ float StructureSystem::investMaterials(const Ref& s, float amount, float repairH
         s.state->blueprint = false;
         if (s.state->rubble) // built again: solid, and a target again
             setRubble(s, false);
+        else if (s.type == EStructureType::Base) // a placed Base starts to work (it is never rubble: it does not die)
+            stockBase(s);
         applyStructureTint(s); // back to the authored color
         markLinksDirty();      // a finished cable segment starts conducting, a finished road piece is road
         Log::info(oc::string(structureTypeName(s.type)) + " constructed");
@@ -273,15 +275,52 @@ void StructureSystem::updateStaffing()
 {
     for (int t = 0; t < GameMaxTeams; ++t)
         m_workers[t] = m_jobs[t] = 0;
+    float light[GameMaxTeams] = {}, lightCap[GameMaxTeams] = {}, ammo[GameMaxTeams] = {}, ammoCap[GameMaxTeams] = {};
+    bool gunEmpty[GameMaxTeams] = {};
+    int harvestJobs[GameMaxTeams] = {}, defence[GameMaxTeams] = {};
     for (const Ref& ref : m_frame)
     {
         if (ref.state->blueprint || ref.state->team >= GameMaxTeams)
             continue;
+        // THE DEFENCE'S CALL (the authority: the alarms are its own): the workers the alarmed guns and Armories ask for
+        // in all - a gun that can fire its full crew, an Armory its guards (one that waits after a guard left: the ones
+        // it has). The harvest gives up that many jobs, below.
+        if (ref.alarm > 0.0f && isGunType(ref.type) && ref.ammoReachable && (!ref.onShip || m_shipJoined))
+            defence[ref.state->team] += glm::max(m_settings.cannonCrew, 1);
+        else if (ref.alarm > 0.0f && (ref.type == EStructureType::Armory || ref.type == EStructureType::Base || ref.type == EStructureType::MageTower))
+            defence[ref.state->team] += ref.guardHold > 0.0f ? (int)ref.guards
+                : glm::max(ref.type == EStructureType::MageTower ? m_settings.mageCount : m_settings.armoryGuards, 0);
+        if (isHarvestType(ref.type))
+            harvestJobs[ref.state->team] += glm::max(workersNeeded(ref.type), 0);
+        if (ref.type == EStructureType::AmmoStore) // the munition stores, and a gun with none (m_ammoNeed)
+        {
+            ammo[ref.state->team] += ref.state->store[GoodMunitions];
+            ammoCap[ref.state->team] += ref.state->capacity[GoodMunitions];
+        }
+        else if (gunOutOfAmmo(ref))
+            gunEmpty[ref.state->team] = true;
+        if (ref.type == EStructureType::Battery || ref.type == EStructureType::Base) // the light stores (hearthShort)
+        {
+            light[ref.state->team] += ref.state->store[0];
+            lightCap[ref.state->team] += ref.state->capacity[0];
+        }
         if (ref.type == EStructureType::Base)
             m_workers[ref.state->team] += glm::max(m_settings.baseWorkers, 0);
         else if (ref.type == EStructureType::House)
-            m_workers[ref.state->team] += glm::max(m_settings.houseWorkers, 0);
+            m_workers[ref.state->team] += glm::max(houseWorkersOf(ref), 0);
         m_jobs[ref.state->team] += glm::max(workersNeeded(ref.type), 0);
+    }
+    for (int t = 0; t < GameMaxTeams; ++t)
+    {
+        // DEFENCE BEFORE THE HARVEST: the harvest buildings (lumberyard, quarry, farm) give up as many jobs as the
+        // defence calls for, so those workers are free for the guns and the posts (and the urgent loads). The other
+        // production keeps its workers.
+        const int drafted = glm::min(defence[t], harvestJobs[t]);
+        m_jobs[t] -= drafted;
+        m_harvestCut[t] = harvestJobs[t] > 0 ? (float)drafted / (float)harvestJobs[t] : 0.0f;
+        m_lightFull[t] = light[t] >= lightCap[t] * 0.98f; // (no light store at all: full - nothing to fill)
+        // How much the team needs munitions made, 0 .. 1: the empty share of its Ammo stores; all of it with a gun out.
+        m_ammoNeed[t] = gunEmpty[t] ? 1.0f : ammoCap[t] > 0.0f ? glm::clamp(1.0f - ammo[t] / ammoCap[t], 0.0f, 1.0f) : 0.0f;
     }
 }
 
@@ -314,17 +353,15 @@ void StructureSystem::tickProduction(float deltaSec)
             continue;
         }
 
-        // ---- income: the lumberyards and the quarries fill their OWN buffer (full = production stalls) at their
-        // yield's share of the full rate, the Base trickles minerals into its bank, fabricators convert (fuel -> minerals).
+        // ---- income: the Base trickles minerals into its bank, fabricators convert (fuel -> minerals). (The harvest
+        // buildings - Farm, Quarry, Lumberyard - make nothing here: their workers bring it in, tickGatherers.)
         const float staff = staffing(s.team < GameMaxTeams ? (uint8)s.team : (uint8)0); // the team's workers / jobs
-        if (ref.type == EStructureType::Lumberyard)
-            s.store[1] = glm::min(s.store[1] + m_settings.fuelRate * ref.yield * staff * dt, s.capacity[1]);
-        else if (ref.type == EStructureType::Quarry)
-            s.store[2] = glm::min(s.store[2] + m_settings.mineralRate * ref.yield * staff * dt, s.capacity[2]);
-        else if (ref.type == EStructureType::Fabricator && s.powered) // powered = it paid its wood last tick
+        if (ref.type == EStructureType::Fabricator && s.powered) // powered = it paid its wood last tick
             s.store[2] = glm::min(s.store[2] + m_settings.fabricatorMineralsPerSec * staff * dt, s.capacity[2]);
         else if (ref.type == EStructureType::Base)
-            s.store[2] = glm::min(s.store[2] + m_settings.mineralRate * m_settings.baseIncomeMult * dt, s.capacity[2]);
+            s.store[2] = glm::min(s.store[2] + m_settings.baseIncome * dt, s.capacity[2]);
+        else if (ref.type == EStructureType::House) // it eats (with none it gives one worker: houseWorkersOf)
+            s.store[GoodFood] = glm::max(s.store[GoodFood] - glm::max(m_settings.houseFoodPerMin, 0.0f) / 60.0f * dt, 0.0f);
         else if (ref.type == EStructureType::AmmoWorks)
         {
             // THE AMMO WORKS packs stone (by carrier) and light (its light link) into MUNITIONS in its own buffer, at
@@ -464,8 +501,14 @@ void StructureSystem::tickProduction(float deltaSec)
         f = 0.0f;
     for (float& m : m_minerals)
         m = 0.0f;
+    for (float& f : m_foodTotal)
+        f = 0.0f;
+    double lightSum = 0.0; // all the light in every structure's store (the use rate, below)
     for (const Ref& s : m_frame)
     {
+        lightSum += (double)s.state->store[0];
+        if (s.type == EStructureType::MineralSilo || s.type == EStructureType::Base) // the food in the stores (a Farm's buffer is on its way)
+            m_foodTotal[s.state->team] += s.state->store[GoodFood];
         // The HUD's "energy stored" counts DEDICATED storage only (the Crystal store, and the Beacon's own store) -
         // production buffers and consumer trickle buffers are working charge, not reserves.
         if (s.type == EStructureType::Battery || s.type == EStructureType::Base)
@@ -477,6 +520,26 @@ void StructureSystem::tickProduction(float deltaSec)
         if (s.type == EStructureType::MineralSilo || s.type == EStructureType::Base)
             m_minerals[s.state->team] += s.state->store[2];
         m_fuelTotal[s.state->team] += s.state->store[1];
+    }
+    // THE LIGHT RATES the HUD shows. IN: what the producers put into their stores this tick (above). OUT is MEASURED, not
+    // summed per user: the light that left the stores = in - the change of all the light held, since the last tick. So it
+    // counts every user, whatever code pays - the fields, the turret's shots, the medic's heal, the wards, the Ammo works,
+    // a player's staff - and a store that was destroyed with light in it. (A sum over the users missed those that pay
+    // outside this function.) Both are smoothed over ~2 s: a shot or a ward's hit is one tick's spike. A tick where the
+    // roster changed is not measured (a structure's store came or went).
+    if (deltaSec > 1e-6f)
+    {
+        constexpr float c_smoothSeconds = 2.0f;
+        const float blend = 1.0f - std::exp(-deltaSec / c_smoothSeconds);
+        m_genRateShown += (m_genRateTotal - m_genRateShown) * blend;
+        if (m_lightSumValid && m_lightSumRoster == m_frame.size())
+        {
+            const float used = glm::max(m_genRateTotal - (float)(lightSum - m_lightSum) / deltaSec, 0.0f);
+            m_useRateShown += (used - m_useRateShown) * blend;
+        }
+        m_lightSum = lightSum;
+        m_lightSumRoster = m_frame.size();
+        m_lightSumValid = true;
     }
 }
 
@@ -613,6 +676,25 @@ void StructureSystem::tickCannons(float deltaSec)
         }
         return false;
     };
+    // WHERE A CANNON AIMS for a target at `target`, seen from the gun at `from`: the target's place - or, with a wall or a
+    // gate right in front of the target on the gun's side (within c_wallNear: a demon that presses against the wall), a
+    // place "Aim past a wall" metres FARTHER along the line. The shell then falls behind the wall, into the ones that
+    // push from behind, and does not burst on the wall's top; the target is still in its splash.
+    const uint64 wallMask = PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate");
+    // outWall: there is such a wall - the shot then also starts at a HIGHER lob ("Higher lob past a wall": planLob's
+    // attempts, each 1.3x longer in the air), so the shell comes down steeper behind the wall.
+    const auto aimPointFor = [&](const glm::vec3& from, const glm::vec3& target, bool& outWall)
+    {
+        constexpr float c_wallNear = 3.0f, c_probeHeight = 0.6f;
+        outWall = false;
+        const glm::vec2 flat(target.x - from.x, target.z - from.z);
+        if (glm::length(flat) < 1e-3f)
+            return target;
+        const glm::vec2 dir = glm::normalize(flat);
+        const glm::vec3 probe = target + glm::vec3(0.0f, c_probeHeight, 0.0f);
+        outWall = Globals::physics.castRayClosest(probe, glm::vec3(-dir.x, 0.0f, -dir.y) * c_wallNear, wallMask, nullptr, true).hit;
+        return outWall ? target + glm::vec3(dir.x, 0.0f, dir.y) * glm::max(m_settings.cannonAimPastWall, 0.0f) : target;
+    };
     for (Ref& ref : m_frame)
     {
         if (!isGunType(ref.type))
@@ -639,12 +721,15 @@ void StructureSystem::tickCannons(float deltaSec)
             const glm::vec2 fwd = glm::length(glm::vec2(fwd3.x, fwd3.z)) > 1e-4f ? glm::normalize(glm::vec2(fwd3.x, fwd3.z)) : glm::vec2(0.0f, -1.0f);
             // The c_candidates NEAREST enemy units in the arc (kept sorted while the query streams them), then the nearest
             // of those a lob can reach: its HIGHEST lob clear (planLob's last attempt; the fire step picks the lowest
-            // clear one). None: no target - the gun holds rather than fire into its own wall. (A Ballista: the nearest
-            // one, no lob.)
+            // clear one). None: no target - the gun holds rather than fire into its own wall. (A Ballista: the
+            // strongest one, no lob.)
             constexpr int c_candidates = 4;
             struct Candidate { float distSq; Entity* entity; };
             Candidate nearest[c_candidates];
             int count = 0;
+            Entity* strongest = nullptr;
+            float strongestHealth = -1.0f, strongestDistSq = FLT_MAX;
+            bool strongestShielded = false;
             Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), range, SpatialLayer_Render, [&](uint64 user)
             {
                 Entity* other = reinterpret_cast<Entity*>(user);
@@ -657,6 +742,19 @@ void StructureSystem::tickCannons(float deltaSec)
                     return;
                 if (glm::dot(d, fwd) < cosHalfArc * std::sqrt(distSq))
                     return; // outside the arc
+                // A BALLISTA's target, by rank: FIRST a unit with a live SHIELD BUBBLE (it has a field emitter and its
+                // battery holds: a Bulwark, an Aegis, a Titan - the field shelters the units around it), then the
+                // STRONGEST (the most health when whole: a Giant before a Brute before the swarm), then the nearer one.
+                // So it takes a small unit only when nothing better is in its arc.
+                const bool shielded = ballista && getComponent<ForceComponent>(other) != nullptr && !u->shieldGone();
+                if (shielded != strongestShielded ? shielded
+                    : u->healthMax > strongestHealth || (u->healthMax == strongestHealth && distSq < strongestDistSq))
+                {
+                    strongest = other;
+                    strongestShielded = shielded;
+                    strongestHealth = u->healthMax;
+                    strongestDistSq = distSq;
+                }
                 if (count == c_candidates && distSq >= nearest[c_candidates - 1].distSq)
                     return;
                 int k = glm::min(count, c_candidates - 1);
@@ -665,20 +763,27 @@ void StructureSystem::tickCannons(float deltaSec)
                     nearest[k] = nearest[k - 1];
                 nearest[k] = { distSq, other };
             });
-            Entity* target = ballista && count > 0 ? nearest[0].entity : nullptr;
+            Entity* target = ballista ? strongest : nullptr;
+            glm::vec3 aimPoint = target ? glm::vec3(target->pos) : glm::vec3(0.0f); // (a Ballista: the target itself)
             for (int k = 0; k < count && !target; ++k)
             {
                 const glm::vec3 to = nearest[k].entity->pos - pos;
                 const glm::vec2 dir = glm::length(glm::vec2(to.x, to.z)) > 1e-4f ? glm::normalize(glm::vec2(to.x, to.z)) : fwd;
                 const glm::vec3 muzzle = pos + glm::vec3(dir.x * c_muzzleOut, c_muzzleHeight, dir.y * c_muzzleOut);
+                bool wall = false;
+                const glm::vec3 point = aimPointFor(pos, nearest[k].entity->pos, wall);
                 Lob lob;
-                if (planLob(muzzle, nearest[k].entity->pos, c_attempts - 1, lob))
+                if (planLob(muzzle, point, c_attempts - 1, lob))
+                {
                     target = nearest[k].entity;
+                    aimPoint = point;
+                    ref.cannonPastWall = wall;
+                }
             }
             ref.cannonHasTarget = target != nullptr;
             if (target)
             {
-                ref.cannonTargetPos = target->pos;
+                ref.cannonTargetPos = aimPoint; // (the shell's landing place; the gun turns to the target, on the same line)
                 const glm::vec3 local = glm::inverse(facing) * (target->pos - pos); // the bearing in the facing's frame
                 ref.cannonAimGoal = glm::clamp(std::atan2(-local.x, -local.z), -halfArc, halfArc);
             }
@@ -706,8 +811,10 @@ void StructureSystem::tickCannons(float deltaSec)
         }
         // The lowest lob whose whole arc is clear (planLob). None (the target moved behind a wall since the search): hold
         // the shot and look again at once - the search takes the next target a lob can reach.
+        // PAST A WALL the lob starts higher (the lower ones only when no higher one is clear).
         Lob lob;
-        if (!planLob(muzzle, ref.cannonTargetPos, 0, lob))
+        const int highFirst = ref.cannonPastWall ? glm::clamp(m_settings.cannonWallLobSteps, 0, c_attempts - 1) : 0;
+        if (!planLob(muzzle, ref.cannonTargetPos, highFirst, lob) && (highFirst == 0 || !planLob(muzzle, ref.cannonTargetPos, 0, lob)))
         {
             ref.cannonSeek = 0.0f;
             continue;
@@ -940,7 +1047,7 @@ void StructureSystem::drawBuilderStreams() const
 // ---------------------------------------------------------------- debug draw
 
 // buildMode: the player's build UI is open - the builders' and the towers' ranges show. armed: the type on the ghost
-// (Count = none) - the harvest ranges of the built yards show only while a yard of THAT kind is on the ghost, the light
+// (Count = none) - the harvest buildings' worker ranges show only while that building or its area is on the ghost, the light
 // hubs' link ranges only while a type that uses light is, the Healer's huts' reach only while a Healer's hut is, and the
 // armories' post range only while an Armory or a Mage tower is. selectedId: the selected structure (0 = none) - a
 // Healer's hut shows its reach, an armory (the Beacon too) its post range while it is selected.
@@ -977,13 +1084,24 @@ void StructureSystem::drawDebug(bool buildMode, EStructureType armed, uint32 sel
             ? glm::vec3(0.2f, 0.4f, 1.0f) : glm::vec3(1.0f, 0.6f, 0.15f);
         drawCircle(glm::vec3(node.pos.x, node.pos.y - c_nodeHeight + 0.3f, node.pos.z), 3.0f, packColor(base), 24);
     }
-    // The harvest range of the built yards of the kind on the ghost (where a new one would share with them): green =
-    // a lumberyard, grey = a quarry, dimmer with a lower yield.
+    // THE WORKERS' RANGE of the harvest buildings (how far they walk to a tile of their area): while that building or
+    // its area is on the ghost, or while the building is selected. In the area's colour.
     for (const Ref& s : m_frame)
-        if (isHarvestType(s.type) && s.type == armed && !s.state->blueprint)
-            drawCircle(s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type) - 0.3f, 0.0f), m_settings.harvestRadius,
-                packColor((s.type == EStructureType::Lumberyard ? glm::vec3(0.35f, 0.8f, 0.3f) : glm::vec3(0.7f, 0.7f, 0.75f))
-                    * glm::mix(0.35f, 0.8f, s.yield)), 48);
+    {
+        if (!isHarvestType(s.type))
+            continue;
+        const bool shown = s.type == armed || (isAreaType(armed) && areaKindOf(armed) == harvestAreaOf(s.type))
+            || (selectedId != 0 && s.state->structureId == selectedId);
+        if (shown)
+            drawGroundRing(s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type), 0.0f), m_settings.gatherRange,
+                packColor(areaColor(harvestAreaOf(s.type)) * (s.state->blueprint ? 0.5f : 1.0f)), 64);
+    }
+    // THE BASE'S LAND (the sandbox world, in build mode): the circle the team builds in.
+    if (buildMode && m_baseLand)
+        for (const Ref& s : m_frame)
+            if (s.type == EStructureType::Base)
+                drawGroundRing(s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type), 0.0f), m_settings.baseBuildRadius,
+                    packColor(glm::vec3(1.0f, 0.85f, 0.4f)), 128);
 
     // THE LIGHT HUBS' LINK RANGE, while a type that uses light is on the ghost: a gold ring around each built Crystal
     // store, the Beacon and each Lens, at the distance the armed type links over (the same choice as

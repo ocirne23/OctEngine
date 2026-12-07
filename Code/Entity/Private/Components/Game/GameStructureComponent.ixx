@@ -46,8 +46,8 @@ export struct GameStructureComponent
     float meleeRadius = 1.0f;
     float bubbleRadius = 0.0f; // active emitters, game-stamped (main-write, worker-read): shield-less
                                // units take field damage inside it when the bake is off
-    static constexpr int NumStores = 4;
-    float store[NumStores] = {};    // energy, fuel, minerals, munitions (the last moves by carrier only, never on a cable)
+    static constexpr int NumStores = 5;
+    float store[NumStores] = {};    // energy, fuel, minerals, munitions, food (the last two move by carrier only, never on a cable)
     float capacity[NumStores] = {}; // 0 = this structure does not carry the good; game-stamped per tick
     uint8 attachedMask = 0;    // bit m = a cable network of medium m touches this structure
     uint8 storePriority = 0;   // stores: the game's EStorePriority (0 Balance, 1 Fill, 2 Drain) - a player order, synced/saved by the game
@@ -59,7 +59,7 @@ export struct GameStructureComponent
     static constexpr int MaxRoutePoints = 6;
     struct BarracksData
     {
-        // No spawn timer: the energy store IS the build bar (capacity = spawnCost).
+        // No spawn timer: the FOOD store IS the build bar (capacity = spawnCost).
         int population;     // += spawnPop per spawn decision, -= popCost by the game per death event
         int popCap;         // own allowance + linked houses, game-stamped each tick
         uint8 unitType;     // the produced type (a player order - synced/saved by the game)

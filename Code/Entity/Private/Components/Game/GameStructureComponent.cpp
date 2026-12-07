@@ -77,11 +77,12 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
     {
         entity.setProfiled(); // latched here: machineKind is stamped by the game AFTER spawn
         BarracksData& b = barracks;
-        // The store fills at the capped cable intake; full = a unit. The epsilon covers a fill that
-        // lands a rounding step short of the cap.
-        if (b.population + (int)b.spawnPop <= b.popCap && store[0] >= b.spawnCost - 0.01f)
+        // THE FOOD STORE is the build bar (its capacity = the unit's cost; the carriers fill it): full = a unit. The epsilon
+        // covers a fill that lands a rounding step short of the cap.
+        constexpr int c_food = NumStores - 1;
+        if (b.population + (int)b.spawnPop <= b.popCap && store[c_food] >= b.spawnCost - 0.01f)
         {
-            store[0] = glm::max(store[0] - b.spawnCost, 0.0f); // refunded by the game on spawn fail
+            store[c_food] = glm::max(store[c_food] - b.spawnCost, 0.0f); // refunded by the game on spawn fail
             b.population += b.spawnPop;
             const std::lock_guard<std::mutex> lock(g_structureEventMutex);
             g_spawnRequests.push_back(structureId);

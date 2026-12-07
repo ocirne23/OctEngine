@@ -446,7 +446,7 @@ All docs live in `Docs/Context/<Lib>/`, NOT next to the code.
 | [Game](../Docs/Context/Game/CONTEXT.md) | The game: the architecture rule, partitions, the frame (the three ticks), the world, determinism, save / load. **Read it first; the topic files below hold the rest** |
 | ↳ [Modes](../Docs/Context/Game/Modes.md) | Co-op (the sandbox world: Base site, third-person player, crosshair aim, the light rules, teams, the night waves, the spawn blob) and PvP (arenas, teams, structure damage) |
 | ↳ [Sync](../Docs/Context/Game/Sync.md) | Multiplayer sync: the sync layers, the game blob, player capsules, client intents |
-| ↳ [Economy](../Docs/Context/Game/Economy.md) | The cable transport, physical cables, construction, grid placement |
+| ↳ [Economy](../Docs/Context/Game/Economy.md) | **The Base's land** (the player-placed Base, the build radius), **the areas and the harvest** (painted Field / Mine / Timber tiles, the workers on them, food), the cable transport, physical cables, construction, grid placement |
 | ↳ [Hotbar](../Docs/Context/Game/Hotbar.md) | The RTS grid hotbar pages, bases, structure health + labels, unit selection, interaction modes |
 | ↳ [Units](../Docs/Context/Game/Units.md) | Units (split, targets, damage, far tick, parked spawns) and the player (the shield battery) |
 | ↳ [Ship](../Docs/Context/Game/Ship.md) | **The players' flying ship**: the kinematic deck, the flight model, the sea rule, boarding and the helm |
@@ -601,8 +601,10 @@ Checked-in inputs for repeatable runs:
 * `*.txt` game saves — the F9 format: structures (cable segments included), units, and the co-op wave / trickle
   state — for `--scenario <path>` and `Tools/profile.ps1`. The only save now is `coop-base.txt`, a co-op match in the
   sandbox world (the first night) — **the co-op scenario**. A co-op scenario loads as saved, with NO march order
-  (`runScenario` skips it when `--coop`), once the Base site exists:
+  (`runScenario` skips it when `--coop`), once the start site exists:
   `Tools/profile.ps1 -Game -Server -AppArgs "--coop" -Scenario "Scenarios/coop-base.txt" -ScenarioAt 2 -After 30`.
+  **`coop-base.txt` holds its Base on the ship's deck, which is not loaded** (the players place the Base on the land):
+  it runs with no Base, so no new wave comes, until it is saved again with a placed Base.
   **`profile.ps1`'s `-Scenario` default (`march-64-units.txt`) no longer exists**: pass `-Scenario` explicitly.
 * `*.tweaks` override files for `--tweaks <path>`. `cpu-profile.tweaks` = GPU features off.
 * `script-editor-typing.txt` — `ScriptEditorSim --check`: key programs and the line each must produce.

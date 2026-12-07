@@ -1,0 +1,10 @@
+# A MINE tile that REGROWS (Areas.cpp: its load was taken): a small dark plate in place of areaMine.pre until the
+# tile is ready again. Render only. Its origin is on the ground.
+Prefab gameAreaMineUsed
+	Component Render
+		ObjectContainer baseshapes
+		Node Plane
+		Type StaticMesh
+		Color 0.14 0.14 0.17
+		Position 0 0.05 0
+		Scale 0.4

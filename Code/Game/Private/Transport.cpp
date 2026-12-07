@@ -32,6 +32,10 @@ StructureSystem::ETransportRole StructureSystem::transportRoleOf(EStructureType 
         if (t == EStructureType::Quarry || t == EStructureType::Fabricator) return R::Producer;
         if (t == EStructureType::Base || t == EStructureType::MineralSilo) return R::Storage;
         return R::Consumer;
+    case GoodFood: // food (carriers only): the Farm makes it, the Storehouse banks it
+        if (t == EStructureType::Farm) return R::Producer;
+        if (t == EStructureType::MineralSilo || t == EStructureType::Base) return R::Storage;
+        return R::Consumer;
     default: // munitions (GoodMunitions: carriers only, no cable carries them)
         if (t == EStructureType::AmmoWorks) return R::Producer;
         if (t == EStructureType::AmmoStore) return R::Storage;
@@ -47,11 +51,9 @@ void StructureSystem::addTransportSlot(int buildingIdx, int medium, uint32 node)
     slot.node = node;
     slot.medium = (uint8)medium;
     slot.role = transportRoleOf(ref.type, medium);
-    // METERED machines: the barracks' build rate and the turret's fire cadence are their cable
-    // INTAKE - the store fills at that rate however many segments feed the junction.
-    if (medium == 0 && isBarracksType(ref.type))
-        slot.intakePerSec = m_settings.barracksEnergyIntake;
-    else if (medium == 0 && ref.type == EStructureType::Turret)
+    // METERED machines: the turret's fire cadence is its cable INTAKE - the store fills at that
+    // rate however many segments feed the junction.
+    if (medium == 0 && ref.type == EStructureType::Turret)
         slot.intakePerSec = Globals::settings.game.structureParams.turretShotEnergy
             / glm::max(Globals::settings.game.structureParams.turretFireInterval, 1e-3f);
     else if (medium == 0 && isWardType(ref.type))

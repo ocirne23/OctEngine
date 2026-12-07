@@ -177,32 +177,74 @@ void GameMatch::tickWaves(float deltaSec)
     rollNextWave();
 }
 
-// THE WEATHER (co-op, authority; "Game/Weather"): a night may bring a storm - its precipitation and a colder (or warmer)
-// air go into the Synced "Weather" rows, so every peer builds the same snowpack - and the dawn clears both. Whether it
-// falls as rain or snow is the climate's (the renderer splits it by the air temperature). Only the authority rolls, so
-// the plain RNG is fine here (the values travel, the rolls do not).
-void GameMatch::setCoopWeather(bool night)
+// THE WEATHER (co-op, authority; "Game/Weather"). The values go into the Synced "Weather" rows, so every peer builds the
+// same snowpack. Whether it falls as rain or snow is the climate's (the renderer splits it by the air temperature). Only
+// the authority rolls, so the plain RNG is fine here (the values travel, the rolls do not).
+// THE AIR: a night is colder (or warmer) by a random offset, rolled at dusk; the dawn clears it. The match's end clears
+// the precipitation too (night false).
+void GameMatch::setCoopWeather(bool night, bool matchEnd)
 {
     if (!m_settings.coopWeather)
         return;
     WeatherSettings& w = Globals::settings.weather;
     if (night)
     {
-        const bool storm = glm::linearRand(0.0f, 1.0f) < glm::clamp(m_settings.stormChance, 0.0f, 1.0f);
-        const float lo = glm::clamp(glm::min(m_settings.stormMin, m_settings.stormMax), 0.0f, 1.0f);
-        const float hi = glm::clamp(glm::max(m_settings.stormMin, m_settings.stormMax), 0.0f, 1.0f);
-        w.precipitation = storm ? glm::linearRand(lo, hi) : 0.0f;
         w.temperatureOffset = glm::linearRand(glm::min(m_settings.nightColdMin, m_settings.nightColdMax),
                                               glm::max(m_settings.nightColdMin, m_settings.nightColdMax));
-        Log::info(oc::format("Co-op: the night's weather: precipitation {:.2f}, air {:+.1f} C", w.precipitation, w.temperatureOffset));
+        Log::info(oc::format("Co-op: the night's air {:+.1f} C", w.temperatureOffset));
     }
     else
     {
-        w.precipitation = 0.0f;
         w.temperatureOffset = 0.0f;
+        if (matchEnd) // dry (a dawn leaves the running spell's rain: tickCoopWeather)
+        {
+            w.precipitation = 0.0f;
+            Tweak::notifyChanged(w.precipitation);
+        }
     }
-    Tweak::notifyChanged(w.precipitation);
     Tweak::notifyChanged(w.temperatureOffset);
+}
+
+// THE PRECIPITATION comes in SPELLS: each lasts a random time ("Spell min / max (s)") and is DRY, or WET by the chance
+// of the time of day ("Rain chance at night" / "by day"), its strength between "Rain min" and "Rain max" by the SQUARE of
+// the roll (mostly light, now and then a storm). The row eases to the spell's value in 1 s steps over c_easeSeconds, so
+// a shower comes and goes. A dusk or a dawn ends the running spell: the new time of day rolls its own.
+void GameMatch::tickCoopWeather(float deltaSec)
+{
+    const int night = Globals::settings.sky.sunHeight() < 0.0f ? 1 : 0;
+    if (night != m_weatherNight)
+    {
+        const bool first = m_weatherNight < 0;
+        m_weatherNight = night;
+        setCoopWeather(night != 0);
+        m_weatherSpell = 0.0f;
+        if (first) // a new match, a load: from the row as it is
+            m_weatherTarget = Globals::settings.weather.precipitation;
+    }
+    if (!m_settings.coopWeather)
+        return;
+    m_weatherSpell -= deltaSec;
+    if (m_weatherSpell <= 0.0f)
+    {
+        m_weatherSpell = glm::linearRand(glm::min(m_settings.weatherSpellMin, m_settings.weatherSpellMax),
+                                         glm::max(m_settings.weatherSpellMin, m_settings.weatherSpellMax));
+        const float chance = glm::clamp(night ? m_settings.rainChanceNight : m_settings.rainChanceDay, 0.0f, 1.0f);
+        const float lo = glm::clamp(glm::min(m_settings.rainMin, m_settings.rainMax), 0.0f, 1.0f);
+        const float hi = glm::clamp(glm::max(m_settings.rainMin, m_settings.rainMax), 0.0f, 1.0f);
+        const float roll = glm::linearRand(0.0f, 1.0f);
+        m_weatherTarget = glm::linearRand(0.0f, 1.0f) < chance ? lo + (hi - lo) * roll * roll : 0.0f;
+        Log::info(oc::format("Co-op: the weather: precipitation {:.2f} for {:.0f} s", m_weatherTarget, m_weatherSpell));
+    }
+    constexpr float c_easeSeconds = 12.0f, c_stepSeconds = 1.0f;
+    m_weatherStep -= deltaSec;
+    WeatherSettings& w = Globals::settings.weather;
+    if (m_weatherStep > 0.0f || w.precipitation == m_weatherTarget)
+        return;
+    m_weatherStep = c_stepSeconds;
+    const float step = c_stepSeconds / c_easeSeconds;
+    w.precipitation = glm::abs(m_weatherTarget - w.precipitation) <= step ? m_weatherTarget
+        : w.precipitation + (m_weatherTarget > w.precipitation ? step : -step);
+    Tweak::notifyChanged(w.precipitation);
 }
 
 int GameMatch::waveLevel() const
@@ -403,14 +445,16 @@ void GameMatch::tickBeacon(float deltaSec)
     else if (night < glm::clamp(m_settings.beaconOffShroud, 0.0f, 0.99f))
         m_beaconLit = false;
     const bool lit = m_beaconLit;
+    // THE TIP RISES FROM THE FIRST MOMENT: the climb runs WITH the glow, over both times together (the beam brightens
+    // while it grows). Tried the glow first with the beam held short, then the climb: the beam stood still for the glow's
+    // time before it moved.
     const float glowStep = dt / glm::max(m_settings.beaconGlowSeconds, 0.01f);
-    const float climbStep = dt / glm::max(m_settings.beaconClimbSeconds, 0.01f);
+    const float climbStep = dt / glm::max(m_settings.beaconGlowSeconds + m_settings.beaconClimbSeconds, 0.01f);
     const float pierceStep = dt / glm::max(m_settings.beaconPierceSeconds, 0.1f);
     if (lit)
     {
-        if (m_beaconGlow < 1.0f)
-            m_beaconGlow = glm::min(m_beaconGlow + glowStep, 1.0f);
-        else if (m_beaconClimb < 1.0f)
+        m_beaconGlow = glm::min(m_beaconGlow + glowStep, 1.0f);
+        if (m_beaconClimb < 1.0f)
             m_beaconClimb = glm::min(m_beaconClimb + climbStep, 1.0f);
         else
             m_beaconIgnite = glm::min(m_beaconIgnite + pierceStep, 1.0f);
@@ -465,10 +509,12 @@ void GameMatch::tickBeacon(float deltaSec)
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     const float fullHeight = glm::max(m_settings.beaconBeamHeight, 50.0f);
     const float toClouds = glm::clamp(clouds.bottom - basePos.y, 50.0f, fullHeight);
-    // The tip's height grows GEOMETRICALLY (a constant factor per second): slow near the ground, faster in the sky.
-    constexpr float c_glowHeight = 8.0f; // the short beam of the glow step
-    const float climbed = c_glowHeight * std::pow(toClouds / c_glowHeight, m_beaconClimb);
-    const float height = climbed * std::pow(fullHeight / climbed, pierce);
+    // The tip's height grows GEOMETRICALLY (a constant factor per second): slow near the ground, faster in the sky -
+    // from c_startHeight up to the cloud base (the climb), then on to the full height over the first quarter of the
+    // pierce. Both by a LINEAR progress: an eased one (the hole's smoothstep) held the tip still at the cloud base.
+    constexpr float c_startHeight = 2.0f;
+    const float climbed = c_startHeight * std::pow(toClouds / c_startHeight, m_beaconClimb);
+    const float height = climbed * std::pow(fullHeight / climbed, glm::clamp(m_beaconIgnite / 0.25f, 0.0f, 1.0f));
     const glm::vec3 foot = basePos + up * 3.2f; // over the Base's crown, under its diamond, which floats INSIDE the beam (base.pre)
     // The tall beam is the glow in the air ALONE (addBeamColumn: not in the light grid, which holds every 32 m grid in a
     // light's range - the tall beam with its range took gigabytes of it). Its light on surfaces is the point light above.
@@ -644,31 +690,29 @@ int GameMatch::physicsFocus(glm::vec3* out, int maxPoints) const
     return count;
 }
 
-// THE ENEMY OUTPOSTS: "Count" dark beacons on a regular polygon "Distance from the Base" out (8 = the octagon, turned
-// half a step so none stands due north / east). Every instance makes the same ring from the Base's position. Each is
-// an enemy source of the faction layer (tickFaction) and draws a violet beam (a glow-only column: no light record).
-// Its BUILDING needs the ground's height, and the terrain collider exists only near a camera: a site with no building
-// is probed once a second and gets it when the ray first hits.
+// THE ENEMY OUTPOSTS: "Count" dark beams on a regular polygon "Distance from the Base" out (8 = the octagon, turned
+// half a step so none stands due north / east) around the Base THE PLAYERS PLACED. Every instance makes the same ring
+// from the Base's position; another Base position (a load) makes a new ring. A site has NO building: it is an enemy
+// source of the faction layer (tickFaction) and, AT NIGHT, a violet beam (a glow-only column: no light record) that
+// comes up and goes with the shroud's night. A site's ground height: the terrain collider's where it is, else the
+// coarse ground's, probed again once a second.
 void GameMatch::tickOutposts(float deltaSec, const glm::vec3* basePos)
 {
     const GameFactionSettings& s = Globals::settings.game.faction;
-    if (!s.outpostsEnabled)
+    if (!s.outpostsEnabled || !basePos)
     {
-        for (EnemyOutpost& outpost : m_outposts)
-            if (outpost.entity)
-                Globals::world.removeRootEntity(outpost.entity.get());
-        m_outposts.clear();
+        m_outposts.clear(); // off, or no Base (yet): no ring
         return;
     }
-    if (m_outposts.empty())
+    if (m_outposts.empty() || glm::distance(glm::vec2(basePos->x, basePos->z), glm::vec2(m_outpostBase.x, m_outpostBase.z)) > 1.0f)
     {
-        if (!basePos)
-            return;
+        m_outposts.clear();
+        m_outpostBase = *basePos;
         const int count = glm::clamp(s.outpostCount, 1, 16);
         for (int i = 0; i < count; ++i)
         {
             const float angle = ((float)i + 0.5f) * glm::two_pi<float>() / (float)count;
-            m_outposts.push_back({ *basePos + glm::vec3(std::cos(angle), 0.0f, std::sin(angle)) * s.outpostDistance, EntityPtr() });
+            m_outposts.push_back({ *basePos + glm::vec3(std::cos(angle), 0.0f, std::sin(angle)) * s.outpostDistance, false });
         }
         m_outpostGroundTimer = 0.0f;
     }
@@ -677,30 +721,23 @@ void GameMatch::tickOutposts(float deltaSec, const glm::vec3* basePos)
     const bool probe = m_outpostGroundTimer <= 0.0f;
     if (probe)
         m_outpostGroundTimer = 1.0f;
+    const float night = glm::clamp(shroudNight(m_settings.shroudDuskSunHeight), 0.0f, 1.0f); // the beams are the night's
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::vec3 violet(0.6f, 0.15f, 1.0f);
     for (EnemyOutpost& outpost : m_outposts)
     {
-        if (probe && !outpost.entity)
+        if (probe && !outpost.ground)
         {
             constexpr float c_noGround = -1.0e30f;
-            const float y = m_structures.groundHeightAt(outpost.pos.x, outpost.pos.z, c_noGround); // the collider's EXACT height only: a building
-            if (y > c_noGround * 0.5f)
-            {
-                outpost.pos.y = y + 3.0f; // the prefab's origin is 3 m over its ground (the Base's box)
-                outpost.entity = Globals::world.spawnAssetFile("Entities/Game/enemyOutpost.pre", Transform(outpost.pos), true);
-                if (outpost.entity)
-                {
-                    outpost.entity->setName("Enemy outpost");
-                    Globals::world.addRootEntity(outpost.entity);
-                }
-            }
+            const float y = m_structures.groundHeightAt(outpost.pos.x, outpost.pos.z, c_noGround);
+            outpost.ground = y > c_noGround * 0.5f;
+            outpost.pos.y = outpost.ground ? y : groundY(outpost.pos.x, outpost.pos.z, basePos->y);
         }
-        if (s.outpostBeamIntensity > 0.0f)
+        if (s.outpostBeamIntensity * night > 0.01f)
         {
             const float height = glm::max(s.outpostBeamHeight, 10.0f);
-            Globals::rendererVK.addBeamColumn(BeamLight(outpost.pos + up * (3.2f + height * 0.5f), glm::max(s.outpostBeamRange, 1.0f), violet,
-                s.outpostBeamIntensity, up, glm::max(s.outpostBeamRadius, 0.05f), height, height * glm::clamp(s.outpostBeamTipFade, 0.0f, 1.0f)));
+            Globals::rendererVK.addBeamColumn(BeamLight(outpost.pos + up * (height * 0.5f), glm::max(s.outpostBeamRange, 1.0f), violet,
+                s.outpostBeamIntensity * night, up, glm::max(s.outpostBeamRadius, 0.05f), height, height * glm::clamp(s.outpostBeamTipFade, 0.0f, 1.0f)));
         }
     }
 }
@@ -1113,22 +1150,55 @@ void GameMatch::queueWave()
     // TYPES: every weight x cost^a, with a (0 .. 4, bisection) the smallest that brings the mean cost per body to
     // points / bodies - the recipe keeps its character, the elites take its points. First the elite pool the night has
     // unlocked joins at a tiny weight (a swarm recipe has nothing costly to shift to).
+    // THE LOW-TIER MASS (every wave): the FODDER types - Swarm, Runner, Grunt - keep at least "Low-tier share of a wave's
+    // bodies" of the bodies, whatever the recipe and the shift do: the shift then works on the OTHER types only (it makes
+    // them costlier, to pay for the mass), and a recipe with too few fodder bodies gets more of them. So an elite recipe
+    // (a brute wall, an elite guard, a titan) is a horde with its elites in it, not a handful of elites. A recipe with
+    // no fodder type gets the Swarm.
     if (m_wavePendingBudget > 0.0f)
     {
         const int waveMax = glm::max(m_settings.waveMaxBodies, 8);
         const int maxBodies = glm::clamp(m_settings.waveTargetAlive - aiAlive, waveMax / 8, waveMax);
-        const auto meanCost = [&](float a)
+        const float fodderFloor = glm::clamp(m_settings.waveFodderShare, 0.0f, 0.95f);
+        const auto isFodder = [&](ENpcType type)
         {
-            float weight = 0.0f, cost = 0.0f;
+            return fodderFloor > 0.0f && (type == ENpcType::Swarm || type == ENpcType::Runner || type == ENpcType::Grunt);
+        };
+        if (fodderFloor > 0.0f && m_waveMix.size() < m_waveMix.capacity())
+        {
+            bool any = false;
+            for (const WaveMixEntry& e : m_waveMix)
+                any |= isFodder(e.type);
+            if (!any)
+                m_waveMix.push_back({ ENpcType::Swarm, 1e-4f }); // (its share is set below)
+        }
+        // The mix at shift `a`: the mean cost per body, and (outFodderScale) the factor on the fodder's weights that
+        // gives them their share of the bodies (1 = they have it already).
+        const auto meanCost = [&](float a, float* outFodderScale = nullptr)
+        {
+            float fodderWeight = 0.0f, fodderCost = 0.0f, restWeight = 0.0f, restCost = 0.0f;
             for (const WaveMixEntry& e : m_waveMix)
             {
+                if (isFodder(e.type))
+                {
+                    fodderWeight += e.weight;
+                    fodderCost += e.weight * waveCostOf(e.type);
+                    continue;
+                }
                 const float w = e.weight * std::pow(waveCostOf(e.type), a);
-                weight += w;
-                cost += w * waveCostOf(e.type);
+                restWeight += w;
+                restCost += w * waveCostOf(e.type);
             }
-            return weight > 0.0f ? cost / weight : 1.0f;
+            float scale = 1.0f;
+            if (fodderWeight > 0.0f && restWeight > 0.0f && fodderWeight < fodderFloor * (fodderWeight + restWeight))
+                scale = fodderFloor * restWeight / ((1.0f - fodderFloor) * fodderWeight);
+            if (outFodderScale)
+                *outFodderScale = scale;
+            const float weight = fodderWeight * scale + restWeight;
+            return weight > 0.0f ? (fodderCost * scale + restCost) / weight : 1.0f;
         };
         const float wantedCost = m_wavePendingBudget / (float)maxBodies;
+        float shift = 0.0f;
         if (meanCost(0.0f) < wantedCost)
         {
             constexpr float c_poolWeight = 0.01f;
@@ -1150,9 +1220,12 @@ void GameMatch::queueWave()
                     const float mid = 0.5f * (lo + hi);
                     (meanCost(mid) < wantedCost ? lo : hi) = mid;
                 }
-            for (WaveMixEntry& e : m_waveMix)
-                e.weight *= std::pow(waveCostOf(e.type), hi);
+            shift = hi;
         }
+        float fodderScale = 1.0f;
+        meanCost(shift, &fodderScale);
+        for (WaveMixEntry& e : m_waveMix)
+            e.weight *= isFodder(e.type) ? fodderScale : std::pow(waveCostOf(e.type), shift);
     }
     // Size the blob for EVERYTHING still queued (a previous wave's tail included) - once, with the
     // mix that will spend it, so the density holds from the first body to the last.

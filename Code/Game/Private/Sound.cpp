@@ -113,6 +113,7 @@ namespace
             return EGameSound::LoopFire;
         case EStructureType::Lumberyard:
         case EStructureType::Quarry:
+        case EStructureType::Farm:
         case EStructureType::Fabricator:
             return EGameSound::LoopWorks;
         default:

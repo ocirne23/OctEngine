@@ -129,11 +129,12 @@ public:
         m_structures.setGroundSource(source);
         Globals::settings.game.unitParams.farGround = m_sandboxWorld ? source : nullptr;
     }
-    // THE HARVEST SURVEY (the Lumberyard and the Quarry; see StructureSystem's THE HARVEST). The source is the App's:
-    // the trees and the rocks in a circle, from the world's tree records. Those are readable at ONE point of the frame
-    // only (after the procedural updates, before the tree world's bookkeeping job is kicked), so the ghost never asks
-    // by itself: it leaves its position in m_harvestProbe, and main.cpp calls surveyHarvest at that point. The answer
-    // is on the ghost one frame later.
+    // THE SURVEY (the world's trees and rocks; see StructureSystem's THE WORLD'S TREES AND ROCKS). The source is the
+    // App's: the trees and the rocks in a circle, from the world's tree records. Those are readable at ONE point of the
+    // frame only (after the procedural updates, before the tree world's bookkeeping job is kicked), so the build input
+    // never reads them by itself: it leaves its circle in m_survey (askSurvey), and main.cpp calls surveyHarvest at that
+    // point. The answer is there one frame later. Who asks: the Base's ghost (what its land holds) and an area box
+    // (which of its tiles fit).
     void setHarvestSource(StructureSystem::HarvestSource source) { m_structures.setHarvestSource(source); }
     void surveyHarvest();
 
@@ -175,7 +176,7 @@ public:
 
     bool escWouldCancel() const
     {
-        return m_wallPlacing || m_cablePainting
+        return m_wallPlacing || m_cablePainting || m_areaDragging
             || m_buildSelection >= 0 || m_buildCategory >= 0 || m_mode != EPlayerMode::Select;
     }
 
@@ -186,7 +187,7 @@ private:
         bool affordable = false;
         glm::vec3 pos{ 0.0f }; // the snapped GROUND point (y = the height the structure stands on)
         EStructureType type = EStructureType::Emitter;
-        float yield = 1.0f; // Lumberyard / Quarry: the survey's yield at pos (m_harvestProbe); affordable only once it is known
+        StructureSystem::EBaseFit base = StructureSystem::EBaseFit::Ok; // the Base's land (the sandbox world), or a second Base
         StructureSystem::EGroundFit ground = StructureSystem::EGroundFit::Ok; // the sandbox world's ground test
         bool ship = false;         // the aim is on the ship's deck: local is the snapped ship-local ground point
         glm::vec3 local{ 0.0f };
@@ -200,24 +201,37 @@ private:
     // A ROAD cell over water is a BRIDGE: the piece the armed type becomes at a snapped cell. The road's ghost and
     // its paint stroke go through it, so a road painted across a river bridges it by itself.
     EStructureType roadPieceAt(EStructureType armed, const glm::vec3& snapped) const;
-    // The armed Lumberyard / Quarry ghost's survey (surveyHarvest): asked for `pos`, answered one frame later.
-    struct HarvestProbe
+    // The survey probe (surveyHarvest): one circle, asked this frame, answered at the survey point of the frame.
+    struct SurveyProbe
     {
-        EStructureType type = EStructureType::Count; // Count = nothing asked
-        glm::vec3 pos{ 0.0f };
-        float yield = 0.0f;
-        bool wanted = false; // a ghost asked this frame
-        bool known = false;  // yield is the answer for (type, pos)
+        glm::vec2 centre{ 0.0f };
+        float radius = 0.0f;
+        bool wanted = false; // asked this frame
+        bool known = false;  // records is the answer for (centre, radius)
+        oc::vector<StructureSystem::SurveyRecord> records;
     };
-    HarvestProbe m_harvestProbe;
-    int m_frameYield = -2; // this frame's harvest ghost: percent, -1 = surveying, -2 = no such ghost
-    int m_shownYield = -2; // what the HUD's "Yield" line shows
-    glm::vec3 m_yieldGhostPos{ 0.0f }; // where that ghost stands: the labels pass writes the same yield over it
-    void showYield(int percent);
+    SurveyProbe m_survey;
+    // The records in the circle, or null while the answer is not there yet (the circle is then asked for). The flat
+    // maps have no source: always the (empty) answer.
+    const oc::vector<StructureSystem::SurveyRecord>* askSurvey(const glm::vec2& centre, float radius);
+    // AN AREA BOX (an area item armed: updateAreaPaint): the press anchors a corner, the drag sizes the box, the release
+    // paints every tile of it that fits (Shift held at the press: it erases the team's tiles in the box instead).
+    bool m_areaDragging = false;
+    bool m_areaErase = false;
+    glm::ivec2 m_areaStart{ 0 };
+    void updateAreaPaint(const Camera& camera, EStructureType armed, bool confirmEdge, bool cancelEdge);
+    void requestAreaOp(const StructureSystem::AreaOp& op);
+    void sendAreaOp(const StructureSystem::AreaOp& op) const; // GAr, to every client
+    void sendAllAreas() const;                                // every tile as GAr row runs (a join, a load)
+    // The build input's second HUD line ("Land": what the Base's ghost would hold, an area box's tiles), kept to the
+    // frames that set it.
+    oc::string m_frameBuildNote;
+    oc::string m_shownBuildNote;
+    void showBuildNote();
     // The sandbox world's ground test on a snapped position (always true on the flat maps): p.y = the stand height.
     bool fitGround(EStructureType type, glm::vec3& p, const glm::quat& rot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) const;
-    StructureSystem::EGroundFit m_frameGroundFit = StructureSystem::EGroundFit::Ok; // this frame's refused ghost
-    StructureSystem::EGroundFit m_shownGroundFit = StructureSystem::EGroundFit::Ok; // what the HUD line shows
+    const char* m_frameBuildReason = ""; // this frame's refused ghost: why (a static string; "" = none)
+    const char* m_shownBuildReason = ""; // what the HUD line shows
     // Cursor ray vs colliders/ground plane. The sandbox world: the SHIP's deck when the ray meets it before the terrain
     // (onDeck set; outPos on the deck top).
     bool aimGroundPoint(const Camera& camera, glm::vec3& outPos, bool* onDeck = nullptr) const;
@@ -328,12 +342,12 @@ private:
     bool m_hasShipHome = false;
     glm::vec3 m_shipHome{ 0.0f };
     int m_shipHomeTurns = 0;
-    void requestShipPlace(EStructureType type, const glm::vec3& local, float yield, int turn = 0); // turn: a rotated placement (eighths, relative to the ship)
+    void requestShipPlace(EStructureType type, const glm::vec3& local, int turn = 0); // turn: a rotated placement (eighths, relative to the ship)
     void drawShipGhost(EStructureType type, const glm::vec3& local, uint32 color) const;
     // Where a wave marches: the nearest own building on the land from `origin` (one on a flying ship is out of reach),
     // else the ground under the ship (else the Base site).
     glm::vec3 waveTargetFrom(const glm::vec3& origin) const;
-    void requestPlace(EStructureType type, const glm::vec3& pos, float yield, const glm::vec3& facing);
+    void requestPlace(EStructureType type, const glm::vec3& pos, const glm::vec3& facing);
     void requestDemolish(uint32 id);
     void requestSetRoute(uint32 id, oc::span<const glm::vec3> points); // barracks waypoints
     void sendRoute(int index); // server: GRt broadcast (mirror + join replay)
@@ -514,9 +528,10 @@ private:
     void stepSelection(int direction);
     void refreshBuildBar();        // the sandbox world's hotbar (refreshBuildHotbar's other half)
     int buildBarPage() const;      // the page the bar shows: the armed one, else the last used
-    bool m_buildKeyWasDown[4] = {}; // Tab, Q, E, X edges
+    bool m_buildKeyWasDown[4] = {}; // Tab, Q, E, G edges
+    bool m_pageKeyWasDown[6] = {};  // Z X C V B N edges: the build pages (c_buildBarTabs)
     bool m_flyKeyWasDown = false;   // F3 edge (the fly camera)
-    int m_pageSelection[5] = {};    // the last armed item of each page (c_buildBarTabs)
+    int m_pageSelection[6] = {};    // the last armed item of each page (c_buildBarTabs)
     int m_lastPage = 0;
     // A ROTATED placement (isRotatedPlacement: the Cannon): its facing in eighths of a turn; R turns it (the ghost shows
     // the arc it fires in). Kept across placements.
@@ -597,7 +612,8 @@ private:
     EPvpMap m_pvpMap = EPvpMap::Lane; // PvP arena (setPvpMap; clients follow GMp)
     glm::vec2 m_pvpInterior{ 65.0f, 20.0f }; // the arena's open half-extents (placement bounds)
     void tickWaves(float deltaSec);  // authority: the wave clock
-    void setCoopWeather(bool night); // authority, at dusk / dawn (update's m_weatherNight): the night's weather into the Synced "Weather" rows
+    void setCoopWeather(bool night, bool matchEnd = false); // authority, at dusk / dawn (tickCoopWeather's edge): the night's air into the Synced "Weather" rows; dawn and the match's end clear the weather
+    void tickCoopWeather(float deltaSec); // authority: the weather's spells (dry / wet, a random time each), eased into the "Weather" rows
     void queueWave();                // pick a compass direction, size the swarm, seed its lane
     void tickCoopSpawns();           // trickle: the wave's spawns on a per-frame budget
     // THE RAIDERS (authority, ~1 s): an idle demon whose nearest building is past its target search gets a new march order
@@ -621,6 +637,9 @@ private:
     // sized and gated by the NIGHT number; daylight burns the AI team and scales the solar yield.
     bool m_night = false;        // the sun is down (the wave clock's edge detector), saved
     int m_weatherNight = -1;     // the co-op weather's own edge detector (1 night, 0 day, -1 = set it at the next update)
+    float m_weatherSpell = 0.0f; // s left of the weather's spell (tickCoopWeather: 0 = roll the next one)
+    float m_weatherTarget = 0.0f; // the spell's precipitation (the row eases to it)
+    float m_weatherStep = 0.0f;  // s to the next step of that ease
     bool m_timeOfDayEdited = false; // the "Time of day (h)" tweak was set by hand since the last tickWaves (a Tweak::onChange listener): no night is counted for it
     int m_nightIndex = 0;        // nights started so far, saved
     int m_nightWave = 0;         // waves launched this night (the night's build-up)
@@ -651,12 +670,13 @@ private:
     // "Wave distance", which can be inside the base. < 0 = no settle pending.
     float m_factionSettleIn = -1.0f;
     void tickFaction(float deltaSec);
-    // THE ENEMY OUTPOSTS (tickOutposts, every instance; the sandbox world): the ring of dark beacons around the Base.
-    // The positions exist from the moment the Base does (the beam and the faction source need no more); the BUILDING
-    // (enemyOutpost.pre) is spawned when the terrain collider reaches its site - only then has the site a ground height.
-    struct EnemyOutpost { glm::vec3 pos{ 0.0f }; EntityPtr entity; };
+    // THE ENEMY OUTPOSTS (tickOutposts, every instance; the sandbox world): the ring of dark beams around the players'
+    // Base, made when the Base is placed. No building: a site is a beam at night and an enemy source of the faction
+    // layer. `ground`: its height came from the terrain collider (else the coarse ground's, probed again).
+    struct EnemyOutpost { glm::vec3 pos{ 0.0f }; bool ground = false; };
     oc::vector<EnemyOutpost> m_outposts;
-    float m_outpostGroundTimer = 0.0f; // s to the next ground probe of the outposts that have no building yet
+    glm::vec3 m_outpostBase{ 0.0f };   // the Base the ring was made around (another Base: a new ring)
+    float m_outpostGroundTimer = 0.0f; // s to the next ground probe of the sites with no exact height yet
     void tickOutposts(float deltaSec, const glm::vec3* basePos);
     // LIGHTNING (tickLightning, every instance, a look only): flashes in the clouds (the clouds' two flash slots), slot 0
     // may carry an arc to the ground. age < 0 = a free slot.
@@ -712,7 +732,7 @@ private:
     // terrain height, else the fallback.
     float groundY(float x, float z, float fallback) const { return m_structures.groundHeightAt(x, z, fallback, true); }
     // The "can't build here" HUD line, kept to the frames with a refused ghost.
-    void showGroundReason(StructureSystem::EGroundFit fit);
+    void showBuildReason(const char* reason);
 
     bool m_enabled = false;
     uint32 m_team = 0;       // OUR team: 0 on server/single player; on a client it follows the
@@ -756,14 +776,14 @@ inline constexpr oc::string_view c_gridKeyLabels[12] = { "Q", "W", "E", "R", "A"
 inline constexpr oc::string_view c_gridNumberKeyLabels[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=" };
 // The sandbox world's BUILD BAR (one row): the open page's items on the number row (slot k = key k + 1), and the page
 // TABS in the HUD's tab strip over it (GameHud::setTabs; click, or Tab / Shift+Tab).
-inline constexpr int c_buildBarTabs = 5; // the pages
+inline constexpr int c_buildBarTabs = 6; // the pages
 inline constexpr oc::string_view c_buildBarKeyLabels[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=" };
 // 3-5 char shorthands, indexed by EStructureType - the SAME vocabulary the hotbar slot and the
 // world tag over a building use, so a slot and the thing it builds read identically.
 inline constexpr const char* c_structureShortNames[] = { "LNTN", "HRTH", "LMBR", "CRYS",
     "WOOD", "MIRR", "STNW", "GLNT", "BRK", "WALL", "TOWR", "STOR",
     "BUIL", "BEACN", "LIGHT", "TR-W", "ROAD", "CRS-L", "CRS-W", "CRS-R", "HOUS", "HEAL", "QRRY", "BRDG", "GATE", "LENS", "SRCH", "WALK", "ARMR", "MAGE", "RAIL", "CANN", "AMMO", "AMST",
-    "WRES", "WABS", "WRET", "WTCH", "BLST" };
+    "WRES", "WABS", "WRET", "WTCH", "BLST", "FARM", "FIELD", "MINE", "TMBR" };
 static_assert(oc::size(c_structureShortNames) == (size_t)EStructureType::Count);
 // The barracks' unit-type popup captions, in ENpcType order (the same order the price tables use).
 inline constexpr const char* c_unitTypeNames[] = { "Grunt", "Brute", "Runner", "Spitter", "Swarm",

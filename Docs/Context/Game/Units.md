@@ -211,13 +211,18 @@ bars do not explain. One badge, first hit wins:
 | **No power cable / No pipeline / No conveyor** | a medium the structure MOVES has no link of that medium — an input that can never arrive, an output nothing takes, or a store nothing reaches | red / orange / amber |
 | **No road** | with carriers on: a building that moves wood or stone touches no built road piece (`structureOnRoad`, the carriers' own test - not the conveyor attach bit, which only a building that holds minerals gets; it replaces the pipeline and conveyor badges), or a House touches none (its workers cannot go out to carry) | amber |
 | **Short of workers** | a production building while its team has more jobs than workers (build houses) | amber |
+| **No food** | a House with no food: it gives one worker only | amber |
+| **No munitions in reach** | a gun under alarm with no crew, and no munition in it, on its way or in a store on its road (`Ref::ammoReachable`): no crew comes. The authority's state: not shown on a client | red |
+| **No crew in flight** | a gun on the ship while the ship is not landed: the deck is no road there and the workers live on the land, so it gets no crew at all | amber |
+| **No road to the workers** | a gun under alarm with no crew, and no House or Beacon of its team on its road (`Ref::homeReachable`, the ~1 s pass) - on a landed ship: no road from the land to an entrance in its rail. Not shown on a client | amber |
+| **No free worker** | a gun under alarm with no crew that can get munitions, while its team has no free worker (workers - jobs - walkers on the road <= 0; the urgent needs come before a gun). Not shown on a client | amber |
 | **Pop full** | a barracks whose next unit would exceed its population cap (build houses) | amber |
 
 The media a structure moves: **energy** for everything that burns, banks or makes it (emitters,
-barracks, medic, turret, generator, solar, battery), **fuel** for
-generators, fabricators, tanks and the Lumberyard, **minerals** for constructors, silos,
-fabricators and the Quarry. **The Base is exempt** from the cable badges: it is the hub,
-and starts every match bare.
+medic, turret, generator, solar, battery), **fuel** for
+generators, fabricators, tanks, the Lumberyard and the Farm (its food goes by road like wood), **minerals** for
+constructors, silos, fabricators and the Quarry. **The Base is exempt** from the cable badges: it is the hub.
+A harvest building with no tile of its area in its workers' range carries "No field / mine / timber in reach".
 
 The check is STRUCTURAL — it does not gate on current stock. A cabled-but-starved or
 cabled-but-backed-up structure gets NO badge (its bars say that, the red unpowered ring in

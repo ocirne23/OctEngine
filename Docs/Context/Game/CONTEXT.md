@@ -28,9 +28,9 @@ documentation lives in topic files in this folder — read the ones for the area
 
 | File | Covers |
 |---|---|
-| [Modes.md](Modes.md) | Game modes: co-op (the sandbox world: Base site, nodes, the third-person player, crosshair aim; the light rules, teams, shield-less bodies, waves, the spawn blob, unit types and archetypes, targeting range gates) and PvP (the arenas, teams, structure damage) |
+| [Modes.md](Modes.md) | Game modes: co-op (the sandbox world: the start, the player-placed Base, the enemy outposts' beams, the third-person player, crosshair aim; the light rules, teams, shield-less bodies, waves, the spawn blob, unit types and archetypes, targeting range gates) and PvP (the arenas, teams, structure damage) |
 | [Sync.md](Sync.md) | Multiplayer sync: the three layers (structure mirror, network entities, capsule adoption), the game blob, puppets, client intents, settings, shadow preset, scene focus, detach camera |
-| [Economy.md](Economy.md) | Economy: the cable transport, physical cables and crossings, derived networks, the cell hash, construction, grid placement |
+| [Economy.md](Economy.md) | Economy: **the Base's land** (the player-placed Base, the build radius), **the areas and the harvest** (painted Field / Mine / Timber tiles, the workers on them, food), workers, carriers, the cable transport, physical cables and crossings, derived networks, the cell hash, construction, grid placement |
 | [Hotbar.md](Hotbar.md) | Hotbar and interaction modes: the grid hotbar and hover cards, Combat (turret, barracks, followers), Production, cable painting, the Bases, structure health and labels, unit selection, RMB move orders |
 | [Units.md](Units.md) | Units and the player: the unit sim / NpcSystem split, targets, melee, damage, the far tick, parked loose units, friction; the player shield, problem bubbles, world labels, HUD |
 | [Ship.md](Ship.md) | The players' flying ship (`Game:Ship`): the kinematic deck and its pose servo, the flight model, the sea rule, the player on board and the helm (F) |
@@ -63,7 +63,10 @@ these documents keep the code words.** The two tables are `structureNames` (Stru
 | WatchPost | Watch post (WTCH): a walkable stone tower, the guards' and mages' first post, with a longer reach from it (Economy.md, The Armory) |
 | Ballista | Ballista (BLST): a crewed gun like the Cannon whose bolt goes through a line of demons, shadows too (Economy.md, The Cannon and munitions) |
 | Conveyor | Road (ROAD): the carriers walk it (the Bridge is a road segment on water). The Power cable (Light conduit) and the Pipeline (Wood track) are off the hotbar: light moves on beams |
-| the hotbar pages (`buildCategoryItems` 0..4) | Emplacement (EMPL) / Unit (UNIT) / Structure (STRC) / Production (PROD) / Resource (RSRC) |
+| Farm | Farm (FARM): makes food from Field tiles (Economy.md, The areas and the harvest) |
+| AreaField / AreaMine / AreaTimber | Field (FIELD) / Mine (MINE) / Timber (TMBR): painted area TILES, not structures (Economy.md, The areas and the harvest) |
+| food (store index 4) | food |
+| the hotbar pages (`buildCategoryItems` 0..5) | Emplacement (EMPL) / Unit (UNIT) / Structure (STRC) / Production (PROD) / Resource (RSRC) / Areas (AREA) |
 | HUD: Energy / Materials / Grid energy / Energy gen, use | Staff light / Stone / Stored light / Light in, out |
 | badges: No power cable / No pipeline, No conveyor | No light store in reach, Light blocked / No road |
 
@@ -97,7 +100,7 @@ these documents keep the code words.** The two tables are `structureNames` (Stru
 ## Partitions
 
 `Game:Match` (the orchestrator), `Game:Player`, `Game:Structures`, `Game:StructureTypes`
-(`EStructureType` + the constexpr type predicates - `isHarvestType`: the Lumberyard and the Quarry; `isLineType` / `isBreachable`: the Wall and the Gate; `standsOnWater`: the Gate and the Bridge, which is a cable type (a road segment) -, `ENodeType`, `GameMaxTeams`,
+(`EStructureType` + the constexpr type predicates - `isHarvestType`: the Lumberyard, the Quarry and the Farm; `isAreaType` + `EAreaKind`: the three painted areas; `isLineType` / `isBreachable`: the Wall and the Gate; `standsOnWater`: the Gate and the Bridge, which is a cable type (a road segment) -, `ENodeType`, `GameMaxTeams`,
 `GameNumUnitTypes` — `export import`ed by `Game:Structures`, so importers see one surface),
 `Game:Npc`, `Game:Sound` (`GameSound`: every game sound, see [Sound.md](Sound.md)), `Game:Faction` (`FactionLayer`: whose land each cell is, see The faction layer in [Modes.md](Modes.md)),
 `Game:GameCamera` (top-down + the third-person orbit), `Game:PlayerLocomotion` (the camera-locked strafe
@@ -109,14 +112,14 @@ host's team/map picks; the `Lb*` events) and `Game:Chat` (the TEXT CHAT model, `
 **`StructureSystem`'s bodies are split over implementation units by topic** (all
 `module Game;`, the list is repeated at the end of `Structures.ixx`): `Structures.cpp` (the
 type tables behind `structureTypeName` / `spawnHeightOf`, `describeType`, the settings listeners,
-`refresh` / `stampTuning`, `clear`, the nodes, `harvestYield`, request queueing, `tickAuthority` / `tickMirror`),
+`refresh` / `stampTuning`, `clear`, the nodes, request queueing, `tickAuthority` / `tickMirror`),
 `StructuresPlacement.cpp` (the grid: snap, footprints, the cell hash, `cellsFree` /
 `planCrossing`; `spawnStructure` / destroy / `placeStructure` / `spawnBase` / demolish — the
 prefab table lives here), `StructuresNetwork.cpp` (`rebuildNetworks` + `updateArms`),
 `StructuresEconomy.cpp` (`tickProduction`, the death sweep, constructors, materials / repairs,
 the tint, `drawDebug`), `StructuresSync.cpp` (the `mirror*` appliers, `saveTo` / `loadFrom` /
-`clearAllStructures`), `Transport.cpp` (the cable transport tick), `Carriers.cpp` (the walkers that move wood and
-stone on the road), `Light.cpp` (the light links and their flow) and `Wards.cpp` (the wards: their wall links, what they
+`clearAllStructures`), `Transport.cpp` (the cable transport tick), `Carriers.cpp` (the walkers that move wood,
+stone and food on the road), `Areas.cpp` (the painted area tiles and the harvest buildings' workers on them), `Light.cpp` (the light links and their flow) and `Wards.cpp` (the wards: their wall links, what they
 pay, the pieces on the walls) - see [Economy.md](Economy.md) - and
 `StructuresShip.cpp` (the structures on the ship's deck: their pose, the landing edges, the deck placement, the rails,
 the Beacon on the deck - see [Ship.md](Ship.md)).
@@ -191,7 +194,7 @@ With the LOD active the World visits ONLY entities within the outer tier radius 
 or a zone's band, plus `Global true` roots. A structure beyond that radius **does not tick at all** —
 no production, no flows, no turret fire.
 
-> **EVERY BUILDING prefab authors `Global true`** (emitter, generator, lumberyard, quarry, battery, fuel tank,
+> **EVERY BUILDING prefab authors `Global true`** (emitter, generator, lumberyard, quarry, farm, battery, fuel tank,
 > solar, fabricator, bastion, lance, barracks, wall, turret, mineral silo, constructor, base, house,
 > medic), so player structures are never LOD-culled. **Only the CABLE segments and the crossings
 > stay LOD-selected** — they carry no stores, and hundreds of them would sit in the always-visited
@@ -255,8 +258,9 @@ The arena rides the F9 save (`PvpMap`). `loadGame` rebuilds it after clearing st
 
 A full sim snapshot to `Assets/Local/gamesave.txt` through AssetParser
 (`StructureSystem::saveTo` / `loadFrom` / `clearAllStructures`, `NpcSystem::saveUnits` / `loadUnits`,
-`GameMatch::saveGame` / `loadGame`): structures with id / type / pos / facing / yield / team /
-blueprint / stores / route — **cable segments are ordinary Structure entries, with NO Cable nodes** —
+`GameMatch::saveGame` / `loadGame`): structures with id / type / pos / facing / team /
+blueprint / stores / route — **cable segments are ordinary Structure entries, with NO Cable nodes** — the painted
+area tiles (`Area <kind> <team> <cx> <cz> <cells along X> <state> <s left to grow>`, one node per row run of one state; [Economy.md](Economy.md)),
 plus the PvP arena and `PlayerPos`, the LOCAL player's body position. Co-op saves also carry the wave
 clock (`WaveIndex` waves launched; `WaveTimer` seconds to the next), `MatchTime` (the HUD clock), `NightIndex` /
 `Night` / `TimeOfDay` / `NightWave` / `WaveScale` (the light rules and the night's build-up, [Modes.md](Modes.md)), so
@@ -266,9 +270,9 @@ water surface for a bridge or a gate), so a type whose model got taller or lower
 height stays only where this instance has no ground collider under the place. **Shots are NOT saved**; projectiles
 are transient and a load clears them.
 
-**A structure entry writes only NON-DEFAULT keys**: Id, Type and Position always; Facing, Yield (a Lumberyard's / Quarry's),
-Team, Blueprint, Health, the four stores (Charge / Fuel / Minerals / Munitions), Fill, OutputFrac, UnitType and
-Route only when the `loadFrom` fallback (no facing, a full yield, team 0, built, full health, empty stores,
+**A structure entry writes only NON-DEFAULT keys**: Id, Type and Position always; Facing,
+Team, Blueprint, Health, the five stores (Charge / Fuel / Minerals / Munitions / Food), Fill, OutputFrac, UnitType and
+Route only when the `loadFrom` fallback (no facing, team 0, built, full health, empty stores,
 no fill, dark, Grunt, no route) would not restore them. A blueprint's health is its build progress and
 is always below max, so it is always written.
 

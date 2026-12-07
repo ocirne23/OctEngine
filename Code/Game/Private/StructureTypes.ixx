@@ -10,7 +10,27 @@ import Core;
 // REMOVED here and in every table indexed by the enum (the names and spawn heights in Structures.cpp, the short
 // names in Match.ixx, the prefabs in StructuresPlacement.cpp, the costs in Settings.Game), and an old save or
 // scenario file then loads wrong.
-export enum class EStructureType : uint8 { Emitter, Generator, Lumberyard, Battery, FuelTank, Solar, Fabricator, Bastion, Barracks, Wall, Turret, MineralSilo, Constructor, Base, CablePower, CablePipe, CableConveyor, CrossingPower, CrossingPipe, CrossingConveyor, House, MedicStation, Quarry, Bridge, Gate, Lens, Searchlight, Walkway, Armory, MageTower, ShipRail, Cannon, AmmoWorks, AmmoStore, WardResist, WardAbsorb, WardRetaliate, WatchPost, Ballista, Count };
+export enum class EStructureType : uint8 { Emitter, Generator, Lumberyard, Battery, FuelTank, Solar, Fabricator, Bastion, Barracks, Wall, Turret, MineralSilo, Constructor, Base, CablePower, CablePipe, CableConveyor, CrossingPower, CrossingPipe, CrossingConveyor, House, MedicStation, Quarry, Bridge, Gate, Lens, Searchlight, Walkway, Armory, MageTower, ShipRail, Cannon, AmmoWorks, AmmoStore, WardResist, WardAbsorb, WardRetaliate, WatchPost, Ballista, Farm, AreaField, AreaMine, AreaTimber, Count };
+
+// THE AREAS: painted TILES, not structures (StructureSystem's area layer, Areas.cpp). They have a type here so the hotbar,
+// the names and the ghost treat them like any item, but no structure of these types ever exists: a tile is one grid
+// cell with a kind, it is not built, nothing attacks it, and any structure placed on it replaces it. FIELD: open ground,
+// worked by the Farms (food). MINE: next to rock, worked by the Quarries (stone). TIMBER: next to trees, worked by the
+// Lumberyards (wood).
+export enum class EAreaKind : uint8 { Field, Mine, Timber, Count };
+export constexpr int AreaKindCount = (int)EAreaKind::Count;
+export constexpr bool isAreaType(EStructureType t)
+{
+    return t == EStructureType::AreaField || t == EStructureType::AreaMine || t == EStructureType::AreaTimber;
+}
+export constexpr EAreaKind areaKindOf(EStructureType t) // of an area type
+{
+    return t == EStructureType::AreaMine ? EAreaKind::Mine : t == EStructureType::AreaTimber ? EAreaKind::Timber : EAreaKind::Field;
+}
+export constexpr EStructureType areaTypeOf(EAreaKind k)
+{
+    return k == EAreaKind::Mine ? EStructureType::AreaMine : k == EAreaKind::Timber ? EStructureType::AreaTimber : EStructureType::AreaField;
+}
 
 // THE GUNS: a crewed, turned emplacement that fires munitions in an arc around its facing - the CANNON (an arcing splash
 // shell) and the BALLISTA (a fast bolt that pierces a line of demons, shadows too). Both share the crew, the munitions, the gun
@@ -61,24 +81,35 @@ export constexpr bool isBreachable(EStructureType t)
     return t == EStructureType::Wall || t == EStructureType::Gate || t == EStructureType::Walkway || t == EStructureType::ShipRail;
 }
 
-// THE HARVEST: a Lumberyard makes fuel (wood) from the trees around it, a Quarry minerals (stone) from the rocks. Each
-// stands anywhere; its YIELD is what its radius holds (StructureSystem::harvestYield).
+// THE HARVEST: a Farm makes food, a Quarry minerals (stone), a Lumberyard fuel (wood) - each only through its WORKERS, who
+// walk to the painted tiles of its area (harvestAreaOf) around it and carry loads back (Areas.cpp).
 export constexpr bool isHarvestType(EStructureType t)
 {
-    return t == EStructureType::Lumberyard || t == EStructureType::Quarry;
+    return t == EStructureType::Lumberyard || t == EStructureType::Quarry || t == EStructureType::Farm;
+}
+export constexpr EAreaKind harvestAreaOf(EStructureType t) // of a harvest type
+{
+    return t == EStructureType::Quarry ? EAreaKind::Mine : t == EStructureType::Lumberyard ? EAreaKind::Timber : EAreaKind::Field;
+}
+// FOOD: the fifth good (store index 4) - made by the Farm, banked by the Storehouse. By carrier only, like munitions.
+export constexpr int GoodFood = 4;
+export constexpr int GoodLast = GoodFood; // the carriers' goods are the store indices 1 .. GoodLast
+export constexpr int areaGoodOf(EAreaKind k) // the store index a tile of the kind gives
+{
+    return k == EAreaKind::Mine ? 2 : k == EAreaKind::Timber ? 1 : GoodFood;
 }
 
-// Placeable = anything a player may build. The Base only enters through spawnBase, the ship's rails with the ship
-// (StructureSystem::ensureShipRails).
+// Placeable = anything a player may build (an area type: paint). The Base is placeable ONCE per team, and only where the
+// game does not spawn it (StructureSystem::placeStructure); the ship's rails come with the ship (ensureShipRails).
 export constexpr bool isPlaceableType(EStructureType t)
 {
-    return (int)t < (int)EStructureType::Count && t != EStructureType::Base && t != EStructureType::ShipRail;
+    return (int)t < (int)EStructureType::Count && t != EStructureType::ShipRail;
 }
-// Stone builds and repairs it (investMaterials, the walkers' build and repair work, the Builder's hut): everything placeable,
-// plus the two the game places itself - the Base and the ship's rail (rubble of a rail is built again like any blueprint).
+// Stone builds and repairs it (investMaterials, the walkers' build and repair work, the Builder's hut): everything placeable
+// plus the ship's rail (rubble of a rail is built again like any blueprint).
 export constexpr bool isRepairableType(EStructureType t)
 {
-    return isPlaceableType(t) || t == EStructureType::Base || t == EStructureType::ShipRail;
+    return isPlaceableType(t) || t == EStructureType::ShipRail;
 }
 // PHYSICAL CABLES: 1-cell grid segments, one type per medium. A contiguous same-medium run of
 // BUILT segments is one transport RUN; the buildings it touches are its ports (see
@@ -105,10 +136,11 @@ export constexpr bool isCableOrCrossing(EStructureType t)
 {
     return isCableType(t) || isCrossingType(t);
 }
-// What a player may build ON THE SHIP's deck: every placeable type but the road pieces (the deck's free tiles ARE road).
+// What a player may build ON THE SHIP's deck: every placeable type but the road pieces (the deck's free tiles ARE road),
+// the Base (it stands on the land) and the areas.
 export constexpr bool isShipPlaceableType(EStructureType t)
 {
-    return isPlaceableType(t) && !isCableOrCrossing(t);
+    return isPlaceableType(t) && !isCableOrCrossing(t) && t != EStructureType::Base && !isAreaType(t);
 }
 // WALK-THROUGH structures: players and units pass over them (the prefab's collider is Layer Cable,
 // projectiles only - or, the Bridge, a deck they stand on), so they are no nav obstacle, never block a placement by a standing actor,

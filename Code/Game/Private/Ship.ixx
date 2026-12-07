@@ -49,7 +49,6 @@ public:
     static oc::span<const Entrance> entrances();
     static bool entranceCell(int cx, int cz);
     static bool helmCell(int cx, int cz);     // the pilot's tile (helmLocal): nothing builds there
-    static glm::ivec2 baseCell() { return glm::ivec2(0, -1); } // the Beacon's centre tile (3 x 3, on the middle line)
 
     // A box of the ship's body in ship space (a structure on the deck while it flies: StructureSystem::shipColliderBoxes).
     struct Box { glm::vec3 center{ 0.0f }, half{ 0.5f }; };

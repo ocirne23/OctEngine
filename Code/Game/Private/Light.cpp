@@ -266,8 +266,7 @@ void StructureSystem::tickLight(float deltaSec)
         }
         else if (role == ETransportRole::Consumer)
         {
-            const float rate = isBarracksType(ref.type) ? m_settings.barracksEnergyIntake
-                : ref.type == EStructureType::Turret ? params.turretShotEnergy / glm::max(params.turretFireInterval, 1e-3f)
+            const float rate = ref.type == EStructureType::Turret ? params.turretShotEnergy / glm::max(params.turretFireInterval, 1e-3f)
                 : isWardType(ref.type) ? glm::min(m_settings.wardIntake, m_settings.lightFeedRate) // the ward's refill limit
                 : m_settings.lightFeedRate;
             // The Beacon keeps a reserve for its own field: its consumers cannot drain it dark.

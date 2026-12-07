@@ -34,7 +34,8 @@ static constexpr const char* structurePrefabs[] = {
     "Entities/Game/magetower.pre", "Entities/Game/shipRail.pre", "Entities/Game/cannon.pre",
     "Entities/Game/ammoWorks.pre", "Entities/Game/ammoStore.pre",
     "Entities/Game/wardResist.pre", "Entities/Game/wardAbsorb.pre", "Entities/Game/wardRetaliate.pre",
-    "Entities/Game/watchPost.pre", "Entities/Game/ballista.pre" };
+    "Entities/Game/watchPost.pre", "Entities/Game/ballista.pre", "Entities/Game/farm.pre",
+    "Entities/Game/areaField.pre", "Entities/Game/areaMine.pre", "Entities/Game/areaTimber.pre" }; // (the areas: a tile's visual, Areas.cpp)
 static_assert(oc::size(structurePrefabs) == (size_t)EStructureType::Count);
 
 // ---------------------------------------------------------------- grid placement
@@ -257,7 +258,7 @@ bool StructureSystem::actorInFootprint(EStructureType type, const glm::vec3& p)
 // ---------------------------------------------------------------- spawn/destroy
 
 int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::vec3& pos,
-    const glm::quat& rot, uint8 team, bool built, float yield, bool insert, bool onShip)
+    const glm::quat& rot, uint8 team, bool built, bool insert, bool onShip)
 {
     EntityPtr entity = Globals::world.spawnAssetFile(structurePrefabs[(int)type],
         Transform(pos, 1.0f, rot), true);
@@ -286,7 +287,6 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
     ref.onShip = onShip; // before the snow site's invalidation below (the ship's are movers: none)
     ref.state = state;
     ref.type = type;
-    ref.yield = isHarvestType(type) && std::isfinite(yield) ? glm::clamp(yield, 0.0f, 1.0f) : 1.0f;
     if (isCableType(type) || type == EStructureType::WatchPost) // cache the 4 render-only arm children (see updateArms)
     {
         static constexpr const char* cableArms[4] = { "ArmPX", "ArmNX", "ArmPZ", "ArmNZ" };
@@ -308,9 +308,6 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
     m_nextStructureId = glm::max(m_nextStructureId, id + 1);
     m_byId[id] = (int)m_frame.size();
     m_frame.push_back(ref);
-    if (isHarvestType(type)) // the yards of its kind share the trees / rocks again (resolveHarvestYields)
-        for (Ref& other : m_frame)
-            other.harvestDirty |= other.type == type;
     if (insert)
         insertCells(m_frame.back()); // the occupancy hash the derived links + placement run on
     invalidateSnowSite(m_frame.back(), /*hide*/ false); // its roof shelters and carries snow once the site map sees it
@@ -351,9 +348,6 @@ void StructureSystem::removeStructureBookkeeping(size_t index)
     if (s.onShip)
         ++m_shipRevision; // its box leaves the ship's body
     m_frame.erase(m_frame.begin() + index);
-    if (isHarvestType(s.type)) // what it worked is free for the yards around it (resolveHarvestYields)
-        for (Ref& other : m_frame)
-            other.harvestDirty |= other.type == s.type;
     m_byId.clear();
     for (int i = 0; i < (int)m_frame.size(); ++i)
         m_byId[m_frame[i].state->structureId] = i;
@@ -383,8 +377,8 @@ void StructureSystem::applyDemolishRequest(uint32 id, uint8 team)
     const int index = structureIndexById(id);
     if (index < 0)
         return; // already gone
-    if (m_frame[index].type == EStructureType::Base || m_frame[index].type == EStructureType::ShipRail)
-        return; // the respawn anchor is not deletable, nor is the ship's wall
+    if ((m_frame[index].type == EStructureType::Base && !m_frame[index].state->blueprint) || m_frame[index].type == EStructureType::ShipRail)
+        return; // a built Base is not deletable (a blueprint is: a misplaced one), nor is the ship's wall
     if (m_frame[index].state->team != team)
         return; // only the owning team demolishes its structures
     Log::info(oc::string(structureTypeName(m_frame[index].type)) + " demolished");
@@ -399,18 +393,63 @@ void StructureSystem::spawnBase(const glm::vec3& groundPos, uint8 team)
         + glm::vec3(0.0f, groundPos.y + spawnHeightOf(EStructureType::Base), 0.0f);
     const int index = spawnStructure(m_nextStructureId++, EStructureType::Base, pos,
         glm::quat(1.0f, 0.0f, 0.0f, 0.0f), team, /*built*/ true);
-    if (index >= 0) // the starting war chest + a FULL shield battery (it drains like any emitter)
+    if (index >= 0)
+        stockBase(m_frame[index]);
+}
+
+// A Base that starts to work (spawned, or a placed one's blueprint is built for the first time): the starting war chest +
+// a FULL shield battery (it drains like any emitter).
+void StructureSystem::stockBase(const Ref& base)
+{
+    base.state->store[2] = glm::min(m_settings.startMinerals, m_settings.mineralBaseCapacity);
+    base.state->store[0] = base.state->capacity[0];
+    base.state->store[GoodFood] = glm::min(m_settings.startFood, m_settings.foodBaseCapacity);
+}
+
+bool StructureSystem::teamBase(uint8 team, glm::vec3& outPos) const
+{
+    for (const Ref& ref : m_frame)
+        if (ref.type == EStructureType::Base && ref.state->team == team)
+        {
+            outPos = ref.entity->pos - glm::vec3(0.0f, spawnHeightOf(EStructureType::Base), 0.0f);
+            return true;
+        }
+    return false;
+}
+
+StructureSystem::EBaseFit StructureSystem::baseFit(EStructureType type, const glm::vec3& groundPos, uint8 team) const
+{
+    glm::vec3 base;
+    const bool hasBase = teamBase(team, base);
+    if (type == EStructureType::Base)
+        return hasBase ? EBaseFit::HasBase : EBaseFit::Ok; // one per team
+    if (!m_baseLand)
+        return EBaseFit::Ok;
+    if (!hasBase)
+        return EBaseFit::NoBase;
+    const glm::vec2 d(groundPos.x - base.x, groundPos.z - base.z);
+    const float radius = m_settings.baseBuildRadius;
+    return glm::dot(d, d) <= radius * radius ? EBaseFit::Ok : EBaseFit::TooFar;
+}
+
+const char* StructureSystem::baseFitReason(EBaseFit fit)
+{
+    switch (fit)
     {
-        m_frame[index].state->store[2] = glm::min(m_settings.startMinerals, m_settings.mineralBaseCapacity);
-        m_frame[index].state->store[0] = m_frame[index].state->capacity[0];
+    case EBaseFit::HasBase: return "the Beacon stands already";
+    case EBaseFit::NoBase:  return "place the Beacon first";
+    case EBaseFit::TooFar:  return "outside the Beacon's circle";
+    default:                return "";
     }
 }
 
-void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groundPos, float yield,
+void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groundPos,
     const glm::vec3& facing, uint8 team)
 {
-    if (!isPlaceableType(type) || (int)team >= GameMaxTeams)
-        return; // the Base only enters through spawnBase
+    if (!isPlaceableType(type) || isAreaType(type) || (int)team >= GameMaxTeams)
+        return; // (an area is painted: applyAreaOp)
+    if (baseFit(type, groundPos, team) != EBaseFit::Ok)
+        return; // a second Base, or off the Base's land
     // Orientation FIRST (a crossing's footprint depends on it), then the grid validation.
     // Crossings: the facing quantized to an axis (default +X).
     glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
@@ -442,9 +481,6 @@ void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groun
         crossing.valid = cellsFree(type, snappedGround, rot);
     if (!crossing.valid || actorInFootprint(type, snappedGround))
         return; // overlap raced the ghost - silently refused (it already showed red)
-    // (A Lumberyard's / Quarry's yield is the REQUESTER's survey at first: this instance may not hold the tree records
-    // of the place - they exist only around its own camera. spawnStructure clamps it, and resolveHarvestYields shares
-    // the cluster again from this instance's own records as soon as it holds them.)
     // The ground (sandbox world): re-tested here like the cells. With NO collider under it on this instance - a
     // client building far from the server's camera, outside the server's collider ring - the requester's own height
     // stands (its aim ran the full test against its own colliders).
@@ -466,7 +502,9 @@ void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groun
                 destroyStructureAt((size_t)idx);
     // CHEAT ("Free instant build", Synced - the server's value rules): skip the blueprint phase.
     const int index = spawnStructure(m_nextStructureId++, type, pos, rot, team,
-        /*built*/ m_settings.cheatInstantBuild, yield);
+        /*built*/ m_settings.cheatInstantBuild);
+    if (index >= 0 && type == EStructureType::Base && !m_frame[index].state->blueprint)
+        stockBase(m_frame[index]); // (instant build: no blueprint phase to end)
     if (index >= 0 && onStructurePlaced)
         onStructurePlaced(index);
 }
@@ -478,6 +516,7 @@ void StructureSystem::insertCells(const Ref& s)
     const uint32 id = s.state->structureId;
     forEachFootprintCell(s.type, s.entity->pos, s.entity->rot, [&](int cx, int cz)
     {
+        eraseAreaTile(cx, cz); // a structure REPLACES the area tile under it
         CellEntry& entry = m_cells[cellKey(cx, cz)];
         if (entry.id == 0)
         {

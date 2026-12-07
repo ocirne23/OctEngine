@@ -512,8 +512,8 @@ void NpcSystem::service(StructureSystem& structures)
             || !spawnUnit(structures, freeSpawnPointAround(structures, s.entity->pos, barracksSpawnRadius()),
                 barracksId, (uint8)s.state->team, unitType))
         {
-            s.state->store[0] = glm::min(s.state->store[0] + s.state->barracks.spawnCost,
-                s.state->capacity[0]);
+            s.state->store[GoodFood] = glm::min(s.state->store[GoodFood] + s.state->barracks.spawnCost,
+                s.state->capacity[GoodFood]);
             s.state->barracks.population = glm::max(s.state->barracks.population - (int)s.state->barracks.spawnPop, 0);
         }
     }
@@ -552,9 +552,24 @@ void NpcSystem::service(StructureSystem& structures)
             continue;
         }
         const bool lob = request.shotKind == 1;
-        if (const EntitySpawnTemplate* shell = shellTemplate(lob))
-            fireShot(*shell, from + dir / len * 1.2f,
-                dir / len * (lob ? npc.lobberShotSpeed : npc.spitterShotSpeed), request.team);
+        const EntitySpawnTemplate* shell = shellTemplate(lob);
+        if (!shell)
+            continue;
+        if (!lob)
+        {
+            fireShot(*shell, from + dir / len * 1.2f, dir / len * npc.spitterShotSpeed, request.team);
+            continue;
+        }
+        // THE LOB is a real ARC onto the target's place: the flight time = the distance / "Lobber shot speed", at least
+        // 0.8 s and long enough for a launch 45 degrees up or steeper (it goes over a wall in front of the target), the
+        // vertical speed solved for the gravity. (A straight shot at that speed fell short of everything but a near target.)
+        const glm::vec3 start = from + glm::vec3(0.0f, 0.6f, 0.0f);
+        const glm::vec2 flat(request.target.x - start.x, request.target.z - start.z);
+        const float dist = glm::length(flat), rise = request.target.y - start.y;
+        const float gravity = glm::max(-Globals::settings.physics.gravity.y, 0.1f);
+        const float time = glm::max(glm::max(dist / glm::max(npc.lobberShotSpeed, 1.0f), 0.8f), std::sqrt(glm::max(2.0f * (dist - rise) / gravity, 0.0f)));
+        const glm::vec2 horizontal = flat / time;
+        fireShot(*shell, start, glm::vec3(horizontal.x, (rise + 0.5f * gravity * time * time) / time, horizontal.y), request.team);
     }
     fireScope.stop();
     // Each reported death frees its population on its spawner - the tally is maintained by the

@@ -43,8 +43,11 @@ public:
         Entity* entity = nullptr;
         GameStructureComponent* state = nullptr;
         EStructureType type = EStructureType::Emitter;
-        float yield = 1.0f; // Lumberyard / Quarry: its share of the full rate (harvestYield at placement, then resolveHarvestYields)
-        bool harvestDirty = false; // a yard of its kind came or went: resolveHarvestYields shares its cluster again
+        // A HARVEST building (Areas.cpp): its workers out on the tiles (the authority; counted fresh every tickGatherers),
+        // and the tiles of its area within "Worker range" of it (every instance, tickAreas: 0 = the "no area" badge).
+        uint8 gatherers = 0;
+        uint16 areaTiles = 0;
+        uint16 areaReady = 0; // of those, the ones that do not regrow
         // RUBBLE (setRubble): the pile that shows in place of the building's own meshes (rubble1.pre / rubble2.pre, a
         // root entity of its own), and the pass mask the building's root mesh had before it was hidden. Mutable: the
         // roster hands out const Refs, and this is a visual.
@@ -96,6 +99,7 @@ public:
         uint8 crew = 0;         // a Cannon: the walkers of its crew (on the way, at the gun or fetching munitions; counted fresh every tickCarriers)
         uint8 crewAtGun = 0;    // ... of them: at the gun now (it fires only with one)
         uint8 crewFetching = 0; // ... of them: on a munitions trip
+        float guardHold = 0.0f; // an Armory: seconds it calls no new guard (one of its guards left with no target: "Wait after a guard left")
         float alarm = 0.0f;     // an Armory / a Cannon: seconds its guards / crew still stay out (set while an enemy unit is in its range)
         glm::vec3 threat{ 0.0f }; // an Armory: the enemy unit nearest to it at the last pass (the posts are picked by it)
         uint8 waitRank = 0;     // scratch of the walker loop: the waiting walkers seen so far (the first one loads)
@@ -105,7 +109,8 @@ public:
         bool repairReady = false; // the same for a damaged structure on its road, and only while the team has no build work
         bool transportReady = false; // a storage: another storage on its road is much emptier (a cart trip)
         bool transportUrgent = false; // ... by "Cart urgent fill gap" or more: the cart goes before the loads at the pickup
-        bool ammoReachable = false;  // an alarmed Cannon: it holds a munition (or one is on its way), or a source of them is on its road (the ~1 s pass)
+        bool homeReachable = true;   // an alarmed gun with no crew: a House or the Beacon of its team is on its road (the ~1 s pass)
+        bool ammoReachable = false;// an alarmed Cannon: it holds a munition (or one is on its way), or a source of them is on its road (the ~1 s pass)
         float goodsIncoming[GameStructureComponent::NumStores] = {}; // per store index: the goods the walkers carry toward it now (counted fresh every tickCarriers)
         float cannonReload = 0.0f; // a Cannon: seconds to its next shot (tickCannons, authority)
         // A Cannon's GUN TURN: its aim from the placed facing (radians about +Y, within the arc). The entity's rotation is
@@ -115,6 +120,7 @@ public:
         float cannonAimGoal = 0.0f;           // where the gun turns to ("Turn rate (deg/s)"): the target's bearing (a client: GSt's)
         float cannonSeek = 0.0f;              // seconds to the next target search
         bool cannonHasTarget = false;
+        bool cannonPastWall = false; // the target has a wall right in front of it: the aim is past it, and the lob higher (tickCannons)
         glm::vec3 cannonTargetPos{ 0.0f };    // the target's place at the last search
         float buildIncoming = 0.0f; // a blueprint: the stone the walkers carry toward it now (counted fresh every tickCarriers)
         // THE LIGHT LINK (Light.cpp; derived on every instance about once a second): the HUB (a Crystal store, a Lens or
@@ -166,32 +172,35 @@ public:
     oc::function<void(uint32 id, oc::span<const glm::vec3> route)> onRouteLiveUnits;
 
     void mirrorPlace(uint32 id, EStructureType type, const glm::vec3& pos, const glm::vec2& facingXZ,
-        float yield, uint8 team, bool built);
+        uint8 team, bool built);
     void mirrorRemove(uint32 id);
     void mirrorStructureState(uint32 id, float healthFrac, float chargeFrac, float fuelFrac,
-        float mineralFrac, float ammoFrac, float outputFrac, float utilFrac, bool powered, bool blueprint, bool rubble);
+        float mineralFrac, float ammoFrac, float foodFrac, float outputFrac, float utilFrac, bool powered, bool blueprint, bool rubble);
     // Cable/crossing BLUEPRINTS only (GCb): health = build progress, over the segment's own
     // healthMax. The built flip still arrives through the GPl re-send.
     void mirrorCableProgress(uint32 id, float healthFrac, bool rubble);
     void mirrorRoute(uint32 id, oc::span<const glm::vec3> points);
     void mirrorUnitType(uint32 id, uint8 unitType);
-    void mirrorTotals(oc::span<const float> minerals, oc::span<const float> fuel, float energyTotal,
+    void mirrorTotals(oc::span<const float> minerals, oc::span<const float> fuel, oc::span<const float> food, float energyTotal,
         float energyCap, float genRate, float useRate)
     {
         for (int t = 0; t < GameMaxTeams; ++t)
         {
             m_minerals[t] = t < (int)minerals.size() ? minerals[t] : 0.0f;
             m_fuelTotal[t] = t < (int)fuel.size() ? fuel[t] : 0.0f;
+            m_foodTotal[t] = t < (int)food.size() ? food[t] : 0.0f;
         }
         m_gridEnergyTotal = energyTotal;
         m_gridCapacityTotal = energyCap;
-        m_genRateTotal = genRate;
-        m_useRateTotal = useRate;
+        m_genRateShown = genRate; // (the server's smoothed rates)
+        m_useRateShown = useRate;
     }
     void tickMirror(float deltaSec); // client per-frame: refresh + ease emitter outputs
 
     glm::vec2 structureFacing(int index) const; // from the entity's rotation (Crossing replay)
-    float structureYield(int index) const { return m_frame[index].yield; } // Lumberyard / Quarry (1 elsewhere)
+    int structureAreaReady(int index) const { return m_frame[index].areaReady; }
+    int structureAreaTiles(int index) const { return m_frame[index].areaTiles; } // a harvest building: the tiles of its area in its workers' range
+    int structureGatherers(int index) const { return m_frame[index].gatherers; } // ... and its workers out on them (the authority)
     float structureCannonAim(int index) const { return m_frame[index].cannonAim; } // a Cannon's gun turn (radians from its facing)
     float structureOutputFrac(int index) const // union: the emitter variant (Base included)
     {
@@ -210,8 +219,8 @@ public:
     void clearAllStructures();
 
     // THE FLAT MAPS' RESOURCE NODES: GameMatch places them one by one from the generated map (seeded - every instance
-    // derives the identical set from the same seed, the corridor-set contract). A node is a DEPOSIT: a Quarry (mineral
-    // node) or a Lumberyard (fuel node) with one in its harvest radius has a full yield. The sandbox world has none.
+    // derives the identical set from the same seed, the corridor-set contract). A node is a DEPOSIT: the ground around a
+    // mineral node takes Mine tiles, around a fuel node Timber tiles (areaCellFit). The sandbox world has none.
     void spawnNode(float x, float z, ENodeType type, float groundY = 0.0f); // one resource node entity + roster entry
     void clearNodes(); // co-op map regeneration: drop the node entities + roster (nothing else)
     void spawnBase(const glm::vec3& groundPos, uint8 team = 0);
@@ -229,8 +238,7 @@ public:
     oc::span<const Ref> structures() const { return m_frame; }
 
     // Client requests / local input (queued; validated + applied in tickAuthority - the MP seam).
-    // yield: a Lumberyard's / Quarry's, from the requester's survey (harvestYield); ignored for every other type.
-    void queuePlaceRequest(EStructureType type, const glm::vec3& groundPos, float yield,
+    void queuePlaceRequest(EStructureType type, const glm::vec3& groundPos,
         const glm::vec3& facing, uint8 team);
     void queueDemolishRequest(uint32 id, uint8 team);
     void queueRouteRequest(uint32 id, oc::span<const glm::vec3> points, uint8 team);
@@ -382,40 +390,108 @@ public:
     void tickAuthority(const glm::vec3& playerPos, float deltaSec);
     void drawDebug(bool buildMode, EStructureType armed, uint32 selectedId) const; // see the definition for the inputs
 
-    // ---- THE HARVEST (the Lumberyard and the Quarry) ----
-    // A yard stands anywhere; what is within "Harvest radius" of it sets its YIELD (0..1, a share of the full rate),
-    // fixed at placement. The sandbox world: the trees (Lumberyard) / the rocks (Quarry) of the world's records, through
-    // the App's source. The flat maps: a resource node of its kind in the radius is a full yield.
-    // The source answers what stands in a circle: wood = trees, stone = the rocks' summed size (m). false = it does not
-    // know (the place is too far from this instance's camera, or its world is not generated yet).
-    // It VISITS each tree and rock once, with its world position (the same in every survey), its wood and its stone, and a
-    // weight (x its amount after the size exponent: a tree species' `Wood`, else 1).
+    // ---- THE BASE'S LAND (the sandbox world) ----
+    // The players PLACE the Base (one per team; the flat maps spawn it). With the rule on (setBaseLand), a team builds
+    // and paints areas only within "Base build radius (m)" (flat) of its Base - a blueprint Base counts. The ship's
+    // deck is not land: its placements go through placeShipStructure.
+    void setBaseLand(bool enabled) { m_baseLand = enabled; }
+    bool baseLand() const { return m_baseLand; }
+    float baseBuildRadius() const { return m_settings.baseBuildRadius; }
+    bool teamBase(uint8 team, glm::vec3& outGroundPos) const; // the team's Base (a blueprint too): its ground point
+    enum class EBaseFit : uint8 { Ok, HasBase, NoBase, TooFar };
+    EBaseFit baseFit(EStructureType type, const glm::vec3& groundPos, uint8 team) const; // at aim AND in placeStructure
+    static const char* baseFitReason(EBaseFit fit);
+
+    // ---- THE WORLD'S TREES AND ROCKS (the App's source; the sandbox world only) ----
+    // The source VISITS each tree and rock in a circle once, with its world position, its wood (a tree's size against
+    // the world's average tree; dead wood too) and its stone (a rock's longest axis, m), and a weight (a tree species'
+    // `Wood`, else 1). false = it does not know (the place is too far from this instance's camera, or its world is not
+    // generated yet). IT READS THE TREE RECORDS: only from GameMatch::surveyHarvest (the App's survey point in the frame).
     using HarvestVisitor = void (*)(void* user, float x, float z, float wood, float stone, float weight);
     using HarvestSource = bool (*)(float x, float z, float radius, HarvestVisitor visit, void* user);
     void setHarvestSource(HarvestSource source) { m_harvestSource = source; }
-    float harvestRadius() const { return m_settings.harvestRadius; }
-    // YARDS SHARE: a tree or a rock works for ONE yard. Yards of one kind whose circles overlap (a CLUSTER, joined
-    // through any number of yards) divide what stands in the circles between them: the OLDER yard (the lower id) is
-    // served first, and a younger one gets what is left - but an older yard takes its share from the trees the
-    // younger one cannot reach first, so nothing that a yard could use stays unused (shareHarvest: a maximum flow,
-    // one yard after the other; a yard's amount never drops when a younger one comes, and can rise when a yard goes).
-    // The yield `type` would have at a ground point, next to the yards that stand; false = the source has no answer.
-    // IT CALLS THE SOURCE, which reads the tree records: only from GameMatch::surveyHarvest (the App's survey point
-    // in the frame).
-    bool harvestYield(EStructureType type, const glm::vec3& groundPos, float& outYield) const;
-    // The yields of the yards that stand, again from the world (every instance; from GameMatch::surveyHarvest too):
-    // after a yard came or went (Ref::harvestDirty), each cluster with a dirty yard, about once a second until the
-    // source answers for all of it. With no source (the flat maps, a headless server) a yard keeps its placement yield.
-    void resolveHarvestYields();
+    bool hasHarvestSource() const { return m_harvestSource != nullptr; }
+    struct SurveyRecord { glm::vec2 pos; float wood, stone; };
+    // The records in a circle (out is cleared first). false = the source has no answer. No source (the flat maps): true, none.
+    bool surveyRecords(const glm::vec2& centre, float radius, oc::vector<SurveyRecord>& out) const;
+
+    // ---- THE AREAS (Areas.cpp) ----
+    // Painted TILES: one grid cell each, with a kind (EAreaKind) and a team. NOT structures: no roster entry, no cell
+    // of the occupancy hash, no health - nothing attacks a tile, it costs nothing, and a structure placed on its cell
+    // replaces it (insertCells). The harvest buildings' workers walk to the tiles of their area (tickGatherers).
+    // A tile is painted where areaCellFit says so: on the Base's land, on dry ground with no structure, and by its
+    // kind - FIELD: no tree or rock within "Field clearance"; MINE: a rock within "Mine reach" (+ half the rock's
+    // size); TIMBER: a tree within "Timber reach". The flat maps: a Mine near a mineral node, Timber near a fuel node.
+    struct AreaTile
+    {
+        EAreaKind kind = EAreaKind::Field;
+        uint8 team = 0;
+        bool exact = false;  // y is the terrain collider's height (else the coarse ground's: tickAreas refines it)
+        uint32 claim = 0;    // the gatherer that works it or walks to it (its id; 0 = free)
+        bool bare = false;      // a FIELD that gave its load (or is new): a Farm's worker must SEED it before it grows
+        bool regrowing = false; // it grows (a seeded field; a mine or timber tile that gave its load): no worker takes it until readyAt (the area clock)
+        double readyAt = 0.0;
+        float y = 0.0f;      // the ground at the cell's centre
+        EntityPtr visual;    // the tile's prefab (a child of m_areaRoot)
+    };
+    static glm::ivec2 areaCell(float x, float z) { return glm::ivec2((int)glm::floor(x / GridCellSize), (int)glm::floor(z / GridCellSize)); }
+    static glm::vec3 cellCentre(int cx, int cz) { return glm::vec3(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize); }
+    static glm::vec3 areaColor(EAreaKind kind)
+    {
+        return kind == EAreaKind::Mine ? glm::vec3(0.7f, 0.7f, 0.8f) : kind == EAreaKind::Timber ? glm::vec3(0.35f, 0.8f, 0.3f)
+                                                                                                : glm::vec3(0.95f, 0.8f, 0.3f);
+    }
+    const AreaTile* areaAt(int cx, int cz) const
+    {
+        const auto it = m_areas.find(cellKey(cx, cz));
+        return it != m_areas.end() ? &it->second : nullptr;
+    }
+    int areaTileCount() const { return (int)m_areas.size(); }
+    enum class EAreaFit : uint8 { Ok, Painted, Occupied, NoGround, Water, OffLand, Rule };
+    // Can a tile of `kind` be painted on the cell? records: the survey around it (surveyRecords). outY: its ground.
+    // Painted = the cell is a tile of that kind and team already. baseKnown / base: teamBase's answer (once per box).
+    EAreaFit areaCellFit(EAreaKind kind, int cx, int cz, uint8 team, oc::span<const SurveyRecord> records,
+        bool baseKnown, const glm::vec3& base, float& outY) const;
+    // ONE PAINT OR ERASE: a box of cells (origin, w x h) and, to paint, a bit per cell (x + z * w). Erase takes every
+    // tile of the team in the box. The requester decides WHICH cells (its own survey: the tree records exist only around
+    // each instance's camera); the authority re-tests the structures, the land and the team.
+    struct AreaOp
+    {
+        EAreaKind kind = EAreaKind::Field;
+        bool erase = false;
+        uint8 team = 0;
+        glm::ivec2 origin{ 0 };
+        uint8 w = 0, h = 0;
+        oc::vector<uint8> mask;
+        bool bit(int x, int z) const { const int i = x + z * (int)w; return (size_t)(i >> 3) < mask.size() && (mask[(size_t)(i >> 3)] >> (i & 7)) & 1; }
+        void setBit(int x, int z) { const int i = x + z * (int)w; mask[(size_t)(i >> 3)] |= (uint8)(1 << (i & 7)); }
+    };
+    static constexpr int AreaMaxSide = 30; // cells along a side of one op (the wire's byte budget)
+    void queueAreaOp(AreaOp op) { m_areaRequests.push_back(oc::move(op)); } // local input / a client's request
+    oc::function<void(const AreaOp& op)> onAreaOp;   // server -> clients: the op as applied
+    oc::function<void()> onAreasCleared;            // server -> clients: every tile is gone (a load)
+    // server -> clients: a worker changed this tile - bare: it took a field's load (the field needs seed); else the tile
+    // starts to grow (a seeded field; a mine or timber tile that gave its load). A client runs the grow time itself.
+    oc::function<void(int cx, int cz, bool bare)> onAreaState;
+    void mirrorAreaState(int cx, int cz, bool bare) { bare ? setAreaBare(cx, cz) : startAreaRegrow(cx, cz); }
+    void mirrorAreaOp(const AreaOp& op) { applyAreaOp(op, /*validate*/ false); } // a client: as given
+    void mirrorAreasCleared() { clearAreas(/*notify*/ false); }
+    void collectAreaOps(oc::vector<AreaOp>& out) const; // every tile as paint ops (row runs): the join replay
+    float gatherRange() const { return m_settings.gatherRange; }
+    void drawGroundRing(const glm::vec3& centre, float radius, uint32 color, int segments) const; // a debug circle that follows the ground
+
     // The nearest structure the cursor can select within maxDist (planar).
     int findConnectableNear(const glm::vec3& pos, float maxDist) const;
 
     float minerals(uint8 team = 0) const { return m_minerals[glm::min((int)team, GameMaxTeams - 1)]; }
     float fuel(uint8 team = 0) const { return m_fuelTotal[glm::min((int)team, GameMaxTeams - 1)]; }
+    float food(uint8 team = 0) const { return m_foodTotal[glm::min((int)team, GameMaxTeams - 1)]; }
     float gridEnergy() const { return m_gridEnergyTotal; }
     float gridEnergyCapacity() const { return m_gridCapacityTotal; }
-    float energyGenPerSec() const { return m_genRateTotal; }
-    float energyUsePerSec() const { return m_useRateTotal; }
+    // The light the producers make and the light that leaves the stores, per second, smoothed (tickProduction's totals:
+    // the use is measured from the change of all the stored light, so it counts every user).
+    float energyGenPerSec() const { return m_genRateShown; }
+    float energyUsePerSec() const { return m_useRateShown; }
     float structureCharge(int index) const { return m_frame[index].state->store[0]; }
     float structureCapacity(int index) const { return m_frame[index].state->capacity[0]; } // per-instance (barracks: its unit's cost)
     float energyCapacityOf(EStructureType t) const
@@ -430,8 +506,6 @@ public:
         case EStructureType::Searchlight:
         case EStructureType::AmmoWorks:   // (its munitions are light charges: it takes light like a consumer)
         case EStructureType::Turret:      return m_settings.internalBuffer;
-        case EStructureType::Barracks:    return 1.0f; // > 0 = power cables attach; the REAL capacity is
-                                                       // stamped per instance (= its unit's cost, the build bar)
         case EStructureType::Generator:   return m_settings.generatorBuffer;
         case EStructureType::Battery:     return m_settings.batteryCapacity;
         case EStructureType::Lens:        return m_settings.lensBuffer;
@@ -451,7 +525,8 @@ public:
         switch (t)
         {
         case EStructureType::Lumberyard:
-        case EStructureType::Quarry:      return m_settings.workersHarvest;
+        case EStructureType::Quarry:
+        case EStructureType::Farm:        return m_settings.workersHarvest;
         case EStructureType::Fabricator:  return m_settings.workersFabricator;
         case EStructureType::Constructor: return m_settings.workersConstructor;
         case EStructureType::Generator:   return m_settings.workersGenerator;
@@ -467,6 +542,25 @@ public:
     float mirrorBeamRange() const { return m_settings.mirrorBeamRange; }
     float lensRange() const { return m_settings.lensRange; }    int teamWorkers(uint8 team) const { return m_workers[team]; }
     int teamJobs(uint8 team) const { return m_jobs[team]; }
+    // A GUN's crew state (the authority's: the alarm, whether it can get munitions, the workers at it or on their way).
+    bool structureGunAlarm(int index) const { return m_frame[index].alarm > 0.0f; }
+    bool structureGunAmmoReachable(int index) const { return m_frame[index].ammoReachable; }
+    int structureGunCrew(int index) const { return m_frame[index].crew; }
+    bool structureGunHomeReachable(int index) const { return m_frame[index].homeReachable; }
+    // WHAT A TEAM'S WORKERS DO NOW (the HUD; the authority - a client has no walkers: all 0 but workers and the jobs).
+    struct WorkerBreakdown
+    {
+        int workers = 0;    // all of them (the Beacon's + the Houses')
+        int harvest = 0;    // out of a Lumberyard, a Quarry or a Farm, on its tiles
+        int production = 0; // the other production jobs (hearth, ammo works, fabricator, constructor), as staffed
+        int carrying = 0;   // on the road with goods or a cart
+        int building = 0;   // with stone for a blueprint or a repair, or at work on one
+        int guards = 0;     // armed (bow or staff), or on the way to an Armory / a Mage tower
+        int crews = 0;      // a gun's crew
+        int waiting = 0;    // on the road with nothing in hand: at a pickup, on the way to one, or on the way home
+        int home = 0;       // the rest: free, at home
+    };
+    WorkerBreakdown workerBreakdown(uint8 team) const;
     int teamCarriers(uint8 team) const { return m_carrierCount[team]; } // workers out on the road (Carriers.cpp; the authority)
     bool structureOnRoad(int index) const { return touchesRoad(index); }
     float staffing(uint8 team) const { return m_jobs[team] > m_workers[team] ? (float)m_workers[team] / (float)m_jobs[team] : 1.0f; }
@@ -478,6 +572,57 @@ public:
     float structureMineralCapacity(int index) const { return mineralCapacityOf(m_frame[index].type); }
     float structureMunitions(int index) const { return m_frame[index].state->store[GoodMunitions]; }
     float structureMunitionCapacity(int index) const { return munitionCapacityOf(m_frame[index].type); }
+    float structureFood(int index) const { return m_frame[index].state->store[GoodFood]; }
+    float structureFoodCapacity(int index) const { return m_frame[index].state->capacity[GoodFood]; } // per instance (a barracks: its unit's cost)
+    float foodCapacityOf(EStructureType t) const // (a barracks' own is stamped per instance: stampTuning)
+    {
+        return t == EStructureType::Farm ? m_settings.harvestBuffer : t == EStructureType::MineralSilo ? m_settings.foodCapacity
+            : t == EStructureType::House ? m_settings.houseFood : t == EStructureType::Base ? m_settings.foodBaseCapacity : 0.0f;
+    }
+    int structureHouseWorkers(int index) const { return houseWorkersOf(m_frame[index]); }
+    // A HUNGRY house: under a quarter of its food store, with what is on its way. The walkers feed it before all other
+    // work, the alarm too (Carriers.cpp), so it does not run empty.
+    bool houseHungry(const Ref& ref) const
+    {
+        return ref.type == EStructureType::House && !ref.state->blueprint && ref.state->capacity[GoodFood] >= 1.0f
+            && ref.state->store[GoodFood] + ref.goodsIncoming[GoodFood] < ref.state->capacity[GoodFood] * 0.25f;
+    }
+    // A HEARTH SHORT OF WOOD: under a quarter of its wood tank (with what is on its way) while its team's light stores are
+    // not full (m_lightFull, updateStaffing). The same rule as a hungry house: fed before all other work, the alarm too.
+    bool hearthShort(const Ref& ref) const
+    {
+        return ref.type == EStructureType::Generator && !ref.state->blueprint && ref.state->team < GameMaxTeams && !m_lightFull[ref.state->team]
+            && ref.state->capacity[1] >= 1.0f && ref.state->store[1] + ref.goodsIncoming[1] < ref.state->capacity[1] * 0.25f;
+    }
+    // A GUN OUT OF AMMO: no munition in it and none on its way (not a gun on the flying ship).
+    bool gunOutOfAmmo(const Ref& ref) const
+    {
+        return isGunType(ref.type) && !ref.state->blueprint && (!ref.onShip || m_shipJoined)
+            && ref.state->store[GoodMunitions] + ref.goodsIncoming[GoodMunitions] < 1.0f;
+    }
+    // AN AMMO WORKS SHORT OF STONE, by how much its team needs munitions (m_ammoNeed, updateStaffing: the empty share of
+    // the Ammo stores, 1 with a gun out of ammo): from a need of a quarter on, its stone buffer is kept over need x 0.75
+    // (a quarter at least) of full, with what is on its way.
+    bool ammoWorksShort(const Ref& ref) const
+    {
+        if (ref.type != EStructureType::AmmoWorks || ref.state->blueprint || ref.state->team >= GameMaxTeams || ref.state->capacity[2] < 1.0f)
+            return false;
+        const float need = m_ammoNeed[ref.state->team];
+        return need >= 0.25f && ref.state->store[2] + ref.goodsIncoming[2] < ref.state->capacity[2] * glm::max(need * 0.75f, 0.25f);
+    }
+    // THE URGENT NEEDS (the carriers' CarrierWork_Feed search), in this order: food for a hungry house, wood for a hearth
+    // short of it, munitions for a gun out of them, stone for an Ammo works short of it.
+    static constexpr int c_urgentGoods[4] = { GoodFood, 1, GoodMunitions, 2 };
+    bool urgentNeed(const Ref& ref, int good) const
+    {
+        return good == GoodFood ? houseHungry(ref) : good == 1 ? hearthShort(ref) : good == GoodMunitions ? gunOutOfAmmo(ref)
+            : good == 2 && ammoWorksShort(ref);
+    }
+    // A HOUSE's workers: all of them with food in it, one with none (every instance: the food store is synced).
+    int houseWorkersOf(const Ref& ref) const
+    {
+        return ref.state->store[GoodFood] > 0.0f ? glm::max(m_settings.houseWorkers, 0) : glm::min(m_settings.houseWorkers, 1);
+    }
     float munitionCapacityOf(EStructureType t) const
     {
         switch (t)
@@ -497,7 +642,7 @@ public:
         case EStructureType::FuelTank:   return m_settings.fuelTankCapacity;
         // THE STOREHOUSE holds every good: stone (below) AND wood. The Fuel tank (the Woodshed) is off the hotbar.
         case EStructureType::MineralSilo: return m_settings.fuelTankCapacity;
-        case EStructureType::Lumberyard:
+        case EStructureType::Lumberyard: return m_settings.harvestBuffer;
         case EStructureType::Fabricator: return m_settings.internalBuffer;
         default:                         return 0.0f;
         }
@@ -506,7 +651,7 @@ public:
     {
         switch (t)
         {
-        case EStructureType::Quarry:
+        case EStructureType::Quarry:       return m_settings.harvestBuffer;
         case EStructureType::Fabricator:
         case EStructureType::Constructor:  return m_settings.internalBuffer;
         case EStructureType::AmmoWorks:    return m_settings.ammoWorksBuffer; // the stone it packs
@@ -548,6 +693,7 @@ public:
         case EStructureType::Solar:
         case EStructureType::Lumberyard:
         case EStructureType::Quarry:
+        case EStructureType::Farm:
         case EStructureType::Fabricator:
         case EStructureType::Armory:
         case EStructureType::MageTower:
@@ -699,11 +845,10 @@ public:
     // other ship structures.
     bool deckCellsFree(EStructureType type, const glm::vec3& snappedLocal) const;
     // turn: a rotated placement's facing on the deck, in eighths of a turn relative to the ship (the Cannon).
-    void queueShipPlaceRequest(EStructureType type, const glm::vec3& snappedLocal, float yield, uint8 team, int turn = 0);
+    void queueShipPlaceRequest(EStructureType type, const glm::vec3& snappedLocal, uint8 team, int turn = 0);
     // The ship's world pose of a ship-local point (setShipPose's pose).
     glm::vec3 shipToWorld(const glm::vec3& local) const { return m_shipPos + m_shipRot * local; }
-    // The Beacon on the deck (the start) and the rails on the edge tiles that have none yet (the start, after a load).
-    void spawnShipBase(uint8 team = 0);
+    // The rails on the edge tiles that have none yet (the start, after a load).
     void ensureShipRails(uint8 team = 0);
     // A LANDING SITE: can the ship land with its centre at `centre` (a tile corner) and `turns` quarter turns? Free
     // of the other structures' cells. The ground, the water and the trees are the match's tests.
@@ -712,8 +857,8 @@ public:
 private:
     // The ship-local tile of a world cell (landed: the inverse of the quarter-turn pose); false = no deck tile there.
     bool worldCellOnDeck(int cx, int cz) const;
-    void placeShipStructure(EStructureType type, const glm::vec3& local, float yield, uint8 team, int turn); // the ship request's validation + spawn
-    int spawnShipStructure(uint32 id, EStructureType type, const glm::vec3& local, uint8 team, bool built, float yield = 1.0f, int turn = 0);
+    void placeShipStructure(EStructureType type, const glm::vec3& local, uint8 team, int turn); // the ship request's validation + spawn
+    int spawnShipStructure(uint32 id, EStructureType type, const glm::vec3& local, uint8 team, bool built, int turn = 0);
     // A ship structure's world rotation: the ship's, turned by its own shipTurn (a Cannon).
     glm::quat shipStructureRot(const Ref& r) const
     {
@@ -769,7 +914,6 @@ private:
         EStructureType type;
         glm::vec3 pos;
         glm::vec3 facing{ 0.0f };
-        float yield = 1.0f;
         uint8 team = 0;
         bool ship = false; // pos is a ship-local ground point on the deck
         int turn = 0;      // ship: a rotated placement's turn on the deck (eighths, relative to the ship)
@@ -797,13 +941,14 @@ private:
         const int index = structureIndexById(id);
         return index >= 0 ? m_frame[index].state : nullptr;
     }
-    void placeStructure(EStructureType type, const glm::vec3& groundPos, float yield,
+    void placeStructure(EStructureType type, const glm::vec3& groundPos,
         const glm::vec3& facing, uint8 team);
+    void stockBase(const Ref& base); // a Base starts to work: the war chest and a full light store
     void spendMinerals(uint8 team, float amount); // drains the team's Silos first, the Base last
     // The one placement path: spawns the prefab, stamps the component, registers into the frame.
     // Returns the frame index or -1. rot = authored orientation (a crossing's facing).
     int spawnStructure(uint32 id, EStructureType type, const glm::vec3& pos, const glm::quat& rot,
-        uint8 team, bool built, float yield = 1.0f, bool insert = true, bool onShip = false); // insert: into the cell hash (a ship structure aloft: no)
+        uint8 team, bool built, bool insert = true, bool onShip = false); // insert: into the cell hash (a ship structure aloft: no)
     void destroyStructureAt(size_t index); // deregister (removeStructureBookkeeping) + drop the world's ref
     void removeStructureBookkeeping(size_t index); // unlink, erase + reindex, fire GRm
     // Its footprint's tops changed (spawned, destroyed, to rubble and back): the snow site map traces them again; hide = the
@@ -889,6 +1034,7 @@ private:
         float load = 0.0f;           // goods carried
         float wait = 0.0f;           // seconds to the next search (waiting)
         float idle = 0.0f;           // seconds waited with nothing to carry
+        float noTarget = 0.0f;       // a guard: seconds at its posts with nothing to shoot ("Guard leaves with no target")
         uint32 homeId = 0;           // its House / Beacon
         uint32 jobId = 0;            // the building it carries FROM
         uint32 targetId = 0;         // the building the load goes to
@@ -912,6 +1058,7 @@ private:
     // THE GUARDS' ARROWS in flight (authority): the hit is a hitscan, but it LANDS when the drawn arrow arrives (the
     // flight time: the distance / "Arrow speed (m/s)"). The victim is held, so a dead or removed one is simply skipped.
     struct ArrowHit { EntityPtr victim; float damage; float timeLeft; };
+    uint32 m_guardShotSeed = 0; // counts the guards' shots: the drawn arrow's offset from its aim (a look only)
     oc::vector<ArrowHit> m_arrowHits;
     void tickArrowHits(float deltaSec);
     float arrowArc(const glm::vec3& from, const glm::vec3& to) const; // the arrow's drawn arc: over a wall in the way
@@ -971,10 +1118,14 @@ private:
     // the road's own pieces too; Repair = ONLY the damaged built structures (repairNeed), the last work of all.
     // Transport = a CART load ("Cart load") from one STORAGE to another one of the same good (Storehouse, Wood store,
     // Beacon - transportRoleOf Storage on both ends, nothing else): it evens out the fill of the stores of a base.
-    enum ECarrierWork : uint8 { CarrierWork_Goods, CarrierWork_Build, CarrierWork_Repair, CarrierWork_Transport };
+    // (CarrierWork_Feed is a SEARCH only - food for a house with none, carrierAccepts; the trip itself is a Goods trip.)
+    enum ECarrierWork : uint8 { CarrierWork_Goods, CarrierWork_Build, CarrierWork_Repair, CarrierWork_Transport, CarrierWork_Feed };
     // The cart load of `good` that goes from storage sourceIdx to storage targetIdx: what brings the two to the same
     // fill, at most a cart; 0 = no trip (not two storages of the good, fills too close, or too little to move).
     float transportAmount(int sourceIdx, int targetIdx, int good) const;
+    // A HARVEST building's own good (the Lumberyard's wood, the Quarry's stone, the Farm's food): it leaves only as a
+    // cart, from a full store to a storage.
+    static bool isHarvestGood(EStructureType t, int good) { return isHarvestType(t) && good == areaGoodOf(harvestAreaOf(t)); }
     bool carrierAccepts(int sourceIdx, int targetIdx, int good, bool consumersOnly, int work, bool& isConsumer) const;
     // The stone a blueprint still needs to be built / a damaged structure to be whole, less what the walkers already
     // carry to it.
@@ -1208,25 +1359,72 @@ private:
     bool m_terrainGround = false;           // the sandbox world (setTerrainGround)
     GroundSource m_groundSource = nullptr;  // setGroundSource
     HarvestSource m_harvestSource = nullptr; // setHarvestSource
-    int m_harvestRetry = 0;                  // resolveHarvestYields: calls until the next try
-    static constexpr int MaxHarvestCluster = 64; // yards in one cluster that share (a bit each); the rest of it gets nothing more
-    // The amount (trees, or m of rock) each yard of a cluster gets, in the order given = the order they are served.
-    // false = the source has no answer for a circle.
-    bool shareHarvest(bool lumber, oc::span<const glm::vec2> yards, oc::span<float> got) const;
-    // The yards of `type` that share with yard `seed` of `centres` (its cluster), in the order of `centres`.
-    static void harvestCluster(oc::span<const glm::vec2> centres, int seed, float radius, oc::vector<int>& out);
-    float harvestFull(bool lumber) const { return glm::max(lumber ? m_settings.harvestTreesFull : m_settings.harvestStoneFull, 1.0f); }
-    bool harvestNodeNear(bool lumber, glm::vec2 pos) const; // the flat maps: a deposit of the kind in the radius (a full yield, not shared)
+    bool m_baseLand = false;                 // setBaseLand
     static constexpr float c_nodeHeight = 0.8f; // a resource node entity's center above its ground
+    // ---- THE AREAS AND THEIR WORKERS (Areas.cpp) ----
+    oc::unordered_map<uint64, AreaTile> m_areas; // cellKey -> the tile
+    oc::vector<AreaOp> m_areaRequests;
+    oc::vector<uint64> m_areaInexact;  // tiles whose height is the coarse ground's: tickAreas probes a few a tick
+    uint64 m_areaVersion = 0;          // every paint / erase: the harvest buildings count their tiles again
+    uint64 m_areaCountedVersion = UINT64_MAX;
+    size_t m_areaCountedRoster = 0;
+    float m_areaCountTimer = 0.0f;
+    int m_areaPass = 0;
+    double m_areaClock = 0.0;          // s of tickAreas: the tiles' readyAt
+    oc::vector<uint64> m_areaRegrowing; // the tiles that regrow (tickAreas makes them ready)
+    void startAreaRegrow(int cx, int cz);
+    void setAreaBare(int cx, int cz);
+    void applyAreaOp(const AreaOp& op, bool validate); // authority: validate + notify; a mirror: as given
+    void paintAreaTile(int cx, int cz, EAreaKind kind, uint8 team);
+    void eraseAreaTile(int cx, int cz);
+    void clearAreas(bool notify);
+    void poseAreaTile(int cx, int cz, AreaTile& tile); // its ground height and its visual's pose (the tile tilts to the ground)
+    void dropAreaVisual(AreaTile& tile);
+    EntityPtr m_areaRoot; // the one World root every tile's visual is a child of (terrainroot.pre)
+    void tickAreas(float deltaSec); // every instance: refines the inexact heights, counts each harvest building's tiles
+    void saveAreas(AssetNode& root) const;
+    void loadAreas(const AssetNode& root);
+    // THE GATHERERS (authority): the workers of the harvest buildings. One walks from its building straight to a free
+    // tile of the building's area within "Worker range" (off the road), works there for "Work time per load", carries
+    // the load back and puts it into the building's store; the carriers take it from there. A tile holds one worker
+    // (AreaTile::claim). As many per building as its jobs x the team's staffing. Like the carriers: carrier.pre, no
+    // body, nothing hurts them, not in a save.
+    struct Gatherer
+    {
+        EntityPtr entity;      // carrier.pre
+        uint32 id = 0;         // the tiles' claim
+        uint32 homeId = 0;     // its harvest building
+        uint64 tile = 0;       // the cell it works (cellKey), while it is not at home
+        glm::vec3 from{ 0.0f }, to{ 0.0f }; // the leg's ends (ground points)
+        float along = 0.0f;    // metres walked on the leg
+        float timer = 0.0f;    // at home: to the next look for a tile; on the tile: work left
+        float load = 0.0f;
+        uint8 state = 0;       // EGatherState (Areas.cpp)
+        uint8 good = 1;        // the store index of its load
+        uint8 team = 0;
+    };
+    oc::vector<Gatherer> m_gatherers;
+    uint32 m_nextGathererId = 1;
+    void tickGatherers(float deltaSec);
+    void releaseAreaClaim(const Gatherer& g);
+    bool nodeNear(ENodeType type, const glm::vec2& pos, float radius) const; // the flat maps: a deposit of the type this near
 
     int m_workers[GameMaxTeams] = {}; // see staffing()
     int m_jobs[GameMaxTeams] = {};
+    float m_harvestCut[GameMaxTeams] = {}; // 0 .. 1: the share of the harvest jobs the defence takes (updateStaffing: 0 with no alarm)
+    float m_ammoNeed[GameMaxTeams] = {};// 0 .. 1: how much the team needs munitions made (ammoWorksShort)
+    bool m_lightFull[GameMaxTeams] = {};// the team's light stores (Crystal stores, the Beacon) are full: its hearths need no wood urgently
     float m_minerals[GameMaxTeams] = {};
     float m_fuelTotal[GameMaxTeams] = {};
+    float m_foodTotal[GameMaxTeams] = {};
     float m_gridEnergyTotal = 0.0f;
     float m_gridCapacityTotal = 0.0f;
-    float m_genRateTotal = 0.0f;
-    float m_useRateTotal = 0.0f;
+    float m_genRateTotal = 0.0f; // this tick's (tickProduction)
+    float m_useRateTotal = 0.0f; // this tick's, of the users that pay in tickProduction only (the shown rate is measured)
+    float m_genRateShown = 0.0f, m_useRateShown = 0.0f; // the HUD's: smoothed, the use measured from the stores
+    double m_lightSum = 0.0;     // all the light in the structures' stores at the last tick
+    size_t m_lightSumRoster = 0; // ... and the roster's size then (a changed roster is not measured)
+    bool m_lightSumValid = false;
 
     // The tuning: costs, the economy, the cable transport (the tick rate/substeps/spread re-dirty the links
     // through the listeners StructureSystem() attaches), the shield structures, barracks and houses. The
@@ -1254,7 +1452,8 @@ void drawCircle(const glm::vec3& center, float radius, uint32 color, int segment
 //                             graph) + updateArms
 //   StructuresEconomy.cpp   - tickProduction, the death sweep, constructors, materials / repairs,
 //                             the tint, drawDebug
-//   Carriers.cpp            - the walkers that move wood and stone on the road (tickCarriers, findRoadTarget)
+//   Carriers.cpp            - the walkers that move wood, stone and food on the road (tickCarriers, findRoadTarget)
+//   Areas.cpp               - the painted area tiles (Field / Mine / Timber) and the harvest buildings' workers on them
 //   Light.cpp               - light on beams: the derived links to the hubs, their flow, their lines
 //   Wards.cpp               - the wards: their wall links, what they pay, the pieces on the walls
 //   StructuresSync.cpp      - the mirror* appliers, saveTo / loadFrom / clearAllStructures

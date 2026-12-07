@@ -181,6 +181,7 @@ void GameMatch::loadGame(oc::string_view path)
             if (hasOrderByte(m_structures.structureType(i)))
                 sendUnitType(i);
         }
+        sendAllAreas(); // the save's painted tiles (the clear sent GAc)
         // (No cable replay: clients re-derive links from the mirrored segments.)
     }
 }
@@ -194,9 +195,9 @@ bool GameMatch::runScenario(oc::string_view savePath)
         Log::warning("Scenario: needs --game on the authority (single player or server)");
         return false;
     }
-    // THE SANDBOX WORLD has no Base and no player until the terrain is in under the anchor (tickBaseSite). A load before
-    // that would leave the player where the session puts it later (no capsule to move yet), and the session would add
-    // its own Base to the save's. So the load WAITS for the site: tickBaseSite runs it right after it spawns the player.
+    // THE SANDBOX WORLD has no ship and no player until the terrain is in under the anchor (tickBaseSite). A load before
+    // that would leave the player where the session puts it later (no capsule to move yet). So the load WAITS for the
+    // site: tickBaseSite runs it right after it spawns the player.
     if (m_sandboxWorld && !m_siteFound)
     {
         m_scenarioWaitsForSite = true;

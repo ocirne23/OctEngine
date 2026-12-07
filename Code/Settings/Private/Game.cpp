@@ -21,6 +21,7 @@ static void registerMatch(GameMatchSettings& s)
     Tweak::intVar("Game/Coop", "Max enemy units", &s.waveMaxAlive, 1, 100000, 50);
     Tweak::intVar("Game/Coop", "Wave max bodies", &s.waveMaxBodies, 50, 100000, 50);
     Tweak::intVar("Game/Coop", "Target enemies alive", &s.waveTargetAlive, 100, 100000, 100);
+    Tweak::floatVar("Game/Coop", "Low-tier share of a wave's bodies", &s.waveFodderShare, 0.0f, 0.95f, 0.01f);
     Tweak::intVar("Game/Coop", "Spawns per frame", &s.spawnsPerFrame, 1, 200, 1);
     // waveCost is indexed by ENpcType.
     Tweak::floatVar("Game/Coop", "Cost grunt", &s.waveCost[0], 0.1f, 100.0f, 0.5f);
@@ -50,9 +51,12 @@ static void registerMatch(GameMatchSettings& s)
     Tweak::floatVar("Game/Coop", "Demon speed (x)", &s.demonSpeed, 0.05f, 2.0f, 0.05f);
     Tweak::floatVar("Game/Coop", "Demon speed in a field (x)", &s.demonFieldSpeed, 0.05f, 1.0f, 0.05f);
     Tweak::boolean("Game/Weather", "Co-op weather", &s.coopWeather);
-    Tweak::floatVar("Game/Weather", "Storm chance", &s.stormChance, 0.0f, 1.0f, 0.01f);
-    Tweak::floatVar("Game/Weather", "Storm min", &s.stormMin, 0.0f, 1.0f, 0.01f);
-    Tweak::floatVar("Game/Weather", "Storm max", &s.stormMax, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Game/Weather", "Rain chance at night", &s.rainChanceNight, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Game/Weather", "Rain chance by day", &s.rainChanceDay, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Game/Weather", "Rain min", &s.rainMin, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Game/Weather", "Rain max", &s.rainMax, 0.0f, 1.0f, 0.01f);
+    Tweak::floatVar("Game/Weather", "Spell min (s)", &s.weatherSpellMin, 5.0f, 3600.0f, 5.0f);
+    Tweak::floatVar("Game/Weather", "Spell max (s)", &s.weatherSpellMax, 5.0f, 3600.0f, 5.0f);
     Tweak::floatVar("Game/Weather", "Night temperature min (C)", &s.nightColdMin, -30.0f, 30.0f, 0.1f);
     Tweak::floatVar("Game/Weather", "Night temperature max (C)", &s.nightColdMax, -30.0f, 30.0f, 0.1f);
     Tweak::floatVar("Game/Fog", "Spawn fog density (1/m)", &s.spawnFogDensity, 0.0f, 1.0f, 0.005f);
@@ -165,22 +169,35 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Construction", "Max ground step (m)", &s.maxGroundStep, 0.0f, 4.0f, 0.05f); // 0 = no limit
     Tweak::floatVar("Game/Structures", "Pressure draw tension", &s.pressureDrawTension, 0.0f, 10.0f, 0.05f);
     Tweak::floatVar("Game/Economy", "Start minerals", &s.startMinerals, 0.0f, 1000.0f, 1.0f);
-    Tweak::floatVar("Game/Economy", "Harvest radius", &s.harvestRadius, 4.0f, 100.0f, 0.5f);
-    Tweak::floatVar("Game/Economy", "Trees for full lumberyard yield", &s.harvestTreesFull, 1.0f, 200.0f, 0.1f);
-    Tweak::floatVar("Game/Economy", "Rocks for full quarry yield", &s.harvestStoneFull, 0.5f, 200.0f, 0.5f);
-    Tweak::floatVar("Game/Economy", "Harvest size exponent", &s.harvestSizeExponent, 0.0f, 4.0f, 0.1f);
-    Tweak::floatVar("Game/Economy", "Harvest reference rock (m)", &s.harvestRockRef, 0.5f, 30.0f, 0.5f);
-    Tweak::floatVar("Game/Economy", "Harvest minimum yield", &s.harvestMinYield, 0.0f, 1.0f, 0.01f);
-    Tweak::floatVar("Game/Economy", "Quarry minerals/s", &s.mineralRate, 0.0f, 50.0f, 0.1f);
-    Tweak::floatVar("Game/Economy", "Lumberyard fuel/s", &s.fuelRate, 0.0f, 50.0f, 0.1f);
-    Tweak::floatVar("Game/Economy", "Base income mult", &s.baseIncomeMult, 0.0f, 2.0f, 0.05f);
+    Tweak::floatVar("Game/Construction", "Base build radius (m)", &s.baseBuildRadius, 20.0f, 1000.0f, 5.0f);
+    Tweak::floatVar("Game/Areas", "Worker range (m)", &s.gatherRange, 4.0f, 300.0f, 1.0f);
+    Tweak::floatVar("Game/Areas", "Work time per load (s)", &s.gatherTime, 0.1f, 120.0f, 0.1f);
+    Tweak::floatVar("Game/Areas", "Field seed time (s)", &s.seedTime, 0.0f, 120.0f, 0.1f);
+    Tweak::floatVar("Game/Areas", "Field load (food)", &s.gatherLoad[0], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Areas", "Mine load (stone)", &s.gatherLoad[1], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Areas", "Timber load (wood)", &s.gatherLoad[2], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Areas", "Harvest building store", &s.harvestBuffer, 1.0f, 1000.0f, 5.0f);
+    Tweak::floatVar("Game/Areas", "Field regrow time (s)", &s.areaRegrow[0], 0.0f, 1200.0f, 1.0f);
+    Tweak::floatVar("Game/Areas", "Mine regrow time (s)", &s.areaRegrow[1], 0.0f, 1200.0f, 1.0f);
+    Tweak::floatVar("Game/Areas", "Timber regrow time (s)", &s.areaRegrow[2], 0.0f, 1200.0f, 1.0f);
+    Tweak::floatVar("Game/Areas", "Field clearance from trees and rocks (m)", &s.areaReach[0], 0.0f, 20.0f, 0.25f);
+    Tweak::floatVar("Game/Areas", "Mine reach from a rock (m)", &s.areaReach[1], 0.5f, 40.0f, 0.25f);
+    Tweak::floatVar("Game/Areas", "Timber reach from a tree (m)", &s.areaReach[2], 0.5f, 40.0f, 0.25f);
+    Tweak::intVar("Game/Areas", "Max painted box side (tiles)", &s.areaMaxDrag, 1, 30, 1);
+    Tweak::floatVar("Game/Economy", "Storehouse food capacity", &s.foodCapacity, 10.0f, 5000.0f, 5.0f);
+    Tweak::floatVar("Game/Economy", "Base food capacity", &s.foodBaseCapacity, 0.0f, 5000.0f, 5.0f);
+    Tweak::floatVar("Game/Economy", "Start food", &s.startFood, 0.0f, 5000.0f, 5.0f);
+    Tweak::floatVar("Game/Economy", "Base stone/s", &s.baseIncome, 0.0f, 10.0f, 0.05f);
     Tweak::floatVar("Game/Economy", "Emitter cost", &s.costs[0], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Generator cost", &s.costs[1], 0.0f, 500.0f, 1.0f);
     // The indices are EStructureType's (Game:StructureTypes): Emitter 0, Generator 1, Lumberyard 2, Battery 3, FuelTank 4,
     // Solar 5, Fabricator 6, Bastion 7, Barracks 8, Wall 9, Turret 10, MineralSilo 11, Constructor 12, Base 13,
     // CablePower 14, CablePipe 15, CableConveyor 16, CrossingPower 17, CrossingPipe 18, CrossingConveyor 19, House 20,
     // MedicStation 21, Quarry 22, Bridge 23, Gate 24, Lens 25, Searchlight 26, Walkway 27, Armory 28, MageTower 29, ShipRail 30,
-    // Cannon 31, AmmoWorks 32, AmmoStore 33, WardResist 34, WardAbsorb 35, WardRetaliate 36, WatchPost 37, Ballista 38.
+    // Cannon 31, AmmoWorks 32, AmmoStore 33, WardResist 34, WardAbsorb 35, WardRetaliate 36, WatchPost 37, Ballista 38,
+    // Farm 39, AreaField 40, AreaMine 41, AreaTimber 42 (the three areas are painted tiles: no cost).
+    Tweak::floatVar("Game/Economy", "Farm cost", &s.costs[39], 0.0f, 500.0f, 1.0f);
+    Tweak::floatVar("Game/Economy", "Beacon cost", &s.costs[13], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Ship rail repair cost", &s.costs[30], 0.0f, 100.0f, 0.5f);
     Tweak::floatVar("Game/Economy", "Resist ward cost", &s.costs[34], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Absorb ward cost", &s.costs[35], 0.0f, 500.0f, 1.0f);
@@ -202,6 +219,8 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Economy", "Ammo store cost", &s.costs[33], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Cannon", "Range (m)", &s.cannonRange, 5.0f, 200.0f, 1.0f);
     Tweak::floatVar("Game/Cannon", "Min range (m)", &s.cannonMinRange, 0.0f, 50.0f, 0.5f);
+    Tweak::floatVar("Game/Cannon", "Aim past a wall (m)", &s.cannonAimPastWall, 0.0f, 10.0f, 0.25f);
+    Tweak::intVar("Game/Cannon", "Higher lob past a wall (steps)", &s.cannonWallLobSteps, 0, 4, 1);
     Tweak::floatVar("Game/Cannon", "Arc (deg)", &s.cannonArcDeg, 10.0f, 360.0f, 5.0f);
     Tweak::floatVar("Game/Cannon", "Fire interval (s)", &s.cannonFireInterval, 0.2f, 30.0f, 0.1f);
     Tweak::floatVar("Game/Cannon", "Shot speed (m/s)", &s.cannonShotSpeed, 5.0f, 100.0f, 0.5f);
@@ -260,9 +279,10 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
             "Road crossing health", "House health", "Healer's hut health", "Quarry health", "Bridge health", "Gate health",
             "Lens health", "Searchlight health", "Walkway health", "Armory health", "Mage tower health", "Ship rail health",
             "Cannon health", "Ammo works health", "Ammo store health", "Resist ward health", "Absorb ward health",
-            "Retaliate ward health", "Watch post health", "Ballista health" };
+            "Retaliate ward health", "Watch post health", "Ballista health", "Farm health", nullptr, nullptr, nullptr };
         for (int i = 0; i < GameStructureTypeCount; ++i)
-            Tweak::floatVar("Game/Health", c_healthNames[i], &s.health[i], 1.0f, 10000.0f, 5.0f);
+            if (c_healthNames[i]) // (the three areas are tiles: no health)
+                Tweak::floatVar("Game/Health", c_healthNames[i], &s.health[i], 1.0f, 10000.0f, 5.0f);
     }
     Tweak::boolean("Game/Light", "Beams", &s.lightBeams);
     Tweak::floatVar("Game/Light", "Mirror beam range (m)", &s.mirrorBeamRange, 5.0f, 500.0f, 1.0f);
@@ -291,6 +311,8 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Armory", "Post range (m)", &s.armoryPostRange, 2.0f, 300.0f, 1.0f);
     Tweak::intVar("Game/Armory", "Guards", &s.armoryGuards, 0, 64, 1);
     Tweak::floatVar("Game/Armory", "Stand down after (s)", &s.armoryStandDown, 0.0f, 120.0f, 1.0f);
+    Tweak::floatVar("Game/Armory", "Guard leaves with no target (s)", &s.guardGiveUp, 0.0f, 300.0f, 1.0f);
+    Tweak::floatVar("Game/Armory", "Wait after a guard left (s)", &s.armoryRecallWait, 0.0f, 300.0f, 1.0f);
     Tweak::floatVar("Game/Armory", "Guard range (m)", &s.guardRange, 2.0f, 100.0f, 0.5f);
     Tweak::floatVar("Game/Armory", "Guard damage", &s.guardDamage, 0.0f, 500.0f, 0.5f);
     Tweak::floatVar("Game/Armory", "Guard shot interval (s)", &s.guardInterval, 0.1f, 10.0f, 0.05f);
@@ -310,7 +332,6 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::intVar("Game/Structures", "Wall breach cost", &s.wallBreachCost, 1, 254, 1);
     Tweak::floatVar("Game/Economy", "Mineral base capacity", &s.mineralBaseCapacity, 10.0f, 5000.0f, 5.0f);
     Tweak::floatVar("Game/Economy", "Mineral silo capacity", &s.mineralSiloCapacity, 10.0f, 5000.0f, 5.0f);
-    Tweak::floatVar("Game/Economy", "Barracks energy intake/s", &s.barracksEnergyIntake, 0.1f, 50.0f, 0.1f);
     Tweak::floatVar("Game/Economy", "Wall cost (per segment)", &s.costs[9], 0.0f, 100.0f, 0.5f);
     Tweak::floatVar("Game/Economy", "Turret cost", &s.costs[10], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Bastion energy/s", &s.bastionEnergyPerSec, 0.1f, 30.0f, 0.1f);
@@ -362,7 +383,9 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Structures", "Damage/s in enemy field", &sp.fieldDamageRate, 0.0f, 100.0f, 0.5f);
     Tweak::intVar("Game/Population", "Base workers", &s.baseWorkers, 0, 200, 1);
     Tweak::intVar("Game/Population", "House workers", &s.houseWorkers, 0, 200, 1);
-    Tweak::intVar("Game/Population", "Workers: lumberyard, quarry", &s.workersHarvest, 0, 50, 1);
+    Tweak::floatVar("Game/Population", "House food store", &s.houseFood, 1.0f, 200.0f, 1.0f);
+    Tweak::floatVar("Game/Population", "House food use / min", &s.houseFoodPerMin, 0.0f, 60.0f, 0.1f);
+    Tweak::intVar("Game/Population", "Workers: lumberyard, quarry, farm", &s.workersHarvest, 0, 50, 1);
     Tweak::intVar("Game/Population", "Workers: fabricator", &s.workersFabricator, 0, 50, 1);
     Tweak::intVar("Game/Population", "Workers: constructor", &s.workersConstructor, 0, 50, 1);
     Tweak::intVar("Game/Population", "Workers: generator", &s.workersGenerator, 0, 50, 1);
@@ -375,12 +398,12 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Friendlies", "Medic heal radius", &sp.medicRange, 2.0f, 60.0f, 0.5f);
     Tweak::floatVar("Game/Friendlies", "Medic heal/s", &sp.medicHealRate, 0.0f, 100.0f, 0.5f);
     Tweak::floatVar("Game/Friendlies", "Medic full heal cost (x unit cost)", &sp.medicHealCost, 0.0f, 5.0f, 0.05f);
-    Tweak::floatVar("Game/Friendlies", "Grunt spawn energy", &s.spawnEnergy[0], 0.0f, 100.0f, 0.5f);
-    Tweak::floatVar("Game/Friendlies", "Brute spawn energy", &s.spawnEnergy[1], 0.0f, 100.0f, 0.5f);
-    Tweak::floatVar("Game/Friendlies", "Runner spawn energy", &s.spawnEnergy[2], 0.0f, 100.0f, 0.5f);
-    Tweak::floatVar("Game/Friendlies", "Spitter spawn energy", &s.spawnEnergy[3], 0.0f, 100.0f, 0.5f);
-    Tweak::floatVar("Game/Friendlies", "Swarm spawn energy", &s.spawnEnergy[4], 0.0f, 100.0f, 0.5f);
-    Tweak::floatVar("Game/Friendlies", "Warrior spawn energy", &s.spawnEnergy[10], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Friendlies", "Grunt food cost", &s.spawnEnergy[0], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Friendlies", "Brute food cost", &s.spawnEnergy[1], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Friendlies", "Runner food cost", &s.spawnEnergy[2], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Friendlies", "Spitter food cost", &s.spawnEnergy[3], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Friendlies", "Swarm food cost", &s.spawnEnergy[4], 0.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Friendlies", "Warrior food cost", &s.spawnEnergy[10], 0.0f, 100.0f, 0.5f);
     Tweak::intVar("Game/Friendlies", "Grunt population", &s.unitPopulation[0], 0, 50, 1);
     Tweak::intVar("Game/Friendlies", "Brute population", &s.unitPopulation[1], 0, 50, 1);
     Tweak::intVar("Game/Friendlies", "Runner population", &s.unitPopulation[2], 0, 50, 1);

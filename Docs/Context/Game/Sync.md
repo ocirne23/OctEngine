@@ -21,9 +21,15 @@ idempotent; the server side is fed by StructureSystem's `onStructure*` hooks.
 * **There is NO cable wire** — links derive locally on both sides. The cable FILLS ride **GCf**
   (`[u16 count]{u32 id, u8 fill, u8 util}`, up to 160, rotating through `m_cableFillCursor`).
 
-Plus **GSt at 5 Hz**: per-team mineral / fuel totals and the grid energy figures, then u8-quantized
-health / charge / fuel / minerals / munitions / outputFrac (a barracks' population instead; a Cannon's gun turn, -pi..pi) / flow-utilization
-plus a status byte (bit0 powered, bit1 blueprint, bit2 rubble) for the first 72 NON-CABLE structures (12 B each). **Mirrored
+* **THE AREA TILES** (Field / Mine / Timber; The areas and the harvest in [Economy.md](Economy.md)) are no structures
+  and have their own events: **GAr** (a paint or an erase the server applied: `[u8 kind, u8 erase, u8 team, i32 x,
+  i32 z, u8 w, u8 h]` + a bit per cell for a paint), **GAc** (every tile is gone: a load), **GAh** (`[i32 cx, i32 cz, u8 bare]`: a worker changed the tile - bare: a field's load was taken, it needs seed; else the tile starts to grow), and the join replay sends
+  every tile as GAr row runs (`sendAllAreas`). The harvest buildings' workers are the authority's (no sync, like the
+  carriers).
+
+Plus **GSt at 5 Hz**: per-team mineral / fuel / food totals and the grid energy figures, then u8-quantized
+health / charge / fuel / minerals / munitions / food / outputFrac (a barracks' population instead; a Cannon's gun turn, -pi..pi) / flow-utilization
+plus a status byte (bit0 powered, bit1 blueprint, bit2 rubble) for the first 68 NON-CABLE structures (13 B each). **Mirrored
 emitters drive their LOCAL ForceComponent from the synced outputFrac**, so client-side fields are
 real and the client player's shield readbacks work.
 
@@ -68,9 +74,9 @@ dies with the capsule. `m_clientPlayers` (clientId → capsule) is the only per-
 
 ### Client intents
 
-`Gq*` request events — **GqP** place (cables included), **GqD** demolish, **GqW** routes, **GqU** unit
-type, **GqZ** pause — gated by a `setEventFilter` installed by `spawnWorld` (`Gq*` ≤ 64 B, plus the
-chat's "ChM" ≤ 256 B; during the LOBBY phase the LobbySystem's filter stands instead) and validated by
+`Gq*` request events — **GqP** place (cables included), **GqA** an area box (paint or erase), **GqD** demolish,
+**GqW** routes, **GqU** unit type, **GqZ** pause — gated by a `setEventFilter` installed by `spawnWorld` (`Gq*` ≤ 64 B,
+GqA ≤ 160 B: a bit per cell of a 30 x 30 box, plus the chat's "ChM" ≤ 256 B; during the LOBBY phase the LobbySystem's filter stands instead) and validated by
 the same authority seams as local input.
 
 > **The C++ dispatch hook `NetworkManager::setOnGameEvent` is owned by App's `Session`**

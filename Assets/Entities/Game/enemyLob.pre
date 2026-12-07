@@ -1,5 +1,5 @@
-# Enemy SPLASH shell (Lobber shot): a big slow sphere with a team-1 mini-field - player emitter
-# fields brake and deflect it in flight. On ANY contact it damages EVERY enemy-team unit and
+# Enemy SPLASH shell (Lobber shot): a big slow sphere, lobbed in an arc onto the target's place (NpcSystem's fire
+# requests). No field of its own: it flies a plain arc. On ANY contact it damages EVERY enemy-team unit and
 # structure within SplashRadius of the impact (GameProjectileComponent::onContact), then despawns.
 Prefab gameEnemyLob
 	Component Render
@@ -16,12 +16,6 @@ Prefab gameEnemyLob
 		Density 140
 		Restitution 0.1
 		ContactEvents true
-	Component Force
-		Team 1
-		Output 0.5
-		Reach 2
-		Centered true
-		AnalyticReadback true
 	Component Network
 	Component GameProjectile
 		UnitDamage 12

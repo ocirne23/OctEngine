@@ -54,14 +54,14 @@ const char* GameMatch::structureWarning(int index, glm::vec3& color) const
     //    that, and it resolves itself), while an uncabled one never resolves.
     //    The BASE is exempt: it is the hub, and starts every match bare.
     // ENERGY: burnt by the emitters/machines/turrets, banked by batteries, made by gen + solar.
-    const bool energy = hasShieldEmitter(type) || isBarracksType(type) // (production runs on workers: no light)
+    const bool energy = hasShieldEmitter(type) // (production runs on workers, the barracks on food: no light)
         || type == EStructureType::MedicStation || type == EStructureType::AmmoWorks // (its munitions are light charges)
         || type == EStructureType::Turret || type == EStructureType::Searchlight || type == EStructureType::Generator
         || type == EStructureType::Solar || type == EStructureType::Battery || type == EStructureType::Lens || isWardType(type);
-    // FUEL: burnt by generators and fabricators, banked by tanks, made by the lumberyards.
+    // FUEL: burnt by generators and fabricators, banked by tanks, made by the lumberyards. (The Farm's food goes the same way.)
     const bool fuel = type == EStructureType::Generator || type == EStructureType::Fabricator
         || type == EStructureType::FuelTank || type == EStructureType::MineralSilo
-        || type == EStructureType::Lumberyard;
+        || type == EStructureType::Lumberyard || type == EStructureType::Farm;
     // MINERALS: spent by constructors, banked by silos, made by fabricators + quarries.
     const bool minerals = type == EStructureType::Constructor || type == EStructureType::MineralSilo
         || type == EStructureType::Fabricator || type == EStructureType::Quarry || type == EStructureType::AmmoWorks;
@@ -122,6 +122,48 @@ const char* GameMatch::structureWarning(int index, glm::vec3& color) const
     {
         color = c_amber;
         return "Charging";
+    }
+    // 1a'') A HARVEST BUILDING WITH NO TILE of its area in its workers' range: it makes nothing until one is painted.
+    if (isHarvestType(type) && !m_structures.structureBlueprint(index) && m_structures.structureAreaTiles(index) == 0)
+    {
+        static constexpr const char* c_noArea[AreaKindCount] = { "No field in reach", "No mine in reach", "No timber in reach" };
+        color = c_amber;
+        return c_noArea[(int)harvestAreaOf(type)];
+    }
+    // 1a'''') A GUN UNDER ALARM WITH NO CREW, and why (the authority's state: not on a client). No munition in it, on its
+    // way or in a store on its road: nobody comes. Else no free worker: all are in production jobs or out on the road (the
+    // urgent needs come before a gun; a gun comes before the Armory's posts).
+    // A gun on the ship IN THE AIR gets no crew at all (the deck is no road there, and the workers live on the land).
+    if (isGunType(type) && !m_structures.structureBlueprint(index) && m_structures.structureOnShip(index) && !m_structures.shipJoined())
+    {
+        color = c_amber;
+        return "No crew in flight";
+    }
+    if (isGunType(type) && !m_isClient && !m_structures.structureBlueprint(index) && m_structures.structureGunAlarm(index)
+        && m_structures.structureGunCrew(index) == 0)
+    {
+        if (!m_structures.structureGunHomeReachable(index)) // (a landed ship: no road from the land to an entrance in its rail)
+        {
+            color = c_amber;
+            return "No road to the workers";
+        }
+        if (!m_structures.structureGunAmmoReachable(index))
+        {
+            color = c_red;
+            return "No munitions in reach";
+        }
+        const uint8 team = m_structures.structureTeam(index);
+        if (m_structures.teamWorkers(team) - m_structures.teamJobs(team) - m_structures.teamCarriers(team) <= 0)
+        {
+            color = c_amber;
+            return "No free worker";
+        }
+    }
+    // 1a''') A HOUSE WITH NO FOOD: it gives one worker only.
+    if (type == EStructureType::House && !m_structures.structureBlueprint(index) && m_structures.structureFood(index) <= 0.0f)
+    {
+        color = c_amber;
+        return "No food";
     }
     // 1b) TOO FEW WORKERS: every production building of the team runs slow (build houses).
     if (m_structures.workersNeeded(type) > 0 && m_structures.staffing((uint8)m_team) < 0.999f)
@@ -274,6 +316,13 @@ void GameMatch::buildWorldLabels()
                     : ci.medium == 2 ? glm::vec3(0.35f, 0.5f, 1.0f) : glm::vec3(1.0f, 0.9f, 0.3f);
             }
         }
+        else if (isBarracksType(type) || type == EStructureType::House)
+        {
+            // A barracks' food store IS its build bar (capacity = the unit's cost): green progress. A house: its food.
+            label.bar2Value = m_structures.structureFood(i);
+            label.bar2Max = m_structures.structureFoodCapacity(i);
+            label.bar2Color = isBarracksType(type) ? glm::vec3(0.4f, 0.95f, 0.5f) : glm::vec3(0.95f, 0.8f, 0.3f);
+        }
         else if (ammoBar)
         {
             label.bar2Value = m_structures.structureMunitions(i);
@@ -296,9 +345,8 @@ void GameMatch::buildWorldLabels()
         {
             label.bar2Value = m_structures.structureCharge(i);
             label.bar2Max = energyCap;
-            // A barracks' store IS its build bar (capacity = the unit's cost) and a turret's IS its
-            // reload (capacity = one shot): green progress, not energy-yellow.
-            label.bar2Color = isBarracksType(type) || type == EStructureType::Turret
+            // A turret's store IS its reload (capacity = one shot): green progress, not energy-yellow.
+            label.bar2Color = type == EStructureType::Turret
                 ? glm::vec3(0.4f, 0.95f, 0.5f) : glm::vec3(1.0f, 0.9f, 0.3f);
             if (mineralCap > 0.0f) // the Base: energy AND its spendable mineral bank
             {
@@ -316,9 +364,7 @@ void GameMatch::buildWorldLabels()
             char info[192];
             int len = snprintf(info, sizeof(info), "HP %.0f / %.0f", label.barValue, label.barMax);
             if (energyCap > 0.0f && len > 0 && len < (int)sizeof(info))
-                len += snprintf(info + len, sizeof(info) - len,
-                    isBarracksType(type) ? "\nBuild %.0f / %.0f" : "\nLight %.0f / %.0f",
-                    m_structures.structureCharge(i), energyCap);
+                len += snprintf(info + len, sizeof(info) - len, "\nLight %.0f / %.0f", m_structures.structureCharge(i), energyCap);
             if (fuelCap > 0.0f && len > 0 && len < (int)sizeof(info))
                 len += snprintf(info + len, sizeof(info) - len, "\nWood %.0f / %.0f",
                     m_structures.structureFuel(i), fuelCap);
@@ -328,8 +374,14 @@ void GameMatch::buildWorldLabels()
             if (ammoCap > 0.0f && len > 0 && len < (int)sizeof(info))
                 len += snprintf(info + len, sizeof(info) - len, "\nMunitions %.0f / %.0f",
                     m_structures.structureMunitions(i), ammoCap);
+            if (const float foodCap = m_structures.structureFoodCapacity(i); foodCap > 0.0f && len > 0 && len < (int)sizeof(info))
+                len += snprintf(info + len, sizeof(info) - len, isBarracksType(type) ? "\nBuild (food) %.0f / %.0f" : "\nFood %.0f / %.0f",
+                    m_structures.structureFood(i), foodCap);
+            if (type == EStructureType::House && len > 0 && len < (int)sizeof(info))
+                len += snprintf(info + len, sizeof(info) - len, "\nWorkers %d", m_structures.structureHouseWorkers(i));
             if (isHarvestType(type) && len > 0 && len < (int)sizeof(info))
-                len += snprintf(info + len, sizeof(info) - len, "\nYield %.0f %%", m_structures.structureYield(i) * 100.0f);
+                len += snprintf(info + len, sizeof(info) - len, "\n%s tiles ready %d / %d", structureTypeName(areaTypeOf(harvestAreaOf(type))),
+                    m_structures.structureAreaReady(i), m_structures.structureAreaTiles(i));
             if (isBarracksType(type) && len > 0 && len < (int)sizeof(info))
                 len += snprintf(info + len, sizeof(info) - len, "\nPopulation %d / %d (%d houses)",
                     m_structures.structurePopulation(i), m_structures.structurePopCap(i),
@@ -371,7 +423,7 @@ void GameMatch::buildWorldLabels()
                     HudPopupButton& b = popup.buttons.emplace_back();
                     b.label = keys ? oc::format("{}  {}", ++key, c_unitTypeNames[t]) : oc::string(c_unitTypeNames[t]);
                     char sub[32];
-                    snprintf(sub, sizeof(sub), "%d pop  %.0f light", m_structures.unitPopulation(t),
+                    snprintf(sub, sizeof(sub), "%d pop  %.0f food", m_structures.unitPopulation(t),
                         m_structures.unitSpawnEnergy(t));
                     b.sub = sub;
                     b.selected = t == (int)produced;
@@ -478,24 +530,6 @@ void GameMatch::buildWorldLabels()
         const float mean = enemyToughness / (float)enemyCount;
         m_labelCommonToughness = m_labelCommonToughness <= 0.0f ? mean
             : glm::mix(m_labelCommonToughness, mean, 1.0f - glm::exp(-m_labelsDelta / 20.0f));
-    }
-    // A Lumberyard / Quarry GHOST: the yield it would have here, over the ghost (the HUD's "Yield" line says the same).
-    if (m_shownYield != -2)
-    {
-        HudWorldLabel label;
-        if (camera.worldToScreen(viewport, m_yieldGhostPos + glm::vec3(0.0f, 5.0f, 0.0f), label.screenPos) && onScreen(label.screenPos))
-        {
-            if (m_shownYield < 0)
-                label.title = "Yield ...";
-            else
-            {
-                label.title = oc::format("Yield {} %", m_shownYield);
-                label.barValue = (float)m_shownYield;
-                label.barMax = 100.0f;
-                label.barColor = glm::mix(glm::vec3(1.0f, 0.4f, 0.3f), glm::vec3(0.4f, 1.0f, 0.5f), (float)m_shownYield * 0.01f);
-            }
-            labels.push_back(oc::move(label));
-        }
     }
     Globals::gameHud.swapWorldLabels(labels);
     Globals::gameHud.swapPopup(popup);

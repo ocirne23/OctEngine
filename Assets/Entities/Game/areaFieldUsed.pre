@@ -1,0 +1,10 @@
+# A FIELD tile that GROWS (Areas.cpp: a worker seeded it): a small green plate in place of areaField.pre until the
+# crop is ready. Render only. Its origin is on the ground.
+Prefab gameAreaFieldUsed
+	Component Render
+		ObjectContainer baseshapes
+		Node Plane
+		Type StaticMesh
+		Color 0.25 0.5 0.15
+		Position 0 0.05 0
+		Scale 0.55

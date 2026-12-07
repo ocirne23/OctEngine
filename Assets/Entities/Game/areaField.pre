@@ -1,0 +1,11 @@
+# A FIELD tile (an area, StructureSystem's area layer in Areas.cpp): one grid cell of open ground that the Farms'
+# workers work. Not a structure: render only, no body, no game component. The game puts it on the ground at the
+# cell's centre, tilted to the ground. Its origin is on the ground.
+Prefab gameAreaField
+	Component Render
+		ObjectContainer baseshapes
+		Node Plane
+		Type StaticMesh
+		Color 0.62 0.5 0.2
+		Position 0 0.05 0
+		Scale 0.94

@@ -1,0 +1,66 @@
+# Farm: makes food. Its workers walk to the FIELD tiles around it, work there and carry the food back (Areas.cpp).
+# No field of light, no light use. A 4x4x4 m box (2x2 cells). Spawned origin 2.0 above ground.
+# SHAPE (a placeholder; uniform scales of the baseshapes variants): a FARMSTEAD - a packed-earth floor (the root), a
+# barn with a dark roof, two round hay bales and a stack of sacks. The child pieces are render-only.
+Prefab gameFarm
+	Global true
+	Component Render
+		ObjectContainer baseshapes
+		Node CubeQuarter
+		Type StaticMesh
+		Color 0.4 0.32 0.2
+		Position 0 -1.51 0
+		Scale 1.95
+	Component Physics
+		Body Static
+		ContactEvents true
+		Shape Box
+		HalfExtents 2 2 2
+	Component GameStructure
+		MeleeRadius 2
+	Component Scene
+		Entity
+			Name Barn
+			Position -0.6 -0.42 -0.6
+			Component Render
+				ObjectContainer baseshapes
+				Node Cube
+				Type StaticMesh
+				Color 0.55 0.2 0.14
+				Scale 1.1
+		Entity
+			Name BarnRoof
+			Position -0.6 0.82 -0.6
+			Component Render
+				ObjectContainer baseshapes
+				Node CubeQuarter
+				Type StaticMesh
+				Color 0.22 0.18 0.14
+				Scale 1.3
+		Entity
+			Name Bale1
+			Position 1.2 -0.92 0.3
+			Component Render
+				ObjectContainer baseshapes
+				Node Sphere
+				Type StaticMesh
+				Color 0.82 0.68 0.28
+				Scale 0.6
+		Entity
+			Name Bale2
+			Position 1.2 -0.92 1.3
+			Component Render
+				ObjectContainer baseshapes
+				Node Sphere
+				Type StaticMesh
+				Color 0.78 0.64 0.26
+				Scale 0.6
+		Entity
+			Name Sacks
+			Position -0.9 -0.92 1.25
+			Component Render
+				ObjectContainer baseshapes
+				Node CubeHalf
+				Type StaticMesh
+				Color 0.72 0.62 0.44
+				Scale 0.6

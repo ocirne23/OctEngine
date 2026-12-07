@@ -90,6 +90,7 @@ void GameMatch::onClientJoined(uint32 clientId)
         sendMapSeed(); // the PvP arena - the joiner's terrain + nodes
     for (int i = 0; i < m_structures.structureCount(); ++i)
         sendStructurePlaced(i);
+    sendAllAreas(); // the painted tiles, as row runs
     for (int i = 0; i < m_structures.structureCount(); ++i)
     {
         if (!m_structures.structureRoute(i).empty())
@@ -134,7 +135,6 @@ void GameMatch::sendStructurePlaced(int index)
     writer.write<float>(pos.z);
     writer.write<float>(facing.x);
     writer.write<float>(facing.y);
-    writer.write<uint16>((uint16)glm::round(m_structures.structureYield(index) * 65535.0f)); // a Lumberyard's / Quarry's
     writer.write<uint8>(m_structures.structureTeam(index));
     writer.write<uint8>(m_structures.structureBlueprint(index) ? 0u : 1u); // built flag (Base replay)
     Globals::networkManager.fireNetworkEvent("GPl", writer.data());
@@ -168,19 +168,21 @@ void GameMatch::sendStats()
 {
     ProfileScope scope("Game send stats", EProfileCategory::Game);
     // Volatile mirror state at ~5 Hz: resource totals + per-structure fractions (u8-quantized).
-    uint8 buffer[1000];
+    uint8 buffer[1024];
     NetWriter writer(buffer);
     for (int t = 0; t < GameMaxTeams; ++t)
         writer.write<float>(m_structures.minerals((uint8)t));
     for (int t = 0; t < GameMaxTeams; ++t)
         writer.write<float>(m_structures.fuel((uint8)t));
+    for (int t = 0; t < GameMaxTeams; ++t)
+        writer.write<float>(m_structures.food((uint8)t));
     writer.write<float>(m_structures.gridEnergy());
     writer.write<float>(m_structures.gridEnergyCapacity());
     writer.write<float>(m_structures.energyGenPerSec());
     writer.write<float>(m_structures.energyUsePerSec());
     // CABLE SEGMENTS are excluded: they carry no stores, hundreds of them would blow the 79-record
     // cap, and their built flip mirrors through the GPl re-send instead (onStructureBuilt).
-    constexpr int c_maxRecords = 72; // 12B each + the 146B header stays under the 1024B event cap
+    constexpr int c_maxRecords = 68; // 13B each + the 114B header stays under the 1024B event cap
     int indices[c_maxRecords];
     int count = 0;
     for (int i = 0; i < m_structures.structureCount() && count < c_maxRecords; ++i)
@@ -198,6 +200,7 @@ void GameMatch::sendStats()
         writer.write<uint8>(frac8(m_structures.structureFuel(i), m_structures.structureFuelCapacity(i)));
         writer.write<uint8>(frac8(m_structures.structureMinerals(i), m_structures.structureMineralCapacity(i)));
         writer.write<uint8>(frac8(m_structures.structureMunitions(i), m_structures.structureMunitionCapacity(i)));
+        writer.write<uint8>(frac8(m_structures.structureFood(i), m_structures.structureFoodCapacity(i)));
         // The output byte doubles as the barracks' POPULATION tally and a gun's TURN (no emitter there).
         writer.write<uint8>(isBarracksType(m_structures.structureType(i))
             ? (uint8)glm::clamp(m_structures.structurePopulation(i), 0, 255)
@@ -262,11 +265,73 @@ void GameMatch::sendStats()
 
 // ---- the request seams (local queue on the authority, Gq* events from a client; the SAME server-side validation either way) ----
 
-void GameMatch::requestPlace(EStructureType type, const glm::vec3& pos, float yield, const glm::vec3& facing)
+// AN AREA OP on the wire (GqA from a client, GAr to the clients): kind, flags (bit 0 erase), team, the box, the mask.
+static oc::span<const uint8> writeAreaOp(NetWriter& writer, const StructureSystem::AreaOp& op)
+{
+    writer.write<uint8>((uint8)op.kind);
+    writer.write<uint8>(op.erase ? 1u : 0u);
+    writer.write<uint8>(op.team);
+    writer.write<int32>(op.origin.x);
+    writer.write<int32>(op.origin.y);
+    writer.write<uint8>(op.w);
+    writer.write<uint8>(op.h);
+    if (!op.erase)
+        for (size_t i = 0; i < (size_t)((int)op.w * (int)op.h + 7) / 8; ++i)
+            writer.write<uint8>(i < op.mask.size() ? op.mask[i] : (uint8)0);
+    return writer.data();
+}
+
+static bool readAreaOp(NetReader& reader, StructureSystem::AreaOp& op)
+{
+    op.kind = (EAreaKind)reader.read<uint8>();
+    op.erase = (reader.read<uint8>() & 1u) != 0;
+    op.team = reader.read<uint8>();
+    op.origin.x = reader.read<int32>();
+    op.origin.y = reader.read<int32>();
+    op.w = reader.read<uint8>();
+    op.h = reader.read<uint8>();
+    if (reader.overflowed() || op.w == 0 || op.h == 0 || op.w > StructureSystem::AreaMaxSide || op.h > StructureSystem::AreaMaxSide
+        || (int)op.kind >= AreaKindCount)
+        return false;
+    op.mask.assign((size_t)((int)op.w * (int)op.h + 7) / 8, 0);
+    if (!op.erase)
+        for (uint8& byte : op.mask)
+            byte = reader.read<uint8>();
+    return !reader.overflowed();
+}
+
+void GameMatch::requestAreaOp(const StructureSystem::AreaOp& op)
 {
     if (!m_isClient)
     {
-        m_structures.queuePlaceRequest(type, pos, yield, facing, (uint8)m_team);
+        m_structures.queueAreaOp(op);
+        return;
+    }
+    uint8 buffer[160];
+    NetWriter writer(buffer);
+    Globals::networkManager.fireNetworkEvent("GqA", writeAreaOp(writer, op));
+}
+
+void GameMatch::sendAreaOp(const StructureSystem::AreaOp& op) const
+{
+    uint8 buffer[160];
+    NetWriter writer(buffer);
+    Globals::networkManager.fireNetworkEvent("GAr", writeAreaOp(writer, op)); // broadcast: a paint is idempotent on a client
+}
+
+void GameMatch::sendAllAreas() const
+{
+    oc::vector<StructureSystem::AreaOp> ops;
+    m_structures.collectAreaOps(ops);
+    for (const StructureSystem::AreaOp& op : ops)
+        sendAreaOp(op);
+}
+
+void GameMatch::requestPlace(EStructureType type, const glm::vec3& pos, const glm::vec3& facing)
+{
+    if (!m_isClient)
+    {
+        m_structures.queuePlaceRequest(type, pos, facing, (uint8)m_team);
         return;
     }
     uint8 buffer[32];
@@ -274,7 +339,6 @@ void GameMatch::requestPlace(EStructureType type, const glm::vec3& pos, float yi
     writer.write<uint8>((uint8)type);
     writer.write<float>(pos.x);
     writer.write<float>(pos.z);
-    writer.write<uint16>((uint16)glm::round(glm::clamp(yield, 0.0f, 1.0f) * 65535.0f)); // this instance's survey (a Lumberyard / Quarry)
     writer.write<float>(facing.x);
     writer.write<float>(facing.z);
     writer.write<float>(pos.y);
@@ -377,12 +441,26 @@ void GameMatch::handleNetEvent(oc::string_view name)
             const uint8 type = reader.read<uint8>();
             const float x = reader.read<float>(), y = reader.read<float>(), z = reader.read<float>();
             const float fx = reader.read<float>(), fz = reader.read<float>();
-            const uint16 yield = reader.read<uint16>();
             const uint8 team = reader.read<uint8>();
             const uint8 built = reader.read<uint8>();
             if (!reader.overflowed())
                 m_structures.mirrorPlace(id, (EStructureType)type, glm::vec3(x, y, z), glm::vec2(fx, fz),
-                    (float)yield / 65535.0f, team, built != 0);
+                    team, built != 0);
+        }
+        else if (name == "GAr") // the area tiles: a paint or an erase the server applied
+        {
+            StructureSystem::AreaOp op;
+            if (readAreaOp(reader, op))
+                m_structures.mirrorAreaOp(op);
+        }
+        else if (name == "GAc") // every area tile is gone (the server loads a save)
+            m_structures.mirrorAreasCleared();
+        else if (name == "GAh") // a worker changed a tile: a field is bare (its load was taken), or the tile starts to grow
+        {
+            const int32 cx = reader.read<int32>(), cz = reader.read<int32>();
+            const uint8 bare = reader.read<uint8>();
+            if (!reader.overflowed())
+                m_structures.mirrorAreaState(cx, cz, bare != 0);
         }
         else if (name == "GRm")
         {
@@ -392,10 +470,12 @@ void GameMatch::handleNetEvent(oc::string_view name)
         }
         else if (name == "GSt")
         {
-            float minerals[GameMaxTeams], fuel[GameMaxTeams];
+            float minerals[GameMaxTeams], fuel[GameMaxTeams], food[GameMaxTeams];
             for (float& m : minerals)
                 m = reader.read<float>();
             for (float& f : fuel)
+                f = reader.read<float>();
+            for (float& f : food)
                 f = reader.read<float>();
             const float energy = reader.read<float>(), cap = reader.read<float>();
             const float gen = reader.read<float>(), use = reader.read<float>();
@@ -405,16 +485,16 @@ void GameMatch::handleNetEvent(oc::string_view name)
                 const uint32 id = reader.read<uint32>();
                 const uint8 health = reader.read<uint8>(), charge = reader.read<uint8>();
                 const uint8 fuelFrac = reader.read<uint8>(), mineralFrac = reader.read<uint8>();
-                const uint8 ammoFrac = reader.read<uint8>();
+                const uint8 ammoFrac = reader.read<uint8>(), foodFrac = reader.read<uint8>();
                 const uint8 output = reader.read<uint8>(), util = reader.read<uint8>();
                 const uint8 status = reader.read<uint8>();
                 if (!reader.overflowed())
                     m_structures.mirrorStructureState(id, health / 255.0f, charge / 255.0f,
-                        fuelFrac / 255.0f, mineralFrac / 255.0f, ammoFrac / 255.0f, output / 255.0f, util / 255.0f,
+                        fuelFrac / 255.0f, mineralFrac / 255.0f, ammoFrac / 255.0f, foodFrac / 255.0f, output / 255.0f, util / 255.0f,
                         (status & 1u) != 0, (status & 2u) != 0, (status & 4u) != 0);
             }
             if (!reader.overflowed())
-                m_structures.mirrorTotals(minerals, fuel, energy, cap, gen, use);
+                m_structures.mirrorTotals(minerals, fuel, food, energy, cap, gen, use);
             // (mirrorTotals takes the spans by value into its own arrays - safe past this scope)
         }
         else if (name == "GCb")
@@ -537,12 +617,20 @@ void GameMatch::handleNetEvent(oc::string_view name)
     {
         const uint8 type = reader.read<uint8>();
         const float x = reader.read<float>(), z = reader.read<float>();
-        const uint16 yield = reader.read<uint16>(); // the client's harvest survey (a Lumberyard / Quarry, see placeStructure)
         const float fx = reader.read<float>(), fz = reader.read<float>();
         const float y = reader.read<float>(); // the client's ground height (the sandbox world, see placeStructure)
         if (!reader.overflowed() && isPlaceableType((EStructureType)type) && std::isfinite(y))
-            m_structures.queuePlaceRequest((EStructureType)type, glm::vec3(x, y, z), (float)yield / 65535.0f,
+            m_structures.queuePlaceRequest((EStructureType)type, glm::vec3(x, y, z),
                 glm::vec3(fx, 0.0f, fz), requestTeam(sender));
+    }
+    else if (name == "GqA") // an area box: the client's survey says which cells, the server tests the rest (applyAreaOp)
+    {
+        StructureSystem::AreaOp op;
+        if (readAreaOp(reader, op))
+        {
+            op.team = requestTeam(sender); // never the wire's
+            m_structures.queueAreaOp(oc::move(op));
+        }
     }
     else if (name == "GqD")
     {

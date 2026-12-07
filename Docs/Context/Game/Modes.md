@@ -25,15 +25,18 @@ barrier, no placement bounds; the shadow preset and the cloud suppression of the
 **The Base site** (`tickBaseSite`, authority): the camera waits at the anchor while the terrain streams in (the
 collider ring follows the camera). Once the terrain collider answers under the anchor, it waits 2 s more (the tree and
 rock world colliders follow the terrain). The local player spawns ON the anchor (the ground under it + 1.5 m), the
-camera looking along the anchor direction. **THE BASE IS THE SHIP**: the ship starts FLYING 50 m over the anchor with the
-Base (the Beacon) on its deck and the player at its helm - the start and the landing rules are in [Ship.md](Ship.md)
-(The start, Landing). With "Game/Ship" "Enabled" off the Base stands on the land: the nearest point on 4 m rings out to 56 m
-around a point 14 m ahead where it passes the ground test (see Grid placement in [Economy.md](Economy.md)) and its
-footprint stays 2 m off the player's spot. No site → the Base goes on that point ahead anyway (warning); no ground at
-all after 60 s → the anchor's own height.
+camera looking along the anchor direction. **THE GAME STARTS ON THE SHIP**: it starts FLYING 50 m over the anchor with
+the player at its helm - the start and the landing rules are in [Ship.md](Ship.md) (The start, Landing). With "Game/Ship"
+"Enabled" off the player starts on foot at the anchor. No ground at all after 60 s → the anchor's own height.
 
-**No resource nodes:** wood and stone come from the world itself. A Lumberyard works the trees around it, a Quarry
-the rocks (The harvest in [Economy.md](Economy.md)).
+**THE PLAYERS PLACE THE BASE** (the Beacon), from the ship or on foot: a blueprint, one per team. From then on the team
+builds, and paints areas, only inside the Base's circle; no wave comes before a built Base stands; and the beacon, the
+faction layer and the enemy outposts below all start from the Base's place. See The Base's land in
+[Economy.md](Economy.md). Until a Base is placed the HUD counter "Beacon" says so.
+
+**No resource nodes:** wood, stone and food come from the world itself, through painted AREAS: the Lumberyard's
+workers go to Timber tiles (next to trees), the Quarry's to Mine tiles (next to rocks), the Farm's to Field tiles (open
+ground) - The areas and the harvest in [Economy.md](Economy.md).
 
 **The player** (`GamePlayer::setDirectControl`): `playerCoop.pre` — `player.pre` with `ThirdPersonAnimator` and no
 script — driven by camera-relative WASD at the "Network/Player" speeds, Space jumps, LShift sprints (the shield battery
@@ -153,21 +156,20 @@ instance off its own structure mirror, after the lightning. "Game/Faction" tweak
 
 `GameMatch::tickOutposts`, called from `tickFaction` (so "Game/Faction" "Enabled" off stops it too), every instance.
 "Game/Enemy outposts" tweaks. The design is in [`Docs/GDD.md`](../../GDD.md) (Enemy bases and outposts); built so
-far: the ring, the building, the beam and the faction source. **No rule yet:** an outpost has no health, spawns no
-wave and cannot be attacked or claimed.
+far: the ring, the beam and the faction source. **A site has NO building** (tried a prop with a field of darkness under
+each beam, dropped because the players asked for the beams alone). **No rule yet:** an outpost spawns no wave and
+cannot be attacked or claimed.
 
 * **The ring:** "Count" (8) positions on a regular polygon "Distance from the Base (m)" (600) out, turned half a
-  step, made once when the Base exists (`m_outposts`). Every instance derives the same ring from the Base's position;
-  nothing is on the wire or in the save.
-* **The building** is `Entities/Game/enemyOutpost.pre`: a prop (no game component, no `Component Network`), `Global`
-  (it stands outside the SIM LOD), with a static box body and a `Component Force` of team 1 (the AI team): its own
-  field of darkness. **It is spawned LATE:** a site's ground height comes from a ray on the terrain collider, which
-  exists only near a camera, so a site with no building is probed once a second (`groundY`) and gets its building
-  when the ray first hits. Until then the site stands at the Base's height.
-* **The beam:** a violet glow-only column from each site (`Renderer::addBeamColumn`: nothing in the light grid),
-  "Beam height (m)", "Beam radius (m)", "Beam intensity", "Beam halo range (m)", and "Beam top fade" (the share of the
-  height over which the glow fades out toward the top: the beam's tip fade) - 8 of the frame's 32 columns. No
-  vortex in the clouds.
+  step, AROUND THE BASE THE PLAYERS PLACED: made when the Base exists (a blueprint too; `m_outposts`), and made again
+  when the Base's place is another one (a load: `m_outpostBase`). No Base: no ring. Every instance derives the same ring
+  from the Base's position; nothing is on the wire or in the save. A site's ground height: the terrain collider's where
+  it is (it exists only near a camera), else the coarse ground's, probed again once a second.
+* **The beam, AT NIGHT ONLY:** a violet glow-only column from each site's ground (`Renderer::addBeamColumn`: nothing in
+  the light grid), its intensity x the shroud's night (`shroudNight`: it comes up as the clouds close at dusk and goes
+  as they open at dawn; none under 1 %). "Beam height (m)", "Beam radius (m)", "Beam intensity", "Beam halo range (m)",
+  and "Beam top fade" (the share of the height over which the glow fades out toward the top: the beam's tip fade) - 8
+  of the frame's 32 columns. No vortex in the clouds.
 * **The faction source:** each site pushes the land within "Faction radius (m)" (350) toward the enemy
   (`tickFaction`), from the moment the ring exists.
 
@@ -212,11 +214,13 @@ structure roster. "Game/Beacon" tweaks. **The cloud hole is the clouds' VORTEX**
   is NOT in it (only in the spin): the Base generates only its standing draw, so a store a siege drained stays low
   until the field goes dark, and the hole would stay weak all night.
 * **THE IGNITION** (each dusk): the clouds close first, with no hole. "Ignite delay (s)" after the night is full
-  (`m_beaconNightSec`) three steps run. THE GLOW ("Beam glow time (s)", `m_beaconGlow`): a short beam (8 m) on the
-  Base brightens. THE CLIMB ("Beam climb time (s)", `m_beaconClimb`): its tip goes up to the cloud base, the height
-  growing geometrically (slow near the ground, faster in the sky). THE PIERCE ("Pierce time (s)", `m_beaconIgnite`):
+  (`m_beaconNightSec`) the Beacon turns on. THE GLOW ("Beam glow time (s)", `m_beaconGlow`): the beam
+  brightens. THE CLIMB (`m_beaconClimb`) runs WITH the glow, over "Beam glow time" + "Beam climb time (s)" together: the
+  tip goes from 2 m up to the cloud base, the height growing geometrically (slow near the ground, faster in the sky), so
+  the tip moves from the first moment. (Tried the glow first with the beam held at 8 m, then the climb: the beam stood
+  still for the glow's time.) THE PIERCE ("Pierce time (s)", `m_beaconIgnite`):
   the beam tears through - within the first quarter the hole is at full strength as a SMALL eye, the beam runs out to
-  "Beam height (m)" and the light on the clouds comes up - and over the whole time the eye GROWS from 5 % to its size
+  "Beam height (m)" (by a linear progress: the hole's eased one held the tip still at the cloud base) and the light on the clouds comes up - and over the whole time the eye GROWS from 5 % to its size
   (the vortex's live "Eye size scale"; 1 by day). **AT DAWN** the coverage starts to fall at sun height 0, and the Beacon stays
   LIT (`m_beaconLit`) until the shroud is down to "Light off at shroud" (0.5: a lot of sun is through the clouds
   already). Then the LIGHT fades out (the glow runs back over "Beam fade out time (s)": the whole beam dims), then the
@@ -271,7 +275,7 @@ resources, the staff. The time of day is not synced to clients.
 **Known gaps:** the scene focus, the colliders and the Base site all follow THIS instance's camera, so in multiplayer a
 client building far from the server's player has its height trusted (`placeStructure`'s fallback), and the server's
 units near a far client have no terrain under them. Client twins joined before the site exists spawn at the anchor.
-A lumberyard's / quarry's yield is its placer's survey (the tree records exist only around each instance's own camera). Remote players do not run the strafe animation.
+WHICH tiles of an area box fit their kind is the painter's survey (the tree records exist only around each instance's own camera). Remote players do not run the strafe animation.
 
 ### Teams
 
@@ -330,11 +334,21 @@ after the join.
 
 ### The weather
 
-**`setCoopWeather`** (authority; "Game/Weather"), at every dusk and dawn of its OWN edge detector in `GameMatch::update`
+**`tickCoopWeather`** (authority; "Game/Weather"), every update, with its OWN dusk / dawn edge detector
 (`m_weatherNight`: independent of the waves, so a match with "Spawn enemies" off has weather too; -1 at the match start
-and after a load = the weather of the time it is then, so a loaded night rolls anew): a night brings a storm at
-"Storm chance" - a precipitation between "Storm min" and "Storm max" - and an air offset between "Night temperature
-min / max (C)" (-6 .. 0); the dawn sets both to 0, and so does the match's end. They go into the Synced "Weather" rows
+and after a load = the weather of the time it is then, so a loaded night rolls anew).
+
+* **THE PRECIPITATION comes in SPELLS.** Each spell lasts a random time between "Spell min (s)" and "Spell max (s)"
+  (60 .. 240) and is DRY, or WET by the chance of the time of day: "Rain chance at night" (0.35), "Rain chance by day"
+  (0.08). A wet spell's precipitation lies between "Rain min" (0.12) and "Rain max" (1) by the SQUARE of the roll: mostly
+  light, now and then a storm. So a night has dry stretches, showers and sometimes a storm, and a day may have a shower.
+  The row eases to the spell's value in 1 s steps over 12 s (`m_weatherTarget`), so rain comes and goes. A dusk or a
+  dawn ends the running spell: the new time of day rolls its own. (Tried one roll at dusk for the whole night, dropped
+  because half the nights rained from dusk to dawn at one strength.)
+* **THE AIR** (`setCoopWeather`, at the edge): a night's offset between "Night temperature min / max (C)" (-6 .. 0),
+  rolled at dusk; the dawn sets it to 0. The match's end sets both to 0.
+
+They go into the Synced "Weather" rows
 (`Globals::settings.weather.precipitation` / `temperatureOffset`), so every peer builds the same snowpack; only the
 authority rolls, so `glm::linearRand` is fine here. Whether it falls as rain or snow is the climate's: the renderer
 splits it by the air temperature (see [`Docs/Context/RendererVK/Snow.md`](../RendererVK/Snow.md)), so a warm map gets
@@ -381,7 +395,17 @@ Costs are the "Game/Coop" "Cost \<type\>" defaults.
 | Bulwark / Aegis | 8 / 50 | **Enemy-only SHIELDED demons** (a bubble + a shield battery, see Demon bubbles): `enemyBulwark.pre` (35 hp, 150 battery, a 4.5 m bubble, violet; the sprinkle from night 1 like the Warrior) and `enemyAegis.pre` (150 hp, 700 battery, a 10 m bubble, slow, siege bite 80, dark indigo; the sprinkle from night 4 like the Spawner). |
 
 * **The Lobber** is `Ranged` with `ShotKind 1` = the slow SPLASH shell `enemyLob.pre`
-  (`SplashRadius 3`, 12 unit / 18 structure damage); "Lobber shot speed" 14.
+  (`SplashRadius 3`, 12 unit / 18 structure damage; no field of its own: a plain arc). **The shot is a real LOB**
+  (`NpcSystem::service`, the fire requests): onto the target's place, the flight time = the distance / "Lobber shot
+  speed" (14, the horizontal speed), at least 0.8 s and long enough for a launch 45 degrees up or steeper (over a wall
+  in front of the target), the vertical speed solved for the gravity. (Tried a straight shot at that speed, dropped
+  because it fell short of everything but a near target.)
+* **When a ranged unit fires** (`GameUnitComponent::tickCombat`; the Lobber, the Spitter, the Spawner): only at a real
+  target (`walkIsTarget`) within its `StandoffRange`, never at a march order's spot. **A ranged unit that comes into its
+  range of its order's spot ENDS the order** and hunts from there (a wave's spot is the ground 6 m short of a building;
+  a melee unit's order ends at a structure in its break radius, which a unit that holds at its standoff never reaches -
+  so it stood there and fired at the empty spot). **It looks for a target as far as it shoots**: `resolveNavTarget`'s
+  range gate is the larger of "Target search radius" and its `StandoffRange`.
 * **The Spawner** is a tough ranged-stance hive: `ShotKind 2` makes each "shot" a LOOSE Swarm body
   born beside it toward its target every `FireInterval` while it holds at `StandoffRange`. **The
   births are loose units — no wave budget, no cap — so the hive itself is the thing to kill.**
@@ -418,12 +442,20 @@ over 50 % (a wave too small for the body) is skipped.
 
 **THE BODY CAP** (`queueWave`, last): the points grow x "Night growth" a night, so late nights would field hundreds of
 thousands of small bodies. The bodies a wave may buy = "Target enemies alive" (20000) less the demons alive now, held
-to 1/8 .. 1 x "Wave max bodies" (2500). When the queued points (`m_wavePendingBudget`, a tail included) would buy more
+to 1/8 .. 1 x "Wave max bodies" (10000). When the queued points (`m_wavePendingBudget`, a tail included) would buy more
 with the mix, **the mix shifts to the costly types**: every weight x cost^a, a (0 .. 4) found by bisection as the
 smallest that brings the mean cost per body to points / bodies - the recipe keeps its character, the elites take its
 points. First the ELITE POOL the night has unlocked joins at weight 0.01 where missing (Brute 2, Elite 3, Aegis 4,
 Giant 5, Titan 6, Lobber 7), so a swarm recipe has something costly to shift to. At a 4 the shift is at its most; the
 "Max enemy units" cap (40000) stays the last guard. The Hive's births are loose units outside every budget.
+
+**THE LOW-TIER MASS** (`queueWave`, with the body cap; every wave): the FODDER types - Swarm, Runner, Grunt - keep at
+least "Low-tier share of a wave's bodies" (0.6; 0 = off) of the wave's BODIES, whatever the recipe and the shift do. A
+recipe with fewer fodder bodies gets more of them (their weights x one factor; a recipe with no fodder type gets the
+Swarm), and the body cap's shift works on the OTHER types only: it makes them costlier, to pay for the mass. So an elite
+recipe (a brute wall, an elite guard, a titan) is a horde with its elites in it, not a handful of elites. The points of
+a wave are the same: more fodder bodies means more bodies in all, up to the body cap. (Tried the shift over all types,
+dropped because the late and the elite waves lost their small units.)
 
 The sprinkle, the heavies and the pool are entries of `m_waveMix` (capacity 14: a recipe's 5 + the sprinkle + 2
 heavies + the pool's 6), so the save holds them.

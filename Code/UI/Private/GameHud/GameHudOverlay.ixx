@@ -80,41 +80,137 @@ public:
 			}
 		}
 
-		// ---- top left: bars, then counters, each entry under the previous ----
+		// ---- top left: THE STATUS PANEL. A bar's or a counter's name may be "Group|Label": the entries of one group
+		// ---- stand together under the group's title (its bars, then its counters), the groups in the order of their
+		// ---- first entry; names with no group come first, with no title. The group "Hint" is not in the panel: its
+		// ---- counters are the HINT LINES at the top centre (what the keys do now, why a placement fails).
 		{
-			const float margin = 14.0f * s;
-			const float rowW = 230.0f * s;
-			const float barH = 20.0f * s;
-			const float gap = 6.0f * s;
-			const float x = vpMin.x + margin;
-			float y = vpMin.y + margin;
-			for (const HudBar& bar : hud.bars)
+			constexpr oc::string_view c_hintGroup = "Hint";
+			const auto groupOf = [](const oc::string& name)
 			{
-				const ImVec2 bMin(x, y), bMax(x + rowW, y + barH);
-				dl->AddRectFilled(bMin, bMax, col(0.06f, 0.06f, 0.08f, 0.75f), 4.0f * s);
-				const float frac = glm::clamp(bar.value / bar.maxValue, 0.0f, 1.0f); // maxValue > 0 guaranteed by setBar
-				if (frac > 0.0f)
-					dl->AddRectFilled(bMin, ImVec2(x + rowW * frac, y + barH), colV(bar.color, 0.9f), 4.0f * s);
-				dl->AddRect(bMin, bMax, col(0.0f, 0.0f, 0.0f, 0.9f), 4.0f * s, 0, 1.5f * s);
-				const float textY = y + (barH - fontSize) * 0.5f;
-				text(ImVec2(x + 6.0f * s, textY), fontSize, col(1.0f, 1.0f, 1.0f, 1.0f), bar.name.c_str());
-				formatBarValue(buf, sizeof(buf), bar.value, bar.maxValue);
-				const ImVec2 valSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, buf);
-				text(ImVec2(x + rowW - valSize.x - 6.0f * s, textY), fontSize, col(1.0f, 1.0f, 1.0f, 1.0f), buf);
-				y += barH + gap;
+				const size_t bar = name.find('|');
+				return bar == oc::string::npos ? oc::string_view() : oc::string_view(name.data(), bar);
+			};
+			const auto labelOf = [](const oc::string& name)
+			{
+				const size_t bar = name.find('|');
+				return bar == oc::string::npos ? name.c_str() : name.c_str() + bar + 1;
+			};
+			const auto counterValue = [&](const HudCounter& counter) -> const char*
+			{
+				if (!counter.text.empty()) // a text counter (the match clock) shows its string instead of the number
+					return counter.text.c_str();
+				snprintf(buf, sizeof(buf), "%.*f", counter.decimals, counter.value);
+				return buf;
+			};
+			oc::small_vector<oc::string_view, 12> groups;
+			const auto addGroup = [&](oc::string_view group)
+			{
+				if (group == c_hintGroup || oc::find(groups.begin(), groups.end(), group) != groups.end())
+					return;
+				groups.push_back(group);
+				if (group.empty()) // the entries with no group: first
+					for (size_t i = groups.size() - 1; i > 0; --i)
+						oc::swap(groups[i], groups[i - 1]);
+			};
+			for (const HudBar& bar : hud.bars)
+				addGroup(groupOf(bar.name));
+			for (const HudCounter& counter : hud.counters)
+				addGroup(groupOf(counter.name));
+
+			const float margin = 12.0f * s, pad = 10.0f * s;
+			const float rowW = 250.0f * s;
+			const float barH = 19.0f * s, barGap = 5.0f * s;
+			const float rowH = fontSize + 4.0f * s;
+			const float titleSize = fontSize * 0.82f, titleH = titleSize + 5.0f * s, groupGap = 9.0f * s;
+			const float x = vpMin.x + margin + pad;
+			// One pass measures (the panel's background goes under everything), one draws.
+			const auto layout = [&](bool draw)
+			{
+				float y = vpMin.y + margin + pad;
+				bool first = true;
+				for (const oc::string_view group : groups)
+				{
+					if (!first)
+						y += groupGap;
+					first = false;
+					if (!group.empty())
+					{
+						if (draw)
+						{
+							const ImVec2 size = font->CalcTextSizeA(titleSize, noWrap, 0.0f, group.data(), group.data() + group.size());
+							dl->AddText(font, titleSize, ImVec2(x, y), col(0.62f, 0.68f, 0.78f, 1.0f), group.data(), group.data() + group.size());
+							dl->AddLine(ImVec2(x + size.x + 6.0f * s, y + titleSize * 0.55f), ImVec2(x + rowW, y + titleSize * 0.55f),
+								col(0.62f, 0.68f, 0.78f, 0.35f), 1.0f * s);
+						}
+						y += titleH;
+					}
+					for (const HudBar& bar : hud.bars)
+					{
+						if (groupOf(bar.name) != group)
+							continue;
+						if (draw)
+						{
+							const ImVec2 bMin(x, y), bMax(x + rowW, y + barH);
+							dl->AddRectFilled(bMin, bMax, col(0.0f, 0.0f, 0.0f, 0.55f), 3.0f * s);
+							const float frac = glm::clamp(bar.value / bar.maxValue, 0.0f, 1.0f); // maxValue > 0 guaranteed by setBar
+							if (frac > 0.0f)
+								dl->AddRectFilled(bMin, ImVec2(x + rowW * frac, y + barH), colV(bar.color * 0.8f, 0.95f), 3.0f * s);
+							dl->AddRect(bMin, bMax, col(0.0f, 0.0f, 0.0f, 0.8f), 3.0f * s, 0, 1.0f * s);
+							const float textY = y + (barH - fontSize) * 0.5f;
+							text(ImVec2(x + 6.0f * s, textY), fontSize, col(1.0f, 1.0f, 1.0f, 1.0f), labelOf(bar.name));
+							formatBarValue(buf, sizeof(buf), bar.value, bar.maxValue);
+							const ImVec2 valSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, buf);
+							text(ImVec2(x + rowW - valSize.x - 6.0f * s, textY), fontSize, col(1.0f, 1.0f, 1.0f, 1.0f), buf);
+						}
+						y += barH + barGap;
+					}
+					for (const HudCounter& counter : hud.counters)
+					{
+						if (groupOf(counter.name) != group)
+							continue;
+						// The label left, the value right. A value too long for the row goes on a line of its own.
+						const char* label = labelOf(counter.name);
+						const char* value = counterValue(counter);
+						const ImVec2 labelSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, label);
+						const ImVec2 valSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, value);
+						const bool wrap = labelSize.x + valSize.x + 10.0f * s > rowW;
+						if (draw)
+						{
+							text(ImVec2(x, y), fontSize, col(0.8f, 0.82f, 0.85f, 1.0f), label);
+							text(ImVec2(x + glm::max(rowW - valSize.x, 0.0f), wrap ? y + rowH : y), fontSize, colV(counter.color, 1.0f), value);
+						}
+						y += wrap ? rowH * 2.0f : rowH;
+					}
+				}
+				return y;
+			};
+			if (!groups.empty())
+			{
+				const float bottom = layout(false);
+				dl->AddRectFilled(ImVec2(vpMin.x + margin, vpMin.y + margin), ImVec2(x + rowW + pad, bottom + pad - 3.0f * s),
+					col(0.05f, 0.06f, 0.08f, 0.62f), 7.0f * s);
+				layout(true);
 			}
+
+			// THE HINT LINES: "Label  value" in a dark pill each, centred at the top, one under the other.
+			float hintY = vpMin.y + margin;
 			for (const HudCounter& counter : hud.counters)
 			{
-				// A text counter (the match clock) shows its string instead of the number.
-				const char* value = buf;
-				if (!counter.text.empty())
-					value = counter.text.c_str();
-				else
-					snprintf(buf, sizeof(buf), "%.*f", counter.decimals, counter.value);
-				text(ImVec2(x, y), fontSize, col(0.85f, 0.85f, 0.85f, 1.0f), counter.name.c_str());
+				if (groupOf(counter.name) != c_hintGroup)
+					continue;
+				const char* label = labelOf(counter.name);
+				const char* value = counterValue(counter);
+				const ImVec2 labelSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, label);
 				const ImVec2 valSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, value);
-				text(ImVec2(x + rowW - valSize.x, y), fontSize, colV(counter.color, 1.0f), value);
-				y += fontSize + gap * 0.7f;
+				const float between = 10.0f * s, padX = 12.0f * s, padY = 4.0f * s;
+				const float width = labelSize.x + between + valSize.x;
+				const float left = (vpMin.x + vpMax.x) * 0.5f - width * 0.5f;
+				dl->AddRectFilled(ImVec2(left - padX, hintY), ImVec2(left + width + padX, hintY + fontSize + padY * 2.0f),
+					col(0.05f, 0.06f, 0.08f, 0.62f), (fontSize + padY * 2.0f) * 0.5f);
+				text(ImVec2(left, hintY + padY), fontSize, col(0.62f, 0.68f, 0.78f, 1.0f), label);
+				text(ImVec2(left + labelSize.x + between, hintY + padY), fontSize, colV(counter.color, 1.0f), value);
+				hintY += fontSize + padY * 2.0f + 4.0f * s;
 			}
 		}
 
@@ -430,7 +526,9 @@ private:
 	// "72 / 100": integers when the values are whole, one decimal otherwise.
 	static void formatBarValue(char* buf, size_t bufSize, float value, float maxValue)
 	{
-		const bool whole = glm::abs(value - glm::round(value)) < 0.001f && glm::abs(maxValue - glm::round(maxValue)) < 0.001f;
+		// Whole numbers: values that are whole, and every large one (a store of thousands needs no decimal).
+		const bool whole = maxValue >= 100.0f
+			|| (glm::abs(value - glm::round(value)) < 0.001f && glm::abs(maxValue - glm::round(maxValue)) < 0.001f);
 		snprintf(buf, bufSize, whole ? "%.0f / %.0f" : "%.1f / %.1f", value, maxValue);
 	}
 

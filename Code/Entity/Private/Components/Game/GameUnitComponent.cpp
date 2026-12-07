@@ -422,8 +422,9 @@ void GameUnitComponent::resolveNavTarget(Tick& t)
             bestField = field;
         }
     }
-    // The range gate keeps distant units holding their patch instead of marching across the map.
-    if (best.valid && best.dist <= params.targetSearchRadius)
+    // The range gate keeps distant units holding their patch instead of marching across the map. A RANGED unit looks as
+    // far as it shoots (its standoff range): it takes the target it can reach from where it stands.
+    if (best.valid && best.dist <= (ranged ? glm::max(params.targetSearchRadius, standoffRange) : params.targetSearchRadius))
     {
         targetPos = bestField->sourceAt(best.srcIndex).pos;
         hasTarget = true;
@@ -645,10 +646,19 @@ void GameUnitComponent::tickCombat(Tick& t)
     {
         t.stopRange = standoffRange;
         m_fireTimer -= t.deltaSec;
+        const bool inRange = t.haveWalkTarget && glm::distance(t.here, glm::vec2(t.walkTarget.x, t.walkTarget.z)) <= standoffRange;
+        // A MARCH ORDER's spot is no target (a wave's is the ground 6 m short of a building): a ranged unit that has
+        // come into its range of it is THERE - the order is done and the AI hunts from here (a melee unit's order ends
+        // at a structure in its break radius, which a unit that holds at its standoff never reaches). It fired at the
+        // empty spot for as long as it stood there.
+        if (inRange && t.walkIsOrder)
+        {
+            targetLocked = moveOrder = false;
+            hasTarget = false;
+        }
         // Only at a REAL target (walkIsTarget: an enemy the Nav field or the search found, or one it engages) - never
         // at a route waypoint, an order's spot, or the follow band's lane point 8 m ahead: it shot at empty ground.
-        if (t.haveWalkTarget && t.walkIsTarget && m_fireTimer <= 0.0f
-            && glm::distance(t.here, glm::vec2(t.walkTarget.x, t.walkTarget.z)) <= standoffRange)
+        else if (inRange && t.walkIsTarget && m_fireTimer <= 0.0f)
         {
             const std::lock_guard<std::mutex> lock(g_unitEventMutex);
             g_fireRequests.push_back(FireRequest{ t.pos, t.walkTarget, (uint8)team, shotKind });
