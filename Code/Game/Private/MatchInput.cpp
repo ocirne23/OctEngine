@@ -94,8 +94,12 @@ static constexpr EStructureType c_productionItems[] = {
     EStructureType::Solar,      // MIRR
     EStructureType::AmmoWorks,  // AMMO: munitions from stone + light
 };
+// THE BEACON is on no page: while the team has none (the sandbox world), it is the ONLY item of the build bar
+// (GameMatch::beaconFirst); once it stands, the pages below come.
+static constexpr EStructureType c_beaconItems[] = {
+    EStructureType::Base, // BEACN: one per team, free, built at once
+};
 static constexpr EStructureType c_resourceItems[] = {
-    EStructureType::Base,        // BEACN: one per team, and only where the game does not spawn it (the sandbox world)
     EStructureType::House,       // HOUS
     EStructureType::MineralSilo, // STOR: the Storehouse, stone AND wood (the Fuel tank is off the hotbar)
     EStructureType::Battery,     // CRYS
@@ -111,8 +115,10 @@ static constexpr EStructureType c_areaItems[] = {
 static constexpr float c_wallSegmentSpacing = 2.0f; // one segment per box width along the line
 static constexpr int c_wallMaxSegments = 16;
 static constexpr int c_cableMaxSegments = 32; // one paint-fill placement burst cap
-static oc::span<const EStructureType> buildCategoryItems(int category)
+static oc::span<const EStructureType> buildCategoryItems(bool beaconFirst, int category)
 {
+    if (beaconFirst)
+        return c_beaconItems; // every page: the Beacon alone, until it stands
     switch (category)
     {
     case 0: return c_emplacementItems;
@@ -190,7 +196,7 @@ GameMatch::Aim GameMatch::computeAim(const Camera& camera, EStructureType type) 
         aim.valid = true;
         aim.ground = StructureSystem::EGroundFit::Ok;
         const float dist = glm::length(glm::vec2(aim.pos.x - playerPos.x, aim.pos.z - playerPos.z));
-        aim.affordable = isShipPlaceableType(type) && dist <= m_structures.placeRange() + 2.0f
+        aim.affordable = isShipPlaceableType(type) && !beaconFirst() && dist <= m_structures.placeRange() + 2.0f
             && m_structures.deckCellsFree(type, aim.local) && !StructureSystem::actorInFootprint(type, aim.pos);
         return aim;
     }
@@ -306,11 +312,17 @@ int GameMatch::hoveredStructure(const Camera& camera) const
     return m_structures.findConnectableNear(aimPos, 4.0f);
 }
 
+bool GameMatch::beaconFirst() const
+{
+    glm::vec3 base;
+    return m_sandboxWorld && !m_structures.teamBase((uint8)m_team, base);
+}
+
 EStructureType GameMatch::armedType() const
 {
     if (m_mode != EPlayerMode::Build || m_buildCategory < 0 || m_buildSelection < 0)
         return EStructureType::Count;
-    const oc::span<const EStructureType> items = buildCategoryItems(m_buildCategory);
+    const oc::span<const EStructureType> items = buildCategoryItems(beaconFirst(), m_buildCategory);
     return m_buildSelection < (int)items.size() ? items[m_buildSelection] : EStructureType::Count;
 }
 
@@ -369,7 +381,7 @@ void GameMatch::refreshBuildHotbar()
     }
     else
     {
-        const oc::span<const EStructureType> items = buildCategoryItems(m_buildCategory);
+        const oc::span<const EStructureType> items = buildCategoryItems(beaconFirst(), m_buildCategory);
         for (int i = 0; i < (int)items.size() && i < c_rootDeleteSlot; ++i)
             itemSlot(i, items[i]);
         hud.selectSlot(m_buildSelection);
@@ -446,7 +458,7 @@ void GameMatch::activateSlot(int slot)
     if (m_sandboxWorld) // the build bar: a slot arms the open page's item (the pages are the tab strip: activateTab)
     {
         m_buildUi = true;
-        if (slot < (int)buildCategoryItems(buildBarPage()).size())
+        if (slot < (int)buildCategoryItems(beaconFirst(), buildBarPage()).size())
             armPageItem(buildBarPage(), slot);
         else
             refreshBuildHotbar(); // past the page's items: just the bar
@@ -481,7 +493,7 @@ void GameMatch::activateSlot(int slot)
         setMode(EPlayerMode::Delete); // X works on every page, not just the root
         return;
     }
-    if (slot >= (int)buildCategoryItems(m_buildCategory).size() || slot >= c_rootDeleteSlot)
+    if (slot >= (int)buildCategoryItems(beaconFirst(), m_buildCategory).size() || slot >= c_rootDeleteSlot)
         return; // empty slot
     m_wallPlacing = false; // switching items drops half-done flows
     m_cablePainting = false;
@@ -492,7 +504,7 @@ void GameMatch::activateSlot(int slot)
 
 void GameMatch::armPageItem(int category, int selection)
 {
-    const int count = (int)buildCategoryItems(category).size();
+    const int count = (int)buildCategoryItems(beaconFirst(), category).size();
     if (count <= 0)
         return;
     setMode(EPlayerMode::Build);
@@ -543,8 +555,14 @@ void GameMatch::refreshBuildBar()
     }
     const int page = buildBarPage();
     const bool building = m_mode == EPlayerMode::Build;
-    hud.setTabs(c_tabLabels, page);
-    const oc::span<const EStructureType> items = buildCategoryItems(page);
+    // NO BEACON YET (the sandbox world): the bar holds the Beacon alone, under one tab - nothing else can be built.
+    const bool beaconOnly = beaconFirst();
+    static constexpr oc::string_view c_beaconTab[1] = { "Place the Beacon" };
+    if (beaconOnly)
+        hud.setTabs(c_beaconTab, 0);
+    else
+        hud.setTabs(c_tabLabels, page);
+    const oc::span<const EStructureType> items = buildCategoryItems(beaconOnly, page);
     for (int i = 0; i < GameHud::NumSlots; ++i)
     {
         if (i >= (int)items.size())
@@ -560,6 +578,8 @@ void GameMatch::refreshBuildBar()
     char text[128];
     if (m_mode == EPlayerMode::Delete)
         snprintf(text, sizeof(text), "Delete: click a structure   G: back   RMB: close");
+    else if (beaconOnly)
+        snprintf(text, sizeof(text), "Beacon: LMB places it (free, built at once). You build everything else in its circle after it.");
     else if (armed && isAreaType(items[m_buildSelection]))
         snprintf(text, sizeof(text), "%s: %s   LMB drag a box, Shift+drag erases, Q/E item, Tab page, RMB close",
             c_pageNames[page], structureTypeName(items[m_buildSelection]));
@@ -582,8 +602,8 @@ void GameMatch::stepSelection(int direction)
     }
     // ONE list over all pages: past a page's last item comes the next page's first (and the other way), wrapping.
     int page = m_buildCategory;
-    int selection = m_buildSelection < 0 ? (direction > 0 ? 0 : (int)buildCategoryItems(page).size() - 1) : m_buildSelection + direction;
-    if (selection >= (int)buildCategoryItems(page).size())
+    int selection = m_buildSelection < 0 ? (direction > 0 ? 0 : (int)buildCategoryItems(beaconFirst(), page).size() - 1) : m_buildSelection + direction;
+    if (selection >= (int)buildCategoryItems(beaconFirst(), page).size())
     {
         page = (page + 1) % c_buildBarTabs;
         selection = 0;
@@ -591,7 +611,7 @@ void GameMatch::stepSelection(int direction)
     else if (selection < 0)
     {
         page = (page + c_buildBarTabs - 1) % c_buildBarTabs;
-        selection = (int)buildCategoryItems(page).size() - 1;
+        selection = (int)buildCategoryItems(beaconFirst(), page).size() - 1;
     }
     armPageItem(page, selection);
 }
@@ -644,6 +664,19 @@ void GameMatch::updateModeSwitching()
     const bool focused = input.isWindowHasFocus() && Globals::ui.isViewportFocused();
     if (m_sandboxWorld)
     {
+        // THE BEACON WAS PLACED (or is gone: a load): the bar's lists changed. Nothing stays armed - the item under the
+        // old selection is another one now - and every page opens on its first item.
+        if (const bool first = beaconFirst(); first != m_beaconFirstWas)
+        {
+            m_beaconFirstWas = first;
+            m_buildSelection = -1;
+            m_wallPlacing = false;
+            m_cablePainting = false;
+            m_cablePendingValid = false;
+            for (int& selection : m_pageSelection)
+                selection = 0;
+            refreshBuildHotbar();
+        }
         // F: A TAP (released within a second) is the ship's helm or the RALLY FLAG (onFTap, which needs the camera's aim:
         // updateGameInput runs it right after this); HELD for a second it clears the flag.
         const bool fKey = focused && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_F);
@@ -946,7 +979,12 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
     }
     // RMB CANCELS, one step at a time: a half-finished flow (Wall line, cable paint stroke) drops first, and the next RMB disarms the item itself. Only once nothing
     // is armed does RMB go back to its Select-mode meaning (barracks route / move order) above.
-    const EStructureType armed = buildCategoryItems(m_buildCategory)[m_buildSelection];
+    const EStructureType armed = armedType();
+    if (armed == EStructureType::Count) // (the page's list changed under the selection: the Beacon was placed)
+    {
+        m_buildSelection = -1;
+        return;
+    }
 
     // An AREA is a box of tiles (press, drag, release).
     if (isAreaType(armed))

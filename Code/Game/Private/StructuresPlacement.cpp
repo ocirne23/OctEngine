@@ -500,9 +500,10 @@ void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groun
         if (id != 0)
             if (const int idx = structureIndexById(id); idx >= 0)
                 destroyStructureAt((size_t)idx);
-    // CHEAT ("Free instant build", Synced - the server's value rules): skip the blueprint phase.
+    // CHEAT ("Free instant build", Synced - the server's value rules): skip the blueprint phase. THE BASE is always
+    // built at once and free: it starts the base, and nothing else can be built before it (baseFit).
     const int index = spawnStructure(m_nextStructureId++, type, pos, rot, team,
-        /*built*/ m_settings.cheatInstantBuild);
+        /*built*/ m_settings.cheatInstantBuild || type == EStructureType::Base);
     if (index >= 0 && type == EStructureType::Base && !m_frame[index].state->blueprint)
         stockBase(m_frame[index]); // (instant build: no blueprint phase to end)
     if (index >= 0 && onStructurePlaced)

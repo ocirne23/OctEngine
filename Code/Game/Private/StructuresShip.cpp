@@ -66,6 +66,8 @@ void StructureSystem::placeShipStructure(EStructureType type, const glm::vec3& l
 {
     if (!m_shipExists || !isShipPlaceableType(type) || (int)team >= GameMaxTeams)
         return;
+    if (glm::vec3 base; m_baseLand && !teamBase(team, base))
+        return; // nothing before the Beacon: on the deck too
     const glm::vec3 p = snapToDeck(type, glm::vec3(local.x, 0.0f, local.z));
     if (!deckCellsFree(type, p) || actorInFootprint(type, shipToWorld(p)))
         return; // raced the ghost: refused like a land placement

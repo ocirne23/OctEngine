@@ -80,7 +80,7 @@ dropped because the number keys and their labels then fell on the tabs.
 | Unit (`c_unitItems`) | Barracks · Armory · Mage tower · Healer's hut (MedicStation) |
 | Structure (`c_structureItems`) | Road (CableConveyor; over water its stroke places the Bridge by itself, so the Bridge has no slot) · Walkway · Wall · Gate · Resist ward · Absorb ward · Retaliate ward (The wards in [Economy.md](Economy.md)) |
 | Production (`c_productionItems`) | Quarry · Lumberyard · Farm · Stone works (Fabricator) · Hearth (Generator) · Mirror (Solar) · Ammo works |
-| Resource (`c_resourceItems`) | Beacon (Base: once, the sandbox world) · House · Storehouse (Mineral silo: it banks stone AND wood - `fuelCapacityOf`, a Storage port in both media; the Fuel tank is off the hotbar) · Crystal store (Battery) · Lens · Ammo store |
+| Resource (`c_resourceItems`) | (the Beacon is on no page: it is the bar's ONLY item until it stands, see The build bar in [Economy.md](Economy.md)) House · Storehouse (Mineral silo: it banks stone AND wood - `fuelCapacityOf`, a Storage port in both media; the Fuel tank is off the hotbar) · Crystal store (Battery) · Lens · Ammo store |
 | Areas (`c_areaItems`) | Field · Mine · Timber: painted TILES, not buildings - hold and drag a box, Shift + drag erases (The areas and the harvest in [Economy.md](Economy.md)) |
 
 | Key | What |

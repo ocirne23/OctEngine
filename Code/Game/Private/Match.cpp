@@ -1605,7 +1605,7 @@ void GameMatch::updateHud()
         if (m_structures.teamBase((uint8)m_team, base))
             hud.removeCounter("Hint|Beacon");
         else
-            hud.setCounterText("Hint|Beacon", "not placed (Tab: Resource page)", glm::vec3(1.0f, 0.85f, 0.4f));
+            hud.setCounterText("Hint|Beacon", "not placed - Tab, then click the ground (free)", glm::vec3(1.0f, 0.85f, 0.4f));
     }
     if (m_coop && !m_isClient && m_settings.coopEnemies) // the wave clock is authority state (clients get the GWv log)
     {

@@ -135,7 +135,7 @@ oc::string StructureSystem::describeType(EStructureType type) const
         line(oc::format("Within {:g} m of a tree", m_settings.areaReach[2]));
         break;
     case EStructureType::Base:
-        desc = "The heart of the base, and its light at night. You place ONE. You build, and paint areas, only inside its circle - the ghost lists the trees and rocks in it. It holds stone and light, houses workers and makes a little stone.";
+        desc = "The heart of the base, and its light at night. You place ONE: it is free and built at once, and you can build nothing before it. You build, and paint areas, only inside its circle - the ghost lists the trees and rocks in it. It holds stone, food and light, houses workers and makes a little stone.";
         line(oc::format("+ {} workers", m_settings.baseWorkers));
         out_(m_settings.baseIncome, "stone");
         banks(m_settings.mineralBaseCapacity, "stone");

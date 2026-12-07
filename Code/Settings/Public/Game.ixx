@@ -194,7 +194,7 @@ export struct GameStructureSettings
         75.0f,  // Turret
         25.0f,  // MineralSilo
         50.0f,  // Constructor
-        100.0f, // Base (the sandbox world: the players place it; the flat maps spawn it)
+        0.0f,   // Base (the sandbox world: the players place it, free and built at once; the flat maps spawn it)
         2.0f,   // CablePower (per segment)
         2.0f,   // CablePipe
         2.0f,   // CableConveyor

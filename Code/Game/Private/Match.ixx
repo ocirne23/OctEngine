@@ -262,6 +262,10 @@ private:
     void updateSelectionClick(const Camera& camera, bool confirmEdge, bool allowPick);
     int hoveredStructure(const Camera& camera) const; // structure index under the cursor, or -1
     EStructureType armedType() const; // the type on the build ghost; Count = nothing armed
+    // THE BEACON COMES FIRST (the sandbox world): while this team has none, the build bar holds the Beacon alone and
+    // nothing else can be built (StructureSystem::baseFit refuses it too). On no page once it stands.
+    bool beaconFirst() const;
+    bool m_beaconFirstWas = false; // updateModeSwitching's edge: the bar's lists changed, the selection is dropped
     uint32 m_labelsHoverId = 0; // the structure under the aim this frame (0 = none): only it and the selected one show their name
     void setMode(EPlayerMode mode);
     // Health bars + selected info over structures/units: a JOB (submitWorldLabels at the end of the
