@@ -454,6 +454,11 @@ export struct FoliageParams
     float windBranchFrequency = 0.6f; // Hz
     float windLeaf = 0.04f;         // a leaf card tip's flutter (m)
     float windLeafFrequency = 3.0f; // Hz
+    // THE VOXEL TIER's own movement (it has no branches and no cards; tree_voxel_ray.inc.glsl, instanced_indirect_tree_voxel.fs):
+    float windVoxelSway = 0.015f;    // the crown's clumps (about 2 m) moving at "Branch frequency", m per m/s of wind: each ray's
+                                    // offset at the point where it passes the tree's axis, x its height share; faded out where
+                                    // it is less than about a voxel (it would only flip voxels)
+    float windVoxelSwayFar = 2.5f;  // the sway x (1 + this x the distance / 100 m): more on the far trees (0 = the same everywhere)
     float windBranchFadeStart = 40.0f; // m: the branch sway fades out between these (before the voxel tier)
     float windBranchFadeEnd = 70.0f;
     float windLeafFadeStart = 20.0f;   // m: the leaf flutter fades out between these
@@ -465,11 +470,14 @@ export struct FoliageParams
     // march per that many pixels, its hit and its depth shared by them (the lighting stays per pixel). Needs the device's
     // VK_KHR_fragment_shading_rate (else 1x1).
     int voxelMarchRate = 0;
+    float voxelMarchNoise = 0.0f;   // 0..1: the march's random values (its coverage threshold, its start, its level dither) about
+                                    // their middle. 0 = no noise: the threshold 0.5, the samples on fixed shells about the camera,
+                                    // the level rounded - nothing for DLSS to resolve, hard silhouettes and visible level edges
     bool voxelSharp = true;         // each voxel its own cell: a sample reads the nearest voxel, one fetch. Off = the trilinear
                                     // filter (each voxel's opacity a voxel into its neighbours: fuller clumps, a second fetch)
-    float voxelThinning = 0.33f;   // 0..0.95: the leaves' density taken off in every voxel march (view, self-shadow,
+    float voxelThinning = 0.5f;    // 0..0.95: the leaves' density taken off in every voxel march (view, self-shadow,
                                     // shadow casters) - a crown fuller than its mesh thinned to match
-    float voxelSelfShadow = 0.66f;  // the sun through the tree's own voxels toward the sun ^ this. 0 = no march: the tree
+    float voxelSelfShadow = 1.0f;   // the sun through the tree's own voxels toward the sun ^ this. 0 = no march: the tree
                                     // reads the cascades at its hit instead and takes its own caster's shadow from them
     int voxelSelfShadowLevels = 2;  // 1..3: the grid levels that sun march runs above the view march's (voxels twice as
                                     // large per level: about half its steps, a softer self-shadow). 2: the picture of 1

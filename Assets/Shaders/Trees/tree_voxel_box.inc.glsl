@@ -13,6 +13,13 @@ const uint VOXEL_HIT_FAR        = 0x00800000u; // a far voxel tree (tree_voxel_f
 const uint VOXEL_HIT_LOD_SHIFT  = 24u;         // 4 bits: the grid level the view march ran at
 const uint VOXEL_HIT_AGREE_SHIFT = 28u;        // 3 bits: how far the hit voxel's cover lets its mean normal be trusted (0..7)
 const uint VOXEL_HIT_VALID      = 0x80000000u;
+// The hit target's y: the HIT SAMPLE's distance from the camera (a float's bits), its 6 lowest mantissa bits replaced by
+// where in that sample's step the coverage passed the threshold (0..63: the step's start .. its end; the sample sits in
+// the middle). The lighting finds the hit voxel at the sample, and places the hit (the position, the depth) at the crossing.
+const uint VOXEL_HIT_FRACTION_MASK = 63u;
+float voxelHitSampleT(uint word) { return uintBitsToFloat(word & ~VOXEL_HIT_FRACTION_MASK); }
+// The crossing's offset from the sample, in steps (-0.5 .. 0.5).
+float voxelHitCrossing(uint word) { return float(word & VOXEL_HIT_FRACTION_MASK) * (1.0 / 63.0) - 0.5; }
 
 // THE SCREEN RECTANGLE AROUND A TREE'S BOX: the clip position of the rectangle's corner `corner` (0 / 1 per axis).
 // boxMin / boxSize = the box (mesh-local). corners = 8: the box as it stands; 16: also the box moved by bendTop, its TOP's

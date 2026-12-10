@@ -40,7 +40,7 @@ struct MaterialInfo
 layout (binding = 2, std430) readonly buffer InMaterialInfos { MaterialInfo in_materialInfos[]; };
 layout (binding = 28) uniform sampler2D u_textures[]; // highest binding in the set: variable descriptor count
 
-layout (location = 0) out uvec2 out_hit; // x = the hit word (tree_voxel_box.inc.glsl), y = the hit's distance from the camera (a float's bits)
+layout (location = 0) out uvec2 out_hit; // x = the hit word (tree_voxel_box.inc.glsl), y = the hit sample's distance + the crossing (tree_voxel_box.inc.glsl VOXEL_HIT_FRACTION_MASK)
 // Reversed-Z: the hit lies at or behind the rectangle (the box's nearest depth), so the written depth never exceeds the
 // rasterized one - early depth still rejects a tree the scene hides.
 layout (depth_less) out float gl_FragDepth;
@@ -49,11 +49,16 @@ layout (depth_less) out float gl_FragDepth;
 #include "tree_fade.inc.glsl"
 #include "tree_voxel.inc.glsl"
 
-// Interleaved gradient noise, shifted per frame (TAA averages it); `offset` decorrelates the uses.
+// Interleaved gradient noise, shifted per frame (TAA averages it); `offset` decorrelates the uses. Over the MARCH'S BLOCKS
+// (voxelMarchPixel), one step per block: the noise is made for steps of one. Over the pixels at a 2 x 2 rate it stepped by
+// two - 0.11 a block along x - and a row of blocks took nearly one threshold, one start and one level: horizontal bands.
 float voxelNoise(vec2 offset)
 {
-	const vec2 pixel = gl_FragCoord.xy + offset + 5.588238 * float(u_frameIndex & 7u);
-	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+	const vec2 pixel = floor(gl_FragCoord.xy / u_foliage_voxelMarchBlock) + offset + 5.588238 * float(u_frameIndex & 7u);
+	const float noise = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+	// "Trees/Voxel march noise" scales it about 0.5 (0: always 0.5, nothing random). A lit outer leaf or a shadowed inner one
+	// per pixel is the variance DLSS resolves; at a coarse march rate it comes in blocks that DLSS keeps (darker at rest).
+	return 0.5 + (noise - 0.5) * u_foliage_voxelMarchNoise;
 }
 
 void main()
@@ -108,7 +113,10 @@ void main()
 	// (voxelRayCentre, the function the samples here come from).
 	const float threshold = max(voxelNoise(vec2(47.0, 113.0)), 0.004);
 	const vec3 dirC = dirG * n;
-	float t = tNear + stepWorld * voxelNoise(vec2(83.0, 7.0));
+	// The first sample: on a SHELL about the camera (the distances (k + the noise) x the step), not a step from the box's entry
+	// - without noise, samples placed from the entry slice the crown in box-shaped bands; on shells they stay put while the
+	// camera does. With the noise, the same spread over one step as from the entry.
+	float t = tNear + stepWorld * fract(voxelNoise(vec2(83.0, 7.0)) - tNear / stepWorld);
 	// THE LOOP SETS THIS SHADER'S REGISTER COUNT, so little is held across it:
 	// - no step counter: t alone ends the march (every step and every jump moves it on, by 3 % of a step at least);
 	// - the transmittance is the STORED one (no thinning, so no pow per sample: tree_voxel.inc.glsl voxelThin), held OVER ITS
@@ -160,11 +168,20 @@ void main()
 		return;
 	}
 
-	// THE DEPTH at the hit: on the pixel's own view ray, t from the camera. Never nearer than the rectangle (depth_less).
-	const vec4 clip = u_mvp * vec4(u_viewPos + voxelPixelDir(voxelMarchPixel()) * t, 1.0);
+	// THE CROSSING inside the hit sample's step (the sample in its middle): where the transmittance, falling exponentially
+	// over the step from its value before the sample, reached the end value (1). Without it every hit sat on a sample: the
+	// depth and the lit position stepped by whole steps across a crown (shells, without the noise).
+	const float before = transmit / max(1.0 - hitOpacity, 1e-6);                  // > 1: the march went on past the last sample
+	const float crossing = clamp(log2(before) / -log2(max(1.0 - hitOpacity, 1e-6)), 0.0, 1.0); // 0..1 over the step
+	const uint fraction = uint(crossing * 63.0 + 0.5);
+	const float tHit = max(t + (float(fraction) * (1.0 / 63.0) - 0.5) * stepWorld, tNear);
+
+	// THE DEPTH at the crossing: on the pixel's own view ray, tHit from the camera. Never nearer than the rectangle (depth_less).
+	const vec4 clip = u_mvp * vec4(u_viewPos + voxelPixelDir(voxelMarchPixel()) * tHit, 1.0);
 	gl_FragDepth = min(clip.z / clip.w, gl_FragCoord.z);
 	// The hit voxel's COVER, as the lighting uses it: how far its mean normal is trusted (a sparse voxel - a thin tip - holds
 	// a leaf or two, whose mean is long though the tip around it faces every way). The cover as the tree shows it: thinned.
 	const uint agree = uint(smoothstep(0.05, 0.5, voxelThin(hitOpacity)) * 7.0 + 0.5);
-	out_hit = uvec2(VOXEL_HIT_VALID | tree | (uint(lod) << VOXEL_HIT_LOD_SHIFT) | (agree << VOXEL_HIT_AGREE_SHIFT), floatBitsToUint(t));
+	out_hit = uvec2(VOXEL_HIT_VALID | tree | (uint(lod) << VOXEL_HIT_LOD_SHIFT) | (agree << VOXEL_HIT_AGREE_SHIFT),
+		(floatBitsToUint(t) & ~VOXEL_HIT_FRACTION_MASK) | fraction);
 }

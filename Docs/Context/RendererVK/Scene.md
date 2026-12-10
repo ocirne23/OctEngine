@@ -437,7 +437,34 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     in the air or out of the box - and the sun march and the cascades from there lit it at full sun: white pixels
     flickering around the far trees.) The march's cost is its pixels x the trees each ray
     crosses (the rectangles + the ray setup alone: 0.4 ms of 5.8): in a forest view at 4K Quality (emulated) 5.8 ->
-    3.2 ms at 2x1, 2.0 ms at 2x2; at 1440p Quality 2.5 -> 1.4 / 0.9 ms. The crowns are a little softer.
+    3.2 ms at 2x1, 2.0 ms at 2x2; at 1440p Quality 2.5 -> 1.4 / 0.9 ms. The crowns are a little softer. The march's
+    noise (interleaved gradient noise) steps once per BLOCK, not per pixel: it is made for steps of one, and over the
+    pixels at 2 x 2 a row of blocks took nearly one value (horizontal bands).
+  * **THE MARCH'S NOISE** ("Trees/Voxel march noise", 0..1, default 0): the coverage threshold, the first sample's offset
+    and the level dither, each scaled about 0.5. Its variance (a lit outer leaf or a shadowed inner one per pixel) is
+    what DLSS resolves; at a coarse march rate it comes in blocks that DLSS keeps as detail - the crowns DARKER at rest,
+    lighter while the camera moves. At 0 nothing is random: the threshold 0.5, the level rounded, and the samples on
+    fixed SHELLS about the camera (distances (k + the noise) x the step: from the box's entry they slice the crown in
+    box-shaped bands) - hard silhouettes and a visible line where a crown's level changes.
+  * **THE CROWN SWAYS** (it has no branches and no cards; the meshes' branch sway is faded out before it): "Trees/Wind/
+    Voxel sway" (m per m/s of wind, both tiers; tree_voxel_ray.inc.glsl `voxelRaySway`) x (1 + "Voxel sway gain per
+    100 m" x the distance / 100 m: more on the far trees). ONE OFFSET PER RAY, of the whole tree along it, from a field
+    over the crown at the ray's PIVOT (where it passes nearest the tree's axis - the trunk bend's pivot too): neighbouring
+    pixels' pivots lie close together, so the crown moves in pieces, its silhouette with them. THE PIECES ARE BRANCHES:
+    cells of 1.6 m in the plane of the pivots (across the view x up), each its own oscillator (a random phase, rate 0.8 ..
+    1.2 x "Branch frequency", sideways share), blended between the four nearest with a SHARPENED weight (a cell moves
+    nearly as one piece; a hard edge would tear the crown). Two plane waves over the crown, tried first, read as one wave
+    rolling through it. x the pivot's height share; faded out where its reach is under about a voxel (there it
+    only flips voxels). The camera moves against it in the one slab test: no second test; the march's registers stay 48.
+    NO MOTION VECTOR: under a pixel a frame, which DLSS takes as a slow change (working it out again in the lighting took
+    that shader to 80 registers). The screen rectangle is not widened by it: a strong sway can clip a crown's edge.
+    Tried, dropped: a SHIMMER (the lit colour x (1 +- s) per clump, the leaves turning) - the lighting FS 56 -> 64 registers
+    wherever it sat.
+  * **THE HIT IS AT THE CROSSING, not at the sample**: the march finds where inside the hit sample's step (the sample
+    in its middle) the transmittance, falling exponentially from its value before the sample, reached the end value,
+    and writes the depth there. The hit target's y keeps the SAMPLE's distance with that place in its 6 lowest mantissa
+    bits (tree_voxel_box.inc.glsl `VOXEL_HIT_FRACTION_MASK`): the lighting finds the hit voxel at the sample and puts the
+    position at the crossing. Without it every hit sat on a sample and the depth stepped by whole steps across a crown.
     Tried, each dropped: FOUR samples a wait (slower than two, about as slow as one: the taps past a hit are wasted);
     the material + the grid's header read in the vertex shader and handed over flat (no gain); a HALF-BRICK mask in the
     index's alpha so a march jumps the empty halves of stored bricks (+0.2 ms: the test per sample and the jump steps

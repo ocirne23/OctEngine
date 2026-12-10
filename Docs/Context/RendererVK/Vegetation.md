@@ -618,11 +618,13 @@ Procedural `TREE_VOXEL_BOX_WIND_CODE`), which means "tree" too; 1 = no wind). Th
   tree keeps its length. From the mesh-local height alone, so the mesh and the voxel box bend alike (the crossfade
   stays aligned: the box has rings up its height for the curve, and its march ray takes the bend as a shear - "THE
   TRUNK'S BEND MATCHES THE MESH'S" in [Scene.md](Scene.md)). The shadow billboard's cards have no vertex between their
-  bottom and top: they shear straight. The only layer of the voxel box and of the shadow pass.
+  bottom and top: they shear straight. The only VERTEX layer of the voxel box, and the only layer of the shadow pass.
 * **Branch** - meshes, faded out between "Branch fade start (m)" and "Branch fade end (m)" (40 / 70 m): the module
   bends with the placement's phase, the level-1 sub-branch on top with its own (both weights 0 at their root:
   continuous joints).
 * **Leaf** - the leaf cards' tip vertices along the card normal, a phase per card, faded out by "Leaf fade end (m)".
+* **The voxel tier's own** - not a vertex layer: "Voxel sway" (one offset per march ray, the crown moving in clumps;
+  "Voxel sway gain per 100 m" adds more on the far trees). See "THE CROWN SWAYS" in [Scene.md](Scene.md).
 
 **Per species** (`.tree` `Wind Trunk / Branch`): `TreeCullType::wind` holds the two scales (4.12 fixed point each,
 `treeCullWind`); the main cull multiplies them into the tree's wind (below). The shadow cull packs the trunk

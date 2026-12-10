@@ -573,14 +573,14 @@ leaves and bark apart). A bake logs "Trees: '<species>' voxels <v> at <res>: <st
   added (the TRAM stall of the tier went 54 -> 75 %), and a round crown with a low base gained little.
 * Shading tweaks ("Trees"): "Voxel LOD bias" (+1 = voxels twice the RENDERED pixel's size, half the steps), "Voxel march
   shading rate" (1x1 / 2x1 / 2x2, default 1x1: one march per that many pixels, the lighting per pixel - RendererVK
-  Scene.md), "Voxel sharp cells" (on;
+  Scene.md), "Voxel march noise" (0 = a march with nothing random, nothing for DLSS to resolve - Scene.md), "Voxel sharp cells" (on;
   `u_foliage_voxelSharp`: each voxel covers its OWN cell - a sample reads the nearest voxel's texel, ONE fetch, no blend,
   in every opacity tap: the view, the self-shadow, the mesh leaves' self-shadow and the shadow casters. Off = the
   trilinear filter: the bake writes every surface point into its one voxel, and the filter spreads each voxel's opacity
   a voxel into its neighbours - fuller clumps and silhouette, and a second slice fetch a sample. **The switch is a UBO
   value: a constant while its tweak row is LOCKED, so only one path compiles**; unlocked it is a branch on a uniform),
   "Voxel thinning" (0..0.95,
-  default 0.33: every march's sampled opacity with its extinction x (1 - this), `voxelThin` - the view, the sun self-shadow
+  default 0.5: every march's sampled opacity with its extinction x (1 - this), `voxelThin` - the view, the sun self-shadow
   and the shadow casters alike; a crown fuller than its mesh thinned to match), "Voxel self shadow",
   "Voxel interior darkening" (the colour x 2 ^ (-2 x this x the baked interior)), and the leaf transmission through the "Foliage transmission" settings as
   they are (strength, glow, focus; "Foliage transmission shadow" = the share of the cascades' shadow AND of the voxel

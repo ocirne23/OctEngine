@@ -26,7 +26,7 @@ layout (push_constant) uniform ViewPC { uint u_viewIndex; }; // selects the per-
 #endif
 
 // THE VOXEL HIT TARGET (SceneColor; RG32UI, nearest): x = the hit word (tree_voxel_box.inc.glsl; 0 = no voxel tree
-// here), y = the hit's distance from the camera (a float's bits).
+// here), y = the hit sample's distance from the camera + the crossing in its step (tree_voxel_box.inc.glsl VOXEL_HIT_FRACTION_MASK).
 layout (binding = 25) uniform usampler2D u_voxelHits;
 
 // WHAT IS ONE VALUE PER TREE comes from the tree's record and its type through the voxelTree* functions
@@ -49,6 +49,9 @@ vec3 voxelTreeSun(uint tree)
 }
 // THE WIND'S MOTION at the hit (the trunk's bend last frame minus now), from the HIT's height over the tree's origin: the
 // record is read here, at the shader's end, so nothing of it is held across the lit core. A far voxel tree stands still.
+// NOT the crown's sway (voxelRaySway): it moves a crown by about a centimetre a frame (a tenth of a pixel or less where it
+// is not faded out), which DLSS takes as a slow change - and working it out again here took this shader from 56 to 72+
+// registers.
 vec3 voxelTreePrevDelta(uint tree, vec3 hitPos)
 {
 	if (voxelTreeIsFar(tree))
@@ -117,7 +120,7 @@ void main()
 		return;
 	}
 	const uint tree = hitWord.x & (VOXEL_HIT_INDEX_MASK | VOXEL_HIT_FAR);
-	const float t = uintBitsToFloat(hitWord.y); // the hit's distance from the camera (m)
+	const float t = voxelHitSampleT(hitWord.y); // the hit SAMPLE's distance from the camera (m): its voxel
 	const float lod = float((hitWord.x >> VOXEL_HIT_LOD_SHIFT) & 15u);
 	// 0..1: how far the hit voxel's cover lets its mean normal be trusted (the march's smoothstep of its opacity).
 	const float coverTrust = float((hitWord.x >> VOXEL_HIT_AGREE_SHIFT) & 7u) * (1.0 / 7.0);
@@ -139,9 +142,11 @@ void main()
 	const vec3 hitCentre = voxelRayCentre(camG, dirG, n, t);
 	const vec3 hitC = hitCentre + 0.5;
 
-	// ONE view vector for the position and the lighting: the hit lies on the pixel's own view ray, t from the camera.
+	// ONE view vector for the position and the lighting: the hit lies on the pixel's own view ray, at the CROSSING inside the
+	// sample's step (the march's tHit: the same formula, so the position is on the depth the march wrote).
 	const vec3 V = -dirW;
-	const vec3 pos = u_viewPos + dirW * t;
+	const float stepWorld = voxelTreeWorldSize(tree).w / n;
+	const vec3 pos = u_viewPos + dirW * max(t + voxelHitCrossing(hitWord.y) * stepWorld, tNear);
 
 	// THE SURFACE at the hit: its colour, mean normal and interior (the surface atlas: 4 samples per brick side). The
 	// hit's brick is a stored one (the march stopped on a sample of it). Read EMPTY here - the two shaders' rays differ

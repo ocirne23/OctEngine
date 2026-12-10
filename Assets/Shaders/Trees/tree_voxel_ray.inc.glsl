@@ -19,6 +19,7 @@
 #define TREE_TYPES_BINDING 3
 #endif
 #include "tree_type.inc.glsl"
+#include "wind.inc.glsl"
 
 // The near tier's tree: the main cull's OutMeshInstance of a tree record (64 B; `wind` / `rest` = tree_wind.inc.glsl
 // treeWindPack: wind.xy = the trunk vector, rest.x = the set TYPE | the material << 16, rest.y = the trunk's delta).
@@ -108,6 +109,67 @@ vec3 voxelPixelDir(vec2 pixel)
 	return dir;
 }
 
+// THE CROWN'S SWAY ("Trees/Wind/Voxel sway"; the voxel tier has no branches to bend): ONE OFFSET PER RAY, of the whole tree
+// along it, from a field over the crown at the ray's PIVOT (the point where it passes nearest the tree's axis): neighbouring
+// pixels' pivots lie close together, so the crown moves in pieces and its silhouette with them.
+// THE PIECES ARE BRANCHES, not waves: cells of VOXEL_SWAY_CELL metres in the plane of the pivots (across the view x up),
+// each its own oscillator - a random phase, rate (0.8 .. 1.2 x "Branch frequency") and sideways share - pushed downwind and
+// bobbing. Blended between the four nearest cells with a SHARPENED weight: a cell moves nearly as one piece and hands over
+// to the next only near its edge (a hard edge would tear the crown open there). Two plane waves over the crown read as one
+// wave rolling through it. In the tree's axes (metres); windL = the wind there x voxelSwayScale; seed = the tree's.
+const float VOXEL_SWAY_CELL = 1.6;
+vec3 voxelSwayOffset(vec3 pivotPoint, vec3 dirL, vec2 windL, uint seed, float time)
+{
+	precise float angle = time * (6.2831853 * u_foliage_windBranchHz);
+	precise vec2 across = vec2(-dirL.z, dirL.x) * inversesqrt(max(dirL.x * dirL.x + dirL.z * dirL.z, 1e-6));
+	precise vec2 cell = vec2(dot(pivotPoint.xz, across), pivotPoint.y) * (1.0 / VOXEL_SWAY_CELL);
+	precise vec2 base = floor(cell);
+	precise vec2 w = smoothstep(0.25, 0.75, cell - base);
+	const ivec2 b = ivec2(base);
+	const vec2 side = vec2(-windL.y, windL.x);
+	const float bob = 0.3 * length(windL);
+	precise vec3 offset = vec3(0.0);
+	for (int k = 0; k < 4; ++k)
+	{
+		const ivec2 o = ivec2(k & 1, k >> 1);
+		const uint h = hashU(seed ^ (uint(b.x + o.x) * 0x9E3779B1u) ^ (uint(b.y + o.y) * 0x85EBCA77u));
+		const float phase = float(h & 0xFFFFu) * (6.2831853 / 65536.0);
+		const float rate = 0.8 + float(h >> 24) * (0.4 / 255.0);
+		const float sideShare = float((h >> 16) & 0xFFu) * (1.0 / 255.0) - 0.5;
+		precise float s = sin(angle * rate + phase);
+		precise float weight = (o.x != 0 ? w.x : 1.0 - w.x) * (o.y != 0 ? w.y : 1.0 - w.y);
+		precise vec2 push = windL * (0.5 + 0.5 * s) + side * (sideShare * s);
+		offset += vec3(push.x, bob * s, push.y) * weight;
+	}
+	return offset;
+}
+// The sway's metres per m/s of wind at a pivot: "Voxel sway" x (1 + "Voxel sway gain per 100 m" x the distance / 100 m) -
+// more on the far trees - x the pivot's height share (the base stands still), faded out where the sway's reach is under
+// about a voxel (a rendered pixel at the distance, u_foliage_voxelLodLog2): there it would only flip voxels on and off.
+float voxelSwayScale(float toAxis, float pivot, float topHeight, float windSpeed)
+{
+	const float voxel = max(toAxis, 1.0) * exp2(u_foliage_voxelLodLog2);
+	const float perSpeed = u_foliage_windVoxelSway * (1.0 + u_foliage_windVoxelSwayFar * toAxis);
+	return perSpeed * (pivot / max(topHeight, 1e-3)) * smoothstep(0.5, 2.0, perSpeed * windSpeed / voxel);
+}
+// THE RAY'S PIVOT: the distance along it to where it passes nearest the tree's axis (ahead of the camera only), and the
+// height there over the tree's base, inside the tree. A ray straight down the axis takes the camera's height.
+void voxelRayPivot(vec3 camL, vec3 dirL, float topHeight, out float toAxis, out float pivot)
+{
+	precise float along = max(-(camL.x * dirL.x + camL.z * dirL.z) / max(dirL.x * dirL.x + dirL.z * dirL.z, 1e-6), 0.0);
+	precise float height = clamp(camL.y + dirL.y * along, 0.0, topHeight);
+	toAxis = along;
+	pivot = height;
+}
+// The sway's offset in the tree's axes for the ray dirL (camL = the camera there) at `time`.
+vec3 voxelRaySway(vec3 camL, vec3 dirL, float toAxis, float pivot, float topHeight, vec4 toLocal, vec2 windW, uint seed, float time)
+{
+	precise vec2 windL = voxelRotate(vec3(windW.x, 0.0, windW.y), toLocal).xz
+		* voxelSwayScale(toAxis, pivot, topHeight, length(windW));
+	precise vec3 pivotPoint = vec3(camL.x + dirL.x * toAxis, pivot, camL.z + dirL.z * toAxis);
+	return voxelSwayOffset(pivotPoint, dirL, windL, seed, time);
+}
+
 // THE PIXEL'S RAY THROUGH THE TREE'S GRID: camG = the camera in grid space, dirG = the ray's direction in grid units per
 // metre (no zero component: the empty bricks' jump divides by it), tNear / tFar = the distances from the camera (metres)
 // at which it enters and leaves the box (tNear 0: the camera stands inside). False = the ray misses the box: a pixel of
@@ -118,6 +180,7 @@ vec3 voxelPixelDir(vec2 pixel)
 // trunk x (the height from it / ref)² elsewhere along the ray. A far voxel tree's trunk vector is 0: the same code, no
 // shear. Its distances are the sheared ray's: the camera and the hit shear by different amounts, so the hit's world
 // position lies up to that difference along the view ray from the true one (centimetres; decimetres in a storm).
+// THE CROWN'S SWAY (voxelRaySway, both tiers) moves the camera against it at the same pivot: one offset, no second test.
 // Tried, dropped: the pivot at the ray's ENTRY height, which needs the entry first - three slab tests (the plain ray
 // against the box widened by its top's bend, then twice the sheared ray). Every test after the first held the ray's
 // inputs across the one before: 48 registers where one test takes 40, in the shader whose warps the registers limit.
@@ -136,17 +199,19 @@ bool voxelTreeRay(uint tree, vec3 dirW, out vec3 camG, out vec3 dirG, out float 
 	precise vec3 dirL = voxelRotate(dirW, toLocal);
 	precise vec2 trunkL = voxelRotate(vec3(trunkW.x, 0.0, trunkW.y), toLocal).xz;
 	precise vec3 perMetre = in_treeTypes[typeIdx].gridInvSize / posScale.w;                         // grid units per metre
-	// THE PIVOT: the ray's height (over the tree's base, metres) where it is nearest to the tree's axis, inside the tree.
-	// Ahead of the camera only; a ray straight down the axis takes the camera's height.
+	// THE PIVOT (voxelRayPivot): the bend's and the sway's place on the ray.
 	const float topHeight = max(in_treeTypes[typeIdx].gridMin.y + in_treeTypes[typeIdx].gridSize.y, 0.0) * posScale.w;
-	precise float toAxis = max(-(camL.x * dirL.x + camL.z * dirL.z) / max(dirL.x * dirL.x + dirL.z * dirL.z, 1e-6), 0.0);
-	precise float pivot = clamp(camL.y + dirL.y * toAxis, 0.0, topHeight);
+	float toAxis, pivot;
+	voxelRayPivot(camL, dirL, topHeight, toAxis, pivot);
 	precise vec2 shear = treeVoxelBoxShear(pivot, camL.y);
+	// The crown's sway at the pivot: the tree moved by it = the camera moved against it (voxelRaySway).
+	precise vec3 sway = voxelRaySway(camL, dirL, toAxis, pivot, topHeight, toLocal, vegetationWindVector(posScale.xz, u_timeSeconds),
+		floatBitsToUint(posScale.x) * 0x27D4EB2Du ^ floatBitsToUint(posScale.z), u_timeSeconds);
 	// The ray sheared about it, then in grid units.
 	precise float lean = shear.y * dirL.y;
 	precise vec3 sheared = vec3(dirL.x - trunkL.x * lean, dirL.y, dirL.z - trunkL.y * lean);
 	precise vec3 raw = sheared * inversesqrt(dot(sheared, sheared)) * perMetre;
-	precise vec3 cam = vec3(camL.x - trunkL.x * shear.x, camL.y, camL.z - trunkL.y * shear.x) * perMetre
+	precise vec3 cam = vec3(camL.x - trunkL.x * shear.x - sway.x, camL.y - sway.y, camL.z - trunkL.y * shear.x - sway.z) * perMetre
 		- in_treeTypes[typeIdx].gridMin * in_treeTypes[typeIdx].gridInvSize; // the tree's origin in grid space
 	precise vec3 dir = mix(vec3(1e-6), raw, greaterThan(abs(raw), vec3(1e-6)));
 	precise vec3 t0 = -cam / dir;

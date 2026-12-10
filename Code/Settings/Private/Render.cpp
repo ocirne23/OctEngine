@@ -118,6 +118,7 @@ void Settings::registerFoliage(FoliageParams& s)
     Tweak::floatVar("Trees", "Leaf sky wrap", &s.leafSkyWrap, 0.0f, 1.0f, 0.01f);
     Tweak::floatVar("Trees", "Voxel LOD bias", &s.voxelLodBias, -2.0f, 4.0f, 0.05f);
     Tweak::enumVar("Trees", "Voxel march shading rate", &s.voxelMarchRate, s_voxelMarchRateNames);
+    Tweak::floatVar("Trees", "Voxel march noise", &s.voxelMarchNoise, 0.0f, 1.0f, 0.01f);
     Tweak::boolean("Trees", "Voxel sharp cells", &s.voxelSharp);
     Tweak::floatVar("Trees", "Voxel thinning", &s.voxelThinning, 0.0f, 0.95f, 0.01f);
     Tweak::floatVar("Trees", "Voxel self shadow", &s.voxelSelfShadow, 0.0f, 4.0f, 0.01f);
@@ -138,6 +139,8 @@ void Settings::registerFoliage(FoliageParams& s)
     Tweak::floatVar("Trees/Wind", "Branch frequency (Hz)", &s.windBranchFrequency, 0.0f, 8.0f, 0.01f);
     Tweak::floatVar("Trees/Wind", "Leaf", &s.windLeaf, 0.0f, 0.5f, 0.001f);
     Tweak::floatVar("Trees/Wind", "Leaf frequency (Hz)", &s.windLeafFrequency, 0.0f, 20.0f, 0.05f);
+    Tweak::floatVar("Trees/Wind", "Voxel sway", &s.windVoxelSway, 0.0f, 0.2f, 0.001f);
+    Tweak::floatVar("Trees/Wind", "Voxel sway gain per 100 m", &s.windVoxelSwayFar, 0.0f, 10.0f, 0.01f);
     Tweak::floatVar("Trees/Wind", "Branch fade start (m)", &s.windBranchFadeStart, 0.0f, 1000.0f, 1.0f);
     Tweak::floatVar("Trees/Wind", "Branch fade end (m)", &s.windBranchFadeEnd, 0.0f, 1000.0f, 1.0f);
     Tweak::floatVar("Trees/Wind", "Leaf fade start (m)", &s.windLeafFadeStart, 0.0f, 500.0f, 1.0f);

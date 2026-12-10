@@ -2458,6 +2458,7 @@ void RendererState::registerUboValues(UboBlock& list)
             }, UboLive);
         list.add("foliage_voxelLodLog2", [this, &f]
             { return f.voxelLodBias + 1.0f - glm::log2(glm::max(m_mipPixelScale * m_renderScale.y, 1e-3f)); }, UboLive);
+        list.add("foliage_voxelMarchNoise", [&] { return glm::clamp(f.voxelMarchNoise, 0.0f, 1.0f); }, f.voxelMarchNoise);
         list.add("foliage_voxelSharp", [&] { return f.voxelSharp ? 1.0f : 0.0f; }, f.voxelSharp);
         list.add("foliage_voxelDensity", [&] { return 1.0f - glm::clamp(f.voxelThinning, 0.0f, 0.95f); }, f.voxelThinning);
         list.add("foliage_voxelSelfShadow", [&] { return glm::max(f.voxelSelfShadow, 0.0f); }, f.voxelSelfShadow);
@@ -2477,6 +2478,8 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("foliage_windBranchHz", [&] { return glm::max(f.windBranchFrequency, 0.0f); }, f.windBranchFrequency);
         list.add("foliage_windLeaf", [&] { return glm::max(f.windLeaf, 0.0f); }, f.windLeaf);
         list.add("foliage_windLeafHz", [&] { return glm::max(f.windLeafFrequency, 0.0f); }, f.windLeafFrequency);
+        list.add("foliage_windVoxelSway", [&] { return glm::max(f.windVoxelSway, 0.0f); }, f.windVoxelSway);
+        list.add("foliage_windVoxelSwayFar", [&] { return glm::max(f.windVoxelSwayFar, 0.0f) * 0.01f; }, f.windVoxelSwayFar); // per m
         list.add("foliage_windBranchFadeStart", f.windBranchFadeStart);
         list.add("foliage_windBranchFadeEnd", [&] { return glm::max(f.windBranchFadeEnd, f.windBranchFadeStart + 0.01f); }, f.windBranchFadeEnd, f.windBranchFadeStart);
         list.add("foliage_windLeafFadeStart", f.windLeafFadeStart);
