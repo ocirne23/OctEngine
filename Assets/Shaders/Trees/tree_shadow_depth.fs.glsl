@@ -75,7 +75,9 @@ void voxelDepth()
 	// the direction are read from the interpolants at each step (no register between steps) and scaled there, and the box is
 	// tested on the sample. Held as a start + a direction + an exit distance (the main pass's form) it took 48.
 	t += 0.5 * stepWorld;
-	float transmit = 1.0;
+	// The STORED transmittance (tree_voxel.inc.glsl voxelThin: no pow per sample), held OVER the stored value that thins to
+	// the coverage that casts: the end is a compare with 1, and that value is no register across the loop.
+	float transmit = 1.0 / voxelThinInverse(max(1.0 - in_voxelDepth.y, 1e-4));
 	const int maxSteps = int(n * 1.75) + 2;
 	VoxelBrick marchBrick = voxelBrickNone();
 	for (int i = 0; i < maxSteps; ++i)
@@ -90,8 +92,8 @@ void voxelDepth()
 			t += skip;
 			continue;
 		}
-		transmit *= 1.0 - voxelThin(a);
-		if (1.0 - transmit >= in_voxelDepth.y)
+		transmit *= 1.0 - a;
+		if (transmit <= 1.0)
 		{
 			gl_FragDepth = max(gl_FragCoord.z + (t + VOXEL_SHADOW_BIAS) * in_voxelDepth.x, gl_FragCoord.z);
 			return;
@@ -101,10 +103,13 @@ void voxelDepth()
 	discard;
 }
 
+// "Trees/Voxel shadows" OFF (u_foliage_voxelShadows, a constant while its tweak row is locked): every caster here is a
+// billboard, and the voxel caster compiles OUT - its march is what set this shader's register count, for a pass that
+// draws every tree's billboard with one tap.
 void main()
 {
-	if (in_voxelStepLod.x < 0.0)
-		billboardDepth();
-	else
+	if (u_foliage_voxelShadows > 0.5 && in_voxelStepLod.x >= 0.0)
 		voxelDepth();
+	else
+		billboardDepth();
 }

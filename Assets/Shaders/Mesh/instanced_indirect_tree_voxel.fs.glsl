@@ -127,12 +127,12 @@ void main()
 	const vec3 dirW = voxelPixelDir(voxelMarchPixel());
 	vec3 camG, dirG;
 	float tNear, tFar;
+	const uint typeMaterial = voxelTreeTypeMaterial(tree);
 	voxelTreeRay(tree, dirW, camG, dirG, tNear, tFar);
 
-	const MaterialInfo material = in_materialInfos[voxelTreeTypeMaterial(tree) >> 16];
-	// The material's albedo slot = the grid's opacity atlas (its header names the index), its normal slot = the surface atlas.
-	const VoxelGrid grid = voxelGrid(material.diffuseNormalTexIdx & 0xFFFFu);
-	const uint surfaceTex = material.diffuseNormalTexIdx >> 16;
+	// The grid from the tree's TYPE (its textures and its header: no fetch); the material's normal slot = the surface atlas.
+	const VoxelGrid grid = voxelGridOfType(in_treeTypes[typeMaterial & 0xFFFFu].gridTextures, in_treeTypes[typeMaterial & 0xFFFFu].gridHeader);
+	const uint surfaceTex = in_materialInfos[typeMaterial >> 16].diffuseNormalTexIdx >> 16;
 	const float maxLod = grid.levels - 1.0;
 	const VoxelLevel level = voxelLevel(grid, lod);
 	const float n = level.n;
@@ -170,7 +170,10 @@ void main()
 	const vec3 L = u_sunDirection.xyz;
 	const vec3 sunG = voxelTreeSun(tree);
 	const float exitDist = voxelBoxExit(level, hitC, sunG * n);
+	// The STORED transmittance along the sun path: the thinning is one power of the march's end value (voxelThinLog below),
+	// and the march ends where the thinned value would pass 0.01.
 	float sunTransmit = 1.0;
+	const float sunEnd = voxelThinInverse(0.01);
 	if (u_foliage_voxelSelfShadow > 0.0 && u_sunLit > 0.5) // at night the march's result scales a light of 0
 	{
 		// "Trees/Voxel self shadow coarser levels" above the view march's level (a constant while its row is locked: the
@@ -186,13 +189,13 @@ void main()
 		const int sunSteps = min(int(exitDist / sunStep) + 1, 64);
 		float d = 0.5 * sunStep;
 		VoxelBrick sunBrick = voxelBrickNone();
-		for (int i = 0; i < sunSteps && sunTransmit > 0.01 && d <= exitDist; ++i)
+		for (int i = 0; i < sunSteps && sunTransmit > sunEnd && d <= exitDist; ++i)
 		{
 			const vec3 centre = sunU + sunDirC * d;
 			const vec3 u = voxelCentreClamp(sunLevel, centre);
 			if (!voxelSampleBrick(grid, sunLevel, u, sunBrick))
 			{
-				d += voxelBrickSkip(sunLevel, centre + 0.5, sunDirC, sunBrick.coord) + 0.03 * sunStep;
+				d += voxelBrickSkip(sunLevel, centre + 0.5, sunDirC, sunBrick) + 0.03 * sunStep;
 				continue;
 			}
 			// TWO STEPS A WAIT: where the next step's sample lies in the same brick, both are fetched together.
@@ -200,11 +203,11 @@ void main()
 			const vec3 uNext = voxelCentreClamp(sunLevel, sunU + sunDirC * dNext);
 			const bool pair = dNext <= exitDist && i + 1 < sunSteps && voxelInBrick(uNext, sunBrick);
 			const vec2 a = voxelOpacityPair(grid, sunBrick, u, pair ? uNext : u);
-			sunTransmit *= 1.0 - voxelThin(a.x);
+			sunTransmit *= 1.0 - a.x;
 			d = dNext;
-			if (pair && sunTransmit > 0.01)
+			if (pair && sunTransmit > sunEnd)
 			{
-				sunTransmit *= 1.0 - voxelThin(a.y);
+				sunTransmit *= 1.0 - a.y;
 				d += sunStep;
 				++i;
 			}
@@ -278,8 +281,8 @@ void main()
 	g_shadowFoliage = true;
 	g_sunShadowFirst = u_sunLit > 0.5 ? sunShadowVisibility(shadowPos, L) : 0.0; // no search at night
 	g_shadowFoliage = false;
-	// The self-shadow's two strengths are two powers of the sun march's result: ONE logarithm for both.
-	const float sunLog = log2(max(sunTransmit, 1e-4)) * u_foliage_voxelSelfShadow;
+	// The self-shadow's two strengths are two powers of the sun march's result, and so is its thinning: ONE logarithm for all.
+	const float sunLog = voxelThinLog(sunTransmit) * u_foliage_voxelSelfShadow;
 	{
 		// The transmission takes the cascades' shadow and the self-shadow by "Foliage transmission shadow": light scattered
 		// forward through the leaves loses less than the direct sun.

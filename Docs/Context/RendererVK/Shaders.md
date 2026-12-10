@@ -247,6 +247,22 @@ calls `reloadShaders()`.
   one's result (only the march's END does), both taps go out together and are taken in turn: the same samples, about
   half the waits. The tree voxels' view and sun marches (`voxelOpacityPair`, tree_voxel.inc.glsl; "TWO STEPS A WAIT" in
   [Scene.md](Scene.md)). Four a wait was slower than two (about as slow as one): every tap past the end is wasted, and a march ends often.
+* **A march through sparse data is bound by its texture CACHE MISSES: find the bound with one extra thing per loop
+  pass.** The tree voxels' view march, each added alone: one fetch at a scattered place of its atlas + 42 %, two fetches
+  of texels just read + 5 %, one more dependent wait + 8 %, 45 operations + 5 % ([Scene.md](Scene.md) "WHAT THE MARCH
+  COSTS"). A fetch that misses costs about 17 of one that hits, so what pays is fewer PLACES read (the jump over a cube
+  of empty bricks: one index entry, not one per brick), not less math per sample (a third less: 1.5 %). **Skipping
+  single SAMPLES does not remove a place**: a line is read when any sample of the ray needs it (occupancy bits per
+  brick, so a sample in an empty cell reads nothing: 40 % slower, [Scene.md](Scene.md) "Tried").
+* **A power per sample of a march is one power per march** where the samples only multiply: the product of the stored
+  values, then the power of the end value or of the value the march compares with (the tree voxels' thinning,
+  `voxelThinInverse` / `voxelThinLog`: the view march 9 % faster).
+* **A STUB FOR A TIMING MUST STAY A REAL SHADER.** Two ways a stub measured nothing here: (1) a compile-time stub after
+  which no output is written on any path - the driver then runs no fragment shader at all (a march "setup" of 0.04 -
+  0.28 ms that is 0.19 ms + the whole register count in the real shader); (2) a switch that compares a tweak's UBO value
+  with a float literal for EQUALITY - it never matched, and every run fell through to another branch. Pick a variant by
+  a RANGE of the value (or by a `#define`), keep the outputs written on some path, and check the binary size in the
+  pipeline statistics: a variant that compiled away shows there.
 * **The default static-mesh VS packs its interpolants into 4 locations**: `posU` (xyz + uv.x), `normalV` (xyz + uv.y),
   `tangent` (xyz + bitangent sign), flat `meshIdxMaterialIdx` at 3. The fragment shader rebuilds the bitangent. Every
   FS paired with that VS (lit, unlit, the gizmos, sky) uses this layout; the terrain, rock, ocean and river VS have
@@ -366,8 +382,9 @@ with the pipeline stats (registers x 4 + local memory per thread); list the fp16
 **Current numbers** (regs / local B per thread, RelWithDebInfo): lit FS 64/32 (all variants; its VS 48/0, the unlit
 VS 30/0 and 46/0), tree FS 64/16
 (its VS 40/0), the voxel trees' march FS 48/0 (its VS 80/0, the far trees' 48/0) and lighting FS 56/48 (the driver's
-pick: its snow code out, it stays 56/48; the voxel shadow caster FS 40/0), the shadow VS 30/0 (the far casters'
-tree_shadow_far.vs 37/0, the tree depth casters' tree_shadow_depth.vs 54/0), tree_volume_march 64/0 (handover 64/0),
+pick: its snow code out, it stays 56/48), the tree depth casters' FS 16/0 (the billboards alone; 40/0 with "Trees/Voxel
+shadows" on, which compiles the voxel caster's march in), the shadow VS 30/0 (the far casters'
+tree_shadow_far.vs 37/0, the tree depth casters' tree_shadow_depth.vs 56/0, 54/0 with the voxel caster), tree_volume_march 64/0 (handover 64/0),
 tree_volume_splat 37..56/0, tree_voxel_far 33/0 (the shadow list 35/0), the main
 cull 46/0, the shadow cull 39/0, grass FS 56/32 (the far rings' simple variant 56/16), grass VS 56/0 (53 before the blades' snow: the same 8-register allocation granule; the near casters 44/0), grass cull 48/0, clutter / flower FS
 64/16, flower VS 70/0 (textured 72/0: 68 before the flowers' snow, the same allocation granule), terrain ground FS 64/48 (64/32 before the snow's shore fade and canopy shelter: its own terrainLayers carries both), tessellated ground 72/32 (64/64 with the snow state and

@@ -16,6 +16,9 @@
 // NO LIGHTING HERE: the lit core's registers were what limited this tier's warps, a ray that hits nothing paid for them
 // through its whole march, and a tree behind another one was lit and then covered. The lighting is one full-screen draw
 // over the hit target (instanced_indirect_tree_voxel.fs.glsl), once per final pixel.
+// WHAT THIS PASS PAYS FOR IS THE BRICKS ITS RAYS READ (Docs/Context/RendererVK/Scene.md "THE VOXEL TIER", "What the march
+// costs"): a fetch at a place no ray near it has just read - a brick's index entry, its opacity texels - costs many times
+// one in the texture cache, and the math and the number of fetches count for little beside it.
 
 #include "shared.inc.glsl"
 
@@ -72,23 +75,24 @@ void main()
 	}
 
 	const uint typeMaterial = voxelTreeTypeMaterial(tree);
-	const MaterialInfo material = in_materialInfos[typeMaterial >> 16];
+	const uint typeIdx = typeMaterial & 0xFFFFu;
+	const uint materialFlags = in_materialInfos[typeMaterial >> 16].flags;
 	const vec4 posScale = voxelTreePosScale(tree);
 	// The crossfade with the meshes (the type's band), per tree: before the march. The distance only on a material that fades.
-	if ((material.flags & MATERIAL_FLAG_DISTANCE_FADE) != 0u && treeDistanceFaded(material.flags, distance(u_viewPos, posScale.xyz)))
+	if ((materialFlags & MATERIAL_FLAG_DISTANCE_FADE) != 0u && treeDistanceFaded(materialFlags, distance(u_viewPos, posScale.xyz)))
 	{
 		discard;
 		return;
 	}
 
-	// The material's albedo slot = the grid's opacity atlas (its header names the index).
-	const VoxelGrid grid = voxelGrid(material.diffuseNormalTexIdx & 0xFFFFu);
+	// THE GRID from the tree's TYPE (its textures and its header: two loads, no fetch - tree_voxel.inc.glsl voxelGridOfType).
+	const VoxelGrid grid = voxelGridOfType(in_treeTypes[typeIdx].gridTextures, in_treeTypes[typeIdx].gridHeader);
 	const float maxLod = grid.levels - 1.0;
 
 	// THE LEVEL: a voxel about a RENDERED pixel at the entry's distance ("Trees/Voxel LOD bias"), dithered between the two
 	// nearest per pixel. A rendered pixel at 1 m spans 2 ^ u_foliage_voxelLodLog2 metres; the box's cube root x 1 / a level's
 	// voxels = that level's step.
-	const float cubeRoot = in_treeTypes[typeMaterial & 0xFFFFu].gridCbrtVolume * posScale.w;
+	const float cubeRoot = in_treeTypes[typeIdx].gridCbrtVolume * posScale.w;
 	const float lodF = log2(grid.res / cubeRoot * max(tNear, 1e-3)) + u_foliage_voxelLodLog2;
 	const float lod = clamp(floor(lodF + voxelNoise(vec2(29.0, 61.0))), 0.0, maxLod);
 	const VoxelLevel level = voxelLevel(grid, lod);
@@ -97,46 +101,50 @@ void main()
 
 	// THE MARCH, in the level's voxel coordinates (tree_voxel.inc.glsl): until the ray's coverage passes this pixel's
 	// threshold, or it leaves the box (then nothing). Not the distance fade's noise (tree_fade.inc.glsl, offset 0):
-	// inside its band only the high thresholds would be kept. An EMPTY brick (nothing stored: the index says so) is
-	// jumped to its far side.
-	// TWO STEPS A WAIT: where the next step's sample lies in the same brick, both are fetched together (voxelOpacityPair) and
-	// taken in turn - the same samples as one a step. `t` stops at the hit's sample: the lighting finds the hit from it
+	// inside its band only the high thresholds would be kept. From an EMPTY brick (nothing stored: the index says so) the
+	// ray jumps all the air around it in one step (voxelRunSkip).
+	// TWO STEPS A WAIT: where the next step's sample lies in the same brick, both are fetched together (voxelOpacityPairAt)
+	// and taken in turn - the same samples as one a step. `t` stops at the hit's sample: the lighting finds the hit from it
 	// (voxelRayCentre, the function the samples here come from).
 	const float threshold = max(voxelNoise(vec2(47.0, 113.0)), 0.004);
 	const vec3 dirC = dirG * n;
 	float t = tNear + stepWorld * voxelNoise(vec2(83.0, 7.0));
 	// THE LOOP SETS THIS SHADER'S REGISTER COUNT, so little is held across it:
 	// - no step counter: t alone ends the march (every step and every jump moves it on, by 3 % of a step at least);
-	// - the transmittance is held OVER ITS END VALUE (1 - the threshold), so the end is a compare with 1;
+	// - the transmittance is the STORED one (no thinning, so no pow per sample: tree_voxel.inc.glsl voxelThin), held OVER ITS
+	//   END VALUE - the stored transmittance that thins to 1 - the threshold - so the end is a compare with 1;
 	// - a hit is the hit sample's opacity being set (> 0: it took the coverage past the threshold);
-	// - a sample's place in the atlas is formed before the next sample is worked out (voxelOpacityPairAt);
+	// - the brick is its centre and its atlas base (VoxelRun): a sample's place is one add from its voxel;
+	// - a sample's place in the atlas is formed before the next sample is worked out;
 	// - the pixel's direction is built again after the loop, for the depth.
-	float transmit = 1.0 / (1.0 - threshold); // the threshold is a fract(): < 1
+	float transmit = 1.0 / voxelThinInverse(1.0 - threshold); // the threshold is a fract(): < 1
 	float hitOpacity = 0.0;
-	VoxelBrick marchBrick = voxelBrickNone();
+	VoxelRun run = voxelRunNone();
 // One step's sample: its opacity onto the ray, and the march ends where the coverage passes the pixel's threshold.
 #define VOXEL_VIEW_STEP(opacity) \
-		transmit *= 1.0 - voxelThin(opacity); \
+		transmit *= 1.0 - opacity; \
 		if (transmit <= 1.0) \
 		{ \
-			hitOpacity = max(voxelThin(opacity), 1e-6); \
+			hitOpacity = opacity; \
 			break; \
 		}
 	while (t <= tFar)
 	{
 		const vec3 u = voxelCentreClamp(level, voxelRayCentre(camG, dirG, n, t));
-		if (!voxelSampleBrick(grid, level, u, marchBrick))
+		if (!voxelRunHolds(run, u))
+			run = voxelRunFetch(grid, level, u);
+		if (voxelRunEmpty(run))
 		{
-			t += voxelBrickSkip(level, voxelRayCentre(camG, dirG, n, t) + 0.5, dirC, marchBrick.coord) + 0.03 * stepWorld;
+			t += voxelRunSkip(level, voxelRayCentre(camG, dirG, n, t) + 0.5, dirC, run) + 0.03 * stepWorld;
 			continue;
 		}
-		const vec3 place = voxelSliceUv(grid, marchBrick, u);
+		const vec3 place = voxelRunPlace(grid, run, u);
 		const float tNext = t + stepWorld;
 		const vec3 uNext = voxelCentreClamp(level, voxelRayCentre(camG, dirG, n, tNext));
-		const bool pair = tNext <= tFar && voxelInBrick(uNext, marchBrick);
+		const bool pair = tNext <= tFar && voxelRunHolds(run, uNext);
 		vec3 placeNext = place;
 		if (pair)
-			placeNext = voxelSliceUv(grid, marchBrick, uNext);
+			placeNext = voxelRunPlace(grid, run, uNext);
 		const vec2 a = voxelOpacityPairAt(grid, place, placeNext);
 		VOXEL_VIEW_STEP(a.x)
 		t = tNext;
@@ -156,7 +164,7 @@ void main()
 	const vec4 clip = u_mvp * vec4(u_viewPos + voxelPixelDir(voxelMarchPixel()) * t, 1.0);
 	gl_FragDepth = min(clip.z / clip.w, gl_FragCoord.z);
 	// The hit voxel's COVER, as the lighting uses it: how far its mean normal is trusted (a sparse voxel - a thin tip - holds
-	// a leaf or two, whose mean is long though the tip around it faces every way).
-	const uint agree = uint(smoothstep(0.05, 0.5, hitOpacity) * 7.0 + 0.5);
+	// a leaf or two, whose mean is long though the tip around it faces every way). The cover as the tree shows it: thinned.
+	const uint agree = uint(smoothstep(0.05, 0.5, voxelThin(hitOpacity)) * 7.0 + 0.5);
 	out_hit = uvec2(VOXEL_HIT_VALID | tree | (uint(lod) << VOXEL_HIT_LOD_SHIFT) | (agree << VOXEL_HIT_AGREE_SHIFT), floatBitsToUint(t));
 }

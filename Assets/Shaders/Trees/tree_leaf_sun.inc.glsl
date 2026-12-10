@@ -64,19 +64,14 @@ float treeLeafSunExit(vec3 leafG, vec4 sun)
 	return max(min(min(toFace.x, toFace.y), toFace.z), 1e-3);
 }
 
-// The sun's transmittance through the tree's own voxels at the leaf (1 = open, and without a grid). viewDist = the
-// camera's distance to the fragment (the level, as the voxel tier picks it).
-float treeLeafSunTransmit(vec3 leafG, vec4 sun, uvec2 voxel, float viewDist)
+// log2 of the sun's transmittance through the tree's own voxels at the leaf (0 = open, and without a grid; never below
+// log2(1e-4)): the caller's strength is a factor of it. viewDist = the camera's distance to the fragment (the level, as
+// the voxel tier picks it).
+float treeLeafSunLog(vec3 leafG, vec4 sun, uvec2 voxel, float viewDist)
 {
 	if (sun.w <= 0.0)
-		return 1.0;
-	VoxelGrid grid;
-	grid.opacityTex = voxel.x & 0xFFFFu;
-	grid.indexTex = voxel.x >> 16;
-	grid.res = exp2(float(voxel.y & 0xFFu));
-	grid.levels = float((voxel.y >> 8) & 0xFFu);
-	grid.colsShift = (voxel.y >> 16) & 0xFFu;
-	grid.invSize = 1.0 / vec2(textureSize(u_textures[nonuniformEXT(grid.opacityTex)], 0));
+		return 0.0;
+	const VoxelGrid grid = voxelGridOfType(voxel.x, voxel.y);
 
 	// THE LEVEL: the voxel tier's - the level whose voxel is about a pixel, + "Voxel self shadow coarser levels" - but
 	// never finer than LEAF_SUN_MAX_VOXELS a side.
@@ -95,31 +90,34 @@ float treeLeafSunTransmit(vec3 leafG, vec4 sun, uvec2 voxel, float viewDist)
 	const vec3 dirC = sun.xyz * n;
 	const int steps = min(int(exitDist / stepWorld) + 1, LEAF_SUN_MAX_STEPS);
 	float d = stepWorld;
+	// The STORED transmittance (tree_voxel.inc.glsl voxelThin): thinned once, at the end; the march ends where the thinned
+	// value would pass 0.01.
 	float transmit = 1.0;
+	const float transmitEnd = voxelThinInverse(0.01);
 	VoxelBrick brick = voxelBrickNone();
-	for (int i = 0; i < steps && transmit > 0.01 && d <= exitDist; ++i)
+	for (int i = 0; i < steps && transmit > transmitEnd && d <= exitDist; ++i)
 	{
 		const vec3 centre = leafU + dirC * d;
 		const vec3 u = voxelCentreClamp(level, centre);
 		if (!voxelSampleBrick(grid, level, u, brick))
 		{
-			d += voxelBrickSkip(level, centre + 0.5, dirC, brick.coord) + 0.03 * stepWorld;
+			d += voxelBrickSkip(level, centre + 0.5, dirC, brick) + 0.03 * stepWorld;
 			continue;
 		}
 		const float dNext = d + stepWorld;
 		const vec3 uNext = voxelCentreClamp(level, leafU + dirC * dNext);
 		const bool pair = dNext <= exitDist && i + 1 < steps && voxelInBrick(uNext, brick);
 		const vec2 a = voxelOpacityPair(grid, brick, u, pair ? uNext : u);
-		transmit *= 1.0 - voxelThin(a.x);
+		transmit *= 1.0 - a.x;
 		d = dNext;
-		if (pair && transmit > 0.01)
+		if (pair && transmit > transmitEnd)
 		{
-			transmit *= 1.0 - voxelThin(a.y);
+			transmit *= 1.0 - a.y;
 			d += stepWorld;
 			++i;
 		}
 	}
-	return transmit;
+	return voxelThinLog(transmit);
 }
 
 // THE CROWN'S INTERIOR at the leaf (0 = the crown's surface .. 1 = its core): the voxel tier's baked value - the surface
@@ -132,13 +130,7 @@ float treeLeafCrownInterior(vec3 leafG, uint typeIdx)
 	if (in_treeTypes[typeIdx].gridCbrtVolume <= 0.0 || voxelMaterial == 0xFFFFFFFFu)
 		return 0.0;
 	const uvec2 voxel = treeLeafGridVoxel(typeIdx);
-	VoxelGrid grid;
-	grid.opacityTex = voxel.x & 0xFFFFu;
-	grid.indexTex = voxel.x >> 16;
-	grid.res = exp2(float(voxel.y & 0xFFu));
-	grid.levels = float((voxel.y >> 8) & 0xFFu);
-	grid.colsShift = (voxel.y >> 16) & 0xFFu;
-	grid.invSize = 1.0 / vec2(textureSize(u_textures[nonuniformEXT(grid.opacityTex)], 0));
+	const VoxelGrid grid = voxelGridOfType(voxel.x, voxel.y);
 	const VoxelLevel level = voxelLevel(grid, clamp(log2(grid.res / 16.0), 0.0, grid.levels - 1.0));
 	const vec3 c = clamp(leafG, vec3(0.0), vec3(1.0)) * level.n;
 	const vec3 u = voxelCentreCoord(level, c);

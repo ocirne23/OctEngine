@@ -7,8 +7,9 @@
 //   texture's bindless id (low byte, high byte), so a pass that gets this atlas alone finds the rest.
 // - THE INDEX (RGBA8, exact): texel (0, 0) = R log2(res), G the levels, B log2(cols), the rest of that row unused; below
 //   it level by level its D^3 bricks - brick (x, y, z) at (x + z D, y) of the level's D rows: RGB = its slot, 0 = EMPTY
-//   (nothing stored: air). The grid's BOX is not in the textures: the box mesh carries it for the voxel tier's draw, the
-//   tree set's type table for the mesh leaves (tree_type.inc.glsl).
+//   (nothing stored: air), and then A = its REACH: its distance in bricks (the largest of the three axes) to the nearest
+//   stored brick of its level - every brick nearer than that is air too. The grid's BOX is not in the textures: the box
+//   mesh carries it for the voxel tier's draw, the tree set's type table for the mesh leaves (tree_type.inc.glsl).
 // - THE SURFACE ATLAS (half the opacity atlas each way): per stored brick 4^3 samples over the same span, as two tile
 //   sets side by side (2 x 16 x 4 texels): RGB the mean colour (sRGB-encoded) + A the interior, then RGB the mean normal
 //   + A the leaf share (0 = bark only).
@@ -41,9 +42,9 @@ struct VoxelBrick
 {
 	vec3 coord;
 #ifdef VOXEL_BRICK_ORIGIN
-	vec2 origin; // the centre of its first texel in the opacity atlas (texels); x < 0 = EMPTY
+	vec2 origin; // the centre of its first texel in the opacity atlas (texels); x < 0 = EMPTY, and then y = its reach
 #else
-	uint slot;   // 0 = EMPTY
+	uint slot;   // the low 24 bits; 0 there = EMPTY, and then the high byte = its reach
 #endif
 };
 
@@ -53,15 +54,22 @@ vec2 voxelSlotOrigin(VoxelGrid grid, uint slot)
 	return vec2(float(slot & ((1u << grid.colsShift) - 1u)), float(slot >> grid.colsShift)) * vec2(VOXEL_BRICK_TEXELS * VOXEL_BRICK_TEXELS, VOXEL_BRICK_TEXELS) + 0.5;
 }
 
+// `entry` = the index's texel as bytes: its slot in xyz, an empty brick's reach in w (a stored brick's w is 0).
 #ifdef VOXEL_BRICK_ORIGIN
-VoxelBrick voxelBrickNone() { return VoxelBrick(vec3(-1.0), vec2(-1.0)); }
-VoxelBrick voxelBrickAt(VoxelGrid grid, vec3 coord, uint slot) { return VoxelBrick(coord, slot == 0u ? vec2(-1.0) : voxelSlotOrigin(grid, slot)); }
+VoxelBrick voxelBrickNone() { return VoxelBrick(vec3(-1.0), vec2(-1.0, 1.0)); }
+VoxelBrick voxelBrickAt(VoxelGrid grid, vec3 coord, uvec4 entry)
+{
+	const uint slot = entry.x | (entry.y << 8) | (entry.z << 16);
+	return VoxelBrick(coord, slot == 0u ? vec2(-1.0, float(entry.w)) : voxelSlotOrigin(grid, slot));
+}
 bool voxelBrickEmpty(VoxelBrick brick) { return brick.origin.x < 0.0; }
+float voxelBrickReach(VoxelBrick brick) { return brick.origin.y; }
 vec2 voxelBrickOrigin(VoxelGrid grid, VoxelBrick brick) { return brick.origin; }
 #else
-VoxelBrick voxelBrickNone() { return VoxelBrick(vec3(-1.0), 0u); }
-VoxelBrick voxelBrickAt(VoxelGrid grid, vec3 coord, uint slot) { return VoxelBrick(coord, slot); }
-bool voxelBrickEmpty(VoxelBrick brick) { return brick.slot == 0u; }
+VoxelBrick voxelBrickNone() { return VoxelBrick(vec3(-1.0), 1u << 24); }
+VoxelBrick voxelBrickAt(VoxelGrid grid, vec3 coord, uvec4 entry) { return VoxelBrick(coord, entry.x | (entry.y << 8) | (entry.z << 16) | (entry.w << 24)); }
+bool voxelBrickEmpty(VoxelBrick brick) { return (brick.slot & 0x00FFFFFFu) == 0u; }
+float voxelBrickReach(VoxelBrick brick) { return float(brick.slot >> 24); }
 vec2 voxelBrickOrigin(VoxelGrid grid, VoxelBrick brick) { return voxelSlotOrigin(grid, brick.slot); }
 #endif
 
@@ -75,6 +83,7 @@ struct VoxelLevel
 
 // The opacity atlas names its index texture in its header: the CPU guarantees the atlas's bindless slot holds it before
 // any draw reads it (TextureStreamer's descriptor writes are never lost). NON-UNIFORM: one warp holds pixels of several trees.
+// For a pass that gets the atlas alone (the voxel shadow casters); a pass that knows the tree's TYPE takes voxelGridOfType.
 VoxelGrid voxelGrid(uint opacityTex)
 {
 	VoxelGrid grid;
@@ -87,6 +96,21 @@ VoxelGrid voxelGrid(uint opacityTex)
 	grid.levels = header.g;
 	grid.colsShift = uint(header.b);
 	grid.invSize = 1.0 / vec2(textureSize(u_textures[nonuniformEXT(opacityTex)], 0));
+	return grid;
+}
+
+// THE GRID OF A TREE SET TYPE (tree_type.inc.glsl TreeCullType: `textures` = its gridTextures, the opacity atlas | the
+// index texture << 16; `header` = its gridHeader, log2(res) | levels << 8 | log2(cols) << 16): two loads the type's box
+// needs anyway, and NO FETCH - the headers in the textures are three, the index's waited for after the atlas's.
+VoxelGrid voxelGridOfType(uint textures, uint header)
+{
+	VoxelGrid grid;
+	grid.opacityTex = textures & 0xFFFFu;
+	grid.indexTex = textures >> 16;
+	grid.res = exp2(float(header & 0xFFu));
+	grid.levels = float((header >> 8) & 0xFFu);
+	grid.colsShift = (header >> 16) & 0xFFu;
+	grid.invSize = 1.0 / vec2(textureSize(u_textures[nonuniformEXT(grid.opacityTex)], 0));
 	return grid;
 }
 
@@ -131,23 +155,39 @@ vec3 voxelCentreClamp(VoxelLevel level, vec3 centre)
 	return clamp(centre, vec3(0.0), vec3(level.n - 1.001));
 }
 
-// A brick from the index: its slot in the atlases, 0 = EMPTY (nothing stored).
-VoxelBrick voxelBrickFetch(VoxelGrid grid, VoxelLevel level, vec3 brick)
+// The brick `coord`'s texel in the index.
+ivec2 voxelIndexTexel(VoxelLevel level, vec3 coord)
 {
-	const uvec3 e = uvec3(texelFetch(u_textures[nonuniformEXT(grid.indexTex)], ivec2(brick.x + brick.z * level.bricks, level.indexY + brick.y), 0).rgb * 255.0 + 0.5);
-	return voxelBrickAt(grid, brick, e.x | (e.y << 8) | (e.z << 16));
+	return ivec2(coord.x + coord.z * level.bricks, level.indexY + coord.y);
 }
 
-// The distance along the ray from c to the far side of the EMPTY brick `brick`: the march jumps it. dirC = the ray's
-// direction (voxels per metre, no zero component; divided by HERE, once per jumped brick - its reciprocal held across
-// the march was three more registers). The first / last brick of an axis reaches past the box's side (the march's own
-// exit distance ends it there).
-float voxelBrickSkip(VoxelLevel level, vec3 c, vec3 dirC, vec3 brick)
+// A brick from the index: its slot in the atlases, 0 = EMPTY (nothing stored) - then with its reach.
+VoxelBrick voxelBrickFetch(VoxelGrid grid, VoxelLevel level, vec3 brick)
 {
-	const vec3 lo = mix(brick * VOXEL_BRICK + 0.5, vec3(-1.0), lessThan(brick, vec3(0.5)));
-	const vec3 hi = mix(brick * VOXEL_BRICK + (VOXEL_BRICK + 0.5), vec3(level.n + 1.0), greaterThan(brick, vec3(level.bricks - 1.5)));
+	const uvec4 e = uvec4(texelFetch(u_textures[nonuniformEXT(grid.indexTex)], voxelIndexTexel(level, brick), 0) * 255.0 + 0.5);
+	return voxelBrickAt(grid, brick, e);
+}
+
+// THE JUMP OVER THE AIR: the distance along the ray from c to the far side of THE CUBE OF EMPTY BRICKS around the EMPTY
+// brick `coord` - its reach less one to every side (the index's alpha: every brick nearer than the reach is empty too), so
+// one step crosses the air a march walked brick by brick, one index fetch each: the box's corners around a crown, the
+// space under it (37 bricks a side at 256 voxels).
+// dirC = the ray's direction (voxels per metre, no zero component; divided by HERE, once per jump - its reciprocal held
+// across the march was three more registers). A cube at the first / last brick of an axis reaches past the box's side (the
+// march's own exit distance ends it there).
+float voxelAirSkip(VoxelLevel level, vec3 c, vec3 dirC, vec3 coord, float reach)
+{
+	const float around = max(reach - 1.0, 0.0);
+	const vec3 first = coord - around;
+	const vec3 last = coord + around;
+	const vec3 lo = mix(first * VOXEL_BRICK + 0.5, vec3(-1.0), lessThan(first, vec3(0.5)));
+	const vec3 hi = mix(last * VOXEL_BRICK + (VOXEL_BRICK + 0.5), vec3(level.n + 1.0), greaterThan(last, vec3(level.bricks - 1.5)));
 	const vec3 toBound = (mix(lo, hi, greaterThan(dirC, vec3(0.0))) - c) / dirC;
 	return max(min(min(toBound.x, toBound.y), toBound.z), 0.0);
+}
+float voxelBrickSkip(VoxelLevel level, vec3 c, vec3 dirC, VoxelBrick brick)
+{
+	return voxelAirSkip(level, c, dirC, brick.coord, voxelBrickReach(brick));
 }
 
 // The distance along the ray from c (inside the box, or on its face) to where it leaves the level's box: a march runs
@@ -168,8 +208,8 @@ float voxelBoxExit(VoxelLevel level, vec3 c, vec3 dirC)
 // fetches, each one waited for before the next sample is known - so a march fetches TWO samples of a brick before it waits
 // for either (voxelOpacityPair). u = a sample in voxelCentreCoord's form.
 // voxelSampleBrick: the sample's brick into `last` (the march's brick on this level: the index is fetched only when the
-// sample enters another brick). False = that brick is EMPTY: the march jumps it (voxelBrickSkip, + 3 % of its step so the
-// next sample lies inside the next brick).
+// sample enters another brick). False = that brick is EMPTY: the march jumps the air around it (voxelBrickSkip, + 3 % of
+// its step so the next sample lies inside the brick after it).
 bool voxelSampleBrick(VoxelGrid grid, VoxelLevel level, vec3 u, inout VoxelBrick last)
 {
 	const vec3 brick = floor(u * (1.0 / VOXEL_BRICK));
@@ -206,20 +246,70 @@ vec3 voxelSliceUv(VoxelGrid grid, VoxelBrick brick, vec3 u)
 // before it works out the second sample (the voxel march pass: fewer values live at once).
 vec2 voxelOpacityPairAt(VoxelGrid grid, vec3 s0, vec3 s1)
 {
-	vec2 a = vec2(textureLod(u_textures[grid.opacityTex], s0.xy, 0.0).r, textureLod(u_textures[grid.opacityTex], s1.xy, 0.0).r);
+	vec2 a = vec2(textureLod(u_textures[nonuniformEXT(grid.opacityTex)], s0.xy, 0.0).r, textureLod(u_textures[nonuniformEXT(grid.opacityTex)], s1.xy, 0.0).r);
 	if (u_foliage_voxelSharp > 0.5)
 		return a;
 	const vec2 nextSlice = vec2(VOXEL_BRICK_TEXELS * grid.invSize.x, 0.0);
 	if (s0.z > 0.0)
-		a.x = mix(a.x, textureLod(u_textures[grid.opacityTex], s0.xy + nextSlice, 0.0).r, s0.z);
+		a.x = mix(a.x, textureLod(u_textures[nonuniformEXT(grid.opacityTex)], s0.xy + nextSlice, 0.0).r, s0.z);
 	if (s1.z > 0.0)
-		a.y = mix(a.y, textureLod(u_textures[grid.opacityTex], s1.xy + nextSlice, 0.0).r, s1.z);
+		a.y = mix(a.y, textureLod(u_textures[nonuniformEXT(grid.opacityTex)], s1.xy + nextSlice, 0.0).r, s1.z);
 	return a;
 }
 vec2 voxelOpacityPair(VoxelGrid grid, VoxelBrick brick, vec3 u0, vec3 u1)
 {
 	return voxelOpacityPairAt(grid, voxelSliceUv(grid, brick, u0), voxelSliceUv(grid, brick, u1));
 }
+// THE VIEW MARCH'S BRICK (the voxel march pass, whose time is its samples inside the stored bricks): the brick in the form
+// that makes a SAMPLE cheap.
+// - `mid`: the centre of the voxel centres it stores (its coordinate x VOXEL_BRICK + half a brick): a sample lies in it
+//   where |u - mid| <= half a brick on every axis - three compares, where the brick's coordinate was a multiply, a floor and
+//   a compare per axis.
+// - `base`: the opacity atlas texel (its centre) at which the brick would store the level's voxel (0, 0, 0): a sample's
+//   texel is its voxel's (z x 8 + x, y) + this - no brick coordinate, no slot, no origin in it.
+//   x = VOXEL_RUN_EMPTY: nothing stored (air), and then y = the brick's reach.
+struct VoxelRun
+{
+	vec3 mid;
+	vec2 base;
+};
+const float VOXEL_RUN_EMPTY = -1e6;
+
+VoxelRun voxelRunNone() { return VoxelRun(vec3(-1e6), vec2(VOXEL_RUN_EMPTY, 1.0)); }
+bool voxelRunEmpty(VoxelRun run) { return run.base.x <= VOXEL_RUN_EMPTY; }
+bool voxelRunHolds(VoxelRun run, vec3 u) { return all(lessThanEqual(abs(u - run.mid), vec3(0.5 * VOXEL_BRICK))); }
+
+// The brick of the sample u (voxelCentreClamp's form), from the index.
+VoxelRun voxelRunFetch(VoxelGrid grid, VoxelLevel level, vec3 u)
+{
+	const vec3 coord = floor(u * (1.0 / VOXEL_BRICK));
+	const uvec4 e = uvec4(texelFetch(u_textures[nonuniformEXT(grid.indexTex)], voxelIndexTexel(level, coord), 0) * 255.0 + 0.5);
+	const uint slot = e.x | (e.y << 8) | (e.z << 16);
+	const vec3 first = coord * VOXEL_BRICK;
+	VoxelRun run;
+	run.mid = first + 0.5 * VOXEL_BRICK;
+	run.base = slot == 0u ? vec2(VOXEL_RUN_EMPTY, float(e.w)) : voxelSlotOrigin(grid, slot) - vec2(first.z * VOXEL_BRICK_TEXELS + first.x, first.y);
+	return run;
+}
+
+// voxelBrickSkip for the EMPTY brick `run` (base.y = its reach).
+float voxelRunSkip(VoxelLevel level, vec3 c, vec3 dirC, VoxelRun run)
+{
+	return voxelAirSkip(level, c, dirC, (run.mid - 0.5 * VOXEL_BRICK) * (1.0 / VOXEL_BRICK), run.base.y);
+}
+
+// A sample's place in the stored brick `run` (voxelSliceUv's result: xy = its uv, z = the blend to the next slice).
+vec3 voxelRunPlace(VoxelGrid grid, VoxelRun run, vec3 u)
+{
+	if (u_foliage_voxelSharp > 0.5)
+	{
+		const vec3 cell = floor(u + 0.5);
+		return vec3((run.base + vec2(cell.z * VOXEL_BRICK_TEXELS + cell.x, cell.y)) * grid.invSize, 0.0);
+	}
+	const float slice = min(floor(u.z), run.mid.z + (0.5 * VOXEL_BRICK - 1.0));
+	return vec3((run.base + vec2(slice * VOXEL_BRICK_TEXELS + u.x, u.y)) * grid.invSize, u.z - slice);
+}
+
 // The opacity with ONE fetch at any setting: the nearest slice; inside it the nearest voxel (sharp cells) or bilinear
 // (the shadow casters: a binary threshold, where the blend between two slices changed little and cost a second fetch
 // per step).
@@ -231,13 +321,13 @@ float voxelOpacityNearest(VoxelGrid grid, VoxelLevel level, vec3 c, vec3 dirC, f
 		last = voxelBrickFetch(grid, level, brick);
 	if (voxelBrickEmpty(last))
 	{
-		skip = voxelBrickSkip(level, c, dirC, brick) + 0.03 * stepWorld;
+		skip = voxelBrickSkip(level, c, dirC, last) + 0.03 * stepWorld;
 		return 0.0;
 	}
 	skip = 0.0;
 	const vec2 local = (u_foliage_voxelSharp > 0.5 ? floor(u.xy + 0.5) : u.xy) - brick.xy * VOXEL_BRICK;
 	const float slice = floor(u.z - brick.z * VOXEL_BRICK + 0.5);
-	return textureLod(u_textures[grid.opacityTex], (voxelBrickOrigin(grid, last) + vec2(slice * VOXEL_BRICK_TEXELS + local.x, local.y)) * grid.invSize, 0.0).r;
+	return textureLod(u_textures[nonuniformEXT(grid.opacityTex)], (voxelBrickOrigin(grid, last) + vec2(slice * VOXEL_BRICK_TEXELS + local.x, local.y)) * grid.invSize, 0.0).r;
 }
 
 // THE SURFACE at the march's HIT c (voxel coordinates) on a level, from the surface atlas `surfaceTex`: the mean colour
@@ -268,12 +358,29 @@ void voxelSurface(VoxelGrid grid, VoxelLevel level, uint surfaceTex, vec3 c, Vox
 // THINNING ("Trees/Voxel thinning"): a sampled opacity over one crossing with its extinction x u_foliage_voxelDensity
 // (1 - the thinning) - the crown thinned evenly, its dense core and its sparse edge alike. Every march applies it (the view,
 // the sun self-shadow, the shadow casters), so the tree and its shadow thin together.
+// NO MARCH THINS ITS SAMPLES ONE BY ONE (a pow per sample: a tenth of the view march's time): the thinned transmittance of a
+// path is the product of its STORED transmittances ^ the density, so a march multiplies the stored (1 - opacity) and takes
+// the power ONCE - of its end value (voxelThinLog), or of the value it compares with (voxelThinInverse). voxelThin is for
+// one opacity (a hit's own).
 float voxelThin(float a)
 {
-	// No thinning (a constant while its row is locked): the opacity as stored - no pow per step.
+	// No thinning (a constant while its row is locked): the opacity as stored.
 	if (u_foliage_voxelDensity == 1.0)
 		return a;
 	return 1.0 - pow(max(1.0 - a, 1e-4), u_foliage_voxelDensity);
+}
+// The STORED transmittance that thins to `transmit` (> 0): a march that ends at a thinned transmittance compares its plain
+// product with this.
+float voxelThinInverse(float transmit)
+{
+	if (u_foliage_voxelDensity == 1.0)
+		return transmit;
+	return pow(transmit, 1.0 / u_foliage_voxelDensity);
+}
+// log2 of the thinned transmittance of a path whose stored transmittances multiply to `product`, never below log2(1e-4).
+float voxelThinLog(float product)
+{
+	return max(log2(max(product, 1e-30)) * u_foliage_voxelDensity, -13.2877);
 }
 
 #endif

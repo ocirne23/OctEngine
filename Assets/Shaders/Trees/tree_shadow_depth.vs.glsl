@@ -132,7 +132,9 @@ void main()
     const vec2 trunk = treeWindTrunkOfTree(inst.posScale.xyz, shadowCasterWindTrunk(inst.packed));
     vec3 worldPos = quat_transform(localPos * inst.posScale.w, inst.quat) + inst.posScale.xyz
                   + treeWindTrunkBend(trunk, localPos.y, inst.posScale.w);
-    const bool billboard = (inst.packed & CASTER_BILLBOARD) != 0u;
+    // "Trees/Voxel shadows" OFF (a constant while its tweak row is locked): every caster of this list is a billboard, and
+    // the voxel caster's rectangle compiles out.
+    const bool billboard = u_foliage_voxelShadows < 0.5 || (inst.packed & CASTER_BILLBOARD) != 0u;
     float cardRange = 0.0;
     if (billboard)
     {

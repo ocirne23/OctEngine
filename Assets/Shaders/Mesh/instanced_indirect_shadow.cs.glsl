@@ -138,7 +138,8 @@ void cullCaster(InMeshInstance instance, vec4 instancePosScale, vec4 quat, bool 
     if (cascadeMask == 0u)
         return;
 
-    const bool voxel = sways && (instance.pipelineIdxAlphaMode & 0x0000FFFFu) == PIPELINE_IDX_LIT_TREE_VOXEL;
+    // A voxel caster only with "Trees/Voxel shadows" (tree_cull.inc.glsl treeCullShadowFar; a constant while its row is locked).
+    const bool voxel = u_foliage_voxelShadows > 0.5 && sways && (instance.pipelineIdxAlphaMode & 0x0000FFFFu) == PIPELINE_IDX_LIT_TREE_VOXEL;
     const uint alphaMode = (material.metalRoughnessTexIdxAlphaMode & 0xFFFF0000u) >> 16;
     // A voxel caster: its grid's albedo atlas (A = the opacity) in the same field.
     const uint alphaTexIdx = (alphaMode == ALPHA_MODE_MASK || voxel) ? (material.diffuseNormalTexIdx & 0x0000FFFFu) : 0xFFFFu;

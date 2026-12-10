@@ -134,8 +134,8 @@ void main()
 	sunShadowFirstTree(pos, leaf, selfShadow ? treeLeafSunExit(in_treeGrid, treeLeafSun(in_treeInstance, typeIdx)) : 0.0);
 	float sunLog = 0.0;
 	if (selfShadow && g_sunShadowFirst > 0.0)
-		sunLog = log2(max(treeLeafSunTransmit(in_treeGrid, treeLeafSun(in_treeInstance, typeIdx), treeLeafGridVoxel(typeIdx),
-			distance(u_viewPos, pos)), 1e-4)) * u_foliage_voxelSelfShadow;
+		sunLog = treeLeafSunLog(in_treeGrid, treeLeafSun(in_treeInstance, typeIdx), treeLeafGridVoxel(typeIdx), distance(u_viewPos, pos))
+			* u_foliage_voxelSelfShadow;
 
 	// The surface is HALF from the texture taps on (computeLitColor takes it half): colour, roughness and the normal-map
 	// decode + TBN. Leaves: "Trees/Leaf roughness" (a waxy sheen). A tree material has NO

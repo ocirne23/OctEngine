@@ -399,20 +399,30 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     takes `c`): a step is one multiply-add of a start and a direction scaled once, and it ends on ONE exit distance
     (`voxelBoxExit`), not a box test on every sample. A sample's brick and voxel are plain floors of `c - 0.5` held just
     under the last voxel centre (`voxelCentreCoord`) - no clamp after them. `VOXEL_BRICK_ORIGIN` (the lighting shader's
-    define, for its sun march): a march's brick holds its place in the atlas, worked out once per brick. The hit lies
-    on the pixel's own view ray, so ONE view vector serves the position and the lighting.
-    **TWO STEPS A WAIT** (the view march and the sun march): the tier's cost is its chain of fetches, each one waited for
-    before the next sample is known. Where the next step's sample lies in the same stored brick (`voxelInBrick`), both
-    first taps go out together (`voxelOpacityPair`) and are taken in turn - the same samples, the same result as one a
-    step (the opaque pass 5.2 -> 4.7 ms in a forest view). A march builds its step from `voxelSampleBrick` /
-    `voxelSliceUv`; the hit's place is formed from `t` after the loop, not held in it. **The marches are bound by their
-    step count and their per-step math, not by what stands before them** (measured: the setup before the loop ~0, the
-    jumps over the empty bricks before a crown 0.13 ms of the view march's 1.6 ms, the sun march 0.7 ms; a fifth less
-    math per step = a tenth less time). So the ray is held as the voxel CENTRE coordinate (`voxelCentreClamp`), and the
-    end is one compare of the transmittance. **Three quarters of the view march are samples that find NOTHING**: the air
-    between the leaves INSIDE the stored bricks, before the first cover (1.2 ms; the march through the cover itself is
-    0.36 ms). That air lies within a voxel or two of cover, so no skip structure removes it (the two tried below); only
-    a coarser level does: "Voxel LOD bias" 0.5 = 0.25 ms less, 1.0 = 0.6 ms less. **The level's pixel is the RENDERED
+    define, for its sun march): a march's brick holds its place in the atlas, worked out once per brick. **The view march
+    holds its brick as `VoxelRun`** (tree_voxel.inc.glsl): the centre of the voxel centres it stores + the atlas texel of
+    the level's voxel (0, 0, 0) as that brick stores it - a sample is in the brick by three compares, and its texel is one
+    add from its voxel. The hit lies on the pixel's own view ray, so ONE view vector serves the position and the lighting.
+    **TWO STEPS A WAIT** (the view march and the sun march): where the next step's sample lies in the same stored brick,
+    both first taps go out together (`voxelOpacityPairAt`) and are taken in turn - the same samples, the same result as
+    one a step (the opaque pass 5.2 -> 4.7 ms in a forest view). The hit's place is formed from `t` after the loop, not
+    held in it; the ray is held as the voxel CENTRE coordinate (`voxelCentreClamp`), and the end is one compare of the
+    transmittance. **NO POW PER SAMPLE for the thinning**: the thinned transmittance of a path is the product of its
+    STORED transmittances ^ the density, so every march multiplies the stored `1 - opacity` and takes the power once - of
+    the value it compares with (`voxelThinInverse`: the view march, the shadow casters) or of its end value
+    (`voxelThinLog`: the two sun marches). The view march 2.97 -> 2.71 ms.
+    **WHAT THE MARCH COSTS: THE BRICKS ITS RAYS READ, through the texture cache.** Measured on the march pass of a forest
+    view (1440p Quality, "Voxel LOD bias" -0.585, most trees on the two finest levels), one more thing per loop pass
+    each time: a fetch at a scattered place of the opacity atlas + 42 %; two fetches of texels the pass has just read
+    + 5 %; a wait for a fetch that depends on the taps + 8 %; 45 more operations + 5 %. So a fetch that misses the
+    cache costs about 17 of one that hits, and the math, the count of fetches and the waits are small beside it. A stored
+    brick a ray enters is about three such places: its index entry and two lines of its 256 bytes of opacity. The split of
+    the pass (2.45 ms): the rectangles 0.04 ms, the ray setup 0.19 ms, the air before the first stored brick 0.35 ms,
+    the march inside the stored bricks 1.9 ms - **three quarters of its samples find NOTHING** (the air between the
+    leaves inside the stored bricks, within a voxel or two of cover). **The depth removes almost nothing inside this
+    pass**: every rectangle is rasterized, and passes its early depth test, long before the first march returns a depth
+    (every hit written at its rectangle's own depth: 4 % less; the pass drawn a second time over its own final depth:
+    still 82 % of the first). **The level's pixel is the RENDERED
     pixel** (the render rect's height, not the viewport's): with the output pixel the march under DLSS was finer than the
     pixels it fills - at 4K Quality by 0.585 levels (the march 6.7 -> 5.8 ms in a forest view, 4K Quality emulated as
     1440p DLAA + the bias).
@@ -435,13 +445,27 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     coarse level finds cover almost at once, and the fine march then walks the same air); STRIDES of two voxels with the
     opacity corrected for the length (-0.44 ms, but half the rays miss a feature one voxel thick - a trunk goes half
     transparent - where the LOD bias gives the same saving from prefiltered data); the near set's chunks listed nearest first for early depth (no gain: the
-    boxes of neighbouring trees pass through each other, so a far tree's face is rarely behind a near tree's hit).
+    boxes of neighbouring trees pass through each other, so a far tree's face is rarely behind a near tree's hit);
+    the index entry of the NEXT brick fetched with the taps of this one, so no step waits for the index alone (no gain
+    with the fetch where it is needed, 8 % slower with one every pass); the brick as its exit distance along the ray, a
+    sample tested against it by one compare (30 % slower: three divisions for every stored brick); the tree's type as a
+    second flat word from the vertex shader, so the type's loads do not wait for the record's (no gain); the level
+    dither one value per 8 x 8 pixels (-2 %) and the coverage threshold too (-9 %: the pixels of a warp then end their
+    marches together - but blocks of noise); a ray still without a hit after 32 samples inside stored bricks goes on one
+    level coarser (-8 %, the near crowns visibly softer, the shader 56 registers: the LOD bias trades better);
+    64 OCCUPANCY BITS per brick in its index entry (4^3 cells of 2 voxels, the entry 16 bytes), so a sample in an empty
+    cell reads no opacity (2.43 -> 3.49 ms; with a fixed zero texel for those samples and no branch 3.41 ms; the two
+    words fetched and held alone 2.92 ms at 55 registers; the wider index alone + 2 % and + 34 MB: few rays cross a
+    stored brick without a set cell, so the lines of its opacity are read anyway - an exact bit per voxel would need a
+    line of its own per brick, one more place read to save the opacity's on about half of the bricks).
     The grid is SPARSE BRICKS over three one-level textures ([Trees.md](../Procedural/Trees.md) "SPARSE BRICKS"): the
-    material's albedo slot = the opacity atlas, whose header names the index texture (`voxelGrid`: the resolution, the
-    levels and the atlas columns from the index's header texel); its normal slot = the surface atlas. **The shader trusts
-    that header: the CPU keeps the atlas in its slot** (the bindless descriptor writes are never lost - "Bindless
+    material's albedo slot = the opacity atlas, its normal slot = the surface atlas. **The two fragment shaders take the
+    grid from the tree's TYPE** (`voxelGridOfType`: the two textures and the header - resolution, levels, atlas columns -
+    that the tree set's type table holds for the mesh leaves too; no fetch). The shadow casters, which get the atlas
+    alone, read its header (`voxelGrid`: the atlas names the index texture, whose header texel holds the rest). **That
+    shader trusts the header: the CPU keeps the atlas in its slot** (the bindless descriptor writes are never lost - "Bindless
     descriptor writes" in [CONTEXT.md](CONTEXT.md)). A lost write left a fallback in the slot (white reads as id 65535), and the fetch through it read past the
-    descriptors: an MMU fault in the first frames on another PC. Its fetches are `nonuniformEXT` (one warp holds pixels
+    descriptors: an MMU fault in the first frames on another PC. The fetches are `nonuniformEXT` (one warp holds pixels
     of several trees). A step reads the
     index (one `texelFetch`) only when it enters ANOTHER brick (`VoxelBrick`: the march keeps its last one) and, in a
     stored brick, one filtered opacity tap - the second slice only where its blend weight is above 0 (with "Voxel
@@ -478,9 +502,11 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     branches keep their bark colour, let no sun through and take the ambient by their own normal. The transmission and
     the wrap take the share BEFORE the cascades' shadow search, so the share is not one more value held across it.
     The atlas reads are `tree_voxel.inc.glsl`'s (shared with the shadow casters), and so is the EMPTY-SPACE SKIPPING
-    (`voxelBrickSkip`, the view march, the self-shadow's sun march and the shadow casters): a sample whose brick the
-    index marks EMPTY jumps the ray to that brick's far side - the box is much larger than the crown, and a ray through
-    its empty corners marched every step.
+    (`voxelAirSkip`, the view march, the two sun marches and the shadow casters): a sample whose brick the index marks
+    EMPTY jumps the ray out of THE CUBE OF EMPTY BRICKS around it - the index's alpha holds an empty brick's REACH, its
+    distance in bricks to the nearest stored one (Procedural Trees.md "The index"), and every brick nearer than that is
+    air. The box is much larger than the crown, and brick by brick a ray paid one index fetch for each empty brick of
+    its corners (37 bricks a side at 256 voxels): the view march 2.62 -> 2.45 ms.
   * **THE FAR VOXEL TREES** (`TreeVoxelFarPipeline`, `tree_voxel_far.cs.glsl` + `tree_voxel_far.vs.glsl`; "Trees/Voxel
     far trees", on; live): the world set draws only the NEAR chunks ("Trees/World/Near radius"); every OTHER resident record
     chunk is expanded on the GPU into voxel boxes. Procedural TreeSystem hands the set's chunk coordinates over every frame
@@ -526,7 +552,12 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
       draws them with `drawIndexedIndirect` over the 64 buckets after the voxel casters. Billboards also with "Voxel shadows"
       on (the near set only casts voxels).
     * No GI or RT.
-  * **THE VOXEL SHADOW CASTERS** ("Trees/Voxel shadows", off; live): the shadow cull's slot 2 takes the type's voxel record
+  * **THE VOXEL SHADOW CASTERS** ("Trees/Voxel shadows", off). **OFF COSTS NOTHING: `u_foliage_voxelShadows` is a
+    LOCKABLE UBO value**, a constant while its tweak row is locked, and the depth-caster pipeline - which draws every
+    shadow billboard - then compiles with no voxel caster in it: `tree_shadow_depth.fs` 16 registers / 0.9 KB (40 / 6.1 KB
+    with it: its march set the count), its VS 19.7 KB (35.8 KB), the fragment's inputs 10 (15), and the shadow cull has
+    no voxel branch. The row unlocked, it is a uniform and both paths compile. ("Shadow draw" itself did not move in a
+    forest view, 0.60 ms: that pass is not bound by this shader.) On: the shadow cull's slot 2 takes the type's voxel record
     instead of its billboard (`treeCullShadowFar`), at every distance, and routes it into a SECOND list - the main
     cull's voxel list, borrowed (the shadow cull + draw run first), count `[1]` of the shadow cull's two. Its alpha index is
     the grid's opacity atlas (its header names the brick index). `ShadowMapGraphicsPipeline`'s depth-caster pipeline (`Trees/tree_shadow_depth.vs/.fs`, plain
@@ -689,7 +720,7 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
   * The voxel FS compiles without the AO read (`LIT_NO_RTAO`) — traced from depth, it is the occlusion of a point
     inside a crown. It writes the NO-AO flag too: no ray for its pixels.
 * **THE MESH LEAVES' SUN SELF-SHADOW: the voxel tier's march, on the same grid** (`tree_leaf_sun.inc.glsl`,
-  `treeLeafSunTransmit`). The cascades hold a tree as three flat cards, so a mesh crown had no shading of its own depth:
+  `treeLeafSunLog`). The cascades hold a tree as three flat cards, so a mesh crown had no shading of its own depth:
   a LitTree LEAF fragment marches the sun through its tree's voxel grid, from the leaf to the box's side, and the result
   goes through the voxel tier's own tweak - `transmittance ^ "Voxel self shadow"` on the direct sun, at `"Foliage
   transmission shadow"`'s share on the transmitted sun - so a tree shades itself alike on both sides of the mesh

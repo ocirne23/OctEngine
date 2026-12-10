@@ -87,7 +87,12 @@ export namespace Procedural
 	//   sample is the opacity-weighted mean under a tent of its spacing.
 	// - THE INDEX (RGBA8, exact): texel (0, 0) = the header (R = log2 res, G = the levels, B = log2 cols); below it level
 	//   by level (level 0 first) its D^3 bricks, D = treeVoxelBricks(n): brick (x, y, z) at (x + z D, y) of the level's D
-	//   rows - RGB = the brick's slot (24 bits), 0 = empty.
+	//   rows - RGB = the brick's slot (24 bits), 0 = empty; A = an EMPTY brick's REACH: its Chebyshev distance in bricks to
+	//   the nearest stored brick of its level (1 = a neighbour; a march jumps that cube of air in one step), a stored
+	//   brick's 0.
+	//   Tried, dropped: 64 occupancy bits per brick beside the slot (4^3 cells of 2 voxels; the entry 16 bytes), so a march
+	//   reads no opacity for a sample in an empty cell - the view march 2.4 -> 3.4 ms (few rays cross a stored brick
+	//   without a set cell, and the two words held across the loop cost more than those save).
 	// One level of each texture, no mip chain: a level's bricks take what it needs, nothing more.
 	// Coarser levels keep the coverage: a coarse voxel's opacity is 1 - the mean transmission through its children along
 	// the three axes, not the mean opacity (which made dense clumps too thin far away).
@@ -96,7 +101,7 @@ export namespace Procedural
 	constexpr uint32 TREE_VOXEL_SURFACE_TEXELS = 4;
 	constexpr uint32 TREE_VOXEL_MAX_COLS = 128;   // bricks per atlas row: at most 8192 texels wide
 	constexpr uint32 TREE_VOXEL_MIN_RES = 4;      // the last level
-	constexpr uint32 TREE_VOXEL_BAKE_VERSION = 6; // bump when the voxel bake changes (its .tex re-bakes)
+	constexpr uint32 TREE_VOXEL_BAKE_VERSION = 7; // bump when the voxel bake changes (its .tex re-bakes)
 	struct TreeVoxelBake
 	{
 		uint32 width = 0;  // the opacity atlas; the surface atlas is (width / 2) x (height / 2)

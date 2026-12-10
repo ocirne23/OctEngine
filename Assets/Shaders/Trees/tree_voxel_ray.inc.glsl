@@ -121,6 +121,8 @@ vec3 voxelPixelDir(vec2 pixel)
 // Tried, dropped: the pivot at the ray's ENTRY height, which needs the entry first - three slab tests (the plain ray
 // against the box widened by its top's bend, then twice the sheared ray). Every test after the first held the ray's
 // inputs across the one before: 48 registers where one test takes 40, in the shader whose warps the registers limit.
+// Tried, dropped: the tree's type handed over by the vertex shader as a second flat word, so the type's loads go out with
+// the record's and do not wait for it - no gain (the pass is not bound by that chain).
 bool voxelTreeRay(uint tree, vec3 dirW, out vec3 camG, out vec3 dirG, out float tNear, out float tFar)
 {
 	const uint typeIdx = voxelTreeTypeMaterial(tree) & 0xFFFFu;

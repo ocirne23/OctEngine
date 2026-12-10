@@ -2463,8 +2463,10 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("foliage_voxelSelfShadow", [&] { return glm::max(f.voxelSelfShadow, 0.0f); }, f.voxelSelfShadow);
         list.add("foliage_voxelSelfShadowLevels", [&] { return (float)glm::clamp(f.voxelSelfShadowLevels, 1, 3); }, f.voxelSelfShadowLevels);
         list.add("foliage_voxelInteriorDarkening", [&] { return glm::clamp(f.voxelInteriorDarkening, 0.0f, 1.0f); }, f.voxelInteriorDarkening);
-        // The trees' shadow casters: the voxel grids (the shadow cull's routing, tree_cull.inc.glsl) - live, a cull branch.
-        list.add("foliage_voxelShadows", [&] { return f.voxelShadows ? 1.0f : 0.0f; }, UboLive);
+        // The trees' shadow casters: the voxel grids (the shadow cull's routing, tree_cull.inc.glsl). LOCKABLE: baked off, the
+        // depth-caster pipeline (tree_shadow_depth.vs / .fs, which draws every shadow billboard) compiles with no voxel
+        // caster in it - its march set that fragment shader's register count, its rectangle that vertex shader's.
+        list.add("foliage_voxelShadows", [&] { return f.voxelShadows ? 1.0f : 0.0f; }, f.voxelShadows);
         list.add("foliage_voxelShadowCoverage", [&] { return glm::clamp(f.voxelShadowCoverage, 0.05f, 0.99f); }, f.voxelShadowCoverage);
         list.add("foliage_voxelShadowLodBias", f.voxelShadowLodBias);
         list.add("foliage_windBend", [&] { return glm::max(f.windBend, 0.0f); }, f.windBend);

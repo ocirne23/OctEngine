@@ -738,19 +738,53 @@ namespace Procedural
 		out.index[2] = (uint8)colsLog2;
 		out.index[3] = 255;
 		uint32 baseY = 1;
+		oc::vector<uint8> reach;
 		for (const LevelIndex& entry : levelIndex)
 		{
 			const uint32 D = entry.bricks;
+			// AN EMPTY BRICK'S REACH (the index's alpha): its Chebyshev distance, in bricks, to the nearest stored brick of its
+			// level (1 = a neighbour is stored; at most 255) - every brick nearer than that is empty too, so a march jumps to
+			// the far side of that cube in ONE step (tree_voxel.inc.glsl voxelBrickSkip) instead of brick by brick: most of a
+			// tree's box is air, and at the fine levels a ray crossed tens of empty bricks before its crown. A stored brick: 0.
+			// Two passes over the 26 neighbours (exact for this distance).
+			reach.assign((size_t)D * D * D, 0);
+			for (size_t i = 0; i < reach.size(); ++i)
+				reach[i] = entry.slots[i] != 0u ? (uint8)0 : (uint8)255;
+			const auto relax = [&](int x, int y, int z, int sign)
+			{
+				uint8& value = reach[(size_t)x + D * ((size_t)y + D * (size_t)z)];
+				// The 13 neighbours this pass has visited already: the whole slice before, the row before, the brick before.
+				for (int dz = -1; dz <= 0; ++dz)
+					for (int dy = -1; dy <= (dz < 0 ? 1 : 0); ++dy)
+						for (int dx = -1; dx <= ((dz < 0 || dy < 0) ? 1 : -1); ++dx)
+						{
+							const int nx = x + dx * sign, ny = y + dy * sign, nz = z + dz * sign;
+							if (nx < 0 || ny < 0 || nz < 0 || nx >= (int)D || ny >= (int)D || nz >= (int)D)
+								continue;
+							const uint8 neighbour = reach[(size_t)nx + D * ((size_t)ny + D * (size_t)nz)];
+							if (neighbour < 255 && neighbour + 1 < value)
+								value = (uint8)(neighbour + 1);
+						}
+			};
+			for (int z = 0; z < (int)D; ++z)
+				for (int y = 0; y < (int)D; ++y)
+					for (int x = 0; x < (int)D; ++x)
+						relax(x, y, z, 1);
+			for (int z = (int)D - 1; z >= 0; --z)
+				for (int y = (int)D - 1; y >= 0; --y)
+					for (int x = (int)D - 1; x >= 0; --x)
+						relax(x, y, z, -1);
 			for (uint32 z = 0; z < D; ++z)
 				for (uint32 y = 0; y < D; ++y)
 					for (uint32 x = 0; x < D; ++x)
 					{
-						const uint32 slot = entry.slots[x + D * ((size_t)y + D * (size_t)z)];
+						const size_t brick = x + D * ((size_t)y + D * (size_t)z);
+						const uint32 slot = entry.slots[brick];
 						uint8* texel = &out.index[((size_t)(baseY + y) * out.indexWidth + x + z * D) * 4];
 						texel[0] = (uint8)(slot & 255u);
 						texel[1] = (uint8)((slot >> 8) & 255u);
 						texel[2] = (uint8)((slot >> 16) & 255u);
-						texel[3] = 255;
+						texel[3] = reach[brick];
 					}
 			baseY += D;
 		}

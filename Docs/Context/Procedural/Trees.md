@@ -500,7 +500,7 @@ shadow billboard casts at every distance. `Force far` keeps the hard switch.
 On by default, for every species with a `Billboard Distance` - trees and BUSHES. Past the species' band the MAIN pass
 draws a baked variant's PREFILTERED VOXEL GRID, marched per pixel (RendererVK `LitTreeVoxel`, Scene.md
 "THE VOXEL TIER"), up to the hand-over to the far-tree volume. With "Trees/Voxel
-shadows" (off, live) the grid is also the tree's sun-shadow caster at every distance (Scene.md "THE VOXEL SHADOW
+shadows" (off; lockable: locked off, its caster compiles out of the shadow shaders) the grid is also the tree's sun-shadow caster at every distance (Scene.md "THE VOXEL SHADOW
 CASTERS"); the rays keep the shadow billboard. Past the world set's near chunks the renderer draws the
 records' trees as voxels too ("Trees/Voxel far trees", RendererVK Scene.md "THE FAR VOXEL TREES"): `updateWorld` hands it
 the set's chunk coordinates every frame (trees only: `RenderTreeSet::Type::farRing` is off for a bush). "Trees/Voxel
@@ -548,7 +548,10 @@ leaves and bark apart). A bake logs "Trees: '<species>' voxels <v> at <res>: <st
     is the opacity-weighted mean of the voxels under a tent of the sample spacing.
   * **The index** (RGBA8, exact): texel (0, 0) the header (log2 res, the levels, log2 cols); below it level by level
     its D^3 bricks (D = `treeVoxelBricks(n)` = ceil((n - 1) / 7)): brick (x, y, z) at (x + z D, y), RGB = its slot,
-    0 = EMPTY. At 256: 1369 x 76.
+    0 = EMPTY. At 256: 1369 x 76. **A = an EMPTY brick's REACH**: its distance in bricks (the largest of the three
+    axes) to the nearest stored brick of its level, 1 = a neighbour is stored, at most 255; a stored brick's is 0. Every
+    brick nearer than the reach is empty too, so a march jumps that whole cube of air in one step (RendererVK
+    `voxelAirSkip`). Two passes over the 26 neighbours per level, exact for this distance.
   * Two `.tex` files per variant: `<species>_treevoxel<v>r<res>_<hash>.tex` (the opacity atlas as its albedo, the
     surface atlas as its normal) and `..._index.tex`, keyed as the shadow masks are plus `TREE_VOXEL_BAKE_VERSION` (bump
     it when the bake changes). The box is rebuilt from the geometry on every load.
@@ -556,8 +559,9 @@ leaves and bark apart). A bake logs "Trees: '<species>' voxels <v> at <res>: <st
   albedo slot, the surface atlas in the normal slot (`TextureDesc::normalWidth / normalHeight`: its own size); the index
   is a bare linear `RenderTexture` (`PieceMeshes::voxelIndex`). **The opacity atlas's header carries the index texture's
   bindless id** (its first two 4 x 4 blocks = the id's low and high byte, written at upload: a BC4 block of two equal
-  endpoints decodes exactly): the shadow casters get ONE texture index (the cull's alpha index), and both passes find
-  the index through it (`voxelGrid`). **A failed upload** of the index or the atlases (no slot, `UINT16_MAX`) logs an error
+  endpoints decodes exactly): the shadow casters get ONE texture index (the cull's alpha index), and find
+  the index through it (`voxelGrid`); the main pass's two shaders take both textures and the header from the tree's type
+  (`voxelGridOfType`, no fetch). **A failed upload** of the index or the atlases (no slot, `UINT16_MAX`) logs an error
   and leaves the variant with NO voxel tier: the header would name a descriptor past the arrays (the shader has no guard,
   the CPU makes sure). It takes the band's fade-in in `applyFadeBands`; the box mesh
   (`treeVoxelBoxMesh`: the grid's box, 8 corners; its FIRST quad = the bottom face) has no BLAS. ONE box per variant
