@@ -778,8 +778,8 @@ namespace Procedural
 		// Counter-clockwise seen from outside (the engine's front faces).
 		// THE FIRST QUAD, the -Y face (6 indices, the box's four bottom corners), IS WHAT EVERY PASS DRAWS: those two triangles
 		// alone, as a rectangle its vertex shader builds from each corner's grid x / z (RendererVK instanced_indirect.vs.glsl
-		// TREE_VOXEL, tree_voxel_far.vs.glsl, shadow_depth.vs.glsl). Keep it first, and keep its winding: the shadow pipeline
-		// culls front faces (ShadowMapGraphicsPipeline::buildVoxelLayout).
+		// TREE_VOXEL, tree_voxel_far.vs.glsl, tree_shadow_depth.vs.glsl). Keep it first, and keep its winding: the shadow pipeline
+		// culls front faces (ShadowMapGraphicsPipeline::buildDepthCasterLayout).
 		const auto vertex = [](uint32 x, uint32 ring, uint32 z) { return ring * 4u + (x | (z << 1)); };
 		const auto quad = [&out](uint32 a, uint32 b, uint32 c, uint32 d) { out.indices.insert(out.indices.end(), { a, b, c, a, c, d }); };
 		quad(vertex(0, 0, 0), vertex(1, 0, 0), vertex(1, 0, 1), vertex(0, 0, 1));                               // -Y

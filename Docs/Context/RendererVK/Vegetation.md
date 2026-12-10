@@ -631,8 +631,10 @@ mask's depth; the cascade mask is the low 7 bits). Both culls grow the wind
 reach by the larger scale above 1. The leaf flutter keeps the global settings.
 
 `instanced_indirect.vs` applies it to any vertex whose payload says so (`treeWindPayload`) and adds last frame's
-offset minus this frame's (`u_foliage_windPrevTime`) to the motion vector. `shadow_depth.vs` applies the trunk layer
-(`treeWindTrunkOffset`) to casters the shadow cull marks as trees (bit 15 of `alphaTexIdxCascadeMask`).
+offset minus this frame's (`u_foliage_windPrevTime`) to the motion vector. The shadow casters'
+vertex shaders apply the trunk layer (`treeWindTrunkOfTree` + `treeWindTrunkBend`): `shadow_depth.vs` to the casters the
+shadow cull marks as trees (bit 15 of `alphaTexIdxCascadeMask`; `shadow_caster.inc.glsl` names the bits `CASTER_*`), and
+`tree_shadow_depth.vs` / `tree_shadow_far.vs` to every caster they draw.
 
 **A TREE'S WIND IS WORKED OUT PER TREE, NOT PER VERTEX** (`TreeWind`, tree_wind.inc.glsl): everything that is the same
 for all of a tree's vertices - the gusts at its origin (`vegetationWindVector`: 4 sines), the trunk's lean + sway at

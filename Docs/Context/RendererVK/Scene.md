@@ -507,15 +507,15 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
       `FAR_SHADOW_MAX_LENGTH` 400 m) - the shadow draw 1.09 -> 0.72 ms and this cull 0.10 -> 0.06 ms in a forest view.
       The main shadow cull does the same for every other caster ("Sun shadow draw cost" in [Lighting.md](Lighting.md)).
       Inline in the primary BEFORE the shadow cull ("Far tree shadows");
-      `ShadowMapGraphicsPipeline`'s FAR pipeline (`shadow_depth.vs.glsl` with `TREE_FAR_SHADOW`: the record instance-rate at
-      binding 1 builds the packed word the shadow cull writes - a billboard, swaying, its trunk bend - the main alpha-test FS)
+      `ShadowMapGraphicsPipeline`'s FAR pipeline (`Trees/tree_shadow_far.vs.glsl`: the record instance-rate at
+      binding 1 - its cascades, its mask, its yaw and its trunk bend - with the main alpha-test FS, `shadow_depth.fs.glsl`)
       draws them with `drawIndexedIndirect` over the 64 buckets after the voxel casters. Billboards also with "Voxel shadows"
       on (the near set only casts voxels).
     * No GI or RT.
   * **THE VOXEL SHADOW CASTERS** ("Trees/Voxel shadows", off; live): the shadow cull's slot 2 takes the type's voxel record
     instead of its billboard (`treeCullShadowFar`), at every distance, and routes it into a SECOND list - the main
     cull's voxel list, borrowed (the shadow cull + draw run first), count `[1]` of the shadow cull's two. Its alpha index is
-    the grid's opacity atlas (its header names the brick index). `ShadowMapGraphicsPipeline`'s VOXEL pipeline (`shadow_depth.vs/.fs` with `TREE_VOXEL`, plain
+    the grid's opacity atlas (its header names the brick index). `ShadowMapGraphicsPipeline`'s depth-caster pipeline (`Trees/tree_shadow_depth.vs/.fs`, plain
     `drawIndexedIndirectCount` after the DGC execute: it writes FragDepth). **NO BOX IS DRAWN here either**: the shadow
     cull emits the box mesh's first quad (6 indices), and the VS places it on the RECTANGLE around the box in the
     cascade's clip space, at the box's depth nearest to the light (never in front of the near plane). A cascade is
@@ -539,7 +539,7 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     card. Its mask's green holds how far the surface stands off the card's plane, 0..1 of the card's DEPTH RANGE (the
     length of the card's vertex normal, in metres; Procedural Trees.md, "The shadow billboard"). The shadow cull routes
     a billboard into the SECOND list too (`writesDepth` = a voxel caster or a billboard), so **every other caster keeps
-    the depth-only FS**. The voxel pipeline's VS (`card`: bits 15 + 7 of the packed word) draws the card its whole
+    the depth-only FS**. The depth-caster pipeline's VS (`tree_shadow_depth.vs.glsl`, bit 7 of the packed word: `CASTER_BILLBOARD`) draws the card its whole
     range x the tree's scale x |N.L| toward the sun (after the trunk bend) and marks it with
     `out_voxelStepLod.x` < 0; the FS takes ONE tap for the alpha test and the depth, and writes
     `gl_FragCoord.z + (range - lift)` in depth units (`depth_greater` holds: lift ≤ range).
@@ -587,7 +587,7 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     GI probes' embedded test.
   * The shadow cull knows it by the flag (bit 7 of the packed word: the list of the casters that write their depth); the TLAS writer gives it the mask
     `RT_MASK_TREE_CARD` (no RTAO ray hits it, below). **No per-leaf pixel depth offset** in the main caster FS (`gl_FragDepth` in `shadow_depth.fs`): it
-    cost ~15 % of the shadow draw - the billboards write theirs in the voxel pipeline's FS, on their own list.
+    cost ~15 % of the shadow draw - the billboards write theirs in the depth-caster pipeline's FS (`tree_shadow_depth.fs.glsl`), on their own list.
     `OutShadowMeshInstance` keeps its 48-byte stride with pads.
 * **The trees' cascade shadow is taken at full strength**, as any surface's. The tree's own flat caster does not shade
   its crown: a leaf with the self-shadow looks the cascades up past its tree's box ("THE MESH LEAVES' SUN SELF-SHADOW"

@@ -47,24 +47,27 @@ void ShadowMapGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& layo
     // The cascade is selected per multiview view via gl_ViewIndex, so no push constant is needed.
 }
 
-void ShadowMapGraphicsPipeline::buildVoxelLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& voxel)
+void ShadowMapGraphicsPipeline::buildDepthCasterLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& caster)
 {
-    voxel = main;
-    voxel.vertexShader.defines.push_back({ "TREE_VOXEL", "1" });
-    voxel.fragmentShader.defines.push_back({ "TREE_VOXEL", "1" });
+    caster = main;
+    caster.vertexShader.debugFilePath = "Shaders/Trees/tree_shadow_depth.vs.glsl";
+    caster.vertexShader.text = FileSystem::readFileStr(caster.vertexShader.debugFilePath);
+    caster.fragmentShader.debugFilePath = "Shaders/Trees/tree_shadow_depth.fs.glsl";
+    caster.fragmentShader.text = FileSystem::readFileStr(caster.fragmentShader.debugFilePath);
     // FRONT faces culled, as the main shadow pipeline: the shadow billboards are two-faced cards, and the cascade matrices
     // (lookAtRH x orthoRH_ZO, no y flip) mirror the winding. A VOXEL caster is a rectangle its vertex shader builds in clip
-    // space (shadow_depth.vs.glsl): the box mesh's bottom quad with its grid x / z as clip x / y is clockwise in the
-    // framebuffer (no flipped viewport here) = a back face, so it stays. Its FS writes the hit's depth, so the rasterizer's
-    // depth bias does not reach it (the FS adds its own).
-    voxel.cullMode = vk::CullModeFlagBits::eFront;
-    voxel.indirectBindable = false; // plain indexed indirect draws, never DGC
+    // space (tree_shadow_depth.vs.glsl): the box mesh's bottom quad with its grid x / z as clip x / y is clockwise in the
+    // framebuffer (no flipped viewport here) = a back face, so it stays. The FS writes each caster's depth, so the
+    // rasterizer's depth bias does not reach it (the FS adds its own).
+    caster.cullMode = vk::CullModeFlagBits::eFront;
+    caster.indirectBindable = false; // plain indexed indirect draws, never DGC
 }
 
 void ShadowMapGraphicsPipeline::buildFarLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& far)
 {
     far = main;
-    far.vertexShader.defines.push_back({ "TREE_FAR_SHADOW", "1" });
+    far.vertexShader.debugFilePath = "Shaders/Trees/tree_shadow_far.vs.glsl"; // the FS stays shadow_depth.fs.glsl: flat cards
+    far.vertexShader.text = FileSystem::readFileStr(far.vertexShader.debugFilePath);
     far.indirectBindable = false; // plain indexed indirect draws, never DGC
     // The record (TreeVoxelFarPipeline::InstanceGpu, 32 B) instance-rate at binding 1; the vertices stay storage reads.
     far.vertexLayoutInfo.bindingDescriptions.clear();
@@ -127,9 +130,9 @@ void ShadowMapGraphicsPipeline::initialize(ShadowMap& shadowMap, uint32 maxUniqu
     GraphicsPipelineLayout layout;
     buildPipelineLayout(layout, maxTextures);
     m_graphicsPipeline.initialize(m_renderPass, layout);
-    GraphicsPipelineLayout voxelLayout;
-    buildVoxelLayout(layout, voxelLayout);
-    m_voxelBuilt = m_voxelPipeline.initialize(m_renderPass, voxelLayout);
+    GraphicsPipelineLayout casterLayout;
+    buildDepthCasterLayout(layout, casterLayout);
+    m_depthCasterBuilt = m_depthCasterPipeline.initialize(m_renderPass, casterLayout);
     GraphicsPipelineLayout farLayout;
     buildFarLayout(layout, farLayout);
     m_farBuilt = m_farPipeline.initialize(m_renderPass, farLayout);
@@ -142,12 +145,12 @@ void ShadowMapGraphicsPipeline::reloadShaders(uint32 maxTextures)
         return;
     GraphicsPipelineLayout layout;
     buildPipelineLayout(layout, maxTextures);
-    GraphicsPipelineLayout voxelLayout;
-    buildVoxelLayout(layout, voxelLayout);
-    if (!m_voxelBuilt)
-        m_voxelBuilt = m_voxelPipeline.initialize(m_renderPass, voxelLayout);
-    else if (!m_voxelPipeline.reloadShaders(m_renderPass, voxelLayout))
-        printf("ShadowMapGraphicsPipeline: voxel shader reload failed, keeping previous pipeline\n");
+    GraphicsPipelineLayout casterLayout;
+    buildDepthCasterLayout(layout, casterLayout);
+    if (!m_depthCasterBuilt)
+        m_depthCasterBuilt = m_depthCasterPipeline.initialize(m_renderPass, casterLayout);
+    else if (!m_depthCasterPipeline.reloadShaders(m_renderPass, casterLayout))
+        printf("ShadowMapGraphicsPipeline: tree depth-caster shader reload failed, keeping previous pipeline\n");
     GraphicsPipelineLayout farLayout;
     buildFarLayout(layout, farLayout);
     if (!m_farBuilt)
@@ -210,13 +213,14 @@ void ShadowMapGraphicsPipeline::record(CommandBuffer& commandBuffer, RecordParam
     };
     vkCommandBuffer.executeGeneratedCommandsEXT(vk::False, generatedCommandsInfo);
 
-    // The trees' VOXEL casters ("Trees/Voxel shadows"; count [1]): they write FragDepth, so plain indexed indirect draws
-    // over the cull's compacted list (offset 4 skips the pipelineIndex word). The execute left the state undefined.
-    if (m_voxelBuilt)
+    // THE CASTERS THAT WRITE THEIR DEPTH (count [1]): the near trees' SHADOW BILLBOARDS (always) and their VOXEL casters
+    // ("Trees/Voxel shadows"). They write FragDepth, so plain indexed indirect draws over the cull's compacted list (offset 4
+    // skips the pipelineIndex word). The execute left the state undefined.
+    if (m_depthCasterBuilt)
     {
         constexpr vk::DeviceSize stride = sizeof(RendererVKLayout::IndirectDrawSequence);
-        vkCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_voxelPipeline.getPipeline());
-        vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_voxelPipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
+        vkCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_depthCasterPipeline.getPipeline());
+        vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_depthCasterPipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
         vkCommandBuffer.bindIndexBuffer(params.indexBuffer.getBuffer(), 0, vk::IndexType::eUint32);
         vkCommandBuffer.drawIndexedIndirectCount(params.voxelCommandBuffer.getBuffer(), offsetof(RendererVKLayout::IndirectDrawSequence, indexCount),
             params.drawCountBuffer.getBuffer(), sizeof(uint32), (uint32)(params.voxelCommandBuffer.getSize() / stride), (uint32)stride);

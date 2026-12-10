@@ -59,16 +59,17 @@ public:
 private:
 
     void buildPipelineLayout(GraphicsPipelineLayout& layout, uint32 maxTextures);
-    // The trees' VOXEL casters: the same layout, shadow_depth.vs/.fs with TREE_VOXEL, the faces toward the sun.
-    void buildVoxelLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& voxel);
-    // The far shadow casters: the same shaders with TREE_FAR_SHADOW, the instance from vertex binding 1.
+    // The tree casters that WRITE THEIR DEPTH (the near shadow billboards, the voxel casters): the same layout,
+    // Trees/tree_shadow_depth.vs/.fs, the faces toward the sun.
+    void buildDepthCasterLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& caster);
+    // The far trees' shadow billboards: Trees/tree_shadow_far.vs.glsl with the main FS, the instance from vertex binding 1.
     void buildFarLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& far);
     void buildIndirectState(uint32 maxUniqueMeshes);
     void queryPreprocessSize(uint32 maxUniqueMeshes);
 
     GraphicsPipeline m_graphicsPipeline;
-    GraphicsPipeline m_voxelPipeline;
-    bool m_voxelBuilt = false;
+    GraphicsPipeline m_depthCasterPipeline;
+    bool m_depthCasterBuilt = false;
     GraphicsPipeline m_farPipeline;
     bool m_farBuilt = false;
     IndirectCommandsLayout m_indirectCommandsLayout;

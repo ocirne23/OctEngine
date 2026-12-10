@@ -204,7 +204,7 @@ calls `reloadShaders()`.
   record and the type's box.
 * **A march whose loop sets the shader's register count reads its ray from the interpolants at each step.** An
   interpolant costs no register between two reads; a start point and a direction worked out before the loop are held
-  across it. The voxel shadow caster (`shadow_depth.fs.glsl`, 40 registers) scales `in_voxelGrid + in_voxelDirG * t` to
+  across it. The voxel shadow caster (`tree_shadow_depth.fs.glsl`, 40 registers) scales `in_voxelGrid + in_voxelDirG * t` to
   voxel coordinates inside the loop and tests the box on the sample; held as start + direction + exit distance it took
   48. Its slab test for the ray's entry sits BEFORE the loop and leaves one float (`t`) behind: still 40. Where another part sets the count (the voxel lighting's sun march: its light loop), hold them - fewer instructions a step.
 * **Find what holds the count by stubbing, one part at a time** (the pipeline statistics, ~30 s a try): the voxel march
@@ -366,8 +366,8 @@ with the pipeline stats (registers x 4 + local memory per thread); list the fp16
 **Current numbers** (regs / local B per thread, RelWithDebInfo): lit FS 64/32 (all variants; its VS 48/0, the unlit
 VS 30/0 and 46/0), tree FS 64/16
 (its VS 40/0), the voxel trees' march FS 40/0 (its VS 80/0, the far trees' 48/0) and lighting FS 56/48 (the driver's
-pick: its snow code out, it stays 56/48; the voxel shadow caster FS 40/0), the shadow VS 31/0 (the far casters 40/0, the
-voxel pipeline 54/0), tree_volume_march 64/0 (handover 64/0),
+pick: its snow code out, it stays 56/48; the voxel shadow caster FS 40/0), the shadow VS 30/0 (the far casters'
+tree_shadow_far.vs 37/0, the tree depth casters' tree_shadow_depth.vs 54/0), tree_volume_march 64/0 (handover 64/0),
 tree_volume_splat 37..56/0, tree_voxel_far 33/0 (the shadow list 35/0), the main
 cull 46/0, the shadow cull 39/0, grass FS 56/32 (the far rings' simple variant 56/16), grass VS 56/0 (53 before the blades' snow: the same 8-register allocation granule; the near casters 44/0), grass cull 48/0, clutter / flower FS
 64/16, flower VS 70/0 (textured 72/0: 68 before the flowers' snow, the same allocation granule), terrain ground FS 64/48 (64/32 before the snow's shore fade and canopy shelter: its own terrainLayers carries both), tessellated ground 72/32 (64/64 with the snow state and
