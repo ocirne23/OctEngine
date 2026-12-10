@@ -65,6 +65,7 @@ static uint64 fixedStateHash(vk::RenderPass renderPass, const GraphicsPipelineLa
         h = Shader::hashValue(h, a);
     h = Shader::hashValue(h, layout.patchControlPoints);
     h = Shader::hashValue(h, layout.indirectBindable);
+    h = Shader::hashValue(h, layout.dynamicShadingRate);
     h = Shader::hashValue(h, layout.depthOnly);
     h = Shader::hashValue(h, layout.depthBiasEnable);
     h = Shader::hashValue(h, layout.depthBiasConstantFactor);
@@ -324,11 +325,12 @@ bool GraphicsPipeline::createPipelines(vk::RenderPass renderPass, GraphicsPipeli
         .pAttachments = layout.depthOnly ? nullptr : blendAttachments.data(),
         .blendConstants = { { 1.0f, 1.0f, 1.0f, 1.0f } },
     };
-    oc::array<vk::DynamicState, 2> dynamicStates = { vk::DynamicState::eViewport, vk::DynamicState::eScissor };
+    oc::array<vk::DynamicState, 3> dynamicStates = { vk::DynamicState::eViewport, vk::DynamicState::eScissor, vk::DynamicState::eFragmentShadingRateKHR };
+    const bool shadingRate = layout.dynamicShadingRate && Globals::device.supportsFragmentShadingRate();
     vk::PipelineDynamicStateCreateInfo pipelineDynamicStateCreateInfo
     {
         .flags = {},
-        .dynamicStateCount = static_cast<uint32>(dynamicStates.size()),
+        .dynamicStateCount = shadingRate ? 3u : 2u,
         .pDynamicStates = dynamicStates.data(),
     };
     // VS, then (tess) TCS + TES, then FS: fsSlot is where the fragment stage sits.

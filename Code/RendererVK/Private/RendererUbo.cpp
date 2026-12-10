@@ -23,6 +23,7 @@ import File;
 import :RenderNode;
 import :VK;
 import :GpuProfiler;
+import :Device;
 import :Allocator;
 import :StagingManager;
 import :TextureManager;
@@ -2444,7 +2445,19 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("foliage_leafPatchVariation", [&] { return glm::clamp(f.leafPatchVariation, 0.0f, 1.0f); }, f.leafPatchVariation);
         list.add("foliage_invLeafPatchSize", [&] { return 1.0f / glm::max(f.leafPatchSize, 0.1f); }, f.leafPatchSize);
         list.add("foliage_leafSkyWrap", [&] { return glm::clamp(f.leafSkyWrap, 0.0f, 1.0f); }, f.leafSkyWrap);
-        list.add("foliage_voxelLodBias", f.voxelLodBias);
+        // THE VOXEL TIER'S LEVEL (tree_voxel_march.fs, tree_leaf_sun.inc): log2 of a voxel's size per metre of distance at ONE
+        // RENDERED pixel, + "Voxel LOD bias" - a level = log2(level 0's voxels x the distance / the box's cube root) + this.
+        // The RENDERED pixel, not the output one: under DLSS the march was finer than the pixels it fills (at 4K Quality by
+        // 0.585 levels).
+        // The pixels ONE voxel march covers ("Voxel march shading rate", the march pipelines' VRS; 1 x 1 without the device's
+        // support): the march and the lighting both build their ray through the block's centre (tree_voxel_ray.inc).
+        list.add("foliage_voxelMarchBlock", [&f]
+            {
+                const int rate = Globals::device.supportsFragmentShadingRate() ? f.voxelMarchRate : 0;
+                return glm::vec2(rate >= 1 ? 2.0f : 1.0f, rate >= 2 ? 2.0f : 1.0f);
+            }, UboLive);
+        list.add("foliage_voxelLodLog2", [this, &f]
+            { return f.voxelLodBias + 1.0f - glm::log2(glm::max(m_mipPixelScale * m_renderScale.y, 1e-3f)); }, UboLive);
         list.add("foliage_voxelSharp", [&] { return f.voxelSharp ? 1.0f : 0.0f; }, f.voxelSharp);
         list.add("foliage_voxelDensity", [&] { return 1.0f - glm::clamp(f.voxelThinning, 0.0f, 0.95f); }, f.voxelThinning);
         list.add("foliage_voxelSelfShadow", [&] { return glm::max(f.voxelSelfShadow, 0.0f); }, f.voxelSelfShadow);

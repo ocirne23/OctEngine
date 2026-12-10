@@ -69,6 +69,9 @@ export struct GraphicsPipelineLayout
     // INDIRECT_BINDABLE (DGC execution sets). Off for a pipeline drawn only by plain commands - a tess pipeline
     // cannot join an execution set whose initial pipeline has other stages anyway.
     bool indirectBindable = true;
+    // VARIABLE RATE SHADING as dynamic state (vkCmdSetFragmentShadingRateKHR before each draw), when the device has it
+    // (Device::supportsFragmentShadingRate; else the rate is 1x1 and the draws must not set it).
+    bool dynamicShadingRate = false;
     VertexLayoutInfo vertexLayoutInfo;
     oc::vector<vk::DescriptorSetLayoutBinding> descriptorSetLayoutBindings;
     // Optional, parallel to descriptorSetLayoutBindings. If non-empty, the set layout is created

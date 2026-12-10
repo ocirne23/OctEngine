@@ -567,7 +567,9 @@ leaves and bark apart). A bake logs "Trees: '<species>' voxels <v> at <res>: <st
 * Tried, dropped: the near box's rings FITTED to the tree's profile (9 rings, each as wide as the tree at its height;
   it left 69 % (Aspen) to 92 % (Willow) of the box's side view). The pixels it saved cost less than the triangles it
   added (the TRAM stall of the tier went 54 -> 75 %), and a round crown with a low base gained little.
-* Shading tweaks ("Trees"): "Voxel LOD bias" (+1 = voxels twice the pixel size, half the steps), "Voxel sharp cells" (on;
+* Shading tweaks ("Trees"): "Voxel LOD bias" (+1 = voxels twice the RENDERED pixel's size, half the steps), "Voxel march
+  shading rate" (1x1 / 2x1 / 2x2, default 1x1: one march per that many pixels, the lighting per pixel - RendererVK
+  Scene.md), "Voxel sharp cells" (on;
   `u_foliage_voxelSharp`: each voxel covers its OWN cell - a sample reads the nearest voxel's texel, ONE fetch, no blend,
   in every opacity tap: the view, the self-shadow, the mesh leaves' self-shadow and the shadow casters. Off = the
   trilinear filter: the bake writes every surface point into its one voxel, and the filter spreads each voxel's opacity

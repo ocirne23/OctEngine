@@ -122,8 +122,9 @@ void main()
 	// 0..1: how far the hit voxel's cover lets its mean normal be trusted (the march's smoothstep of its opacity).
 	const float coverTrust = float((hitWord.x >> VOXEL_HIT_AGREE_SHIFT) & 7u) * (1.0 / 7.0);
 
-	// THE MARCH'S RAY AGAIN (the same inputs, the same code), and the hit on it in the level's voxel coordinates.
-	const vec3 dirW = voxelPixelDir();
+	// THE MARCH'S RAY AGAIN (the same inputs, the same code: through the march's pixel, the centre of its block), and the
+	// hit on it in the level's voxel coordinates.
+	const vec3 dirW = voxelPixelDir(voxelMarchPixel());
 	vec3 camG, dirG;
 	float tNear, tFar;
 	voxelTreeRay(tree, dirW, camG, dirG, tNear, tFar);

@@ -80,8 +80,7 @@ float treeLeafSunTransmit(vec3 leafG, vec4 sun, uvec2 voxel, float viewDist)
 
 	// THE LEVEL: the voxel tier's - the level whose voxel is about a pixel, + "Voxel self shadow coarser levels" - but
 	// never finer than LEAF_SUN_MAX_VOXELS a side.
-	const float lodScale = 2.0 * exp2(u_foliage_voxelLodBias) / (u_mipPixelScale * sun.w);
-	const float viewLod = max(floor(log2(max(grid.res * lodScale * viewDist, 1e-6))), 0.0);
+	const float viewLod = max(floor(log2(max(grid.res / sun.w * viewDist, 1e-6)) + u_foliage_voxelLodLog2), 0.0);
 	const float lod = clamp(max(viewLod + u_foliage_voxelSelfShadowLevels, log2(grid.res / LEAF_SUN_MAX_VOXELS)), 0.0, grid.levels - 1.0);
 	const VoxelLevel level = voxelLevel(grid, lod);
 	const float n = level.n;

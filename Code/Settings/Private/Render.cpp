@@ -14,6 +14,7 @@ namespace
     constexpr oc::string_view s_dlssModeNames[] = { "Off", "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance" };
     constexpr oc::string_view s_dlssPresetNames[] = { "Default", "J", "K", "L", "M" };
     constexpr oc::string_view s_farTreePixelSkip[] = { "Off", "1 of 2 (checkerboard)", "1 of 4" };
+    constexpr oc::string_view s_voxelMarchRateNames[] = { "1x1", "2x1", "2x2" };
     constexpr oc::string_view s_anisotropyNames[] = { "Off", "2x", "4x", "8x", "16x" };
     constexpr oc::string_view s_giDebugModeNames[] = { "Irradiance", "Cascade / LOD colour", "Update priority", "Relocation / backface", "Visibility" };
 }
@@ -116,6 +117,7 @@ void Settings::registerFoliage(FoliageParams& s)
     Tweak::floatVar("Trees", "Leaf patch size (m)", &s.leafPatchSize, 0.1f, 50.0f, 0.1f);
     Tweak::floatVar("Trees", "Leaf sky wrap", &s.leafSkyWrap, 0.0f, 1.0f, 0.01f);
     Tweak::floatVar("Trees", "Voxel LOD bias", &s.voxelLodBias, -2.0f, 4.0f, 0.05f);
+    Tweak::enumVar("Trees", "Voxel march shading rate", &s.voxelMarchRate, s_voxelMarchRateNames);
     Tweak::boolean("Trees", "Voxel sharp cells", &s.voxelSharp);
     Tweak::floatVar("Trees", "Voxel thinning", &s.voxelThinning, 0.0f, 0.95f, 0.01f);
     Tweak::floatVar("Trees", "Voxel self shadow", &s.voxelSelfShadow, 0.0f, 4.0f, 0.01f);

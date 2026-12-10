@@ -84,12 +84,23 @@ vec3 voxelRotate(vec3 v, vec4 q)
 	return r;
 }
 
-// THE PIXEL'S VIEW DIRECTION (world, unit), from the pixel alone: camera-relative and linear in the NDC position
-// (shared.inc.glsl viewRelFromDepth's numerator: the eye cancels, so it keeps its precision far from the world origin).
-// The image at a pixel is the surface at the pixel less the TAA jitter.
-vec3 voxelPixelDir()
+// THE MARCH'S PIXEL (framebuffer coordinates): the CENTRE of the block of pixels one march covers ("Trees/Voxel march
+// shading rate": u_foliage_voxelMarchBlock = 1 x 1, 2 x 1 or 2 x 2; the fragment areas are aligned to their size). Formed
+// here, not taken from a coarse fragment's gl_FragCoord (whose place in its area the shader is not told): the march and the
+// lighting build the SAME ray from it - every pixel of a block lights the voxel the march hit. (Each pixel's own ray at the
+// shared distance stood a voxel beside it - in the air or out of the box - and the sun march and the cascades from there
+// lit it at full sun: white pixels flickering around the far trees.) 1 x 1: the pixel's own centre.
+vec2 voxelMarchPixel()
 {
-	const vec2 uv = gl_FragCoord.xy * u_screenSize.zw - taaJitterUv(u_taaJitter.xy);
+	return (floor(gl_FragCoord.xy / u_foliage_voxelMarchBlock) + 0.5) * u_foliage_voxelMarchBlock;
+}
+
+// THE VIEW DIRECTION (world, unit) through the framebuffer point `pixel` (voxelMarchPixel): camera-relative and linear in
+// the NDC position (shared.inc.glsl viewRelFromDepth's numerator: the eye cancels, so it keeps its precision far from the
+// world origin). The image at a pixel is the surface at the pixel less the TAA jitter.
+vec3 voxelPixelDir(vec2 pixel)
+{
+	const vec2 uv = pixel * u_screenSize.zw - taaJitterUv(u_taaJitter.xy);
 	const vec2 vpUv = (uv - u_viewportRect.xy) * u_viewportInvSize;
 	const mat4 invM = u_invMvp;
 	precise vec3 ray = invM[0].xyz * (vpUv.x * 2.0 - 1.0) + invM[1].xyz * (1.0 - vpUv.y * 2.0) + (invM[3].xyz - u_viewPos * invM[3].w);
@@ -100,7 +111,7 @@ vec3 voxelPixelDir()
 // THE PIXEL'S RAY THROUGH THE TREE'S GRID: camG = the camera in grid space, dirG = the ray's direction in grid units per
 // metre (no zero component: the empty bricks' jump divides by it), tNear / tFar = the distances from the camera (metres)
 // at which it enters and leaves the box (tNear 0: the camera stands inside). False = the ray misses the box: a pixel of
-// the rectangle beside it. dirW = voxelPixelDir(). The march runs from the CAMERA along it (its t starts at tNear).
+// the rectangle beside it. dirW = voxelPixelDir(voxelMarchPixel()). The march runs from the CAMERA along it (its t starts at tNear).
 // THE TRUNK'S BEND (the near tier) is a shear of the ray (tree_voxel_box.inc.glsl treeVoxelBoxShear) about THE HEIGHT AT
 // WHICH THE RAY PASSES THE TREE'S AXIS - where the crown it will hit stands - found from the ray alone (two dot
 // products), so there is ONE slab test, of the sheared ray against the box. The bend is exact at that height and off by

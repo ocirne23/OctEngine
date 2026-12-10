@@ -322,7 +322,7 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
       distance fade, the march - and on a hit the hit's depth (`depth_less`) and the HIT WORD + the hit's distance from
       the camera (a float's bits) into the target. The hit word (tree_voxel_box.inc.glsl): the tree's index (23 bits:
       the near tier's draw slot, a far tree's record in its sorted list) | the far flag | the grid level (4 bits) |
-      the hit voxel's cover as the lighting needs it (3 bits) | valid. **40 registers** - no lit core. Its loop and its ray setup each
+      the hit voxel's cover as the lighting needs it (3 bits) | valid. **48 registers** - no lit core. Its loop and its ray setup each
       reach that count, so both hold little: no step counter (t ends the march), the transmittance held over its end
       value, a sample's atlas place formed before the next sample is worked out (`voxelOpacityPairAt`), the pixel's
       direction built again after the loop for the depth, one slab test.
@@ -390,8 +390,9 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     (none of them stands beside a mesh, and the sway out there is a few hundredths of a pixel a frame) - 8 corners
     for the rectangle, ONE slab test for the ray, no motion. The box's sides and a tree's scale are > 0 on the CPU
     (Procedural `billboardBox`): the shaders do not clamp them.
-  * The march runs from the ray's entry along the view ray at the level whose voxel is about a pixel
-    (`u_mipPixelScale`; "Trees/Voxel LOD bias"; dithered between two levels per pixel), one crossing per step - the
+  * The march runs from the ray's entry along the view ray at the level whose voxel is about a RENDERED pixel
+    (`u_foliage_voxelLodLog2`: log2 of a rendered pixel's size per metre of distance, + "Trees/Voxel LOD bias"; a frame
+    constant; dithered between two levels per pixel), one crossing per step - the
     stored opacity's length, so a step multiplies the transmittance by `1 - opacity`. It stops where the coverage passes
     the pixel's noise threshold (STOCHASTIC coverage, resolved by TAA / DLSS) and discards when the ray leaves the box.
     **The marches run in the level's VOXEL coordinates** (the grid coordinate x the level's voxels: tree_voxel.inc.glsl
@@ -411,9 +412,22 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     end is one compare of the transmittance. **Three quarters of the view march are samples that find NOTHING**: the air
     between the leaves INSIDE the stored bricks, before the first cover (1.2 ms; the march through the cover itself is
     0.36 ms). That air lies within a voxel or two of cover, so no skip structure removes it (the two tried below); only
-    a coarser level does: "Voxel LOD bias" 0.5 = 0.25 ms less, 1.0 = 0.6 ms less. The level's pixel is the OUTPUT pixel
-    (`u_mipPixelScale` is the viewport's, not the render rect's): with DLSS Quality a bias of 0.58 is one voxel per
-    RENDERED pixel.
+    a coarser level does: "Voxel LOD bias" 0.5 = 0.25 ms less, 1.0 = 0.6 ms less. **The level's pixel is the RENDERED
+    pixel** (the render rect's height, not the viewport's): with the output pixel the march under DLSS was finer than the
+    pixels it fills - at 4K Quality by 0.585 levels (the march 6.7 -> 5.8 ms in a forest view, 4K Quality emulated as
+    1440p DLAA + the bias).
+  * **THE MARCH IS SHADED AT A COARSE RATE** ("Trees/Voxel march shading rate": 1x1, 2x1, 2x2, default 1x1; variable rate
+    shading, VK_KHR_fragment_shading_rate - `Device::supportsFragmentShadingRate`, which also needs the rate kept with a
+    shader depth write): the two march pipelines carry the shading rate as DYNAMIC state (`GraphicsPipelineLayout::
+    dynamicShadingRate`), set after each bind in the cached march draws (a change re-records). One march per 2 x 1 (2 x 2)
+    pixels; its depth, its hit word and its distance go to all of them. **BOTH SHADERS BUILD THE RAY THROUGH THE BLOCK'S
+    CENTRE** (`voxelMarchPixel`, tree_voxel_ray.inc.glsl, from `u_foliage_voxelMarchBlock`; not a coarse fragment's
+    `gl_FragCoord`, whose place in its area the shader is not told): the lighting still runs per pixel, but every pixel
+    of a block lights the voxel the march hit. (Each pixel's own ray at the shared distance stood a voxel beside the hit -
+    in the air or out of the box - and the sun march and the cascades from there lit it at full sun: white pixels
+    flickering around the far trees.) The march's cost is its pixels x the trees each ray
+    crosses (the rectangles + the ray setup alone: 0.4 ms of 5.8): in a forest view at 4K Quality (emulated) 5.8 ->
+    3.2 ms at 2x1, 2.0 ms at 2x2; at 1440p Quality 2.5 -> 1.4 / 0.9 ms. The crowns are a little softer.
     Tried, each dropped: FOUR samples a wait (slower than two, about as slow as one: the taps past a hit are wasted);
     the material + the grid's header read in the vertex shader and handed over flat (no gain); a HALF-BRICK mask in the
     index's alpha so a march jumps the empty halves of stored bricks (+0.2 ms: the test per sample and the jump steps

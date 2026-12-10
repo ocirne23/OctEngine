@@ -37,6 +37,8 @@ public:
     vk::Result graphicsQueueWaitIdle() { std::lock_guard<std::mutex> lock(m_graphicsQueueMutex); return m_graphicsQueue ? m_graphicsQueue.waitIdle() : vk::Result::eSuccess; }
     bool supportsExtensions(oc::vector<const char*> extensions);
     bool supportsCalibratedTimestamps() const { return m_supportsCalibratedTimestamps; }
+    // VK_KHR_fragment_shading_rate with pipeline (and dynamic) rates, also with shader depth writes: the voxel march's VRS.
+    bool supportsFragmentShadingRate() const { return m_supportsFragmentShadingRate; }
     vk::DeviceSize getNonCoherentAtomSize() const { return m_nonCoherentAtomSize; }
     const vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT& getDeviceGeneratedCommandsProperties() const { return m_deviceGeneratedCommandsProperties; }
 
@@ -76,6 +78,7 @@ private:
     std::mutex m_graphicsQueueMutex;
     vk::DeviceSize m_nonCoherentAtomSize;
     bool m_supportsCalibratedTimestamps = false;
+    bool m_supportsFragmentShadingRate = false;
     vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT m_deviceGeneratedCommandsProperties;
     // Members, not function-local statics: set once in initialize (main thread) before any job runs.
     PFN_vkSetDebugUtilsObjectNameEXT m_pfnSetDebugName = nullptr;

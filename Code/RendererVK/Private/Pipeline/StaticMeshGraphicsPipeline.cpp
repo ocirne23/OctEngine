@@ -760,6 +760,8 @@ void StaticMeshGraphicsPipeline::buildTreeVoxelMarchLayout(const GraphicsPipelin
     // Built against SceneColor's VOXEL MARCH pass: ONE colour attachment, the hit target (RG32UI: no blend), + the scene
     // depth, tested and written (the layout's reversed-Z defaults). Always filled: a tree's voxels are a volume, not a mesh.
     march.cullMode = vk::CullModeFlagBits::eNone; // a screen rectangle, built from the box's bottom quad: no winding to rely on
+    // "Trees/Voxel march shading rate": set per draw (setVoxelMarchShadingRate), so a change only re-records.
+    march.dynamicShadingRate = true;
 
     // Binding 0 = the mesh mega-buffer's MeshVertex (as the main layout); the far trees: binding 1 =
     // TreeVoxelFarPipeline::InstanceGpu (the near tier reads the main cull's instance at its draw slot).
@@ -1285,16 +1287,32 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
     // buckets draw 0 instances). Both draw the box mesh's first quad, as a screen rectangle.
     if (phase == RecordPhase::VoxelMarch)
     {
+        // THE MARCH'S SHADING RATE ("Trees/Voxel march shading rate"; dynamic state of both march pipelines, set after each
+        // bind): one march per 2 x 1 or 2 x 2 pixels. Its hit word, its distance and its depth go to every pixel of the
+        // fragment; the lighting finds the hit on each pixel's own ray (a hit voxel that reads empty there: a neutral leaf).
+        const auto setMarchRate = [&]()
+        {
+            if (!Globals::device.supportsFragmentShadingRate())
+                return;
+            const int rate = Globals::settings.foliage.voxelMarchRate;
+            const vk::Extent2D size{ rate >= 1 ? 2u : 1u, rate >= 2 ? 2u : 1u };
+            const vk::FragmentShadingRateCombinerOpKHR keep[2] = { vk::FragmentShadingRateCombinerOpKHR::eKeep, vk::FragmentShadingRateCombinerOpKHR::eKeep };
+            vkCommandBuffer.setFragmentShadingRateKHR(&size, keep);
+        };
         if (m_treeVoxelMarchBuilt)
         {
             drawGroup("Tree voxels");
-            drawSequences(m_treeVoxelMarchPipeline.getPipeline(), m_treeVoxelMarchPipeline.getPipelineLayout(), params.treeVoxelCommandBuffer, 4);
+            bindForDraws(m_treeVoxelMarchPipeline.getPipeline(), m_treeVoxelMarchPipeline.getPipelineLayout());
+            setMarchRate();
+            vkCommandBuffer.drawIndexedIndirectCount(params.treeVoxelCommandBuffer.getBuffer(), offsetof(RendererVKLayout::IndirectDrawSequence, indexCount),
+                params.drawCountBuffer.getBuffer(), 4 * sizeof(uint32), (uint32)(params.treeVoxelCommandBuffer.getSize() / sequenceStride), (uint32)sequenceStride);
         }
         if (params.treeVoxelFar && m_treeVoxelFarBuilt)
         {
             drawGroup("Far voxel trees");
             const TreeVoxelFarPipeline::Draw& far = *params.treeVoxelFar;
             vkCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_treeVoxelFarPipeline.getPipeline());
+            setMarchRate();
             vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_treeVoxelFarPipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
             if (m_stereo)
                 vkCommandBuffer.pushConstants(m_treeVoxelFarPipeline.getPipelineLayout(), VIEW_PUSH_STAGES, 0, sizeof(uint32), &params.viewIndex);

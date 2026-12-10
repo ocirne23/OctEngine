@@ -61,7 +61,7 @@ void main()
 	// THE RAY through the tree's grid; its parameter is the distance from the CAMERA (metres). First of all: a pixel of the
 	// rectangle that misses the box leaves here, before the material and every fetch.
 	const uint tree = in_voxelTree;
-	const vec3 dirW = voxelPixelDir();
+	const vec3 dirW = voxelPixelDir(voxelMarchPixel()); // the centre of the block this march covers
 	vec3 camG, dirG;
 	float tNear, tFar;
 	// Every early out is `discard; return;`: a discard is a demote (Shaders.md "discard"), and the lane would march on.
@@ -85,11 +85,11 @@ void main()
 	const VoxelGrid grid = voxelGrid(material.diffuseNormalTexIdx & 0xFFFFu);
 	const float maxLod = grid.levels - 1.0;
 
-	// THE LEVEL: a voxel about a pixel at the entry's distance ("Trees/Voxel LOD bias"), dithered between the two nearest
-	// per pixel. A pixel at 1 m spans 2 / u_mipPixelScale metres; the box's cube root x 1 / a level's voxels = that
-	// level's step.
+	// THE LEVEL: a voxel about a RENDERED pixel at the entry's distance ("Trees/Voxel LOD bias"), dithered between the two
+	// nearest per pixel. A rendered pixel at 1 m spans 2 ^ u_foliage_voxelLodLog2 metres; the box's cube root x 1 / a level's
+	// voxels = that level's step.
 	const float cubeRoot = in_treeTypes[typeMaterial & 0xFFFFu].gridCbrtVolume * posScale.w;
-	const float lodF = log2(grid.res * 2.0 * exp2(u_foliage_voxelLodBias) / (u_mipPixelScale * cubeRoot) * max(tNear, 1e-3));
+	const float lodF = log2(grid.res / cubeRoot * max(tNear, 1e-3)) + u_foliage_voxelLodLog2;
 	const float lod = clamp(floor(lodF + voxelNoise(vec2(29.0, 61.0))), 0.0, maxLod);
 	const VoxelLevel level = voxelLevel(grid, lod);
 	const float n = level.n;
@@ -153,7 +153,7 @@ void main()
 	}
 
 	// THE DEPTH at the hit: on the pixel's own view ray, t from the camera. Never nearer than the rectangle (depth_less).
-	const vec4 clip = u_mvp * vec4(u_viewPos + voxelPixelDir() * t, 1.0);
+	const vec4 clip = u_mvp * vec4(u_viewPos + voxelPixelDir(voxelMarchPixel()) * t, 1.0);
 	gl_FragDepth = min(clip.z / clip.w, gl_FragCoord.z);
 	// The hit voxel's COVER, as the lighting uses it: how far its mean normal is trusted (a sparse voxel - a thin tip - holds
 	// a leaf or two, whose mean is long though the tip around it faces every way).

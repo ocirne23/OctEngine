@@ -151,6 +151,7 @@ void RendererState::attachSettingsListeners()
     // The sky draw is in the cached static mesh secondary. So are its draw groups' debug labels.
     Tweak::onChange(s.sky.enabled, this, reRecord);
     Tweak::onChange(s.renderer.labelStaticMeshDraws, this, reRecord);
+    Tweak::onChange(s.foliage.voxelMarchRate, this, reRecord); // the voxel march's shading rate: set in its cached draws
     // The master + GI toggles are baked into the cached GI secondary; the master, "RT Sun" and "RT Lights"
     // also into the lit fragments (LIT_RT_*).
     m_staticMeshGraphicsPipeline.setRtShadows(s.rt.effectiveSunShadow(), s.rt.effectiveLightShadows());

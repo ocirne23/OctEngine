@@ -108,6 +108,14 @@ export extern "C" VkResult vkGetCalibratedTimestampsKHR(VkDevice device, uint32_
     return pfVkGetCalibratedTimestampsKHR(device, timestampCount, pTimestampInfos, pTimestamps, pMaxDeviation);
 }
 
+// VK_KHR_fragment_shading_rate (optional - the voxel march's VRS). Loaded in Device::initialize only when the extension is
+// enabled; guarded by Device::supportsFragmentShadingRate() before any call.
+export PFN_vkCmdSetFragmentShadingRateKHR pfVkCmdSetFragmentShadingRateKHR = nullptr;
+export extern "C" void vkCmdSetFragmentShadingRateKHR(VkCommandBuffer commandBuffer, const VkExtent2D* pFragmentSize, const VkFragmentShadingRateCombinerOpKHR combinerOps[2])
+{
+    pfVkCmdSetFragmentShadingRateKHR(commandBuffer, pFragmentSize, combinerOps);
+}
+
 // VK_KHR_acceleration_structure entrypoints. Like the DGC functions above, vulkan-1.lib's static
 // loader does not export these, so forward the global C symbols (called by vulkan.hpp's static
 // dispatcher) to function pointers loaded in Device::initialize.

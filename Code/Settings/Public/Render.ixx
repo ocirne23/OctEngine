@@ -461,6 +461,10 @@ export struct FoliageParams
     float windTrunkFadeEnd = 3000.0f;  // m: no wind at all beyond this (>= 100); a 100 m band fades it out
     // THE VOXEL TIER (instanced_indirect_tree_voxel.fs.glsl, "Trees/Voxel impostors"):
     float voxelLodBias = 0.0f;      // + the grid level the march picks (log2: +1 = voxels twice as large, half the steps)
+    // The voxel MARCH's shading rate (variable rate shading, RendererVK's voxel march pass): 0 = 1x1, 1 = 2x1, 2 = 2x2 - one
+    // march per that many pixels, its hit and its depth shared by them (the lighting stays per pixel). Needs the device's
+    // VK_KHR_fragment_shading_rate (else 1x1).
+    int voxelMarchRate = 0;
     bool voxelSharp = true;         // each voxel its own cell: a sample reads the nearest voxel, one fetch. Off = the trilinear
                                     // filter (each voxel's opacity a voxel into its neighbours: fuller clumps, a second fetch)
     float voxelThinning = 0.33f;   // 0..0.95: the leaves' density taken off in every voxel march (view, self-shadow,

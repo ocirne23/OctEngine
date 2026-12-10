@@ -82,6 +82,22 @@ bool Device::initialize()
         deviceExtensions.push_back(vk::KHRCalibratedTimestampsExtensionName);
         m_supportsCalibratedTimestamps = true;
     }
+    // Optional: VARIABLE RATE SHADING per pipeline - the trees' voxel march shades one fragment per 2 x 2 pixels ("Trees/Voxel
+    // march coarse shading"). It writes its depth, so the device must keep the rate with shader depth writes too.
+    if (supportsExtensions({ vk::KHRFragmentShadingRateExtensionName }))
+    {
+        vk::PhysicalDeviceFragmentShadingRateFeaturesKHR rateFeatures;
+        vk::PhysicalDeviceFeatures2 features{ .pNext = &rateFeatures };
+        m_physicalDevice.getFeatures2(&features);
+        vk::PhysicalDeviceFragmentShadingRatePropertiesKHR rateProperties;
+        vk::PhysicalDeviceProperties2 properties{ .pNext = &rateProperties };
+        m_physicalDevice.getProperties2(&properties);
+        if (rateFeatures.pipelineFragmentShadingRate && rateProperties.fragmentShadingRateWithShaderDepthStencilWrites)
+        {
+            deviceExtensions.push_back(vk::KHRFragmentShadingRateExtensionName);
+            m_supportsFragmentShadingRate = true;
+        }
+    }
     // Optional: per-pipeline driver statistics (register counts) for "Renderer/Log pipeline stats".
     const bool pipelineExecutableProperties = supportsExtensions({ vk::KHRPipelineExecutablePropertiesExtensionName });
     if (pipelineExecutableProperties)
@@ -216,6 +232,12 @@ bool Device::initialize()
         .pipelineExecutableInfo = vk::True
     };
     void* featureChain = pipelineExecutableProperties ? (void*)&pipelineExecutableFeatures : (void*)&dgcFeatures;
+    vk::PhysicalDeviceFragmentShadingRateFeaturesKHR fragmentShadingRateFeatures{
+        .pNext = featureChain,
+        .pipelineFragmentShadingRate = vk::True
+    };
+    if (m_supportsFragmentShadingRate)
+        featureChain = &fragmentShadingRateFeatures;
     vk::PhysicalDeviceShaderRelaxedExtendedInstructionFeaturesKHR relaxedExtendedInstructionFeatures{
         .pNext = featureChain,
         .shaderRelaxedExtendedInstruction = vk::True
@@ -330,6 +352,11 @@ bool Device::initialize()
 
     if (m_supportsCalibratedTimestamps)
         pfVkGetCalibratedTimestampsKHR = (PFN_vkGetCalibratedTimestampsKHR)m_device.getProcAddr("vkGetCalibratedTimestampsKHR");
+    if (m_supportsFragmentShadingRate)
+    {
+        pfVkCmdSetFragmentShadingRateKHR = (PFN_vkCmdSetFragmentShadingRateKHR)m_device.getProcAddr("vkCmdSetFragmentShadingRateKHR");
+        m_supportsFragmentShadingRate = pfVkCmdSetFragmentShadingRateKHR != nullptr;
+    }
 
     pfVkGetAccelerationStructureBuildSizesKHR = (PFN_vkGetAccelerationStructureBuildSizesKHR)m_device.getProcAddr("vkGetAccelerationStructureBuildSizesKHR");
     pfVkCreateAccelerationStructureKHR = (PFN_vkCreateAccelerationStructureKHR)m_device.getProcAddr("vkCreateAccelerationStructureKHR");
