@@ -446,9 +446,11 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     lighter while the camera moves. At 0 nothing is random: the threshold 0.5, the level rounded, and the samples on
     fixed SHELLS about the camera (distances (k + the noise) x the step: from the box's entry they slice the crown in
     box-shaped bands) - hard silhouettes and a visible line where a crown's level changes.
-  * **THE CROWN SWAYS** (it has no branches and no cards; the meshes' branch sway is faded out before it): "Trees/Wind/
+  * **THE CROWN SWAYS** (it has no branches and no cards): "Trees/Wind/
     Voxel sway" (m per m/s of wind, both tiers; tree_voxel_ray.inc.glsl `voxelRaySway`) x (1 + "Voxel sway gain per
-    100 m" x the distance / 100 m: more on the far trees). ONE OFFSET PER RAY, of the whole tree along it, from a field
+    100 m" x the distance / 100 m: more on the far trees). Its wind is the gusts' + "Voxel idle sway (m/s)" along the
+    mean wind's direction: with the wind alone the crowns moved only in the gusts (between them the sway fell under a
+    voxel and faded out). ONE OFFSET PER RAY, of the whole tree along it, from a field
     over the crown at the ray's PIVOT (where it passes nearest the tree's axis - the trunk bend's pivot too): neighbouring
     pixels' pivots lie close together, so the crown moves in pieces, its silhouette with them. THE PIECES ARE BRANCHES:
     cells of 1.6 m in the plane of the pivots (across the view x up), each its own oscillator (a random phase, rate 0.8 ..

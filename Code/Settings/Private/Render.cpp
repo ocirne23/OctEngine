@@ -140,12 +140,8 @@ void Settings::registerFoliage(FoliageParams& s)
     Tweak::floatVar("Trees/Wind", "Leaf", &s.windLeaf, 0.0f, 0.5f, 0.001f);
     Tweak::floatVar("Trees/Wind", "Leaf frequency (Hz)", &s.windLeafFrequency, 0.0f, 20.0f, 0.05f);
     Tweak::floatVar("Trees/Wind", "Voxel sway", &s.windVoxelSway, 0.0f, 0.2f, 0.001f);
+    Tweak::floatVar("Trees/Wind", "Voxel idle sway (m/s)", &s.windVoxelIdle, 0.0f, 20.0f, 0.1f);
     Tweak::floatVar("Trees/Wind", "Voxel sway gain per 100 m", &s.windVoxelSwayFar, 0.0f, 10.0f, 0.01f);
-    Tweak::floatVar("Trees/Wind", "Branch fade start (m)", &s.windBranchFadeStart, 0.0f, 1000.0f, 1.0f);
-    Tweak::floatVar("Trees/Wind", "Branch fade end (m)", &s.windBranchFadeEnd, 0.0f, 1000.0f, 1.0f);
-    Tweak::floatVar("Trees/Wind", "Leaf fade start (m)", &s.windLeafFadeStart, 0.0f, 500.0f, 1.0f);
-    Tweak::floatVar("Trees/Wind", "Leaf fade end (m)", &s.windLeafFadeEnd, 0.0f, 500.0f, 1.0f);
-    Tweak::floatVar("Trees/Wind", "Trunk fade end (m)", &s.windTrunkFadeEnd, 100.0f, 20000.0f, 10.0f);
 }
 
 void Settings::registerFarTree(FarTreeParams& s)

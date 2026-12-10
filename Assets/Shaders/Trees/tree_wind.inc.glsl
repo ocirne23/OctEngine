@@ -5,14 +5,14 @@
 
 // TREE WIND: a vertex-shader sway of the procedural trees in the shared VEGETATION wind (wind.inc.glsl, the grass's
 // too), tuned by u_foliage_wind* ("Trees/Wind"). No textures. What is the same for a whole tree (the gusts at its
-// origin, the trunk's sway, the fades) is a TreeWind: once per tree in the main cull for a tree record, per vertex only
-// for a caller without one. Three layers:
+// origin, the trunk's sway) is a TreeWind: once per tree in the main cull for a tree record, per vertex only for a
+// caller without one. Three layers, at every distance (no fades: a mesh tree ends where its voxels start):
 //   TRUNK  - the whole tree leans downwind and sways, the offset growing with (height / ref height)^2 and the tree
 //            dropping slightly so it keeps its length. From the mesh-local height alone, so the mesh, the voxel box and
 //            the shadow billboard bend alike (the crossfade and the shadow stay aligned).
 //   BRANCH - meshes: per-vertex weights + phases from the bake (Procedural TreeGenerator), each branch bending as one
-//            unit; faded out before the voxel tier ("Branch fade").
-//   LEAF   - leaf cards only: the card's tip flutters along its normal; faded out sooner ("Leaf fade").
+//            unit (the voxel tier has its own: tree_voxel_ray.inc.glsl voxelRaySway).
+//   LEAF   - leaf cards only: the card's tip flutters along its normal.
 //
 // THE PAYLOAD rides the tangent's w MAGNITUDE (RenderMeshData: texCoords.z), its sign staying the handedness:
 //   |w| = 1          an ordinary mesh: no wind
@@ -50,24 +50,17 @@ float treeWindTreeRand(vec2 instXZ)
     return treeWindHash(cell.x * 0x8da6b343u ^ cell.y * 0xd8163841u);
 }
 
-// 1 up to 100 m before "Trees/Wind/Trunk fade end" (>= 100 m on the CPU), 0 past it.
-float treeWindTrunkFade(float dist)
-{
-    return 1.0 - smoothstep(u_foliage_windTrunkFadeEnd - 100.0, u_foliage_windTrunkFadeEnd, dist);
-}
-
 // A TREE'S WIND: everything that is the same for all of its vertices, at this frame's time and as the DIFFERENCE to
 // last frame's (the motion vectors: a difference keeps its precision in the record's half floats). The main cull works
 // it out once per tree and writes it into the tree's instance record (treeWindPack); a vertex then only scales it by
 // its height and adds its branch's own sway.
 struct TreeWind
 {
-    vec2 trunk;       // the trunk's offset at the reference height (m, XZ): the lean + the sway, x the species' scale x the trunk fade
+    vec2 trunk;       // the trunk's offset at the reference height (m, XZ): the lean + the sway, x the species' scale
     vec2 trunkDelta;  // last frame's minus this frame's
     vec2 wind;        // the wind vector at the tree (m/s, XZ)
     vec2 windDelta;   // last frame's minus this frame's
-    float branchAmp;  // a branch tip's sway, m per m/s: "Branch sway" x the tree's scale x the species' x the trunk fade
-    float branchFade; // the branches' fade with the distance ("Branch fade")
+    float branchAmp;  // a branch tip's sway, m per m/s: "Branch sway" x the tree's scale x the species'
     float phase;      // the tree's own phase (rad)
 };
 
@@ -81,37 +74,32 @@ vec2 treeWindTrunk(vec2 wind, float time, float treeRand)
 }
 
 // instPos / instScale = the tree's origin and scale, scale = the species' `Wind` (x the trunk lean + sway, y the branch
-// sway; the leaf flutter keeps its own). The trunk and the branch amplitude are zero beyond "Trunk fade end".
-// The gusts FIRST, and no early return for a tree beyond the fade: the distance and the fade held across the gusts were
-// two more registers in the main cull (and the trees that reach it stand inside the fade's range).
+// sway; the leaf flutter keeps its own).
 TreeWind treeWindOfTree(vec3 instPos, float instScale, vec2 scale)
 {
     TreeWind tree;
     tree.wind = vegetationWindVector(instPos.xz, u_timeSeconds);
     const vec2 prevWind = vegetationWindVector(instPos.xz, u_foliage_windPrevTime);
     tree.windDelta = prevWind - tree.wind;
-    const float dist = distance(instPos, u_views_viewPos[VIEW_CENTER].xyz);
-    const float fade = treeWindTrunkFade(dist);
     const float treeRand = treeWindTreeRand(instPos.xz);
-    tree.trunk = treeWindTrunk(tree.wind, u_timeSeconds, treeRand) * (scale.x * fade);
-    tree.trunkDelta = treeWindTrunk(prevWind, u_foliage_windPrevTime, treeRand) * (scale.x * fade) - tree.trunk;
-    tree.branchAmp = u_foliage_windBranch * instScale * scale.y * fade;
-    tree.branchFade = 1.0 - smoothstep(u_foliage_windBranchFadeStart, u_foliage_windBranchFadeEnd, dist);
+    tree.trunk = treeWindTrunk(tree.wind, u_timeSeconds, treeRand) * scale.x;
+    tree.trunkDelta = treeWindTrunk(prevWind, u_foliage_windPrevTime, treeRand) * scale.x - tree.trunk;
+    tree.branchAmp = u_foliage_windBranch * instScale * scale.y;
     tree.phase = treeRand * TREE_WIND_TAU;
     return tree;
 }
 
 // A TREE RECORD'S WIND (the main cull's OutMeshInstance, instanced_indirect.cs.glsl): a tree never moves and is never
 // skinned, so the three "last frame" fields of its record are free, and carry
-//   prevPosScale    xy = trunk, z = branchAmp, w = -(1 + branchFade + 2 x the phase's step of 1024): <= -1 marks a tree
-//                   record (0 = a node that did not move, > 0 = last frame's scale)
+//   prevPosScale    xy = trunk, z = branchAmp, w = -(1 + the phase's step of 1024): <= -1 marks a tree record (0 = a
+//                   node that did not move, > 0 = last frame's scale)
 //   prevQuat        the wind and its difference, two halves each
 //   prevVertexDelta the trunk's difference, two halves
 #define TREE_WIND_PHASE_STEPS 1024.0
 void treeWindPack(TreeWind tree, out vec4 prevPosScale, out uvec2 prevQuat, out uint prevVertexDelta)
 {
     const float phaseStep = min(floor(tree.phase * (TREE_WIND_PHASE_STEPS / TREE_WIND_TAU)), TREE_WIND_PHASE_STEPS - 1.0);
-    prevPosScale = vec4(tree.trunk, tree.branchAmp, -(1.0 + tree.branchFade + 2.0 * phaseStep));
+    prevPosScale = vec4(tree.trunk, tree.branchAmp, -(1.0 + phaseStep));
     prevQuat = uvec2(packHalf2x16(tree.wind), packHalf2x16(tree.windDelta));
     prevVertexDelta = packHalf2x16(tree.trunkDelta);
 }
@@ -120,10 +108,9 @@ bool treeWindIsRecord(vec4 prevPosScale) { return prevPosScale.w <= -0.5; }
 
 TreeWind treeWindUnpack(vec4 prevPosScale, uvec2 prevQuat, uint prevVertexDelta)
 {
-    const float code = -1.0 - prevPosScale.w; // branchFade (0..1) + 2 x the phase's step
-    const float phaseStep = floor(code * 0.5);
+    const float phaseStep = -1.0 - prevPosScale.w;
     return TreeWind(prevPosScale.xy, unpackHalf2x16(prevVertexDelta), unpackHalf2x16(prevQuat.x), unpackHalf2x16(prevQuat.y),
-                    prevPosScale.z, code - 2.0 * phaseStep, phaseStep * (TREE_WIND_TAU / TREE_WIND_PHASE_STEPS));
+                    prevPosScale.z, phaseStep * (TREE_WIND_TAU / TREE_WIND_PHASE_STEPS));
 }
 
 // A branch's offset for a wind vector, per m of amplitude: the module bends with its own phase, the sub-branch on top
@@ -155,11 +142,8 @@ vec2 treeWindTrunkShare(float localY, float instScale)
 // trunkScale = the species' trunk scale.
 vec2 treeWindTrunkOfTree(vec3 instPos, float trunkScale)
 {
-    const float fade = treeWindTrunkFade(distance(instPos, u_views_viewPos[VIEW_CENTER].xyz));
-    if (fade <= 0.0)
-        return vec2(0.0);
     const vec2 wind = vegetationWindVector(instPos.xz, u_timeSeconds);
-    return treeWindTrunk(wind, u_timeSeconds, treeWindTreeRand(instPos.xz)) * (trunkScale * fade);
+    return treeWindTrunk(wind, u_timeSeconds, treeWindTreeRand(instPos.xz)) * trunkScale;
 }
 
 // THE TRUNK'S BEND of a vertex for a trunk vector: the vector x the vertex's share, and the drop.
@@ -197,7 +181,7 @@ vec3 treeWindSway(TreeWind tree, vec3 instPos, vec3 worldNormal, uint payload, o
         return offset;
 
     // BRANCH (treeWindBranch), this frame's and last frame's.
-    const float amplitude = tree.branchAmp * tree.branchFade;
+    const float amplitude = tree.branchAmp;
     const vec2 prevWind = tree.wind + tree.windDelta;
     if (amplitude > 0.0)
     {
@@ -218,21 +202,13 @@ vec3 treeWindSway(TreeWind tree, vec3 instPos, vec3 worldNormal, uint payload, o
 #ifndef TREE_WIND_NO_FLUTTER
     if ((payload & TREE_WIND_TIP_BIT) != 0u)
     {
-        const float dist = distance(instPos, u_views_viewPos[VIEW_CENTER].xyz);
-        float leafFade = 1.0 - smoothstep(u_foliage_windLeafFadeStart, u_foliage_windLeafFadeEnd, dist);
-        // The trunk fade too, only where its band can reach into the flutter's range (constants while their rows are locked).
-        if (u_foliage_windTrunkFadeEnd - 100.0 < u_foliage_windLeafFadeEnd)
-            leafFade *= treeWindTrunkFade(dist);
-        if (leafFade > 0.0)
-        {
-            const float cardRand = treeWindHash((payload & 0xFFFFFu) ^ (floatBitsToUint(instPos.x) * 0x27d4eb2du));
-            const float rate = TREE_WIND_TAU * u_foliage_windLeafHz * (0.8 + 0.4 * cardRand);
-            const float cardPhase = cardRand * TREE_WIND_TAU;
-            const float now = sin(u_timeSeconds * rate + cardPhase) * min(length(tree.wind) * 0.2, 1.0);
-            const float prev = sin(u_foliage_windPrevTime * rate + cardPhase) * min(length(prevWind) * 0.2, 1.0);
-            offset += worldNormal * (u_foliage_windLeaf * leafFade * now);
-            outPrevDelta += worldNormal * (u_foliage_windLeaf * leafFade * (prev - now));
-        }
+        const float cardRand = treeWindHash((payload & 0xFFFFFu) ^ (floatBitsToUint(instPos.x) * 0x27d4eb2du));
+        const float rate = TREE_WIND_TAU * u_foliage_windLeafHz * (0.8 + 0.4 * cardRand);
+        const float cardPhase = cardRand * TREE_WIND_TAU;
+        const float now = sin(u_timeSeconds * rate + cardPhase) * min(length(tree.wind) * 0.2, 1.0);
+        const float prev = sin(u_foliage_windPrevTime * rate + cardPhase) * min(length(prevWind) * 0.2, 1.0);
+        offset += worldNormal * (u_foliage_windLeaf * now);
+        outPrevDelta += worldNormal * (u_foliage_windLeaf * (prev - now));
     }
 #endif
     return offset;

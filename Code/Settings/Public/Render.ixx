@@ -451,19 +451,17 @@ export struct FoliageParams
     float windSway = 0.35f;         // the trunk's oscillation, x the lean
     float windSwayFrequency = 0.25f; // Hz
     float windBranch = 0.03f;       // a branch tip's sway, m per m/s of wind (x the tree's scale)
-    float windBranchFrequency = 0.6f; // Hz
+    float windBranchFrequency = 0.4f; // Hz
     float windLeaf = 0.04f;         // a leaf card tip's flutter (m)
-    float windLeafFrequency = 3.0f; // Hz
-    // THE VOXEL TIER's own movement (it has no branches and no cards; tree_voxel_ray.inc.glsl, instanced_indirect_tree_voxel.fs):
-    float windVoxelSway = 0.015f;    // the crown's clumps (about 2 m) moving at "Branch frequency", m per m/s of wind: each ray's
+    float windLeafFrequency = 1.75f; // Hz
+    // No fades with the distance: a mesh tree ends where its voxels start, and every layer runs at every distance.
+    // THE VOXEL TIER's own movement (it has no branches and no cards; tree_voxel_ray.inc.glsl):
+    float windVoxelSway = 0.015f;   // the crown's branch-sized cells moving at "Branch frequency", m per m/s of wind: each ray's
                                     // offset at the point where it passes the tree's axis, x its height share; faded out where
                                     // it is less than about a voxel (it would only flip voxels)
+    float windVoxelIdle = 0.5f;     // m/s: added to the wind (along its mean direction) for the voxel sway alone - the idle
+                                    // sway between the gusts
     float windVoxelSwayFar = 2.5f;  // the sway x (1 + this x the distance / 100 m): more on the far trees (0 = the same everywhere)
-    float windBranchFadeStart = 40.0f; // m: the branch sway fades out between these (before the voxel tier)
-    float windBranchFadeEnd = 70.0f;
-    float windLeafFadeStart = 20.0f;   // m: the leaf flutter fades out between these
-    float windLeafFadeEnd = 40.0f;
-    float windTrunkFadeEnd = 3000.0f;  // m: no wind at all beyond this (>= 100); a 100 m band fades it out
     // THE VOXEL TIER (instanced_indirect_tree_voxel.fs.glsl, "Trees/Voxel impostors"):
     float voxelLodBias = 0.0f;      // + the grid level the march picks (log2: +1 = voxels twice as large, half the steps)
     // The voxel MARCH's shading rate (variable rate shading, RendererVK's voxel march pass): 0 = 1x1, 1 = 2x1, 2 = 2x2 - one

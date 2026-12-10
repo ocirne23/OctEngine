@@ -619,10 +619,10 @@ Procedural `TREE_VOXEL_BOX_WIND_CODE`), which means "tree" too; 1 = no wind). Th
   stays aligned: the box has rings up its height for the curve, and its march ray takes the bend as a shear - "THE
   TRUNK'S BEND MATCHES THE MESH'S" in [Scene.md](Scene.md)). The shadow billboard's cards have no vertex between their
   bottom and top: they shear straight. The only VERTEX layer of the voxel box, and the only layer of the shadow pass.
-* **Branch** - meshes, faded out between "Branch fade start (m)" and "Branch fade end (m)" (40 / 70 m): the module
-  bends with the placement's phase, the level-1 sub-branch on top with its own (both weights 0 at their root:
-  continuous joints).
-* **Leaf** - the leaf cards' tip vertices along the card normal, a phase per card, faded out by "Leaf fade end (m)".
+* **Branch** - meshes: the module bends with the placement's phase, the level-1 sub-branch on top with its own (both
+  weights 0 at their root: continuous joints).
+* **Leaf** - the leaf cards' tip vertices along the card normal, a phase per card.
+* **No layer fades with the distance**: a mesh tree ends where its voxels start, and every layer runs wherever it is drawn.
 * **The voxel tier's own** - not a vertex layer: "Voxel sway" (one offset per march ray, the crown moving in clumps;
   "Voxel sway gain per 100 m" adds more on the far trees). See "THE CROWN SWAYS" in [Scene.md](Scene.md).
 
@@ -640,20 +640,18 @@ shadow cull marks as trees (bit 15 of `alphaTexIdxCascadeMask`; `shadow_caster.i
 
 **A TREE'S WIND IS WORKED OUT PER TREE, NOT PER VERTEX** (`TreeWind`, tree_wind.inc.glsl): everything that is the same
 for all of a tree's vertices - the gusts at its origin (`vegetationWindVector`: 4 sines), the trunk's lean + sway at
-the reference height (`treeWindTrunk`: 2 sines), the species' scales, the trunk fade, the branch fade and the tree's
-phase - at this frame's time, and as the DIFFERENCE to last frame's for the motion vectors (`treeWindOfTree`). The
+the reference height (`treeWindTrunk`: 2 sines), the species' scales and the tree's phase - at this frame's time, and as the DIFFERENCE to last frame's for the motion vectors (`treeWindOfTree`). The
 trees work from the wind VECTOR (the direction x the speed is the vector: no normalize, no divide).
 * **The main cull writes it into the tree's record** (`treeWindPack`): a tree never moves and is never skinned, so
   the record's three "last frame" fields are free. `prevPosScale` = (the trunk vector xy, the branch amplitude, w =
-  -(1 + the branch fade + 2 x the phase's step of 1024)); `prevQuat` = the wind and its difference, two halves each;
+  -(1 + the phase's step of 1024)); `prevQuat` = the wind and its difference, two halves each;
   `prevVertexDelta` = the trunk's difference, two halves. **w <= -1 marks a tree record** (`treeWindIsRecord`; 0 = a
   node that did not move, > 0 = last frame's scale). The differences keep their precision in a half; two absolute
   values did not. Worked out per drawn record, at the write: held across the record loop it took the cull from 51 to
   60 registers. A rock of the tree set gets "did not move" and no wind.
 * **A vertex** (`treeWindVertex`) scales the trunk vector by its height's share (`treeWindTrunkShare`: (height / ref
   height)², and the drop from the vector's squared length) and adds its branch's sway (`treeWindBranch`, 3 sines a
-  time) x the amplitude - no gust, no trunk sine, no distance and no fade per vertex. The leaf flutter (TIP vertices
-  of the card species) is the one layer that still takes the tree's distance per vertex. **The sway (`treeWindSway`:
+  time) x the amplitude - no gust, no trunk sine, no distance per vertex. **The sway (`treeWindSway`:
   branch + leaf) comes FIRST and the trunk's part last**, and the sway alone goes out as `outSway` (the sun shadow's
   lookup, Scene.md): nothing of the trunk is held across the sway (the register counts: "Statement order" in
   [Shaders.md](Shaders.md)).
@@ -663,8 +661,8 @@ trees work from the wind VECTOR (the direction x the speed is the vector: no nor
   motion at the hit (`treeWindTrunkVertex`). **The far voxel trees have no wind**: they stand still.
 * A node with a wind payload that is no record calls `treeWindOfTree` per vertex; the shadow casters work the trunk
   vector out per vertex (`treeWindTrunkOfTree` + `treeWindTrunkBend`; the voxel caster: as one shear per tree).
-Both culls grow a tree's bound by `u_foliage_windReach` (the reach at the strongest gust, from the UBO build). Beyond
-"Trunk fade end (m)" (3 km, a 100 m band) the trunk vector and the amplitude are zero. **The TLAS stays static**: RT
+Both culls grow a tree's bound by `u_foliage_windReach` (the reach at the strongest gust, from the UBO build).
+**The TLAS stays static**: RT
 shadows / GI / reflections see unswayed trees.
 
 ## Far-tree volume (`TreeVolumePipeline`, "Trees/Far ..." tweaks, `FarTreeParams`)

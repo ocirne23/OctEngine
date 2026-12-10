@@ -2479,12 +2479,8 @@ void RendererState::registerUboValues(UboBlock& list)
         list.add("foliage_windLeaf", [&] { return glm::max(f.windLeaf, 0.0f); }, f.windLeaf);
         list.add("foliage_windLeafHz", [&] { return glm::max(f.windLeafFrequency, 0.0f); }, f.windLeafFrequency);
         list.add("foliage_windVoxelSway", [&] { return glm::max(f.windVoxelSway, 0.0f); }, f.windVoxelSway);
+        list.add("foliage_windVoxelIdle", [&] { return glm::max(f.windVoxelIdle, 0.0f); }, f.windVoxelIdle);
         list.add("foliage_windVoxelSwayFar", [&] { return glm::max(f.windVoxelSwayFar, 0.0f) * 0.01f; }, f.windVoxelSwayFar); // per m
-        list.add("foliage_windBranchFadeStart", f.windBranchFadeStart);
-        list.add("foliage_windBranchFadeEnd", [&] { return glm::max(f.windBranchFadeEnd, f.windBranchFadeStart + 0.01f); }, f.windBranchFadeEnd, f.windBranchFadeStart);
-        list.add("foliage_windLeafFadeStart", f.windLeafFadeStart);
-        list.add("foliage_windLeafFadeEnd", [&] { return glm::max(f.windLeafFadeEnd, f.windLeafFadeStart + 0.01f); }, f.windLeafFadeEnd, f.windLeafFadeStart);
-        list.add("foliage_windTrunkFadeEnd", [&] { return glm::max(f.windTrunkFadeEnd, 100.0f); }, f.windTrunkFadeEnd); // the tweak min: the 100 m fade band
         list.add("foliage_farStepScale", [&] { return glm::max(s.stepScale, 0.05f); }, s.stepScale);
         list.add("foliage_farStepExponent", [&] { return glm::clamp(s.stepExponent, 0.0f, 2.0f); }, s.stepExponent);
         list.add("foliage_farMaxSteps", [&] { return (float)s.maxSteps; }, s.maxSteps);

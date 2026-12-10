@@ -162,8 +162,11 @@ void voxelRayPivot(vec3 camL, vec3 dirL, float topHeight, out float toAxis, out 
 	pivot = height;
 }
 // The sway's offset in the tree's axes for the ray dirL (camL = the camera there) at `time`.
-vec3 voxelRaySway(vec3 camL, vec3 dirL, float toAxis, float pivot, float topHeight, vec4 toLocal, vec2 windW, uint seed, float time)
+// windW = the wind at the tree, + "Voxel idle sway" along the mean wind's direction: between the gusts the crown still
+// moves (the wind alone left the sway under a voxel there, faded out).
+vec3 voxelRaySway(vec3 camL, vec3 dirL, float toAxis, float pivot, float topHeight, vec4 toLocal, vec2 gustW, uint seed, float time)
 {
+	const vec2 windW = gustW + u_weather_windDirection * u_foliage_windVoxelIdle;
 	precise vec2 windL = voxelRotate(vec3(windW.x, 0.0, windW.y), toLocal).xz
 		* voxelSwayScale(toAxis, pivot, topHeight, length(windW));
 	precise vec3 pivotPoint = vec3(camL.x + dirL.x * toAxis, pivot, camL.z + dirL.z * toAxis);
