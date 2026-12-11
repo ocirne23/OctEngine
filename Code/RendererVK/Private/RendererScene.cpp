@@ -1540,6 +1540,7 @@ void RendererState::recordSmokeGroundFog(uint32 frameIdx)
     const float evaporation = glm::max(s.groundFogEvaporation, 0.0f);
     const bool start = m_groundFogMapTexel != texel;
     m_groundFogMapTexel = texel;
+    m_smokeFogRefill = m_smokeFogRefill || start;
     const SmokePipeline::GroundFogParams params{
         .origins = m_groundFogOrigins,
         .texel = texel,
@@ -1678,6 +1679,20 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
             oc::erase_if(m_smokeBlasts, [](const SmokeBlastState& b) { return b.timeLeft <= 0.0f; });
         }
     }
+    // THE FOG FILLS THE CLIPMAP WHILE ITS MAP SETTLES: nothing else puts fog into cells the boxes hold, and the fog map
+    // starts as the formation alone - the fog then flows into the low ground, after the boxes took their first fog. So
+    // from the frame the fog comes into the clipmap, its map starts or new terrain data arrives, every cell takes the
+    // fog's density for 10 x the evaporation's time on the fog's clock (at least the sim clock: a slow fog clock does not
+    // hold the fill for minutes). After it the cells keep their own fog: a hole stays a hole.
+    const bool fogInClipmap = m_groundFogActive && s.simulate && clipmap;
+    if (!fogInClipmap)
+        m_smokeFogFillLeft = 0.0f;
+    else if (!m_smokeFogWasIn || m_smokeFogRefill)
+        m_smokeFogFillLeft = glm::min(10.0f / glm::max(s.groundFogEvaporation, 0.005f), 2000.0f);
+    m_smokeFogWasIn = fogInClipmap;
+    m_smokeFogRefill = false;
+    const bool fogFill = m_smokeFogFillLeft > 0.0f;
+    m_smokeFogFillLeft -= dt * glm::max(s.groundFogSpeed, 1.0f);
     const glm::vec2 wind = m_windParams.direction() * (glm::max(m_windParams.speed, 0.0f) * s.simWindScale);
     m_smokePipeline.prepareFrame(frameIdx, SmokePipeline::FrameParams{
         .centre = self().sceneFocusOrCamera(), // THE scene focus: where the play is, on the ground under a high camera
@@ -1699,6 +1714,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         .sourceMinCells = s.clipmapSourceMinCells,
         // The same condition as u_groundFog_inClipmap (the readers then draw the fog itself only outside the clipmap).
         .fogInClipmap = m_groundFogActive && s.simulate,
+        .fogFill = fogFill,
         .fogVariation = s.groundFogVariation,
         .fogVariationSize = s.groundFogVariationSize,    });
     // The march's half-res images, on the first frame that needs them (a GPU wait, once per render size).

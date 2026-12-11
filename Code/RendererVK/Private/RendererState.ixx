@@ -771,6 +771,12 @@ protected:
     oc::array<glm::vec4, SmokePipeline::GROUND_FOG_CASCADES> m_groundFogUv{};
     float m_groundFogMapTexel = 0.0f; // the texel the map holds now; 0 = no map (the next step starts one)
     void recordSmokeGroundFog(uint32 frameIdx); // into the primary: the map's step
+    // THE FOG FILLS THE CLIPMAP WHILE ITS MAP SETTLES (updateSmokeFrame -> FrameParams::fogFill): the fog's clock still to
+    // run (s) before the clipmap's cells keep their own fog. Set again when the fog comes into the clipmap, when its map
+    // starts and when new terrain data arrives (m_smokeFogRefill: setTerrainDataMap, recordSmokeGroundFog).
+    float m_smokeFogFillLeft = 0.0f;
+    bool m_smokeFogWasIn = false;
+    bool m_smokeFogRefill = false;
     // "Smoke/Debug/Debug source": its world position, set on the frame the row turns on.
     glm::vec3 m_smokeDebugSourcePos{ 0.0f };
     bool m_smokeDebugSourceOn = false;

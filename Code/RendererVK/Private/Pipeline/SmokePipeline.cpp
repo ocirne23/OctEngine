@@ -698,7 +698,7 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
             .rates = glm::vec4(std::exp(-params.dissipation * params.dt), std::exp(-params.cooling * params.dt), std::exp(-params.damping * params.dt),
                 1.0f / params.turbulenceSize),
             .extra = glm::vec4(glm::clamp(params.expansionThinning, 0.0f, 1.0f), params.weight, 0.0f, glm::max(params.sourceMinCells, 1.5f)),
-            .cells = glm::ivec4(cells, (coarsest ? 1 : 0) | (isNew[k] ? 2 : 0) | int(m_blastCount << 8)),
+            .cells = glm::ivec4(cells, (coarsest ? 1 : 0) | (isNew[k] ? 2 : 0) | (params.fogFill ? 4 : 0) | int(m_blastCount << 8)),
             .wrap = glm::ivec4(((minCell % cells) + cells) % cells, (int)m_disturberCount),
             .scroll = glm::ivec4(scroll[k], (int)m_sourceCount),
             .coarseBox = glm::vec4(coarse.boxMin, 0.0f),

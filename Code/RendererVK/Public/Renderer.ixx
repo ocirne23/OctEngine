@@ -440,6 +440,7 @@ inline void Renderer::setTerrainDataMap(oc::span<const uint16> texels, const glm
     assert(texels.size() == (size_t)RendererVKLayout::TERRAIN_DATA_LAYERS * RendererVKLayout::TERRAIN_DATA_RES * RendererVKLayout::TERRAIN_DATA_RES * 4);
     m_terrain.getHeightMap().upload(oc::span<const uint8>((const uint8*)texels.data(), texels.size_bytes()), centerXZ, cascadeWorldSizes, seaLevel,
         heightDecode);
+    m_smokeFogRefill = true; // the ground fog's map settles on the new ground: the smoke clipmap takes its fog again
 }
 
 inline void Renderer::setFactionMap(const uint8* bytes, int size, const glm::vec2& originXZ, float cellSize, uint8 outsideValue, const glm::ivec4* dirty,

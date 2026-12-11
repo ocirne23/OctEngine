@@ -386,8 +386,16 @@ and none under an overhang.
     the scroll pass's test) takes the whole floor: this, and the air through its faces (below), is the only way the fog
     gets into the clipmap. A finer cascade's new cells hold the coarser cascade's density (the scroll pass), so a hole
     in the fog stays a hole when a finer box moves over it; the cost: new fine cells hold the fog at the coarser cells'
-    height resolution until the flow sharpens it. So a place the clipmap holds does not follow the fog map when the fog there GROWS; it follows it down
-    (the density above the lower floor decays).
+    height resolution until the flow sharpens it.
+    **AND WHILE THE FOG MAP SETTLES, EVERY CELL** (`FrameParams::fogFill`, the params' flag 4; decided on the CPU in
+    `updateSmokeFrame`, nothing per cell but the flag's test): at a start the fog map begins as the formation alone
+    and the fog then flows into the low ground, after the boxes took their first floor - the clipmap was an empty
+    square in the fog. So from the frame the fog comes into the clipmap, the fog map starts, or new terrain data
+    arrives (`setTerrainDataMap`), every cell of every cascade takes its floor for 10 x the evaporation's time on the
+    fog's clock (at least the sim clock; 2 s at "Evaporation" 0.01 and "Time scale" 500). In that time a hole in the
+    fog closes at once. After it a place the clipmap holds does not follow the fog map when the fog there GROWS; it
+    follows it down (the density above the lower floor decays). Tried a mark per column in the ground map where the
+    layer grew, dropped: it worked, but it is work in two passes for what the CPU knows.
   * **The readers draw the fog itself only where the clipmap does not hold it:** x (1 - `smokeClipmapCover`), which is
     1 outside the clipmap and falls to 0 over the coarsest cascade's outer 4 cells - in the march's intervals of the
     COARSEST cascade (the finer boxes lie inside that band, so their intervals do not read the fog map at all)

@@ -90,7 +90,7 @@ layout (buffer_reference, scalar, buffer_reference_align = 16) readonly buffer S
     vec4 forces;      // x = buoyancy (m/s2 at temperature 1), y = the pull toward the wind (0..1 this step), z = turbulence (m/s2), w = time (s)
     vec4 rates;       // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size (1/m)
     vec4 extra;       // x = how much the density thins where the field expands (0..1), y = the smoke's weight (m/s2 down at density 1), w = a source's least radius (cells)
-    ivec4 cells;      // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map; from bit 8: the blast count
+    ivec4 cells;      // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map, 4 = the fog fills every cell; from bit 8: the blast count
     ivec4 wrap;       // xyz = the box's first cell's texel, w = the disturber count
     ivec4 scroll;     // xyz = the box's min - the last frame's, in cells; w = the source count
     vec4 coarseBox;   // the next coarser cascade: xyz = its min corner
@@ -117,6 +117,7 @@ layout (push_constant) uniform SmokeSimPC
 
 const int FLAG_COARSEST = 1;
 const int FLAG_NEW = 2;
+const int FLAG_FILL = 4;
 
 SmokeSimParams g_p;
 ivec3 g_size;
@@ -441,7 +442,8 @@ void main()
     // So does air that the flow brought in through a face of the coarsest cascade this step (there is nothing outside
     // it to read): with the wind into a face, that side's fog would be replaced by clear air.
     const ivec3 was = id + g_p.scroll.xyz; // the cell in the last frame's box
-    const bool cameIn = !hasCoarser() && ((g_p.cells.w & FLAG_NEW) != 0 || any(lessThan(was, ivec3(0))) || any(greaterThanEqual(was, size))
+    // FLAG_FILL: every cell of every cascade takes the floor (the fog map is not settled yet: a start, new terrain data).
+    const bool cameIn = (g_p.cells.w & FLAG_FILL) != 0 || !hasCoarser() && ((g_p.cells.w & FLAG_NEW) != 0 || any(lessThan(was, ivec3(0))) || any(greaterThanEqual(was, size))
         || outsideBox(uvw - move));
     density = density > fog ? fog + (density - fog) * g_p.rates.x : (cameIn ? fog : density);
     density += sourcesAt(world, invBox).x;

@@ -1267,7 +1267,7 @@ export namespace RendererVKLayout
         glm::vec4 forces;       // x = buoyancy, y = the pull toward the wind this step, z = turbulence, w = time
         glm::vec4 rates;        // x = the density kept, y = the temperature kept, z = the velocity kept (this step), w = 1 / the turbulence size
         glm::vec4 extra;        // x = how much the density thins where the field expands (0..1), y = the smoke's weight, w = a source's least radius (cells)
-        glm::ivec4 cells;       // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map (every cell is new); from bit 8: the blast count
+        glm::ivec4 cells;       // xyz = the cells per axis, w = flags: 1 = the coarsest cascade, 2 = a new map (every cell is new), 4 = the fog fills every cell; from bit 8: the blast count
         glm::ivec4 wrap;        // xyz = the box's first cell's texel, w = the disturber count
         glm::ivec4 scroll;      // xyz = the box's min - the last frame's, in cells; w = the source count
         glm::vec4 coarseBox;    // the next coarser cascade: xyz = its min corner

@@ -94,6 +94,7 @@ public:
         float sourceMinCells = 1.5f; // a source's least radius in a cascade, in that cascade's cells (>= 1.5)
         // THE GROUND FOG IS IN THE CLIPMAP: a cell that comes in takes the fog's density, and the fog's share does not decay.
         bool fogInClipmap = false;
+        bool fogFill = false;        // this step EVERY cell takes the fog's density where it holds less (the fog map is not settled yet)
         float fogVariation = 0.0f;     // 0..1: how much the fog's density in the clipmap varies (a noise that goes with the wind)
         float fogVariationSize = 3.0f; // m: that noise's size
     };
