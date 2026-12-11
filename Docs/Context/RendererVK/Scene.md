@@ -513,9 +513,14 @@ ride `u_foliage_*`. A tree's SHADOW BILLBOARD is no lit variant: it draws in the
     SELF-SHADOW marched through the tree's own voxels one level coarser ("Trees/Voxel self shadow"; the transmission
     takes "Foliage transmission shadow" of it; "Voxel self shadow coarser levels", 2, = how many levels coarser
     than the view march, 1..3: about half the march's steps per level. Against 1, 2 takes 0.3 ms off the opaque pass of
-    a forest view and 3 0.4 ms; the picture at 2 is that of 1, at 3 the crowns are a little brighter); the cascades' shadow looked up where that sun path LEAVES the box
+    a forest view and 3 0.4 ms; the picture at 2 is that of 1, at 3 the crowns are a little brighter); the cascades' shadow looked up where a sun path LEAVES the box
     (+ 0.5 m) - the tree's own caster lies in the box and would shadow it
-    twice. With "Voxel self shadow" 0 there is no march and the cascades are read at the hit itself: the tree takes its
+    twice. THAT PATH STARTS ON THE CROWN'S MID-PLANE, not at the hit: where the pixel's ray passes nearest the tree's
+    axis (clamped into the box), worked out again from the hit's position and the tree's record after the surface. It
+    moves smoothly across the screen whichever voxel the march stopped in; from the hit, a crown whose hits jumped
+    between its front and its back (the sway opening and closing its gaps) looked the shadow up metres apart from
+    frame to frame, and at a mountain's shadow edge it flashed. It moved the lighting FS from 56 (48 B spilled) to 64
+    (none spilled). With "Voxel self shadow" 0 there is no march and the cascades are read at the hit itself: the tree takes its
     own caster's shadow (its billboard or its voxel caster). **That cascade lookup is
     ONE hardware-PCF tap** (`LIT_SUN_SHADOW_HARD`, `sampleSunShadowHard`: no blocker search, no penumbra, no foliage
     shadow length; the cascade cross-fade dithered) - a voxel pixel is noise that TAA / DLSS resolves anyway. With it the

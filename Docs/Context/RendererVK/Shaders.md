@@ -381,8 +381,8 @@ with the pipeline stats (registers x 4 + local memory per thread); list the fp16
 
 **Current numbers** (regs / local B per thread, RelWithDebInfo): lit FS 64/32 (all variants; its VS 48/0, the unlit
 VS 30/0 and 46/0), tree FS 64/16
-(its VS 40/0), the voxel trees' march FS 48/0 (its VS 80/0, the far trees' 48/0) and lighting FS 56/48 (the driver's
-pick: its snow code out, it stays 56/48), the tree depth casters' FS 16/0 (the billboards alone; 40/0 with "Trees/Voxel
+(its VS 40/0), the voxel trees' march FS 48/0 (its VS 80/0, the far trees' 48/0) and lighting FS 64/0 (the driver's
+pick: 56/48 before the shadow's mid-plane point - Scene.md), the tree depth casters' FS 16/0 (the billboards alone; 40/0 with "Trees/Voxel
 shadows" on, which compiles the voxel caster's march in), the shadow VS 30/0 (the far casters'
 tree_shadow_far.vs 37/0, the tree depth casters' tree_shadow_depth.vs 51/0), tree_volume_march 64/0 (handover 64/0),
 tree_volume_splat 37..56/0, tree_voxel_far 33/0 (the shadow list 35/0), the main

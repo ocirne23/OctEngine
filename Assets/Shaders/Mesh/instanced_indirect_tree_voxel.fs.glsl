@@ -282,7 +282,31 @@ void main()
 	// sun path leaves the box - the march above already darkens by the tree's own leaves, and its own caster (the voxel
 	// grid with "Trees/Voxel shadows", else the shadow billboard) lies inside the box: it would shadow it twice. With it
 	// OFF: at the hit itself, so the tree takes its own caster's shadow from the cascades.
-	const vec3 shadowPos = u_foliage_voxelSelfShadow > 0.0 ? pos + L * (exitDist + 0.5) : pos;
+	// The path leaves the box from the crown's MID-PLANE, not from the hit: the point where the pixel's ray passes nearest
+	// the tree's axis (clamped into the box). It moves smoothly across the screen and does not depend on which voxel the
+	// march stopped in - from the hit, a crown whose hits jump between its front and its back (the sway opening and
+	// closing its gaps) looked the shadow up metres apart from frame to frame: at a mountain's shadow edge it flashed.
+	// Everything from `pos` and the tree's record (both live here anyway): nothing of the march is held across to it.
+	vec3 shadowPos = pos;
+	if (u_foliage_voxelSelfShadow > 0.0)
+	{
+		const vec4 posScale = voxelTreePosScale(tree);
+		const uint typeIdx = voxelTreeTypeMaterial(tree) & 0xFFFFu;
+		const vec4 quat = voxelTreeQuat(tree);
+		const vec4 toLocal = vec4(-quat.xyz, quat.w);
+		const vec3 dirW = normalize(pos - u_viewPos);
+		const vec3 fromTree = u_viewPos - posScale.xyz;
+		const float toAxis = max(-(fromTree.x * dirW.x + fromTree.z * dirW.z) / max(dirW.x * dirW.x + dirW.z * dirW.z, 1e-6), 0.0);
+		const vec3 perMetre = in_treeTypes[typeIdx].gridInvSize / posScale.w;
+		const vec3 origin = in_treeTypes[typeIdx].gridMin * in_treeTypes[typeIdx].gridInvSize;
+		// The mid-plane point; in grid space (0..1 over the box) clamped into the box for the exit.
+		const vec3 midW = u_viewPos + dirW * toAxis;
+		const vec3 midG = clamp(voxelRotate(midW - posScale.xyz, toLocal) * perMetre - origin, 0.0, 1.0);
+		// Where the sun path from it leaves the box (metres): the grid's sun per metre, no zero component.
+		const vec3 sunG = voxelTreeSun(tree);
+		const vec3 toFace = (step(vec3(0.0), sunG) - midG) / sunG;
+		shadowPos = midW + L * (max(min(min(toFace.x, toFace.y), toFace.z), 0.0) + 0.5);
+	}
 	g_shadowFoliage = true;
 	g_sunShadowFirst = u_sunLit > 0.5 ? sunShadowVisibility(shadowPos, L) : 0.0; // no search at night
 	g_shadowFoliage = false;
