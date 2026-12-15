@@ -1,6 +1,18 @@
 # TerrainGenV3 — the diffusion generator
 
-> Part of the Procedural documentation ([`Docs/Context/Procedural/CONTEXT.md`](CONTEXT.md)) — read that first.
+> Part of the Procedural documentation ([CONTEXT.md](CONTEXT.md)) — read that first.
+
+Where the terrain's heights and climate come from: the ONNX diffusion models, the tile caches (RAM and disk), model loading and the cache-only
+state, the seed's world origin, the playable area's bounds and pre-generation, the lobby preview, the world scale, the crag detail noise and the
+regional fog.
+
+**Code:** `Code/Procedural/Private/Diffusion/` (`GeneratorV3.ixx` / `.cpp`, `WorldPipeline`, `InfiniteTensor`, `Onnx`), `Noise.ixx` / `.cpp`,
+`TerrainPreview.ixx` (`TerrainPreview`, `TerrainSeeder`). Tweaks: "Terrain" and "Terrain/V3" (`Settings.Terrain`).
+
+**See also:** [CONTEXT.md](CONTEXT.md) (`ITerrainSampler`, `ESampleDetail`, climate encoding), [TerrainStreamer.md](TerrainStreamer.md) (the mesh
+made from it), [RiverSampler.md](RiverSampler.md) (the wrapper that carves the rivers in).
+
+## The generator: tiles, the inference lock, model loading
 
 `:GeneratorV3`, `Private/Diffusion/`. An ONNX Runtime + DirectML pipeline behind `ITerrainSampler`. On Linux it runs
 on CUDA with smaller batches and its own runtime lifetime: "Diffusion terrain on CUDA" and "Global teardown" in
@@ -14,7 +26,7 @@ but this one generates **256×256-pixel TILES through three ONNX models.**
 * **All inference is serialized onto one lock.** *Required, not a convenience*: the tile store is not
   thread-safe, and the sampler is called from the terrain streamer's pumps, the tree record pumps, the collider AND
   the height-map baker. The lock is a fiber-parking `JobMutex` (`m_pipelineMutex`,
-  [GeneratorV3.cpp:786](../../../Code/Procedural/Private/Diffusion/GeneratorV3.cpp#L786)) so a ~1.5 s cold-tile wait
+  [GeneratorV3.cpp:769](../../../Code/Procedural/Private/Diffusion/GeneratorV3.cpp#L769)) so a ~1.5 s cold-tile wait
   parks a FIBER rather than a pooled worker, and concurrent requesters of one tile park on its `JobEvent`.
   **The lock covers ONLY the pipeline call** (`get` / `getCoarseSlice`, plus reading the seed and
   precision it ran with): the plane assembly, the sea-level baseline recovery, the coarse lapse
@@ -28,12 +40,15 @@ but this one generates **256×256-pixel TILES through three ONNX models.**
 * **`isReady()` is a real state.** Until the models are loaded it is false and the generator must not build
   geometry — **it would bake a flat world into the chunk cache.** TerrainStreamer polls it and rebuilds once it flips.
 
+## The tile caches (RAM and disk)
+
 Tiles cache to disk under `Assets/Local/Diffusion/<seed>/` (zstd), and in an LRU in RAM: "Terrain/V3/Resident tiles"
 (64 by default; a full tile is ~1.1 MB there - four float planes of 258²). The working set is small because the tree
-chunks follow the terrain nodes (see "World records" in [Trees.md](Trees.md)). "Terrain/V3/Log tile stats" logs the
+chunks follow the terrain nodes (see "World records" in [TreeWorld.md](TreeWorld.md)). "Terrain/V3/Log tile stats" logs the
 RAM cache's hits, disk loads and generations (`TerrainGenV3::tileStats`): far more misses than distinct tiles = the
-budget is under the working set. Each plane is quantized, delta-coded and zstd'd
-(the format notes are at `TILE_CACHE_VERSION`). **`decodePlane` is the ONE dequantization** (AVX2: the running sum and
+budget is under the working set.
+
+Each plane is quantized, delta-coded and zstd'd (the format notes are at `TILE_CACHE_VERSION`). **`decodePlane` is the ONE dequantization** (AVX2: the running sum and
 an explicit FMA, 16 values per step): the loader decodes through it, and the writer's in-place roundtrip decodes its own
 bytes through it, so RAM and disk hold bit-identical tiles (the crack-free chunk borders rest on that).
 
@@ -45,7 +60,7 @@ that saw the failure reports it
 The next request computes the window again. Caching a failed window as zeros would let a LATER tile that reads it be
 saved as real terrain, with no failure reported.
 
-### World origin
+## World origin
 
 `TerrainConfigV3::originX/Z` (the streamer's `Terrain/Origin X (m)` / `Origin Z (m)` tweaks): where
 in the seed's model-space world the engine's (0, 0) sits. **Applied at the ONE world → lattice mapping
@@ -55,7 +70,7 @@ model data). The tile caches are keyed in model space and never see it, so movin
 regenerates chunks and bakes but no tile already on disk. The lobby's "Seed world" pick sets it
 through overrides.
 
-### `TerrainPreview` — the lobby's world overview
+## `TerrainPreview` — the lobby's world overview
 
 `:TerrainPreview`, owned by the App's `Session` (a stack local in main), not a global. `request(seed,
 mpp)` constructs a `TerrainGenV3` for the seed (which kicks the model load and RESEEDS the shared
@@ -67,7 +82,9 @@ depth, land by humidity / altitude / temperature, a hillshade, a one-texel coast
 see [Rivers.md](Rivers.md)) into an immutable RGBA8 `Image` shared by pointer. `worldOffsetAt(u, v)` maps a pick on
 the image to the origin offset that puts the spot at (0, 0).
 
-### Generated bounds and the cache-only state
+## Generated bounds and the cache-only state
+
+### Generated bounds (`setGeneratedBounds`)
 
 `TerrainConfigV3::bounded` + `boundsMin/Max` (engine metres; the streamer's `setGeneratedBounds`, set
 by the session to the seeder's tile-aligned coverage): **inside a bounded generator a FULL tile is
@@ -76,6 +93,8 @@ lands on a null slot falls back to the COARSE stage** (`sampleField`, and `sampl
 coarse block once per grid). So the terrain-data bake's Full near cascade, the collider and the
 tree records cost nothing past the playable area, and the streamer's wanted set skips nodes that do not
 touch it. Without bounds even a small playable area pulls hundreds of tiles (the chunk ring plus the near cascade).
+
+### The cache-only state (`unloadModels`, "Terrain/Load models")
 
 `TerrainGenV3::unloadModels()` drops the ONNX sessions and enters the **cache-only** state: `isReady()`
 (= "sampling is valid") stays true, `modelsLoaded()` (= "inference is possible") is false, a cache
@@ -98,7 +117,7 @@ waits for the load and rebuilds, with no toggle of "Terrain/Enabled".
 count), so a new seed generates its terrain at startup. `rebuildMaps` decides this once per seed + precision: the tiles
 that load writes must not unload the models at the next rebuild. Turning the tweak on and off again clears the decision.
 
-### `TerrainSeeder` — pre-generating the playable area's tiles
+## `TerrainSeeder` — pre-generating the playable area's tiles
 
 Same file (`TerrainPreview.ixx`) and ownership. `start(seed, mpp, origin, halfSize)` constructs a `TerrainGenV3` with
 that origin and, once ready, runs ONE Low job over the full-detail tiles covering
@@ -111,7 +130,7 @@ square). The generator's `fullTileRange` / `fullTileWorldRect` / `isFullTileCach
 `prefetchFullTile` exist for it. `TerrainStreamer::streamStatus()` remains the "how far has the mesh
 ring streamed in" read.
 
-### World scale
+## World scale ("Meters per pixel")
 
 **`metersPerPixel` ("Terrain/V3/Meters per pixel") is a UNIFORM scale**: it shrinks elevation and detail by the same
 factor as the horizontal, **so a compressed world keeps the model's proportions** — same slopes, shapes and climate,
@@ -128,7 +147,7 @@ just smaller and quicker to fly across.
 more tiles must be generated. `heightScale` is a pure vertical exaggeration ON TOP (1 = real
 proportions).
 
-### Sub-pixel detail
+## Sub-pixel detail (the crag noise)
 
 The model resolves 30 m/px, so the diffusion field is smooth below that and a close-up hillside would
 be bilinear mush.
@@ -145,7 +164,7 @@ fbm), and `fill` evaluates the climate wander (an fbm) once per point for both t
 
 This is the `sampleAltitude` (macro) vs `sampleHeight` (macro + detail) split.
 
-### Regional fog
+## Regional fog (`fogThicknessOf`)
 
 `fogThicknessOf` gives `TerrainPoint::fogThickness`, the multiplier the fog shaders put on the global density (x "Fog/Region
 strength"). "Terrain/V3" tweaks; all rebuild the sampler.

@@ -1,13 +1,29 @@
 # Ground clutter
 
-> Part of the Procedural documentation ([`Docs/Context/Procedural/CONTEXT.md`](CONTEXT.md)) — read that first.
+> Part of the Procedural documentation ([CONTEXT.md](CONTEXT.md)) — read that first.
 
-## Ground clutter
+The small things on the ground - pebbles, fallen branches, mushrooms, flowers, reeds, ferns, wild grains, small cacti: the `.clutter` file grammar
+and its placement terms, the generated meshes and flower textures, and the two maps baked from the tree and rock records (the forest floor map, the
+canopy map).
+
+**Code:** `Code/Procedural/Private/ClutterSystem.ixx` / `.cpp` (`bakeFloor`), `ClutterType.ixx` / `.cpp` (the `.clutter` file),
+`ClutterGenerator.ixx` / `.cpp` (meshes), `ClutterTexture.ixx` / `.cpp` (flower textures); assets `Assets/Clutter/*.clutter`. Tweaks: "Clutter",
+"Clutter/Floor map", "Clutter/LOD", "Clutter/Look" (`Settings.Clutter`).
+
+**See also:** [GroundClutter.md](../RendererVK/GroundClutter.md) (RendererVK: the GPU placement, culling and drawing), [Rocks.md](Rocks.md) (the
+shape keys a pebble takes; big rocks), [CONTEXT.md](CONTEXT.md) (the generated-mesh cache).
+
+## `ClutterSystem`: what it feeds the renderer
 
 "Clutter" tweaks (Settings.Clutter): pebbles, fallen branches, mushrooms, flowers and small cacti. **Nothing per object lives on
-the CPU**: RendererVK's `ClutterPipeline` places every object on the GPU each frame (RendererVK CONTEXT "Ground
-clutter": a grid of patches, a ranked candidate list per patch and type, kept by the type's density there).
-`ClutterSystem` feeds it two things:
+the CPU**: RendererVK's `ClutterPipeline` places every object on the GPU each frame ("Ground clutter" in
+[GroundClutter.md](../RendererVK/GroundClutter.md): a grid of patches, a ranked candidate list per patch and type, kept by the
+type's density there). `ClutterSystem` feeds it the types and the forest floor map, and the lighting the canopy map.
+
+Main thread, after `trees.update` and `rocks.update` and before `trees.kickWorldUpdate` (the clutter is the last
+reader of the tree records). Headless: never initialized.
+
+### The types (`setClutterAssets`)
 
 * **THE TYPES** - every `Assets/Clutter/*.clutter` (name-sorted; `loadClutterType`, ClutterType.cpp), loaded on the
   first enabled frame and on `Reload types`. A type without a `Placement` block that has a `Density` is skipped with a
@@ -16,21 +32,27 @@ clutter": a grid of patches, a ranked candidate list per patch and type, kept by
   text and the mesh resolution). `Renderer::setClutterAssets` then takes them once: **a GPU type per `Placement` block**
   (their densities ADD; at most `CLUTTER_MAX_TYPES` = 64 blocks), the meshes concatenated (at most
   `CLUTTER_MAX_MESHES` = 256). The CPU meshes are freed after. Disabling keeps them (an enable draws at once).
+
+### The forest floor map (`bakeFloor`, "Clutter/Floor map")
+
 * **THE FOREST FLOOR MAP** - the trees' and rocks' RECORDS (TreeWorld, through `Globals::trees.world()`; the CPU holds
   them inside "Trees/World/CPU keep radius") splatted on a Low job ("Clutter floor map", `bakeFloor`) into
   `CLUTTER_FLOOR_DIM`^2 (384^2) rgba8 texels of 1 m around the camera, MAX-blended: **R canopy** (a tree's crown: 1
   inside 0.75 x its radius, none past 1.1 x), **G trunk proximity** (1 at the trunk, squared falloff to none at
   max(3 m, 0.8 x the crown)), **B rock proximity** (1 up to 0.85 x the rock's radius, none at 1.6 x + 1.5 m - the
-  apron at its foot), **A occupied** (inside a trunk + 0.15 m or 0.85 x a rock's radius: nothing grows there). The
-  record types' meaning comes from `TreeWorld::floorTypes()` (kind 1 tree - or a bush placed on its own: crown / trunk radius at its species' MEAN
+  apron at its foot), **A occupied** (inside a trunk + 0.15 m or 0.85 x a rock's radius: nothing grows there).
+* The record types' meaning comes from `TreeWorld::floorTypes()` (kind 1 tree - or a bush placed on its own: crown / trunk radius at its species' MEAN
   scale - `.tree` CrownRadius / TrunkRadius x (1 + Flare); kind 2 rock: its footprint CAPSULE from `rockFootprint` x
   `rockRecordScale` along its yaw, as the world places it; kind 3 DEAD WOOD - a `.rock` of `Surface Wood` - counts as
   a trunk: trunk proximity around its capsule, occupied inside it, no rock proximity).
-  Re-baked when the camera leaves `Floor map/Rebake distance (m)` (40; capped so the map still covers
+* Re-baked when the camera leaves `Floor map/Rebake distance (m)` (40; capped so the map still covers
   `Renderer::groundRange()`) from its centre, when the CPU records under it change (a signature over the chunks and
   their counts) or on a TreeWorld restart; one bake at a time, handed over by `Renderer::setClutterFloorMap`. Without
   "Trees/World/Enabled", or with clutter disabled, no map (the floor measures read 0). The GRASS reads it too:
   "Grass/Cover/Canopy thinning" (0.3).
+
+### The canopy map (`setCanopyMap`)
+
 * **THE CANOPY MAP** - from the same bake (`FloorBake::canopy`), for the LIGHTING, not the placement: the canopy
   channel at half the resolution (`CANOPY_MAP_DIM` 192, 2 m texels over the same square), BLURRED by a tent of 6 m (a
   point on the ground sees the crowns around it), with the canopy's TOP over the ground (`TreeWorld::FloorType::height`:
@@ -39,10 +61,10 @@ clutter": a grid of patches, a ranked candidate list per patch and type, kept by
   hands its index to `Renderer::setCanopyMap`; the texture it replaces lives until the next one (a frame in flight may
   name it). It comes and goes with the floor map. RendererVK reads it as the ambient's sky occlusion
   ([Vegetation.md](../RendererVK/Vegetation.md) "The canopy map").
-* Main thread, after `trees.update` and `rocks.update` and before `trees.kickWorldUpdate` (the clutter is the last
-  reader of the tree records). Headless: never initialized.
 
-### `.clutter` - type asset (`Assets/Clutter/*.clutter`, `loadClutterType`)
+## `.clutter` - type asset (`Assets/Clutter/*.clutter`, `loadClutterType`)
+
+### The grammar
 
 Keys and enum values are case-insensitive; an unknown enum value takes the first one listed.
 
@@ -70,7 +92,7 @@ ClutterType <name>
 	          gazania / cornflower; None = the plain tapered quad; Umbel / Spike / Bell: textured florets unless None)
 	          · Ear Dense|Slender|Panicle (Grain only) · Awns 0..1 (Grain only).
 	          Color = petals, Color2 = the centre. NO MESH: the vertex shader builds it (clutter_flower.vs.glsl;
-	          RendererVK "Ground clutter").
+	          RendererVK GroundClutter.md).
 	          REED: the petals are long, nearly pointed LEAVES (the stem's colours; Open = their lean out from upright,
 	            PetalWidth x HeadSize wide) in 3 TUFTS side by side (the first around the stalk, the others 0.15-0.25 x
 	            the height beside it), the centre a CATTAIL spike HeadSize long and a tenth of it wide on the stalk's
@@ -112,44 +134,64 @@ ClutterType <name>
 		        one ring per `cell` metres with `chance`. 0 radius = none)
 ```
 
-Snow removes everything; so does the floor map's "occupied". Placeholders: stones `Pebble` (everywhere a little,
-many at a rock's foot, on bedrock and the beach; `River 1 0.1` keeps it out of river beds, which take the beach layer
-it favours), `Flint` (flat, broken: dry stony ground), `RiverStone` (rounded cobbles in the bed, many where the water
-is FAST); wood `Twig`, `Branch` (under the canopy only, more at the trunks); mushrooms `Bolete`, `FlyAgaric` (red,
-spots, cool forest), `Chanterelle` (groups, damp), `InkCap` (meadows), `FairyRing` (rings in the grass); flowers
-`Daisy`, `Poppy`, `Cornflower`, `Buttercup`, `Dandelion` (radial), `Lupine`, `Heather`, `Lavender` (spikes),
-`Yarrow` (umbel), `Foxglove` (bells, forest edge), `Bluebell` (bells, UNDER the canopy), `Gazania` (savanna),
-`Gentian` (alpine); by the water `Reed` (cattails at the edge of SLOW water, a few in the shallows), `Sedge` (low
-arching fountains on the banks, `Head Tuft`); grains (`Head Grain`) `WildWheat` (`Ear Dense`), `WildBarley`
-(`Ear Slender`), `WildOat` (`Ear Panicle`); weeds `Nettle` (`Head Leafy`), `Dock` and `Plantain` (`Head Rosette`);
-ferns `Bracken` and `LadyFern` (`Head Fern`); cacti (the hot desert only - the terrain's dune-sand climate box, 20 C up / 0..300 mm, with `ClimateWidth 0.015`
-and `Grass 1 0`, so none reach the grassland) `BarrelCactus` (`Form Barrel`, 20
-ribs, golden spines; more on bedrock and at rocks), `HedgehogCactus` (`Form Column`, clumps of up to 5; stony ground,
-at rocks), `PricklyPear` (`Form Pad`, 7 pads).
+Snow removes everything; so does the floor map's "occupied".
 
-**THE FLOWER TEXTURES** (ClutterTexture.cpp `generateClutterTexture`): a FERN's frond (256^2), a RADIAL head's petal
-(128^2: the `PetalShape` outline, fine veins), a GRAIN's ear (512^2, so the ear keeps ~100 texels across: ONE strip
-over the ear and its awns - the strip is `CLUTTER_GRAIN_STRIP_WIDEN` (5) x the ear's width, the ear drawn in its
-middle and taking the first 1 / (1 + 2 x Awns) of its length; an awn that would leave the strip is shortened), an
-UMBEL's floret quad (128^2: 5..7 five-lobed florets with Color2 centres - the quads overlap into a lacy plate), a
-SPIKE's floret (128^2: a pea flower), a BELL's floret (128^2: a tube flaring to a five-lobed mouth). The grain `Ear`:
-`Dense` (wheat, the default: spikelets alternating either side of the rachis, 2..3 awns each FANNING OUT evenly over
--32..32 degrees - splitting them by the spikelet's side left a V with a gap down the middle), `Slender` (barley:
-smaller spikelets, three long, nearly parallel awns each - a silky brush), `Panicle` (oat: no ear - a rachis with thin
-arching pedicels, one spikelet hanging from each end; Awns 0, PetalWidth x 5 = its width per HeadSize). R = shading,
-G = a mask toward Color2 (the awns, a fern's rachis), A = cover. Made on the type's generation job with
+### The placeholder types
+
+* Stones: `Pebble` (everywhere a little, many at a rock's foot, on bedrock and the beach; `River 1 0.1` keeps it out of
+  river beds, which take the beach layer it favours), `Flint` (flat, broken: dry stony ground), `RiverStone` (rounded
+  cobbles in the bed, many where the water is FAST).
+* Wood: `Twig`, `Branch` (under the canopy only, more at the trunks).
+* Mushrooms: `Bolete`, `FlyAgaric` (red, spots, cool forest), `Chanterelle` (groups, damp), `InkCap` (meadows),
+  `FairyRing` (rings in the grass).
+* Flowers: `Daisy`, `Poppy`, `Cornflower`, `Buttercup`, `Dandelion` (radial), `Lupine`, `Heather`, `Lavender` (spikes),
+  `Yarrow` (umbel), `Foxglove` (bells, forest edge), `Bluebell` (bells, UNDER the canopy), `Gazania` (savanna),
+  `Gentian` (alpine).
+* By the water: `Reed` (cattails at the edge of SLOW water, a few in the shallows), `Sedge` (low arching fountains on the
+  banks, `Head Tuft`).
+* Grains (`Head Grain`): `WildWheat` (`Ear Dense`), `WildBarley` (`Ear Slender`), `WildOat` (`Ear Panicle`).
+* Weeds: `Nettle` (`Head Leafy`), `Dock` and `Plantain` (`Head Rosette`). Ferns: `Bracken` and `LadyFern` (`Head Fern`).
+* Cacti (the hot desert only - the terrain's dune-sand climate box, 20 C up / 0..300 mm, with `ClimateWidth 0.015` and
+  `Grass 1 0`, so none reach the grassland): `BarrelCactus` (`Form Barrel`, 20 ribs, golden spines; more on bedrock and at
+  rocks), `HedgehogCactus` (`Form Column`, clumps of up to 5; stony ground, at rocks), `PricklyPear` (`Form Pad`, 7 pads).
+
+## The flower textures (`generateClutterTexture`)
+
+**THE FLOWER TEXTURES** (ClutterTexture.cpp `generateClutterTexture`), per `Head`:
+
+* a FERN's frond (256^2);
+* a RADIAL head's petal (128^2: the `PetalShape` outline, fine veins);
+* a GRAIN's ear (512^2, so the ear keeps ~100 texels across: ONE strip over the ear and its awns - the strip is
+  `CLUTTER_GRAIN_STRIP_WIDEN` (5) x the ear's width, the ear drawn in its middle and taking the first 1 / (1 + 2 x Awns)
+  of its length; an awn that would leave the strip is shortened);
+* an UMBEL's floret quad (128^2: 5..7 five-lobed florets with Color2 centres - the quads overlap into a lacy plate);
+* a SPIKE's floret (128^2: a pea flower);
+* a BELL's floret (128^2: a tube flaring to a five-lobed mouth).
+
+Reed, Tuft, Rosette and Leafy have none; `PetalShape None` turns a Radial / Umbel / Spike / Bell texture off.
+
+The grain `Ear`:
+
+* `Dense` (wheat, the default: spikelets alternating either side of the rachis, 2..3 awns each FANNING OUT evenly over
+  -32..32 degrees - splitting them by the spikelet's side left a V with a gap down the middle),
+* `Slender` (barley: smaller spikelets, three long, nearly parallel awns each - a silky brush),
+* `Panicle` (oat: no ear - a rachis with thin arching pedicels, one spikelet hanging from each end; Awns 0, PetalWidth x 5
+  = its width per HeadSize).
+
+R = shading, G = a mask toward Color2 (the awns, a fern's rachis), A = cover. Made on the type's generation job with
 TreeLeafTexture's coverage-preserving mips (`buildLeafClusterMips`), BC3 (sRGB, as the RGBA8 was), cached AS UPLOADED in
 `Local/Clutter/Textures/<type>.tex` (MeshCache's `CachedTexture`, keyed by the `.clutter` file's text: a hit is one read
 and one decompress), uploaded in `finishGeneration` (`RenderTexture::create` with its encoding), released after the next
-`setClutterAssets` on a reload. Reed, Tuft, Rosette and Leafy
-have none; `PetalShape None` turns a Radial / Umbel / Spike / Bell texture off.
+`setClutterAssets` on a reload.
+
+## The river data on the ground (the `River`, `Flow`, `Water` terms)
 
 **THE RIVER DATA ON THE GROUND** (TerrainGenerator; two bytes and a bit of the terrain vertex, `TerrainVertex`):
 `TerrainPoint::river`, `riverSpeed` (m/s: the Manning speed of the most influential piece, as the water ribbons'; 0 off
 rivers, on lakes and dry beds) and "under river or lake water".
 `grassGroundRiverData` (grass.inc.glsl) reads them over the drawn triangle: (influence, speed, under the water 0..1).
 
-### The meshes (`generateClutterMeshes`)
+## The meshes (`generateClutterMeshes`)
 
 Nominal size 1, y up, the lowest point at y = 0, `CLUTTER_LODS` = 3 levels each (`Renderer::ClutterMesh`;
 `RendererVKLayout::ClutterVertexGpu`: position + AO, normal + PART, and a uv - branch bark / end grain coordinates in

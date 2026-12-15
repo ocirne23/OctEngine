@@ -4,15 +4,26 @@
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 The ECS, and the widest library in the engine: it links RendererVK, File, Script, Physics, Audio,
-Particle, Force, Spatial, Threading, Network and Nav.
+Particle, Force, Spatial, Threading, Network and Nav. This file covers what an entity is (layout, names, flags, component
+bits, allocation), the `World` (spawn calls, roots, caches, the change queue, headless, contacts), assets / prefabs / tint and
+the script glue.
 
-## The documentation files
+**Code:** `Code/Entity/Public/` (the API files, see the source layout below), `Code/Entity/Private/Entity.cpp`,
+`EntityAllocator.cpp`, `World.cpp`, `AssetRegistry.cpp`, `Prefab.cpp`, `ScriptContext.cpp`, `ScriptEventManager.cpp`,
+`Private/Components/`.
 
-| File | Covers |
+## The documentation files — to change X, read Y
+
+| To change | Read |
 |---|---|
-| [SimLod.md](SimLod.md) | SIM LOD: the tweaks, focus + zones, the visit set, tiers, per-entity kinds, unstamped visits, force-bubble and buoyancy gates, the delta, dormant and wake edges, known gaps, the selection job |
-| [Components.md](Components.md) | The components: the component table, the bone models (HumanoidAnimator, the parked SceneAnimator), Light, the Game components (authoring, structure stores and the transport) |
-| [Multiplayer.md](Multiplayer.md) | Multiplayer: ownership model, state layout, roles + thread contract, headless server, wire protocol, snapshots, spawn stream, claims, validation, client correction, remote-owned entities, teleport contract, transfer / steal / arbitration, events, session, testing, player control |
+| The order inside one entity's visit, spatial entries, `CullMode`, the parallel update batches, the cost budget, the frame arena | [UpdatePass.md](UpdatePass.md) |
+| Batch spawn / destroy on workers (`spawnBatch`, `releaseBatch`), which lock protects what, script event safety at destroy | [Spawning.md](Spawning.md) |
+| SIM LOD: the tweaks, focus + zones, the visit set, tiers, per-entity kinds, unstamped visits, force-bubble and buoyancy gates, the delta, dormant and wake edges, known gaps, the selection job | [SimLod.md](SimLod.md) |
+| The component table, the bone models (HumanoidAnimator, the parked SceneAnimator), Light | [Components.md](Components.md) |
+| The Game components (unit, structure, projectile): the unit's tick, model, colour and eyes, sound cues, authoring keys, structure stores and the transport | [GameComponents.md](GameComponents.md) |
+| Multiplayer: ownership model, state layout, roles + thread contract, headless server, wire protocol, snapshots, spawn stream, claims, validation, client correction, remote-owned entities, teleport contract, transfer / steal / arbitration, events, session, testing, player control | [Multiplayer.md](Multiplayer.md) |
+| `PhysicsComponent` (pose, park / suspend, buoyancy, contacts) | [Physics PhysicsComponent.md](../Physics/PhysicsComponent.md) |
+| How units steer and where they ask for lanes | [Nav Steering.md](../Nav/Steering.md), [Nav SeedPaths.md](../Nav/SeedPaths.md) |
 
 ## The three invariants everything else follows from
 
@@ -26,10 +37,11 @@ Particle, Force, Spatial, Threading, Network and Nav.
 
 ## Source layout: the public API split
 
-The same split as RendererVK's ("The public API split" in [RendererVK CONTEXT](../RendererVK/CONTEXT.md)): each class used outside the
-library is an API file in `Public/` over a `<Class>State` base in `Private/` with every data member and private helper, all `protected`.
-The primary interface `Public/EntityModule.ixx` exports `:Entity`, `:Component`, `:World`, `:NetworkManager`, `:AssetRegistry`,
-`:ScriptEventManager`, `:ScriptContext`, `:Prefab` - NOT `:EntityNames` / `:Allocator` (internal).
+The same split as RendererVK's ("The public API split" in [RendererVK SourceLayout.md](../RendererVK/SourceLayout.md)): each
+class used outside the library is an API file in `Public/` over a `<Class>State` base in `Private/` with every data member and
+private helper, all `protected`. The primary interface `Public/EntityModule.ixx` exports `:Entity`, `:Component`, `:World`,
+`:NetworkManager`, `:AssetRegistry`, `:ScriptEventManager`, `:ScriptContext`, `:Prefab` - NOT `:EntityNames` / `:Allocator`
+(internal).
 
 | API (`Public/`) | State (`Private/`) | Friends of the state |
 |---|---|---|
@@ -56,8 +68,8 @@ Rules this library adds to the RendererVK ones (each was an MSVC failure):
 
 [Entity.ixx](../../../Code/Entity/Public/Entity.ixx). Fields (in `EntityState`): `pos` / `scale` / `rot` (the only public data), `parent`,
 `spawnTemplate`, `spatialEntry`, `refCount`, `typeBits`, `flags`, `updateCost`, `schedTier` (2 bits), `schedTick` (14 bits). Outside the
-library they are read through `getParent()`, `getSpawnTemplate()`, `getTypeBits()`, `getSpatialEntry()`. `detachFromOwner()` takes an entity out of its parent's
-children (the deletion path).
+library they are read through `getParent()`, `getSpawnTemplate()`, `getTypeBits()`, `getSpatialEntry()`. `detachFromOwner()` takes an
+entity out of its parent's children (the deletion path).
 
 ### Names
 
@@ -81,16 +93,21 @@ read through `spawnTemplate` (which outlives the entity: World's caches, retired
 
 Per-component `enabled` bools are independent of all of these.
 
-**MOVERS** (not a flag: `EntitySpawnTemplate::mover` + a render node bit). `EntityState::create` marks every render
-node of a MOVER (`RenderNode::setMover`: the RenderComponent's node and the HumanoidAnimator's bone nodes) right after its
-components spawn, before the first push: an entity with an Animator, a GameUnit, a GameProjectile or a HumanoidAnimator,
-a Physics body that is not Static, or one under an ancestor that is one or that authors `Mover true` (what the game
-moves without a body: the walkers, the airship and its rails, the arrows). `markMoverTree(root)` marks a subtree later,
-from its next push on: the game calls it for a structure it puts on the flying ship (`spawnShipStructure`, its rubble).
-The snow site map's rays do not see a mover
-(a passing unit is no roof; see [`Docs/Context/RendererVK/Snow.md`](../RendererVK/Snow.md)); every other ray does.
+### Movers (`Mover true`)
 
-### Components
+Not a flag: `EntitySpawnTemplate::mover` + a render node bit. `EntityState::create` marks every render
+node of a MOVER (`RenderNode::setMover`: the RenderComponent's node and the HumanoidAnimator's bone nodes) right after its
+components spawn, before the first push. A mover is an entity with an Animator, a GameUnit, a GameProjectile or a
+HumanoidAnimator, a Physics body that is not Static, or one under an ancestor that is one or that authors `Mover true` (what
+the game moves without a body: the walkers, the airship and its rails, the arrows).
+
+`markMoverTree(root)` marks a subtree later, from its next push on: the game calls it for a structure it puts on the flying
+ship (`spawnShipStructure`, its rubble).
+
+The snow site map's rays do not see a mover (a passing unit is no roof; see
+[RendererVK SnowShelter.md](../RendererVK/SnowShelter.md)); every other ray does.
+
+### Component bits and layout
 
 `typeBits` masks 14 types in this fixed order:
 
@@ -111,7 +128,7 @@ template's `spawnInfos` run in component-bit order, so T's recipe is at the popc
 > Per-component `.ixx`s must NOT import `:Component` (cycle). Cross-component code goes in the `.cpp`
 > implementation units.
 
-#### Adding a component type
+### Adding a component type
 
 1. New `.ixx`/`.cpp` pair with a `getId()` struct.
 2. `export import` from `Public/Component.ixx`, and an `import` in `Private/ComponentLayout.ixx`.
@@ -156,232 +173,11 @@ the spawn recursion through a `treeCursor`.
   them can outlive the others or be reparented away.
 * Moving within the same allocation, or grafting a whole allocation root, never breaks anything.
 
-## The per-entity visit
+## `World` (`Globals::world`)
 
-`Entity::update` is a thin serial recursive wrapper around **`Entity::updateSelf`, the ONE hot
-per-entity visit**:
+### Spawning and roots
 
-```
-not frozen / paused:  [sim step] GameUnit → GameStructure → GameProjectile → Script
-                      → Network → [sim step] Animator → Physics → [sim step] HumanoidAnimator
-  ([sim step] = only when delta > 0)
-  → compose world transform
-  → RenderComponent::place, then the culling tail: refresh the SpatialIndex entry (RootOnly root:
-    cached subtree bounds; else the node bounds; no node: the entity position, radius 0),
-    push the RenderNode under the pass mask (own getPassMask when Spatial culling mode >= Cull,
-    or the mask inherited from a RootOnly ancestor — see CullMode). A node whose OWN pass mask is 0
-    (`RenderNode::setPassMask(0)`: its owner hid the mesh, e.g. a building that is rubble) is not pushed)
-  → HumanoidAnimator::place → Audio → Particle (not frozen) → Force → Light → emit children
-```
-
-A disabled entity returns at the top (after suspending its subtree's physics once). `updateSelf` emits its
-children into a caller-supplied vector rather than recursing, which is what lets the parallel pass slice them.
-
-## Spatial entries
-
-**EVERY entity registers at the end of `Entity::create`** — parallel-spawn safe, since registration is
-lock-free — **unless its `CullMode` says otherwise (below).**
-
-* Layer `SpatialLayer_Entity` always, plus `SpatialLayer_Render` when it has a render node.
-* Bounds come from `RenderNode::getWorldBounds`, skinned inflated by the culling config's
-  `skinnedRadiusScale`; otherwise a point at the spawn position. **A tree CHILD spawns in its parent's
-  space** (its node too, until its first visit places it), so `create` takes its bounds through the
-  ancestors' transforms: the entry is in WORLD space from the start. A child whose entry is indexed before its
-  first visit needs a real stamp to be visited (a Global root's children, `simLodSelected`), and only an
-  entry at the real place gets one.
-* Headless has no render nodes, so every entry there is a point.
-* Gameplay queries use the Render layer; **the Entity layer is the World's update-selection layer.**
-* Headless still registers and main.cpp calls `commitFrame()` in place of the cull job, so radius
-  queries work server-side.
-
-### `CullMode`
-
-Entity-level `CullMode PerEntity|RootOnly|None` in the `.pre` (`EEntityCullMode`). **It lives on
-`EntitySpawnTemplate::cullMode`, not on the entity** (no room in the cache line); the entity reads it
-through `spawnTemplate` (`getCullMode`).
-
-| Mode | Registration | Render gate |
-|---|---|---|
-| `PerEntity` (default) | Its own entry, as above. | Its own pass mask. |
-| `RootOnly` | This entity registers ONE entry over the render bounds of its whole spawned subtree. **Everything spawned under it registers nothing** (`hasRootOnlyAncestor`, by template mode — the ancestor registers after its children). | The root reads its pass mask once and hands it down in `EntityUpdateNode::cullPassMask`; a covered descendant does NO spatial work. |
-| `None` | No entry. Not inherited by children. | Never culled (`PASS_ALL`). |
-
-* **The subtree bounds are a lazy per-TEMPLATE cache** (`treeCullBounds`, root-LOCAL space, skinned
-  nodes inflated; state stored last, benign race like `treeAllocSize`): measured once from the first
-  spawned tree (`gatherTreeCullBounds` composes the authored local transforms — child render nodes sit
-  in parent-local space at spawn), then placed by the root's world transform every visit. They are
-  the REST pose: a limb swing is not added. **HumanoidAnimator BONES count as render nodes
-  here** (`HumanoidAnimatorComponent::addRestBounds`). `refreshTreeCullBounds` re-measures.
-* An entity WITH an entry always culls itself, also under a RootOnly ancestor (a PerEntity entity
-  reparented in). An entity with no entry and no covering root renders unculled.
-* **SIM LOD:** an entry-less child is always `simLodSelected` and gets the full delta, so a covered
-  subtree is visited exactly when its root is. **A ROOT without an entry joins `m_globalRoots`**
-  (`addRootEntity`) — no query can find it, so it is visited every frame. `World::alwaysVisited`
-  (Global, or no entry) is the ONE definition of "outside the SIM LOD".
-* **`Global` is not `None`:** Global is scheduling only — the entity keeps its entry, so it is still
-  culled and still found by gameplay queries (every structure). `terrainroot.pre` carries both: None
-  drops its useless point entry, Global keeps the children's real-stamp selection rule.
-* Gameplay queries see only the root of a RootOnly tree (Render layer when any subtree node renders),
-  and never a `None` entity. `renderIsVisible` goes through `Entity::getCullOwner`.
-* Teleports outside the visit (`GameUnitComponent::updateFar`, the client snapshot apply) re-place
-  the entry through `Entity::placeSpatialEntry`.
-
-Demo: `Entities/Debug/CubeGuy.pre` (RootOnly — one entry for all body parts).
-
-## The parallel update pass
-
-`World::update(renderer, dt)` ([World.cpp:328](../../../Code/Entity/Private/World.cpp#L328)). Always on.
-
-### Continuation batches — no level barrier
-
-A batch job processes a node range from the frame arena, then **immediately slices the children it
-emitted into new batch jobs** on ONE pass-wide `JobCounter` that main waits on (helping).
-
-**The only real dependency is parent-before-CHILD**: a child reads its parent solely through the
-`parentWorld` baked into its `EntityUpdateNode`, and the child's batch is submitted only after its
-parent's batch body ran. Subtrees therefore descend independently — never reintroduce a per-depth barrier, which
-stalls every level on the slowest batch of the previous one.
-
-**The first budget of a batch's children runs on the SAME fiber**: `submitEntityBatches` hands the
-first batch back to the calling `updateBatchJob`, which loops on it, and only the remaining batches
-become jobs. A unit's few child parts are therefore updated by the job that updated the unit — one
-job per subtree BUDGET, not one per level per parent (which at 40k units exhausts the job pool). The root slices
-still submit every batch (they are the fan-out). The other continuations land on that worker's LIFO deque, so wide
-fan-outs get stolen while the warm subtree stays put. Batches submit at **`EJobPriority::High`**
-under the name `"Entity Update"` — the pass is the frame's critical path, every batch is bounded, and
-High is what the window-thread helper serves between pumps.
-
-### Cost budgeting
-
-Every entity carries `updateCost`, a **u8 in 250 ns units, MEASURED**: 0 = unmeasured, the entity's
-FIRST update is timed and becomes the cost — **no guessed initial value, the first update IS the
-guess** — then a ~1/1024-per-frame random re-measure keeps it honest. Unmeasured counts as 1 so it still
-partitions.
-
-A batch fills until the summed cost reaches the budget `m_updateBudget` = `m_batchTimeUs` (200 µs) over
-`m_updateCost.nsPerItem()`, clamped to 1..4096. `m_updateCost`'s EMA is fed COST UNITS as its item count, **so
-`nsPerItem()` self-calibrates to "ns per cost unit".** There is no even-split term: **parallelism comes from the
-fan-out itself.**
-
-### The frame arena
-
-`m_updateArena` is claimed with an atomic bump that is **NEVER rolled back**, is pointer-stable during
-the pass, and is resized **only between passes** (jobs hold pointers into it) from last frame's use
-plus overflow, doubled (minimum 4096).
-
-A claim past the end **spills into a block of its own** (`m_updateArenaSpill`, allocated under a
-mutex — the rare path, since a burst such as a wave spawn or a camera swing is what gets there),
-pointer-stable like the arena and freed between passes once the arena has grown to cover it. The
-pass stays parallel; do not fall back to running the overflow serially on the submitting thread (on main that
-cost 20 ms on a burst frame). Batch jobs address nodes by POINTER, never by arena index, so arena and spill
-batches are the same to them.
-
-`updateSelf` emits children into `PerWorker` staging, and `submitEntityBatches` copies them into the
-arena in **ONE claim BEFORE the first submit.**
-
-> **Load-bearing, not an optimization:** a submit can execute its job INLINE on queue exhaustion, and
-> an inline child batch reuses the caller's staging slot — so nothing may read the staging pointer
-> once the first submit goes out.
-
-**Neither the batch job nor `updateSelf` ever fiber-waits**, which is what makes one `PerWorker`
-staging slot per worker sufficient; `updateBatchJob` holds a `ThreadLocalScope` to assert it.
-
-### What is safe inline
-
-A parent always finishes before its children, and all other writes land in the entity's own
-components:
-
-* scripts — DSL cross-entity access is parent → child writes and child → parent reads; **world radius
-  queries are the known open hole**
-* animator plus `setSkinningPalette` (disjoint regions)
-* dynamic-body pose reads
-* `RenderNode::setTransform` / the render push (into the batch job's own `RenderBatch`, flushed when the job
-  returns; `updateSelf` takes the batch, `batch.renderer()` serves the rest)
-* `SpatialIndex::updateEntry`
-* audio follow, particle and force emitter slots
-
-**The pass NEVER writes to box3d.**
-
----
-
-# Parallel entity spawning and destruction
-
-`Entity::create` / `Entity::destroy` are callable from worker jobs **CONCURRENTLY WITH EACH OTHER**,
-in the same frame window where main-thread spawning is legal — the entity-change drains and
-`game.update`, after the spatial/begin-frame joins. **Never during the parallel entity pass, the
-physics step, or present.**
-
-## `World::spawnBatch(span<SpawnRequest>, addRoots = true)`
-
-The sanctioned entry. **Templates resolve on MAIN** — the template, container, clip and audio caches
-are not job-safe — then a cost-grained parallelFor runs only the `Entity::create` calls (each under
-a per-prefab `ProfileScope`, nested in "Spawn batch"), and roots attach serially after the join.
-
-A request name **with an extension** resolves like `spawnAssetFile` with
-`overrideDefaultTransform = true` (position replaced, rotation composed onto the authored default,
-authored scale kept); a plain name resolves like `spawn()`. Results stay index-aligned with the
-requests, with a null entry for an unknown prefab.
-
-## `World::releaseBatch(vector<EntityPtr>&&)`
-
-Fans the releases — and so the `Entity::destroy` of every last reference — over a parallelFor ("Destroy batch").
-
-**A handle that is not the entity's LAST reference just decrements**, so callers drop every OTHER
-owner they mean to (the root list through `removeRootEntity`, so its roster callback stays serial;
-then rosters) **BEFORE this, on main** — only the teardown itself runs on workers.
-
-Users: the EntityChange Delete drain in `handleEntityChanges` (which moves the Delete handles out
-after the serial pass, so the teardown is one parallel batch), the Game load path's unit + shot
-despawn (`NpcSystem::despawnUnitsAndShots`), and **`World::clearRootEntities`** — the whole-world
-wipe (game teardown, exit-to-menu): it moves the root list out, clears the pending / global lists,
-fires NO removal notifications, and releases every root through this batch. A root some other
-holder still references survives it, so the teardowns drop their own `EntityPtr`s first.
-
-## What makes it safe, per resource
-
-Each seam locks ONLY create/destroy — **the parallel-pass hot paths stay lock-free.**
-
-| Resource | Protection |
-|---|---|
-| EntityAllocator, `treeAllocSize` / `treeNetworkCount` caches | Already lock-free / benign-race |
-| Spatial `registerEntry` / `unregisterEntry` | LOCK-FREE, and so are the `query*` beside them: the record pool's rows are `VirtualArray`s that never move (see "The record pool" in Spatial). The cull kick/join window still forbids registration. |
-| `OcclusionBuffer` add/remove | `m_occluderMutex` (PhysicsComponent spawn and resume) |
-| box3d body create/destroy | The Physics-module `g_bodyLifecycleMutex` |
-| Renderer transform slots, LOD state ranges, force / particle slots, solid-colour tint HITS, skinned despawns (queued, parked at beginFrame) | LOCK-FREE (RendererVK `Util/SlotAlloc.ixx`; see "The per-entity spawn allocators" in [RendererVK Scene.md](../RendererVK/Scene.md)) |
-| Renderer registries — mesh/material/instance-offset tables (adds AND releases), LOD groups, skinned bundles/palettes/job ranges | ONE RECURSIVE `Renderer::m_spawnMutex`; `spawnSkinnedNode` holds it over its bundle work |
-| A NEW solid-colour material | Its own `Renderer::m_solidColorMutex` (the texture upload must not run under the spawn mutex; order `m_solidColorMutex` → `m_spawnMutex`) |
-| `MeshDataManager` range alloc/free, `TextureManager` upload/free | Mutex each |
-| ForceSystem create/destroy | `m_createMutex`, plus `m_emitters` / `m_queries` RESERVED at initialize so growth never reallocates under a concurrent handle resolve |
-| ParticleSystem effect create/destroy/cache | Mutex held only for the map and vector work — the `.pfx` load, texture loads and renderer slot creation run outside it |
-| `ScriptHost::getOrLoad` | `m_loadMutex` (cacheKey canonicalization outside) |
-| ScriptEventManager listeners | A plain mutex; `fireEvent` SNAPSHOTS the dispatch list under it and invokes the scripts after releasing |
-| NetworkManager registration | A recursive `m_registerMutex`, taken only for a registration that gets an id: a LOCAL-INERT one (single player, client-local content: role None, or Client outside a replicated spawn) returns before it. See below. |
-| AudioSystem source list | `m_sourceMutex` over create/release/detach; the miniaudio teardown runs outside it |
-
-**NetworkManager detail.** A replicated tree's netIds must stay CONTIGUOUS, since clients adopt
-`base + cursor` in DFS order. So a SERVER tree spawn whose template carries **more than one**
-NetworkComponent (the lazy `treeNetworkCount` cache) holds that mutex across the WHOLE tree through
-`begin`/`endTreeRegistration` in `Entity::create`'s root overload; `registerEntity` re-locks
-recursively from inside. **Single-component trees — every unit and projectile prefab — mint
-atomically and spawn fully parallel even on the server.** Lock order is `m_registerMutex` BEFORE
-`m_entityMutex`.
-
-## Event safety
-
-`Entity::destroy` FIRST calls `ScriptComponent::detachListener`, whose unregister **WAITS for
-`ScriptEventManager::m_dispatching`** — `fireEvent`'s in-flight snapshot count — to drain before any
-component is torn down.
-
-A script `OnDestroy` firing a global event on one worker can therefore never reach a sibling another
-worker is mid-teardown. **The wait is only ever taken on the destroy path**, never from inside a
-dispatch: destroys are deferred requests, and `syncScriptDataLive`'s re-registration passes
-`waitForDispatches = false` (the default).
-
----
-
-# `World` (`Globals::world`)
-
-## Spawning and roots
+The batch calls (`spawnBatch`, `releaseBatch`) are in [Spawning.md](Spawning.md).
 
 * `spawn(name, transform)`, `spawnAssetFile(path, transform, overrideDefaultTransform = true)`,
   `createEmptyEntity(name)` — **archetype 0, NO components, so it cannot hold children.** A grouping
@@ -402,7 +198,7 @@ dispatch: destroys are deferred requests, and `syncScriptDataLive`'s re-registra
   `removeRootEntity` itself (reentrant `erase_if`); a remover that already deregistered just sees a
   no-op.
 
-## Caches
+### Caches
 
 Templates (`EntitySpawnTemplate` = archetype plus per-component `SpawnInfo` recipes), ObjectContainers,
 `CollisionCache`, clip assets keyed by global clip name (`m_clipAssets`: a `.clip` parse or an `.anm`'s FBX
@@ -418,7 +214,7 @@ prefab-recursion cycle guard.
 **`findLoadedContainer` is lookup-only and never imports**, which is what makes it safe from the
 off-main UI pass — an import creates renderer resources.
 
-## `EntityChange`
+### `EntityChange` — the deferred change queue
 
 A variant queue applied by `handleEntityChange(change, camera, viewportRect)`:
 
@@ -431,14 +227,15 @@ A variant queue applied by `handleEntityChange(change, camera, viewportRect)`:
 * **`SetEnabled`** rides the queue rather than calling `Entity::setEnabled` directly, because the
   widget pass runs OFF the main thread and `setEnabled` walks the subtree suspending physics bodies —
   box3d writes, main-thread-only.
+* **`SavePrefabText`** is the Entity Editor's save: its document is data, not an entity (`savePrefabText`, cycle-checked on the
+  text). With `updateInstances`, `respawnPrefabInstances` replaces every live instance from the rebuilt template, in place:
+  same pose, parent and sibling slot, the new one before the old one dies.
+* **`SaveAnimationClip`** is the Animation Editor's save and import: the text is parsed first (a broken clip is refused, not
+  written), written, registered under the file stem (`addClipFile`), and `reloadClipAsset` rebuilds that clip in every built
+  clip set IN PLACE — the `AnimationClip` objects keep their addresses, so players and blend spaces pointing at them play the
+  new keys next tick.
 
-* **`SavePrefabText`** is the Entity Editor's save: its document is data, not an entity (`savePrefabText`, cycle-checked on the text). With `updateInstances`,
-  `respawnPrefabInstances` replaces every live instance from the rebuilt template, in place: same pose, parent and sibling slot, the new one before the old one dies.
-* **`SaveAnimationClip`** is the Animation Editor's save and import: the text is parsed first (a broken clip is refused, not written), written, registered
-  under the file stem (`addClipFile`), and `reloadClipAsset` rebuilds that clip in every built clip set IN PLACE — the `AnimationClip` objects keep their
-  addresses, so players and blend spaces pointing at them play the new keys next tick.
-
-## Headless
+### Headless
 
 `setHeadless(true)` BEFORE any spawn makes `buildTemplate` emit only **Scene / Physics / Script /
 Network** components. Everything renderer-touching (Render, Animator, HumanoidAnimator, Light, Particle, Force),
@@ -448,7 +245,7 @@ dereferences the uninitialized renderer and no GPU resource is ever created.**
 Hull and Mesh collision still works: the Render node's container NAME is parsed textually and the
 geometry comes from the renderer-free `ensureCollisionSource` import.
 
-## Contact dispatch
+### Contact dispatch
 
 `World::handleContactEvent` is the physics contact callback, passed to `dispatchContactEvents` from
 main AFTER the spatial and begin-frame joins — **contact scripts query the index and can touch
@@ -459,9 +256,7 @@ renderer state.** It fires, for each side:
    on first touch and damages an enemy-team victim
 3. the script's `OnPhysicsEvent` (`ScriptComponent::firePhysicsEvent`)
 
----
-
-# Assets, prefabs and tint
+## Assets, prefabs and tint
 
 * **`AssetRegistry`** (`Globals::assetRegistry`) — `scanDirectory()` (paths relative to `Assets/`) registers
   ObjectContainers (`.oc`), clips (`.anm` entries, and `.clip` files by their stem — NOT parsed at the
@@ -476,9 +271,7 @@ renderer state.** It fires, for each side:
   per colour. Instances carry `materialIdx` per record, **so there are no shader or layout changes.**
   All Game prefabs author unique colours this way.
 
----
-
-# Script glue
+## Script glue
 
 Lives here, not in Script.
 
@@ -494,7 +287,7 @@ Lives here, not in Script.
   (XCU8) because dying ScriptComponents unregister from it — so the queue cannot simply die with
   its owner.
 
-## Thunk thread-safety
+### Thunk thread-safety
 
 Scripts tick on workers, every entry point under a `ThreadLocalScope`: **no thunk may wait.**
 

@@ -1,15 +1,35 @@
 # Script
 
-> Library documentation for `Code/Script`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
-> direction. The **DSL language reference** and DslCompiler usage are in
-> [`Docs/Context/DslCompiler/CONTEXT.md`](../DslCompiler/CONTEXT.md).
+Gameplay scripts: `ScriptHost` (compile to a DLL, hot reload with F6, the cooked build that links scripts into App), the
+`ScriptAPI.h` ABI between the engine and a script, the rules of persistent script data, fault containment, and the DSL subsystem
+(loader, transpiler, bindings registry, the `.dsl` file format).
+
+**Code:** `Code/Script/Public/` (`ScriptHost.ixx`, `ScriptAPI.h`, `ScriptCtxMacros.h`), `Code/Script/Private/ScriptHost.cpp`,
+`Code/Script/Private/DSL/`, `Code/Tools/AppScripts/` (the cooked build); the engine side in `Code/Entity/Private/`
+(`ScriptContext.cpp`, `ScriptEventManager.cpp`, `Components/ScriptComponent.cpp`).
+
+**See also:** [DslCompiler](../DslCompiler/CONTEXT.md) (the **DSL language reference** and the tool that authors a `.dsl`),
+[Entity](../Entity/CONTEXT.md) (script glue, thunk thread-safety), [ScriptEditorSim](../ScriptEditorSim/CONTEXT.md) (the editor's
+test tool).
+
+> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 **Scripts compile to real DLLs.** This library is the compile/load pipeline plus the DSL subsystem;
 it links File only, and knows nothing about the engine — no renderer, entity or input. The engine-side
 glue (`ScriptContext`, `ScriptEventManager`, `ScriptComponent`) lives in **Entity**.
 
 > **When Claude is asked for a script, author a `.dsl` through DslCompiler.** Never a `.scr`.
+
+## Contents
+
+| To change... | Section |
+|---|---|
+| Compiling, loading, hot reload, `cl` flags, PDBs | [`ScriptHost`](#scripthost-globalsscripthost) |
+| Scripts compiled into App (`SCRIPTS_STATIC`) | [The cooked build](#the-cooked-build-scripts_static-on-by-default) |
+| A new engine function for scripts, the `Entity` mirror, require slots, `ScriptData` layout, `OcArray` | [`ScriptAPI.h`](#scriptapih--the-hostdll-abi) |
+| Data fields, container mutation, `//@@require` | [The DSL rules](#the-dsl-rules) |
+| A script that crashes | [Fault containment](#fault-containment) |
+| The loader, the transpiler, the bindings registry, the file format | [The DSL subsystem](#the-dsl-subsystem) |
 
 ## The pipeline
 
@@ -24,7 +44,7 @@ file's content.
 
 ## `ScriptHost` (`Globals::scriptHost`)
 
-[ScriptHost.ixx:60](../../../Code/Script/Public/ScriptHost.ixx#L60) (the module is `Script`).
+[ScriptHost.ixx](../../../Code/Script/Public/ScriptHost.ixx) (the module is `Script`).
 
 * `getOrLoad(path, forceRecompile = false)` returns the cached module, compiling on first use. **On
   failure it returns null and KEEPS the previous build**, and first-time failures are cached so they
@@ -186,9 +206,9 @@ nothing to copy, and **the script never owns heap memory.**
   `elemSize` mismatch, **so a loop bounded by `count` never dereferences null.** Only POD element
   kinds get a span — Entity elements are refcounted handles and String elements are engine-owned
   strings.
-* **THE SPAN IS ONLY VALID WHILE THE ARRAY DOES NOT GROW.** See the container rule below.
+* **THE SPAN IS ONLY VALID WHILE THE ARRAY DOES NOT GROW.** See [the container rule](#the-container-mutation-rule).
 
-## The DSL
+## The DSL rules
 
 `self.<component>` access is gated by `//@@require`; the full language is documented in
 [`Docs/Context/DslCompiler/CONTEXT.md`](../DslCompiler/CONTEXT.md). Points that belong here:
@@ -242,7 +262,8 @@ mutates the module in place.
 ## Fault containment
 
 `OC_SCRIPT_FAULT_CONTAINMENT` at the top of
-[ScriptComponent.cpp](../../../Code/Entity/Private/Components/ScriptComponent.cpp), default 1. **Set it to 0 for
+[ScriptComponent.cpp](../../../Code/Entity/Private/Components/ScriptComponent.cpp), default 1 (0 on Linux, which has no SEH: a
+faulting script takes the process down). **Set it to 0 for
 raw calls, so faults crash normally and give clean dumps.**
 
 Every entry-point call goes through SEH-guarded invokers (`sehInvoke`) — plain `__try` / `__except`, no C++

@@ -8,7 +8,12 @@
 > in [`Docs/Context/Entity/Multiplayer.md`](../Entity/Multiplayer.md); the fuzzer that gates
 > wire changes is [`Docs/Context/NetFuzz/CONTEXT.md`](../NetFuzz/CONTEXT.md).
 
-Winsock UDP/TCP plus a reliable-UDP game protocol. Core-only; `Ws2_32` and `Bcrypt` are PRIVATE.
+Winsock UDP/TCP plus a reliable-UDP game protocol: deliveries and channels, acks and resends, fragments, the handshake,
+encryption, rate and abuse limits, bit-exact serialization, the TCP helpers, LAN / public address lookup and link simulation.
+Core-only; `Ws2_32` and `Bcrypt` are PRIVATE.
+
+**Code:** `Code/Network/Private/` — `Reliable` (`NetHost`), `Socket`, `Crypto` (`.ixx` + `.cpp`), `Serialization.ixx`,
+`Address.ixx`. The "Network" tweaks belong to the replication layer, not to this library.
 
 Partitions `:Address`, `:Serialization`, `:Socket`, `:Crypto` (nothing exported), `:Reliable`,
 re-exported from `Public/Network.ixx`.
@@ -165,7 +170,7 @@ Non-blocking, RAII movable handles. Winsock initializes lazily on first use.
 | `netGetExternalAddress(timeoutMs = 3000)` ([Socket.ixx:24](../../../Code/Network/Private/Socket.ixx#L24)) | The PUBLIC IPv4. A plain-HTTP GET to checkip.amazonaws.com and fallbacks — **the engine has no TLS, so HTTPS-only services are out**. **BLOCKING: background thread only.** The router must still forward the port for the endpoint to be reachable. |
 
 Both address helpers return port 0; callers fill in their own. They feed the main menu's host display
-— see [`Docs/Context/App/CONTEXT.md`](../App/CONTEXT.md).
+— see [`Docs/Context/App/Menu.md`](../App/Menu.md).
 
 ## Link simulation
 

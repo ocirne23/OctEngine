@@ -3,9 +3,18 @@
 > Library documentation for `Code/Animation`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
-CPU skeletal animation runtime. Core-only: it knows nothing about entities, assets or the GPU.
-It samples clips into a **bone palette** (one `mat4` per bone) and hands that out; somebody else
-uploads it.
+CPU skeletal animation runtime: the `.clip` format and its keyframes, key interpolation and reduction, retargeting by bone
+name, `AnimationPlayer` (crossfades, blend spaces, bone posing) and the `.apl` state machine. Core-only: it knows nothing
+about entities, assets or the GPU. It samples clips into a **bone palette** (one `mat4` per bone) and hands that out;
+somebody else uploads it.
+
+**Code:** `Code/Animation/Private/` — `ClipAsset`, `AnimationClip` (the clip types and `AnimationPlayer`), `StateMachine`
+(`.ixx` + `.cpp`), `Skeleton.ixx`, `BoneMath.ixx`.
+
+**See also:**
+
+* [Entity Components.md](../Entity/Components.md) — `AnimatorComponent` and the rigid-part bone models (CubeGuy's walk).
+* [UI Panels.md](../UI/Panels.md) — the Animation Editor.
 
 ## Where it sits in the pipeline
 
@@ -13,8 +22,8 @@ uploads it.
 |---|---|---|
 | Import a rig into a `Skeleton` | **File** (Assimp) | `SceneData::buildSkeleton` |
 | Import an FBX's tracks as `ClipAsset`s (by node name) | **File** (Assimp once, then its clip-only scene cache) | `ISceneData::importClipAssets` — [ISceneData.ixx](../../../Code/File/Private/ISceneData.ixx) |
-| Author / save `.clip` files | **UI** | The Animation Editor (see the [UI CONTEXT](../UI/CONTEXT.md)) |
-| Keep the rig's own skeleton copy | **RendererVK** | `ObjectContainer::m_skeleton` — [ObjectContainer.ixx:149](../../../Code/RendererVK/Private/ObjectContainer.ixx#L149) |
+| Author / save `.clip` files | **UI** | The Animation Editor (see [UI Panels.md](../UI/Panels.md)) |
+| Keep the rig's own skeleton copy | **RendererVK** | `m_skeleton` in [ObjectContainerState.ixx](../../../Code/RendererVK/Private/ObjectContainerState.ixx), read through `ObjectContainer::getSkeleton()` |
 | Cache clip assets by name, build clip libraries per skeleton + animator | **Entity** | `WorldState::getOrLoadClipAsset` / `getOrBuildClipSet` — [WorldState.ixx](../../../Code/Entity/Private/WorldState.ixx) |
 | Drive the player each frame from an `.apl` graph | **Entity** | `AnimatorComponent` |
 | Consume the palette for GPU skinning | **RendererVK** | `allocateSkinningPalette` / `setSkinningPalette` |
@@ -71,16 +80,7 @@ what the editor draws is what plays. The segment search is a binary search (`Ani
 EVERY key dropped since the last kept one, so the error cannot creep along a run of drops — and a channel that never moves keeps one key.
 Step and Smooth keys stay. The importer runs it by default (FBX bakes a key per frame).
 
-**Rigid-part models (no skin) are NOT in this library** — the box-limb character's bones and walk
-are Entity's `HumanoidAnimatorComponent` (and the parked `SceneAnimatorComponent`). The one thing they take from
-here is **`Animation:BoneMath`** ([BoneMath.ixx](../../../Code/Animation/Private/BoneMath.ixx)): the numeric kernels both
-share — `polyTrig` / `polyTrig4` (sin + cos by polynomial, scalar and SSE), `phaseTrig` (a 0..1
-phase folded onto the nearest quadrant axis, no CRT call), `phaseSin` (the sine alone, folded with
-`min` and sign bits so it has NO branch; error < 4e-6), and `ParentCompose`
-(`composeTransform(parent, local)` for many locals under one parent, prepared once, SSE).
-**All of it is inline code in the module interface**: it compiles into the caller, so the sharing
-adds no call. The `Transform` layout it relies on (32 bytes, two registers) is static_asserted
-there.
+### Retargeting
 
 **Retargeting is by BONE NAME**, done when a clip set is built: `buildAnimationClip` resolves every
 track against the target skeleton, so a rig in one file and its animations in others (Mixamo exports)
@@ -88,7 +88,7 @@ work. A track that names a node the skeleton does not have is left out of the ru
 
 ## `AnimationPlayer` — the runtime workhorse
 
-[AnimationClip.ixx:75](../../../Code/Animation/Private/AnimationClip.ixx#L75). One per animated entity. `tick(deltaSeconds)`
+[AnimationClip.ixx](../../../Code/Animation/Private/AnimationClip.ixx). One per animated entity. `tick(deltaSeconds)`
 once per frame, then read `getPalette()`.
 
 **The active source is either a single clip or a 1D blend space.** Switching sources CROSSFADES: the
@@ -161,7 +161,23 @@ source plays plus the blend axis — and then ticks the player.
 | `AnimationSet` | Named clip collection sharing one skeleton, with a name → index map. Owns its clips. |
 | `BlendSpace1D` | Samples kept sorted ascending by position; `addSample` inserts in order. |
 
+### Event detection
+
 Event detection handles wrap-around: `detectEvents` splits the interval across 1.0/0.0 when playback
-looped during the tick ([AnimationClip.ixx:155](../../../Code/Animation/Private/AnimationClip.ixx#L155)).
+looped during the tick ([AnimationClip.cpp](../../../Code/Animation/Private/AnimationClip.cpp)).
 A negative playback speed plays backward (the phase / time wraps the other way), and its events are tested over
 `[cur, prev)` with the wrap reversed, so a reversed walk fires each footstep once.
+
+## `BoneMath` — the kernels for rigid-part models
+
+**Rigid-part models (no skin) are NOT in this library** — the box-limb character's bones and walk
+are Entity's `HumanoidAnimatorComponent` (and the parked `SceneAnimatorComponent`), see
+[Entity Components.md](../Entity/Components.md). The one thing they take from
+here is **`Animation:BoneMath`** ([BoneMath.ixx](../../../Code/Animation/Private/BoneMath.ixx)): the numeric kernels both
+share — `polyTrig` / `polyTrig4` (sin + cos by polynomial, scalar and SSE), `phaseTrig` (a 0..1
+phase folded onto the nearest quadrant axis, no CRT call), `phaseSin` (the sine alone, folded with
+`min` and sign bits so it has NO branch; error < 4e-6), and `ParentCompose`
+(`composeTransform(parent, local)` for many locals under one parent, prepared once, SSE).
+**All of it is inline code in the module interface**: it compiles into the caller, so the sharing
+adds no call. The `Transform` layout it relies on (32 bytes, two registers) is static_asserted
+there.

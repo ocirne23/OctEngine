@@ -1,6 +1,15 @@
 # The frame UBO, tweak locks and push blocks
 
-> Part of the RendererVK documentation ([`Docs/Context/RendererVK/CONTEXT.md`](CONTEXT.md)) — read that first.
+> Part of the RendererVK documentation ([CONTEXT.md](CONTEXT.md)) — read that first.
+
+How a value gets from a tweak or the CPU into a shader: the registered frame UBO (`u_...` values, live or lockable), the tweak
+locks that bake values into the shaders as constants (and the per-shader reload), and the registered push blocks (`pc_...`).
+
+**Code:** `Code/RendererVK/Private/UboBlock.ixx`, `UboDeclaration.cpp`, `RendererUbo.cpp` (`registerUboValues`,
+`buildFrameUbo`), `RendererUboBake.cpp` (the locks), `PushBlock.ixx/.cpp`; `Assets/Shaders/Common/ubo.inc.glsl`.
+
+**See also:** [Settings](../Settings/CONTEXT.md) (the tweak registry, `TweakLock`), [Shaders.md](Shaders.md) (compile, the
+SPIR-V cache), [ShaderCost.md](ShaderCost.md) (what is hoisted to the UBO and why).
 
 ## The frame UBO and the tweak locks
 
@@ -17,6 +26,8 @@ list.addArray("views_mvp", NUM_UBO_VIEWS, [this](uint32 v) { return m_views[v].m
 ```
 **Moving a value between live and baked is editing its sources** - `UboLive` for the tweaks it reads, or back. Its name
 and its place stay: neither says live or lockable.
+
+### Where the values are registered: live, lockable, the frame state
 
 * **ONE function, by subject:** `Renderer::registerUboValues` (the end of `RendererUbo.cpp`) has a section per subject
   (the frame, Sky, Clouds, Shadows, Ray tracing, Fog, Ocean, Terrain, Terrain textures / tessellation / water, Rivers, Grass,
@@ -39,6 +50,9 @@ and its place stay: neither says live or lockable.
   Everything else a lambda computes itself from the params and getters. Then `evaluate()` runs every lambda once, in
   registration order (~600 virtual calls). CPU code that needs one of these values reads the frame state, never the
   block (`m_views[VIEW_CENTER].reprojClip`, `m_taaJitter`, `m_rainOcclusion`, `m_uboFrameIndex`).
+
+### Types and the generated GLSL
+
 * **The GLSL type comes from the lambda's return type** (`float`, `vec2/3/4`, `uint32` -> `uint`, `uvec4`, `mat4`;
   `bool` / `int` -> `float`, the way the shaders compare them). std140 packing in registration order; an array's element
   is a 16-byte multiple (vec4, uvec4, mat4). A lambda captures `[&]` over local references to members, or `this` -
@@ -51,6 +65,9 @@ and its place stay: neither says live or lockable.
   **`ubo.generated.glsl`** (no file), which `ubo.inc.glsl` includes. A copy for reading,
   `Assets/Local/Shaders/ubo.generated.glsl`, is written only by the first shader that really compiles after the
   declaration changed (a SPIR-V cache miss; `g_uboDeclarationCopyStale`), so a run served from the cache writes none.
+
+### Valid values, present-time values, push constants
+
 * **THE CPU GUARANTEES VALID VALUES; SHADERS DO NOT RE-GUARD THEM.** A lambda (or a push fill / lockable) returns unit
   directions (`u_sunDirection`, `u_skyUp`, the wind), floors and clamps (also the ones a tweak range already implies:
   the panel can type past a range), ordered start/end pairs, and DERIVED values for a guarded form (`<subject>_inv<X>`
@@ -68,7 +85,9 @@ and its place stay: neither says live or lockable.
   the GI probe debug's radius / mode (passes that bind no frame UBO), and the far-tree volume's geometry and bake
   settings (a bake reads the settings it STARTED with over many frames; the march the shown bake's - not the frame's).
 
-## The locks (`RendererUboBake.cpp`)
+## The tweak locks (`RendererUboBake.cpp`)
+
+### What can be locked
 
 **THE UNIT IS ONE VALUE, THE LOCK IS ONE TWEAK.** Settings' `TweakLock` (`Settings.Tweaks`) gives every tweak row its
 own locked state; `c_uboLockSections` (Layout.ixx) only names the lock SECTIONS whose rows can be locked ("Ray tracing"
@@ -79,6 +98,8 @@ locked" / "Locked") that sets all of them. A row in a section that feeds nothing
 size, a define with its own listener) has no button and is never read-only. `ETweakFlags::Runtime` rows have no lock
 (the sun direction / colour, the ambient, the up axis, the wind, the sun cycle tweaks at the top of "Sky" - which keep `sky_radiance`
 live).
+
+### When an entry is baked
 
 * **An entry's SOURCES are addresses** (its `list.add` arguments after the lambda), and every one is a
   `Globals::settings` member: Settings resolves it to the tweak row whose variable holds it
@@ -93,6 +114,13 @@ live).
   the compiler folds it: dead branches go, loops over constant counts unroll (`ao_spatial`'s radius, the composite's
   gather samples, the march steps), a single tonemapper path stays. Unbaked = the block member again. A change
   rebuilds ONLY the pipelines whose shaders name a changed entry (below).
+* A value that is not finite keeps the entry live (a const cannot spell it).
+* **Every row is LOCKED by default, and the state is not saved** (a panel click lasts for the run);
+  `--tweak "@lock/Fog=0"` unlocks a section for a run, `--tweak "@lock/Fog/Global Density=0"` one row (a profile run's
+  `-Tweaks` file can unlock them all for an A/B). A startup compiles the shaders ONCE, already baked.
+
+### Re-bake and the per-shader reload
+
 * **EVENT-DRIVEN, nothing is polled.** `registerUboLocks` (before `initPipelines`) registers the locks, the
   fields, and bakes ONCE, so the first compile is already baked. After that two events set `m_uboLocksDirty`:
   * a lock click (the lock's `onChange`; it also sets `m_uboResolveDirty`, so the entries re-resolve);
@@ -113,7 +141,10 @@ live).
   `UBO locks: rebuilt N pipelines, kept M` counts them. The include FILES are not re-checked in that mode, so a shader
   edit still needs F5. **A shader that reads a UBO value through a pasted name (`##`) would be missed - spell every
   `u_` name out.**
-* A value that is not finite keeps the entry live (a const cannot spell it).
+* The reload reads the shader files on main: it opens `FileSystem::AllowMainThreadIO`, like F5.
+
+### Where a baked constant costs more: `UBO_LIVE_<name>`
+
 * **`UBO_LIVE_<name>`** (generated for every entry: the block member under either name) reads ONE value from the
   block even while it is baked - for a site where the constant costs more than it saves (pipeline stats, every lock
   against none, then a single-lock bisect): `u_rt_giStrength` in the ocean (`water_scene.inc`, `ocean.fs`) and in
@@ -122,10 +153,6 @@ live).
   register moves are the allocator trading registers for spill at an equal demand** - they flip with whichever lock is
   on, so do not chase them.
 * The pipeline stats' last column (`Defines=`) names a variant by its defines, so a bisect matches variants exactly.
-* **Every row is LOCKED by default, and the state is not saved** (a panel click lasts for the run);
-  `--tweak "@lock/Fog=0"` unlocks a section for a run, `--tweak "@lock/Fog/Global Density=0"` one row (a profile run's
-  `-Tweaks` file can unlock them all for an A/B). A startup compiles the shaders ONCE, already baked.
-* The reload reads the shader files on main: it opens `FileSystem::AllowMainThreadIO`, like F5.
 
 ## Push blocks (`PushBlock.ixx`)
 
@@ -149,6 +176,9 @@ temporal / upsample). The others are still hand-written blocks with mirrored C++
   handles are bound (the pipeline's `registerPushFields`, before its first build).
 * The far-tree passes build `TreeVolumeParams` from the flat members with `TV_PUSH_VOL` (tree_volume.inc.glsl), so the
   helpers fold the baked ones.
+
+### When a push block re-bakes
+
 * **Same events as the UBO**: a lock click marks every block dirty with a re-resolve, a bakeable change marks it dirty.
   `update()` re-resolves if asked, evaluates and bakes; true = a const changed.
 * **Who updates when** (`Renderer::m_pushBlocks`, filled by `Renderer::registerPushFields`): a block with an `onRebake`

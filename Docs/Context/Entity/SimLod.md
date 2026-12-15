@@ -1,6 +1,21 @@
-# SIM LOD
+# SIM LOD: which entities tick, and how often
 
 > Part of the Entity documentation ([`Docs/Context/Entity/CONTEXT.md`](CONTEXT.md)) — read that first.
+
+How the World decides which entities are visited each frame and with which delta: distance tiers around the players (full
+rate, throttled, dormant), the visible set, zones, the gates for force bubbles and buoyancy, parking a far unit's body and
+waking it, and the background selection job.
+
+**Code:** `Code/Entity/Private/World.cpp` + `WorldState.ixx`, API in `Code/Entity/Public/World.ixx`, settings in
+`Code/Settings/Public/World.ixx`. Tweaks: "Game/Sim LOD", "Game/Sim LOD/Follows", "Game/Sim LOD/Stats".
+
+**See also:**
+
+* [UpdatePass.md](UpdatePass.md) — how the selected entities run as batch jobs, and `CullMode`.
+* [Game Units.md](../Game/Units.md) — the far tick that moves the unselected units.
+* [PhysicsComponent.md](../Physics/PhysicsComponent.md) — `park` / `unpark` and the buoyancy.
+
+## The tweaks
 
 `SimLodConfig` = `Globals::settings.world.simLod` (`Settings.World`, Code/Settings/Public/World.ixx; the World holds a
 const reference). "Game/Sim LOD" tweaks — per-process performance tuning, neither Saved nor Synced.
@@ -160,7 +175,7 @@ slots for the bubbles near a player. See [`Docs/Context/Force/CONTEXT.md`](../Fo
 The same shape as the bubble gate, for a DYNAMIC `PhysicsComponent` body: `simLodDelta` writes
 `PhysicsComponent::buoyant = dist <= buoyancyMaxTier` on every visited entity with one (always `true` outside the
 LOD). The component runs its own probe math on the pass while the flag is set (see Buoyancy per component in
-[`Docs/Context/Physics/CONTEXT.md`](../Physics/CONTEXT.md)), so the cost follows the near tiers: a body spawns with
+[`Docs/Context/Physics/PhysicsComponent.md`](../Physics/PhysicsComponent.md)), so the cost follows the near tiers: a body spawns with
 the flag off, a never-visited far spawn stays off, and the query-margin visit clears it on the way out. A static or
 kinematic body never pays the tier lookup.
 
@@ -212,9 +227,13 @@ Unselected units with orders are moved by the Game's FAR TICK instead (`GameUnit
   snapshot pose directly instead (roots only), so it re-enters the selection where the server has it.
   `World::simLodSelected` is public for exactly that.
 
+## Stats
+
 "Game/Sim LOD/Stats" shows live per-tier counts (per-worker staging counters summed after the join).
 
 ## The selection job
+
+### When it runs
 
 **The selection is a FIRE-AND-FORGET job** (`computeSelection`, `"Update selection query"`), submitted by
 `update()` the moment the pass's wait returns, once `selectionIntervalSec` of sim time has passed since the last
@@ -228,6 +247,8 @@ entry is indexed only at the next commit). The job sees positions one commit old
 query margin has to cover `selectionIntervalSec` of motion, and roots spawned meanwhile arrive through the pending
 list.
 
+### It owns the tier stamps
+
 **The job owns the tier stamps.** It opens a new `UpdateTier` generation (`SpatialIndex::advanceUpdateTiers`) and
 then, sphere by sphere, runs ONE PARALLEL traversal (`queryUpdateTiers` rides the index's frontier fan-out: it
 stamps each hit's tiers by distance band and returns the hits as a list per traversal chunk) followed by a
@@ -238,12 +259,16 @@ the result — the cull job stamps Main and Near only. Readers that run before t
 snapshot apply) may see a stamp mid-transition; a torn decision there is one coarse tick, never a crash (aligned
 32-bit stores).
 
+### The result, and what `update()` does on main
+
 Its `SelectResult` carries SUBMIT-READY nodes (deduped by the `UpdateRoot` stamp, Global roots skipped, order free)
 WITH their spatial handles, and is REUSED until the next job replaces it. What `update()` does on main
 (`"Update selection"`), touching NO entity — only the contiguous handle array and the two short lists: retire the
 pending roots a fresh result covers, swap-remove roots whose handle is no longer alive (`SpatialIndex::isAlive` — a
 slot reuse fails its generation), open the `VisibleRoot` generation and gather the always-visited roots plus the
 pending roots the result does not hold. The first LOD frame has no result and computes inline.
+
+### Root slice jobs
 
 **The per-root work runs on ROOT SLICE JOBS** (`"Update batch submit"` only kicks them, so the first batches start
 within microseconds and the workers are not idle while main walks lists): `submitRootSlices` hands the result's

@@ -3,11 +3,17 @@
 > Library documentation for `Code/Audio`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
-Links Core and Settings (the master volume tweak). Two third-party libraries, both PRIVATE —
-neither API leaks, because every public type holds an opaque `uint64` handle:
+Playing sounds in 3D: the output device and the mix, decoding WAV / FLAC / MP3, HRTF spatial sources, volume glides, the one
+shared reverb, the NaN guards, and `AudioComponent`. Links Core and Settings (the master volume tweak). Two third-party
+libraries, both PRIVATE — neither API leaks, because every public type holds an opaque `uint64` handle:
 
 * **miniaudio** — device, mixing, decoding. `MINIAUDIO_IMPLEMENTATION` lives in Engine.cpp.
 * **Steam Audio** (`phonon`) — HRTF binaural. Static `phonon(d).lib`.
+
+**Code:** `Code/Audio/Private/` — `System` (`AudioSystem`), `Engine` (the nodes), `Source`, `Buffer`, `Reverb.ixx`;
+`Code/Entity/Private/Components/AudioComponent.cpp`. Tweaks: "Audio/System", "Audio/Reverb".
+
+**See also:** [Game Sound.md](../Game/Sound.md) — the game's own sounds: cues, voice limits, ambience.
 
 ## `Globals::audio` (`AudioSystem`)
 
@@ -40,7 +46,9 @@ from script triggers on workers.
 | Mono | `ma_sound` → a per-source `BinauralNode` → endpoint |
 | Stereo, or `setRelative(true)` | Unspatialized passthrough (the node's `blend` atomic goes to 0) |
 
-`BinauralNode` ([Engine.ixx:37](../../../Code/Audio/Private/Engine.ixx#L37)) is a custom miniaudio node: stereo in,
+### The binaural node
+
+`BinauralNode` ([Engine.ixx:38](../../../Code/Audio/Private/Engine.ixx#L38)) is a custom miniaudio node: stereo in,
 downmixed to mono, `iplBinauralEffectApply`, binaural stereo out. Steam Audio processes **fixed
 `IplFrameSize` blocks (256 frames, ~5.3 ms at 48 kHz)** while the node graph asks for arbitrary frame
 counts, so input and output are staged through one-block FIFOs inside the node.
@@ -48,6 +56,12 @@ counts, so input and output are staged through one-block FIFOs inside the node.
 **The node's FIFOs outlive a sound.** A source keeps its node when it gets another buffer, and the FIFOs then still
 hold the last few milliseconds of the sound before. `setBuffer` raises `BinauralNode::flush`; the audio thread drops
 both FIFOs at its next block, so a new sound never starts with the end of the old one.
+
+The direction and blend are `oc::atomic<float>`s written by `updateSource` on the game thread and
+read by the audio thread. **Steam Audio does the HRTF direct path only** — no occlusion and no reflections; the
+reverb is the engine's own (see "The shared reverb and the distance filter").
+
+### Volume changes glide: set the values before `setBuffer`
 
 **Every volume change GLIDES over 20 ms** (`engineConfig.defaultVolumeSmoothTimeInPCMFrames`). miniaudio's default is
 0: a new volume is one step in the signal, and a step is a click - a source whose gain is set every frame (a fade,
@@ -59,11 +73,7 @@ a follow) then clicks at the frame rate, and the mix stutters. Two consequences:
   sound. `playOneShot` and `GameSound` follow this order.
 * A gain that is set again every frame never arrives exactly; it is always within one glide of the value.
 
-The direction and blend are `oc::atomic<float>`s written by `updateSource` on the game thread and
-read by the audio thread. **Steam Audio does the HRTF direct path only** — no occlusion and no reflections; the
-reverb is the engine's own:
-
-## No value that is not a number reaches the output
+## No value that is not a number reaches the output (the NaN guards)
 
 **One NaN is the end of the audio**: at the endpoint it is silence or a blast, and in the reverb - which feeds itself -
 it is in every sample from then on. Three guards (Engine.cpp), each for a case that happened or can:
@@ -113,7 +123,7 @@ the same place: a far sound is mostly its reverb, a near one mostly itself.
 * `setAttenuation(referenceDistance, maxDistance, rolloff)` is inverse-clamped: full volume inside
   the reference distance, no further attenuation past `maxDistance`.
 
-## Gameplay integration (lives in Entity)
+## `AudioComponent` and the DSL (lives in Entity)
 
 `AudioComponent` — `Component Audio` in a `.pre`. Each `Sound <alias>` entry holds one or more `Path`
 clips, each with its own `Volume` / `Pitch` / `Loop` / `Relative` / `ReferenceDistance` /
@@ -134,7 +144,7 @@ falloff off (`setAttenuation(1, max, 0)`: the distance is in the gain) — see
 [`Docs/Context/Game/Sound.md`](../Game/Sound.md).
 
 **DSL surface** — `self.audio.trigger(string alias)` and `self.audio.stop(string alias)`, registered
-in `registerScriptDslBindings` ([ScriptContext.cpp:336](../../../Code/Entity/Private/ScriptContext.cpp#L336)).
+in `registerScriptDslBindings` ([ScriptContext.cpp](../../../Code/Entity/Private/ScriptContext.cpp)).
 They lower to the `ctx->audioTrigger` / `ctx->audioStop` ABI thunks; `audioTrigger` takes an
 `overrideMask` (bit 0 position, bit 1 volume, bit 2 pitch) that the DSL binding passes as 0. Only the
 legacy NodeEditor's "Trigger Audio" node (`UI/Private/NodeEditor`) passes a real mask.

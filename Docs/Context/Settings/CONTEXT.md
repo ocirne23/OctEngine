@@ -1,7 +1,14 @@
 # Settings
 
-**Every tweak's value and the tweak registry.** Depends on Core only; Threading and Audio link it, so every library
-above them has it (most also link it directly).
+**Every tweak's value and the tweak registry**: how to add a tweak, react to its change (`Tweak::onChange`), the flags Saved / Synced /
+Runtime, the panel groups, the locks, the `--tweak` overrides, and where saved values live.
+
+**Code:** `Code/Settings/Public/` + `Code/Settings/Private/` (the table below).
+
+**See also:** [RendererVK's FrameUbo.md](../RendererVK/FrameUbo.md) (what a lock does: the bake into the shaders),
+[UI's Panels.md](../UI/Panels.md) (the Tweaks panel), [App's CommandLine.md](../App/CommandLine.md) (`--tweak`, `--tweaks`).
+
+Depends on Core only; Threading and Audio link it, so every library above them has it (most also link it directly).
 
 | Piece | File | What |
 |---|---|---|
@@ -13,9 +20,14 @@ above them has it (most also link it directly).
 Domains: Time, Render, World, Physics, Audio, Spatial, Network, Nav, Threading, Terrain, Clutter, Trees, Rocks, Ocean,
 Force, ParticleSystem, Weather, Hud, Input, App, Game.
 
+## Adding a tweak
+
+A field in the domain's struct (with its default) + one `Tweak::` line in its `register<X>`. A new domain = a module
+pair, a member in `EngineSettings`, an `export import` and a `register<X>` call in `registerAll`.
+
 ---
 
-# The model
+## The model
 
 * **ONE copy of every value: `Globals::settings`** (`EngineSettings`, init_seg `OC_SEG_SETTINGS` = `.CRT$XCA3`: built
   before every engine global, destroyed after them). Systems READ it directly (`Globals::settings.fog.density`, or a
@@ -44,18 +56,13 @@ Force, ParticleSystem, Weather, Hud, Input, App, Game.
 * **Startup order** (main): `installFileHooks` (`setFileIo` + `loadSaved`) → `Settings::registerAll()` (a Saved row
   takes its saved value as it registers, an override wins over it) → `Globals::time.bindSettings(Globals::settings.time)`.
 
-## Adding a tweak
-
-A field in the domain's struct (with its default) + one `Tweak::` line in its `register<X>`. A new domain = a module
-pair, a member in `EngineSettings`, an `export import` and a `register<X>` call in `registerAll`.
-
 ## Forward declarations (`Settings.fwd`)
 
 A default is a member initializer, so a default change rebuilds every importer of its domain module, and of the
 `Settings` umbrella. **A library INTERFACE that only names a settings type (a reference, a pointer, a parameter)
 imports `Settings.fwd` instead**, and its `.cpp` files import `Settings`: then a default change rebuilds those `.cpp`
 files only, not the library. RendererVK follows this rule;
-see "No `.ixx` imports Settings" in [`Docs/Context/RendererVK/CONTEXT.md`](../RendererVK/CONTEXT.md).
+see "No `.ixx` imports Settings" in [`Docs/Context/RendererVK/SourceLayout.md`](../RendererVK/SourceLayout.md).
 
 **The structs of a forward-declared domain sit in an `extern "C++" { ... }` block** (Render, Clutter, Threading): they
 attach to the global module, so the forward declaration and the definition are ONE type. MSVC mangles a
@@ -67,7 +74,7 @@ module-attached). To forward-declare another domain's types: wrap its structs th
 
 ---
 
-# The registry (`Settings.Tweaks`)
+## The registry (`Settings.Tweaks`)
 
 ```cpp
 Tweak::floatVar("Category/Sub", "Name", &s.variable, min, max, step, onChange, flags);
@@ -77,7 +84,7 @@ Tweak::intVar / boolean / color3 / float3 / ...
 **Pointers are non-owning: the variable must outlive the registration** (every one is a member of
 `Globals::settings`). **Identity is `"Category/Name"`.**
 
-## Groups
+### Groups (the panel's top folds)
 
 The panel's top folds are **groups**, NOT part of the category string: `TweakGroups::c_table` in
 Tweaks.ixx maps each ROOT category ("Sky" of "Sky/Clouds") to a group with a header colour —
@@ -85,7 +92,7 @@ Graphics / FX / System / Game — and a root listed nowhere lands in the trailin
 `Tweak::groups()` / `Tweak::groupIndexOf(category)` are the lookups the TweakPanel uses. **A new
 root category goes into that table**, otherwise it shows under "Other". Panel order = table order.
 
-## `ETweakFlags`
+### `ETweakFlags`: Saved, Synced, Runtime
 
 Optional last parameter after `onChange`, or `Tweak::ScopedFlags` RAII to flag a whole
 block. **Explicit per-call flags win over the block default** - except an explicit `None`, which does not opt out of
@@ -110,7 +117,7 @@ explicit flag, so a `ScopedFlags` default still applies to it. **To make a tweak
 locked): flag it `Runtime`. Its own UBO value being `UboLive` is not enough - any LOCKABLE value that also reads it
 keeps the row under the lock (`clouds_coverage` was live, but `clouds_upperCoverage` read the row too).
 
-## Locks
+### Locks (`Tweak::lock`)
 
 `Tweak::lock(name, categories, lockedByDefault, onChange)` → an id. A LOCK covers whole SECTIONS: each category it
 names and that category's subtree. A var belongs to the **nearest** lock category on its path (the longest match),
@@ -140,7 +147,7 @@ UBO value whose sources are all locked into the shaders (see "The frame UBO and 
 run, and `--tweak "@lock/<name>=0|1"` (a section) / `"@lock/<Category/Name>=0|1"` (a row) overrides it for a run.
 `saveFile` drops any `@lock/` line an older tweaks.cfg still holds.
 
-## Command-line overrides
+### Command-line overrides (`--tweak`, `--tweaks`)
 
 * **`--tweak "Category/Name=v [v v v]"`** (`setOverride`) works on any variable. It applies now or at
   the variable's registration; the snapshot is taken after the apply so it does not read as a change.
@@ -149,7 +156,7 @@ run, and `--tweak "@lock/<name>=0|1"` (a section) / `"@lock/<Category/Name>=0|1"
   and `//` comments. Later `--tweak` flags win over it.
 * `Assets/Scenarios/cpu-profile.tweaks` = the heavy GPU features off, for CPU-focused runs.
 
-## The IO hooks
+### The IO hooks and the saved values (`tweaks.cfg`)
 
 `setFileIo(read, write)`: this library cannot see File (it sits right above Core), so main injects
 `FileSystem::readFileStr` / `writeFileStr` (`installFileHooks` in `App/Session.ixx`, before `registerAll`). Saved values

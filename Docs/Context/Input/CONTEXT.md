@@ -1,9 +1,17 @@
 # Input
 
-> Library documentation for `Code/Input`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
-> direction. The testbed key bindings (`InputControls`, which lives in `Code/App`) are in
-> [`Docs/Context/App/CONTEXT.md`](../App/CONTEXT.md).
+The window thread and its event pump (`Core.Window`), how keyboard and mouse events reach the engine (the ImGui capture gate, the
+listeners), the translate / rotate / scale gizmo, VR controller input, and the fly cameras.
+
+**Code:** [Input.ixx](../../../Code/Input/Public/Input.ixx), [Input.cpp](../../../Code/Input/Private/Input.cpp),
+[GizmoController.cpp](../../../Code/Input/Private/GizmoController.cpp), `VrInput`, `FreeFlyCameraController`,
+`VRFreeFlyCameraController` in `Code/Input/Private/`; [Window.ixx](../../../Code/Core/Public/Window.ixx) and
+`Code/Core/Private/Window.cpp`. Tweaks: `Editor`, `Editor/Gizmo`.
+
+**See also:** [App's CONTEXT.md](../App/CONTEXT.md) (the testbed key bindings: `InputControls`, which lives in `Code/App`),
+[RendererVK's Frame.md](../RendererVK/Frame.md) (frame pacing), [UI's CONTEXT.md](../UI/CONTEXT.md) (viewport focus, the gizmo split).
+
+> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 Links UI (+ openxr_loader PRIVATE). `Globals::input` drains events; `Globals::vrInput` reads OpenXR.
 
@@ -13,7 +21,7 @@ on it.
 
 ## The window thread (`Core.Window`)
 
-[Window.ixx:26](../../../Code/Core/Public/Window.ixx#L26).
+[Window.ixx](../../../Code/Core/Public/Window.ixx).
 
 ### Why it exists
 
@@ -40,7 +48,7 @@ unlocking.
 The window thread is NOT spinning on the OS queue. It runs queued window ops, then calls the
 **idle-work hook** (`setIdleWork(work, wait, wake)`), which App wires to
 `jobSystem.tryRunOneHighJob` / `externalHelperWait` / `wakeExternalHelper`
-([main.cpp:71](../../../Code/App/main.cpp#L71)).
+([main.cpp](../../../Code/App/main.cpp)).
 
 > **High priority ONLY.** Normal and Low carry multi-second jobs — V3 terrain tiles, nav builds, the
 > UI widget pass — and one of those would stall the next frame's pump behind it.
@@ -50,7 +58,7 @@ The window thread is NOT spinning on the OS queue. It runs queued window ops, th
 nap.** The thread claims a reserved scheduler context through
 `jobSystem.registerExternalHelper()`, which is what gives it `PerWorker::local()` and profiling.
 
-### Marshalling
+### Marshalling (`runOnWindowThread`, the clipboard)
 
 `runOnWindowThread(op, wait = false)` executes at the next pump.
 
@@ -79,7 +87,7 @@ measured estimate.
 ### Pump timing
 
 **Owned by `Core.Time::beginFrame`**, not by Input — see
-[`Docs/Context/RendererVK/CONTEXT.md`](../RendererVK/CONTEXT.md) for the whole frame-pacing story.
+[`Docs/Context/RendererVK/Frame.md`](../RendererVK/Frame.md) for the whole frame-pacing story.
 
 The kick fires `Time/Input pump lead (ms)` (default 2.0) BEFORE the frame starts, so the window thread
 pumps while main still waits and **the events are at most one lead old when sampled**.
@@ -98,7 +106,7 @@ milliseconds.
 
 ## `Input::update` — the gate and the dispatch
 
-[Input.cpp:23](../../../Code/Input/Private/Input.cpp#L23). Runs on MAIN.
+[Input.cpp](../../../Code/Input/Private/Input.cpp). Runs on MAIN.
 
 1. `waitPumpDone()` under a `"Input wait pump"` Wait scope — this waits out the rare case where the
    window thread is still mid-pump.
@@ -134,12 +142,12 @@ Esc-cancels-edit via `WantTextInput`) or the Script Editor is focused.
 is GRABBED). **Exception: a left mouse-button UP always passes through while the viewport is
 grabbed**, to prevent a stuck mouse.
 
-What Esc does is the App session's escape-menu logic — see "The escape menu" in the App CONTEXT.
+What Esc does is the App session's escape-menu logic — see "The escape menu" in [App's Menu.md](../App/Menu.md).
 
 ## Listeners
 
 `addMouseListener()` / `addKeyboardListener()` / `addSystemEventListener()` return **move-only RAII
-handles** (`InputListenerHandle<T>`, [InputDef.ixx:59](../../../Code/Input/Private/InputDef.ixx#L59)) that unregister in
+handles** (`InputListenerHandle<T>`, [InputDef.ixx](../../../Code/Input/Private/InputDef.ixx)) that unregister in
 their destructor. There is no manual remove API.
 
 * Assign the callback slots through `->`. The listener object itself is owned by `Input` and is
@@ -156,9 +164,9 @@ directly. `isWindowHasFocus` follows the window focus events; `isMouseInWindow` 
 `wantMouseVisible` / `isMouseCaptured` are flags the App and UI set (`setMouseCaptured` means a tool
 such as the gizmo owns the left-drag).
 
-## `GizmoController`
+## `GizmoController` — the translate / rotate / scale gizmo
 
-[GizmoController.ixx:18](../../../Code/Input/Private/GizmoController.ixx#L18). Implements `IGizmo`, declared by
+[GizmoController.ixx](../../../Code/Input/Private/GizmoController.ixx). Implements `IGizmo`, declared by
 `UI.Gizmo`.
 
 **It lives in Input, not UI, because it needs mouse listeners and viewport focus** — main owns the
@@ -177,6 +185,9 @@ instance and hands it to the UI through the interface (`ui.setGizmo(&gizmo)`).
   grabbable, plus an outer circle about the view direction. **Scale** — three arms and a centre box, all UNIFORM
   (Entity scale is one float). An arm that points at the camera and an edge-on plane fade out and are not pickable.
   T/R/G bind to the modes in the testbed; the mode does not change while a drag is held.
+
+### The gizmo drag
+
 * **Dragging is ABSOLUTE, not incremental.** `beginDrag` snapshots the gizmo origin, the selected
   entity's parent world transform, the drag axis or plane normal, the grab hit point, and the start
   local transform — so there is no per-frame drift. A **right click during a drag puts the start transform back.**
@@ -190,10 +201,10 @@ instance and hands it to the UI through the interface (`ui.setGizmo(&gizmo)`).
   * While dragging, a label next to the cursor shows the offset, the angle or the factor.
 * The camera and viewport rect are captured in `update()`, so the **event-driven** drag can unproject
   without them being passed in.
-* A kinematic or static physics body does NOT follow a gizmo drag — see PhysicsComponent's
-  "the body owns the pose".
+* A kinematic or static physics body does NOT follow a gizmo drag — see "the body owns the pose" in
+  [Physics' PhysicsComponent.md](../Physics/PhysicsComponent.md).
 
-## VR
+## VR controllers (`VrInput`)
 
 `VrInput` (`Globals::vrInput`) — OpenXR controller input through `Core.VrSession`'s `IVrSession`, so
 Input and RendererVK stay unlinked.

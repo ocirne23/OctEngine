@@ -187,7 +187,7 @@ See [Procedural](Context/Procedural/CONTEXT.md), [RendererVK Terrain](Context/Re
 ## Trees
 
 See [Procedural Trees](Context/Procedural/Trees.md),
-far-tree volume in [RendererVK Vegetation](Context/RendererVK/Vegetation.md).
+far-tree volume in [RendererVK FarTrees](Context/RendererVK/FarTrees.md).
 
 * W5: profile and tune `R_near`, density and `TERRAIN_DATA_RES`; measure / amortise the far rebake
   (double-buffer, splat 1/N chunks per frame).
@@ -243,7 +243,7 @@ See [Procedural Rocks](Context/Procedural/Rocks.md).
 ## Clouds
 
 * RTX 2000 presets, a cirrus layer, weather coupling.
-* Cloud march speed (the time's breakdown: "THE MARCH'S TIME" in Clouds.md). Not tried yet: bake the off features
+* Cloud march speed (the time's breakdown: "The march's time" in [CloudPasses](Context/RendererVK/CloudPasses.md)). Not tried yet: bake the off features
   out as defines (vortex, eye light, flashes, the sun march while the map serves) - measure the TIME, not the registers;
   far clouds as a slowly updated panorama; a shorter "Detail distance" (the detail fetches are 9 - 14 %, a look trade
   past its range).

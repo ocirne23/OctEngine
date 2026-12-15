@@ -1,9 +1,15 @@
 # DslCompiler — command-line DSL → .dsl compiler
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
-> The ScriptHost side is in [`Docs/Context/Script/CONTEXT.md`](../Script/CONTEXT.md).
+The DSL language reference (syntax, directives, entry points, and every binding a script can call: `self`, `world`, `math`, `hud`)
+and the tool that turns DSL text into a `.dsl` script. The way to author `.dsl` scripts WITHOUT hand-writing the transpiled C++.
 
-The way to author `.dsl` scripts WITHOUT hand-writing the transpiled C++.
+**Code:** `Code/Tools/DslCompiler/main.cpp`; the language in `Code/Script/Private/DSL/`; the bindings in
+`Code/Entity/Private/ScriptContext.cpp` (`registerScriptDslBindings`).
+
+**See also:** [Script](../Script/CONTEXT.md) (ScriptHost, the ABI, the transpiler, the file format),
+[ScriptEditorSim](../ScriptEditorSim/CONTEXT.md) (the Script Editor driven by simulated keys).
+
+> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 You write only the DSL text; the tool validates it with the exact same loader the Script Editor uses,
 transpiles it, and writes the dual-purpose `.dsl` file — generated C++ on top, plus the
@@ -40,6 +46,7 @@ DslCompiler <input> [output.dsl] [--compile]
   the ScriptData size, the required-component mask and the event names; on failure cl's own error log
   prints and the exit code is 1. Side benefit: the DLL is mtime-stamped like an engine build, so the engine
   reuses it instead of recompiling. Use this as the final check after authoring a script.
+  **It needs a tree configured with `SCRIPTS_STATIC=OFF`** (the default ON build takes scripts from the binary and loads no DLL).
 * The tool initializes NO engine system; it exits via `_Exit` (global dtors assume the engine teardown order).
 
 ## Raw input format
@@ -206,7 +213,9 @@ Components (need `@require`; legal only on `self` — reach another entity's via
 * `self.audio` — `trigger(alias)`, `stop(alias)` (aliases from the .pre's Component Audio)
 * `self.particle` — `burst()`, `setEmitting(bool)`; member `emitting`
 * `self.force` — setters `setOutput/setReach/setFocus/setDistribution/setWidth/setTeam/setDirection/
-  setOffset/setCentered`; matching read members plus `appliedForce`/`pressure` (GPU readback, ~2 frames old).
+  setOffset/setCentered`; matching read members plus `appliedForce`/`pressure`: from the CPU pressure
+  bake by default, ~3 frames old; from the GPU readback, ~2 frames old, with `AnalyticReadback true` in the `Component Force` or
+  with the bake off (see Readbacks in [Force](../Force/CONTEXT.md)).
   No on/off — silence with `setOutput(0)`
 * `self.light` — member `lights` (writable `Light` sequence: `foreach ref Light l in self.light.lights`,
   `ifexist ref Light l in self.light.lights at i`), member `count`. `Light` struct members: `enabled`,

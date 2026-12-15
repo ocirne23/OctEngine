@@ -1,52 +1,81 @@
 # Rocks
 
-> Part of the Procedural documentation ([`Docs/Context/Procedural/CONTEXT.md`](CONTEXT.md)) — read that first.
+> Part of the Procedural documentation ([CONTEXT.md](CONTEXT.md)) — read that first.
 
-## Rocks
+Big rocks, fallen logs, stumps, snags and saguaro cacti: the SDF shape generator and its LOD chain, the `.rock` file grammar with its placement
+rules, how a rock stands on the ground, the preview and the "Rocks" tweaks.
+
+**Code:** `Code/Procedural/Private/RockGenerator.ixx` / `.cpp` (the shape, the mesh), `RockType.ixx` / `.cpp` (the `.rock` file), `RockSystem.ixx` /
+`.cpp`; assets `Assets/Rocks/*.rock`. Tweaks: "Rocks", "Rocks/World", "Rocks/Material" (`Settings.Rocks`).
+
+**See also:** [TreeWorld.md](TreeWorld.md) (where rocks are placed: ROCK RECORDS, world mode, colliders),
+[TerrainMaterial.md](../RendererVK/TerrainMaterial.md) (RendererVK: the rock material, `LitRock`), [Clutter.md](Clutter.md) (small stones),
+[CONTEXT.md](CONTEXT.md) (the generated-mesh cache).
+
+## Overview: rocks, dead wood, cactus
 
 "Rocks" tweaks. `RockSystem` loads every `Assets/Rocks/*.rock` type and generates its variants for the WORLD (rock
-records in TreeWorld, pieces in TreeSystem's world set - see "World records" / "World mode" under Trees
-([Trees.md](Trees.md)), including the far volume) and an optional PREVIEW. Rocks are BIG objects (~1-22 m); small
-stones are the GROUND CLUTTER (see "Ground clutter" ([Clutter.md](Clutter.md)): its pebbles reuse the rock SDF
-generator). The type sets the SHAPE only; the colour comes from the climate's terrain bedrock material (RendererVK
-"The rock material", `LitRock`). **DEAD WOOD** is rock types too - `Shape Trunk` + `Surface Wood` ("DEAD WOOD"
-below): fallen logs, stumps and snags through the same records, LOD chains, far volume and placement rules, wearing an
-existing tree species' bark texture (no procedural wood noise). So is the **CACTUS** - `Shape Cactus` + `Surface
-Cactus` ("CACTUS" below): a ribbed saguaro in the type's own colours.
+records in TreeWorld, pieces in TreeSystem's world set - see "World records" / "World mode" in
+[TreeWorld.md](TreeWorld.md), including the far volume) and an optional PREVIEW. Rocks are BIG objects (~1-22 m); small
+stones are the GROUND CLUTTER ([Clutter.md](Clutter.md): its pebbles reuse the rock SDF generator).
 
-### The model: an SDF per variant, meshed into a regular LOD chain
+The type sets the SHAPE only; the colour comes from the climate's terrain bedrock material ("The rock material",
+`LitRock`, in [TerrainMaterial.md](../RendererVK/TerrainMaterial.md)).
+
+* **DEAD WOOD** is rock types too - `Shape Trunk` + `Surface Wood` ("DEAD WOOD" below): fallen logs, stumps and snags
+  through the same records, LOD chains, far volume and placement rules, wearing an existing tree species' bark texture
+  (no procedural wood noise).
+* So is the **CACTUS** - `Shape Cactus` + `Surface Cactus` ("CACTUS" below): a ribbed saguaro in the type's own colours.
+
+## The model: an SDF per variant, meshed into a regular LOD chain
+
+### The shape (`buildRockShape`, `rockSdf`)
 
 `buildRockShape(type, seed, shape)` (RockGenerator.cpp) makes every random decision of a variant ONCE into a
 `RockShape` (blocks, fracture planes, split plane, pits, strata / noise parameters), at a nominal size of 1 (the
-longest axis; the instance scale makes metres). `rockSdf(shape, p)` is then a pure function: the point WARPED by
-low-frequency noise (`Warp`: flat faces bulge, straight edges bend), the union of the superellipsoid blocks (smooth
-min, small k: a pile's joints stay concave) - or, for `Shape Pillar`, the standing pillars (`pillarSdf`, "THE PILLAR"
-below) -, cut by the planes (smooth max, `Round` / 2), minus the split slab - all built `Erosion` SMALLER and the
-field then grown by it (a Minkowski rounding: every convex edge and corner a radius-`Erosion` round, the size kept;
-without it the shapes read as cubes) - plus the strata (grooves + a per-layer step), minus the fbm / ridged noise,
-minus the pit spheres. The erosion is capped at 80 % of the body's thinnest half-axis. **CPU only**: nothing
-evaluates the field on the GPU (GPU tessellation onto it was dropped: regular mesh LODs instead). The field lives in
-the SHAPE frame (body centred); the meshes in ROCK-LOCAL space, the lowest point at y = 0 (`originY`) - a TRUNK's
-ground line instead (`RockShape::groundY`: a log's underside, a stump's base), its roots and root plate below.
+longest axis; the instance scale makes metres). `rockSdf(shape, p)` is then a pure function:
+
+* the point WARPED by low-frequency noise (`Warp`: flat faces bulge, straight edges bend),
+* the union of the superellipsoid blocks (smooth min, small k: a pile's joints stay concave) - or, for `Shape Pillar`,
+  the standing pillars (`pillarSdf`, "THE PILLAR" below) -,
+* cut by the planes (smooth max, `Round` / 2), minus the split slab - all built `Erosion` SMALLER and the field then
+  grown by it (a Minkowski rounding: every convex edge and corner a radius-`Erosion` round, the size kept; without it
+  the shapes read as cubes) -
+* plus the strata (grooves + a per-layer step), minus the fbm / ridged noise, minus the pit spheres.
+
+The erosion is capped at 80 % of the body's thinnest half-axis. **CPU only**: nothing evaluates the field on the GPU
+(GPU tessellation onto it was dropped: regular mesh LODs instead). The field lives in the SHAPE frame (body centred);
+the meshes in ROCK-LOCAL space, the lowest point at y = 0 (`originY`) - a TRUNK's ground line instead
+(`RockShape::groundY`: a log's underside, a stump's base), its roots and root plate below.
+
+### The mesh (`generateRockVariant`)
 
 `generateRockVariant`: surface nets over the shape's bounds (`Rocks/Grid resolution` x the type's `Resolution` cells
 along the longest axis, clamped 16..256; default 32). When the body reaches the grid's outer border (the bounds are a
 guess, and the superellipsoid field is no exact distance, so a large `Erosion` on a thin axis grows the body past
 them) the bounds grow by 15 % per side and it meshes again, up to 4 attempts - otherwise the mesh is OPEN at the
 border. Every vertex is projected onto the field (2 Newton steps) and shaded from its gradient: the FULL mesh, CPU
-working data only (never uploaded). Each vertex also takes its **CAVITY** (`rockCavity`: five field taps out along
+working data only (never uploaded).
+
+Each vertex also takes its **CAVITY** (`rockCavity`: five field taps out along
 the normal, SDF occlusion - 1 = open, 0 = deep in a crevice) into `texCoords.x`: a rock has no uv, so the u channel
 carries it to the rock vertex shader (AO, and where the ground cover gathers). The far volume's occupancy grid
 (`RockVariant::density`, `ROCK_DENSITY_RES`^3 = 16^3 over the rock-local box) is sampled from the field here too.
+
+Every variant generates on its own Low job ("Rock generate"), through the generated-mesh cache
+(`Local/Rocks/Meshes/<name>_v<n>.rockmesh`, keyed by the file's text, the grid resolution and the variant seed).
+
+### The LOD chain
+
 **THE LOD CHAIN** (`RockVariant::lods` / `lodError`, up to `ROCK_MAX_LODS` = 4): `meshopt_simplify` of the full mesh
 to the type's `Lod` triangles (level 0), then a quarter per level down to `ROCK_LOD_MIN_TRIANGLES` (24), **each level
 from the FULL mesh** (its error - in rock-local units, for RendererVK's screen-space-error pick - is then against the
 true surface, not accumulated); a level that is not clearly smaller (>= 90 % of the previous) ends the chain. The
-winding is fixed by the signed volume (`orientOutward`: counter-clockwise outward). Every variant generates on its own
-Low job ("Rock generate"), through the generated-mesh cache (`Local/Rocks/Meshes/<name>_v<n>.rockmesh`, keyed by the
-file's text, the grid resolution and the variant seed).
+winding is fixed by the signed volume (`orientOutward`: counter-clockwise outward).
 
-### `.rock` — type asset (`Assets/Rocks/*.rock`, `loadRockType`)
+## `.rock` — type asset (`Assets/Rocks/*.rock`, `loadRockType`)
+
+### The grammar
 
 Keys and enum values are case-insensitive. The SHAPE keys (Shape .. Resolution, `readRockShapeKeys`) are shared with
 the clutter's pebbles.
@@ -99,7 +128,7 @@ RockType <name>
 	Resolution x (x "Rocks/Grid resolution" for this type, 0.5..8: thin features - strata, a spire's tip, a log's
 	        thickness - need the cells)
 	Align (0 upright .. 1 follows the ground's normal; default 1 - the preview reads it too)
-	Placement (a world RULE - "ROCK RECORDS" under Trees ([Trees.md](Trees.md)). ANY NUMBER of blocks: their densities
+	Placement (a world RULE - "ROCK RECORDS" in TreeWorld.md. ANY NUMBER of blocks: their densities
 	        ADD, so a type gets a rule for everywhere plus one per climate it is common in. A block without a
 	        Density > 0 is dropped)
 		Density (per ha at full fit)
@@ -110,7 +139,7 @@ RockType <name>
 		        `Slope 0 0 0.12 0.5`)
 		Altitude min max (m above the local water; default 1.5 up)
 		Crag (0..1: only where the terrain shows bedrock) · Talus (0..1: only at the foot of a steep slope)
-		THE GROUND AROUND THE ROCK - density multipliers, default 1 ("ROCK RECORDS" ([Trees.md](Trees.md)) has the
+		THE GROUND AROUND THE ROCK - density multipliers, default 1 ("ROCK RECORDS" in TreeWorld.md has the
 		        measures):
 		Plains x (flat ground: nothing steep within ~20 m, "Rocks/World/Rugged slope start / full". 0: never there)
 		Rugged low high (rugged ground: at the LOW end of the heights within ~20 m - a cliff's bottom, the foot of
@@ -127,14 +156,22 @@ RockType <name>
 		Cluster size coverage (m, 0..1: patches)
 ```
 
-Every length is a fraction of the nominal size 1. Placeholders: `Boulder`, `Block` (a rounded block, 6 fractures),
-`Slab` (flat, strata; common in the savanna), `RiverBoulder` (in river beds, fast water), and two `Shape Pillar`
-types: `Pinnacle` (limestone spires, 1-4.5 m, alone or up to 3 merged at the base, vertical flutes; a hot desert,
-flat ground, dense fields; `Align 0`) and `Monolith` (a weathering pillar, 10-22 m: a narrow foot, widest above the
-middle, deep strata, a blocky section; flat-ish ground only, away from rugged ground (`Rugged 0`, `Valley 0`), a few
-together and then none for a long way; `Align 0`, `Resolution 2.5`, `Lod 6000`); `Cactus` (a saguaro, 4-12 m, 14
-ribs, 1-4 arms; the hot desert only - the terrain's dune-sand climate box, 20 C up / 0..300 mm, `ClimateWidth 0.015`:
-the default width's Gaussian tail reaches ~300 mm past the box, into the grassland -, flat-ish ground, loose stands; `Align 0`, `Resolution 6`, `Lod 6000`).
+Every length is a fraction of the nominal size 1.
+
+### The placeholder types
+
+* `Boulder`, `Block` (a rounded block, 6 fractures), `Slab` (flat, strata; common in the savanna), `RiverBoulder` (in
+  river beds, fast water).
+* Two `Shape Pillar` types: `Pinnacle` (limestone spires, 1-4.5 m, alone or up to 3 merged at the base, vertical flutes;
+  a hot desert, flat ground, dense fields; `Align 0`) and `Monolith` (a weathering pillar, 10-22 m: a narrow foot,
+  widest above the middle, deep strata, a blocky section; flat-ish ground only, away from rugged ground (`Rugged 0`,
+  `Valley 0`), a few together and then none for a long way; `Align 0`, `Resolution 2.5`, `Lod 6000`).
+* `Cactus` (a saguaro, 4-12 m, 14 ribs, 1-4 arms; the hot desert only - the terrain's dune-sand climate box, 20 C up /
+  0..300 mm, `ClimateWidth 0.015`: the default width's Gaussian tail reaches ~300 mm past the box, into the grassland -,
+  flat-ish ground, loose stands; `Align 0`, `Resolution 6`, `Lod 6000`).
+* The dead wood: below.
+
+## The pillar (`Shape Pillar`)
 
 **THE PILLAR** (`pillarSdf`, RockGenerator.cpp): in its block's frame a superellipse section whose width follows the
 profile spline over the height; first-order distance (r - width) / |gradient|. It has no bottom: it runs on below its
@@ -143,7 +180,9 @@ leaning pillar and the warp cannot open a gap under a foot), so the mesh's lowes
 only has to cover the ground's own unevenness. The top is the block's top plane. Erosion: the width - e, the top - e,
 the floor + e, then the field grown by e (a spire's tip ends as a round of radius ~e).
 
-### DEAD WOOD (`Shape Trunk`, `Surface Wood`)
+## DEAD WOOD (`Shape Trunk`, `Surface Wood`)
+
+### The dead-wood types
 
 Placeholders: `FallenLog` (4.8-14.4 m, lying, snapped or uprooted - a root plate in 35 % - stubs, sometimes hollow;
 `Bark Oak`); the SNAPPED pieces of a fallen tree, 2.4-7.2 m: `SnappedLog` (its BASE HALF, both ends long splintered
@@ -151,6 +190,8 @@ breaks, `Break 4 4`, no root plate) and `SnappedTop` (its UPPER HALF - the top h
 `Stump` (its roots' span 1-2.2 m, hollow in 30 %; `Bark Oak`); `Snag` (a standing dead tree, 5-14 m, its top broken;
 `Bark Pine`, tinted cool); all `Forest 0 1`, in patches. Full fallen logs are kept rarer (Density 4) than the pieces
 (3 each).
+
+### Shape and wood data
 
 * **THE FIELD** (`trunkSdf` / `trunkBodySdf`, RockGenerator.cpp; the random decisions in `buildTrunk`): block 0 is the
   trunk with its axis along the block's Y - turned onto the shape's X when it lies (shape Y -> block -X: the block's x
@@ -173,8 +214,11 @@ breaks, `Break 4 4`, no root plate) and `SnappedTop` (its UPPER HALF - the top h
   and across that part - into the mesh's TANGENT; along in units of the part's BASE CIRCUMFERENCE (the bark
   texture's v, as on a tree branch; each limb offset), across in nominal units - and its BARK cover (smoothstep(0.68,
   0.86, the distance from the part's axis / its radius there): the outer skin is bark, the cuts, the hollow and a
-  splinter's inner face are not) into texCoords.y as 1 + it. The rock shader's wood path reads both (RendererVK "The
-  rock material", DEAD WOOD).
+  splinter's inner face are not) into texCoords.y as 1 + it. The rock shader's wood path reads both ("The
+  rock material", DEAD WOOD, in [TerrainMaterial.md](../RendererVK/TerrainMaterial.md)).
+
+### The bark material and the ground it covers
+
 * **THE BARK** is the type's MATERIAL (`RockSystem`: `Type::woodMaterial`): the `Bark` species' bark, generated from
   `Trees/<Bark>.tree` (`generateBarkImages`) x the `Color` tint, mipped (`buildBarkMips`) and BC1 / BC5-compressed in a
   Low job per wood type (`loadBark`, job "Rock bark", kicked with the variant jobs in the same counter), uploaded in
@@ -186,13 +230,13 @@ breaks, `Break 4 4`, no root plate) and `SnappedTop` (its UPPER HALF - the top h
 * **THE GROUND IT COVERS** (`rockFootprint(desc)`, from the type - TreeWorld places records without the meshes): a
   CAPSULE along rock-local X (a lying trunk: its half length and thickness; a standing one: its base and roots'
   reach; any other rock: a disc of half its size), x the record's scale, turned by its yaw. The trees keep out of it
-  (World records, ROCK RECORDS ([Trees.md](Trees.md))); the clutter's floor map treats dead wood as a TRUNK
+  (World records, ROCK RECORDS ([TreeWorld.md](TreeWorld.md))); the clutter's floor map treats dead wood as a TRUNK
   (`TreeWorld::FloorType` kind 3: the trunk proximity around the capsule, occupied inside it).
   `RockFootprint::flat` (the widest horizontal extent / the longest axis) scales `groundTransform`'s footprint (a
   snag's is its thin base, not its height; Pinnacle's and Monolith's too - they sank too deep on a slope otherwise).
-* **WHERE** (`Forest`, ROCK RECORDS ([Trees.md](Trees.md))): the trees' own expected density at the record.
+* **WHERE** (`Forest`, ROCK RECORDS ([TreeWorld.md](TreeWorld.md))): the trees' own expected density at the record.
 
-### CACTUS (`Shape Cactus`, `Surface Cactus`)
+## CACTUS (`Shape Cactus`, `Surface Cactus`)
 
 * **THE FIELD** (`cactusSdf`, RockGenerator.cpp; the random decisions in `buildCactus`): every part is a CHAIN of LIMBS
   - round cones - each blended with a fillet half its radius wide, the whole cut flat at the ground line (`groundY`,
@@ -210,15 +254,15 @@ breaks, `Break 4 4`, no root plate) and `SnappedTop` (its UPPER HALF - the top h
   stem's one horizontal vector, an arm's the normal of its (out, up) plane) and continue their `Limb::along0`, so the
   ribs and the areole rows run on across the joints and the bend.
 * **THE SKIN DATA**: the WOOD coordinates (`woodCoords`: the nearest limb's along / across, no cut faces) in the
-  TANGENT, and texCoords.y = 3 + the rib count / 100 - the rock shader's cactus path (RendererVK "The rock material",
-  CACTUS) finds the rib crests from the angle around the limb.
+  TANGENT, and texCoords.y = 3 + the rib count / 100 - the rock shader's cactus path ("The rock material",
+  CACTUS, in [TerrainMaterial.md](../RendererVK/TerrainMaterial.md)) finds the rib crests from the angle around the limb.
 * **THE MATERIAL** (`RockSystem`, the type's `ownMaterial`): a 1 x 2 sRGB texture made in `finishLoad` - the skin
   (`Color`) in row 0, the spines (`Color2`) in row 1. The far volume takes it as a solid in its own colour
   (`WorldType::ownAlbedo`: the two mixed 92 / 8, linear).
 * **THE GROUND IT COVERS** (`rockFootprint`): the stem (radius = Aspect x / 2 of the normalized aspect); the arms stand
   clear. The clutter's floor map counts it as a rock (kind 2).
 
-### A rock on the ground (`RockSystem::groundTransform`)
+## A rock on the ground (`RockSystem::groundTransform`)
 
 **ONE rule for the preview and the world** (`spawnPreview`, TreeSystem's `placeRock`), a pure static function - a
 rock FOLLOWS THE GROUND, it does not stand upright. Input: the terrain height at the rock's centre and at four points
@@ -233,32 +277,41 @@ rock FOLLOWS THE GROUND, it does not stand upright. Input: the terrain height at
 * The strata, the up-facing pits and a pile's stacking turn with the rock. A type that must stay vertical on a slope
   sets `Align` below 1 in its file (`Pinnacle`, `Monolith`, `Snag` and `Cactus`: `Align 0`; `Stump`: 0.3).
 
-### The preview
+## Loading, the preview and the "Rocks" tweaks
+
+### Loading (`Rocks/Enabled`, `Reload types`, `Grid resolution`)
 
 `Rocks/Enabled` (default on) loads every type (name-sorted) and generates its variants - one Low job each, in the
 BACKGROUND (`m_genInFlight` polled per frame: a synchronous generation stalls main for seconds in Debug) - then, once
 all are done, uploads each variant as ONE `RenderMesh` with its levels (`Variant::mesh`; with 2+
 levels its GPU LOD chain too). Disabling frees everything (an enable re-reads the files).
 
+`Reload types` re-reads the files (a new `typesRevision`); `Respawn preview` re-places in front of the camera; `Grid
+resolution` regenerates the MESHES only (`clearMeshes` + `kickGeneration`: the types stay as read, so the revision and
+TreeWorld's placement stay too; only the world generation changes).
+
+After the upload the variants' CPU meshes are
+freed (`finishLoad`; the density grid and the shape numbers stay) - except the LOD chain's LAST level's positions and
+indices (`Variant::collisionPositions` / `Indices`, served as `WorldVariant::collisionPositions` / `Indices`): TreeSystem's
+world colliders build a BVH from it ([TreeWorld.md](TreeWorld.md), World mode, THE COLLIDERS). RT sees the rocks through
+the chain's one BLAS.
+
+### The preview (`Show preview`)
+
 `Show preview` (default off) spawns one ROW per type in front of the camera, one rock per variant (random scale in
 the type's range, random yaw, on the ground by `groundTransform`; `Seed`, `Spacing`), as plain `RenderNode`s on the
-chain's LEVEL 0, pushed every frame: **the cull picks each rock's level** (RendererVK "Mesh LODs", the "LOD" tweaks -
+chain's LEVEL 0, pushed every frame: **the cull picks each rock's level** ("Mesh LODs" in [Streaming.md](../RendererVK/Streaming.md), the "LOD" tweaks -
 `Force LOD` shows one level, `Max error (px)` moves the switches). `Preview shading`: **Rock material** (default;
 `EPipelineIndex::LitRock` - the climate's terrain bedrock, snow, ground cover and contact band, "Rocks/Material"
-tweaks, RendererVK CONTEXT "The rock material") or **Flat grey** (`LitOpaque`: the shape alone). **The rows ignore
+tweaks, "The rock material" in [TerrainMaterial.md](../RendererVK/TerrainMaterial.md)) or **Flat grey** (`LitOpaque`: the shape alone). **The rows ignore
 every placement rule** (they stand wherever the camera looks, a hillside too): judge placement with the preview off.
+
+### The world tweaks (`Rocks/World`)
 
 **`Rocks/World`**: `Enabled` (default on: rock records in TreeWorld + rock types in TreeSystem's world set - they need
 "Trees/World/Enabled", "Trees/Enabled" and the terrain too), `Density scale` (1.2: x every type's placement density),
 `Rugged slope start / full` and
 `Valley relief start / full (m)` (what the types' `Plains` / `Rugged` / `Valley` mean - `RockWorldDesc` in
-Settings.Rocks, see ROCK RECORDS ([Trees.md](Trees.md)); every change regenerates the record chunks). The system
+Settings.Rocks, see ROCK RECORDS ([TreeWorld.md](TreeWorld.md)); every change regenerates the record chunks). The system
 serves the world through `worldEnabled()` / `worldRules()` / `typesRevision()` / `worldTypes()` /
 `worldGeneration()` / `setMeshUser` (called right before the world types' meshes are freed).
-
-`Reload types` re-reads the files (a new `typesRevision`); `Respawn preview` re-places in front of the camera; `Grid
-resolution` regenerates the MESHES only (`clearMeshes` + `kickGeneration`: the types stay as read, so the revision and
-TreeWorld's placement stay too; only the world generation changes). After the upload the variants' CPU meshes are
-freed (`finishLoad`; the density grid and the shape numbers stay) - except the LOD chain's LAST level's positions and
-indices (`Variant::collisionPositions` / `Indices`, served as `WorldVariant::collisionPositions` / `Indices`): TreeSystem's
-world colliders build a BVH from it (Trees.md, World mode, THE COLLIDERS). RT sees the rocks through the chain's one BLAS.

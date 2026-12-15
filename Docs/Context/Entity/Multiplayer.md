@@ -2,8 +2,21 @@
 
 > Part of the Entity documentation ([`Docs/Context/Entity/CONTEXT.md`](CONTEXT.md)) — read that first.
 
+The replication layer: who owns an entity, what the server sends (snapshots, spawns, events), what a client sends (claims),
+how claims are validated and how a client corrects its bodies, ownership transfer, the session and the headless server.
+
 `Entity:NetworkManager` (`Globals::networkManager`) plus `NetworkComponent` (ID 8). The full wire format is the
-comment at the top of `NetworkManager.ixx`.
+comment at the top of `NetworkManagerState.ixx`.
+
+**Code:** `Code/Entity/Private/NetworkManager.cpp` + `NetworkManagerState.ixx`, `Code/Entity/Public/NetworkManager.ixx`,
+`Code/Entity/Private/Components/NetworkComponent.cpp`. Tweaks: "Network" and its subgroups ("Relevance", "Spawn stream",
+"Validation", "Correction", "Ownership", "Link sim", "Player"), in `Code/Settings/Private/Network.cpp` (Player: `App.cpp`).
+
+**See also:**
+
+* [Network](../Network/CONTEXT.md) — the transport below this: channels, handshake, encryption, limits.
+* [NetFuzz](../NetFuzz/CONTEXT.md) — run it after any wire change.
+* [Game Sync.md](../Game/Sync.md) — what the game syncs on top of this.
 
 ## The ownership model
 
@@ -76,8 +89,8 @@ register.
 ## The wire protocol
 
 `GameProtocolId` (`0x4F43534B`) bumps on ANY format change — **the transport handshake denies
-mismatched ids, which IS the version gate.** `GameNetVersion` (15) rides in Hello/Welcome.
-[NetworkManager.cpp:15](../../../Code/Entity/Private/NetworkManager.cpp#L15). NetFuzz mirrors both by hand.
+mismatched ids, which IS the version gate.** `GameNetVersion` (16) rides in Hello/Welcome. Both are constants at the top of
+[NetworkManager.cpp](../../../Code/Entity/Private/NetworkManager.cpp). NetFuzz mirrors both by hand.
 
 | Channel | Messages |
 |---|---|
@@ -314,19 +327,24 @@ pulsing.** A teleport outside the visit also re-places the spatial entry (`Entit
 * Late joiners get OwnerChange replays after the Spawn replay; a disconnect reverts transfers before
   tearing down primaries.
 
-> #### The transfer pass NEVER walks `m_entities`
->
-> On a co-op map every unit is a networked entity, so a per-frame walk is thousands of map nodes
-> and body reads. `updateOwnershipTransfers` instead works from three small sets: the tracked
-> **primaries** (`m_primaryIds`, every id `setOwner` / `setServerPrimary` touched — the sources),
-> a **SpatialIndex sphere query** of `Transfer radius` around each client primary (the hand-over
-> candidates; `send()` runs after the frame's join, where read-only queries are legal), and the
-> tracked **transferred objects** (`m_transferredIds`, maintained by `transferOwnership` — the
-> reclaim / release candidates). `unregisterEntity` prunes both lists; the disconnect revert and the
-> arbitration of the toucher's primaries use the same lists. Contest history is time-STAMPED
-> (`contestTimes`, net time), not aged per frame. **It also returns at once with no client
-> connected.** Consequence: an entity with no spatial entry (`CullMode None`, or covered by a RootOnly root) is
-> never a hand-over candidate.
+### The transfer pass NEVER walks `m_entities`
+
+On a co-op map every unit is a networked entity, so a per-frame walk is thousands of map nodes
+and body reads. `updateOwnershipTransfers` instead works from three small sets:
+
+* the tracked **primaries** (`m_primaryIds`, every id `setOwner` / `setServerPrimary` touched — the sources);
+* a **SpatialIndex sphere query** of `Transfer radius` around each client primary (the hand-over
+  candidates; `send()` runs after the frame's join, where read-only queries are legal);
+* the tracked **transferred objects** (`m_transferredIds`, maintained by `transferOwnership` — the
+  reclaim / release candidates).
+
+`unregisterEntity` prunes both lists; the disconnect revert and the
+arbitration of the toucher's primaries use the same lists. Contest history is time-STAMPED
+(`contestTimes`, net time), not aged per frame. **It also returns at once with no client
+connected.** Consequence: an entity with no spatial entry (`CullMode None`, or covered by a RootOnly root) is
+never a hand-over candidate.
+
+### Join, leave and server-lost callbacks
 
 `setOnClientJoined` / `setOnClientLeft` (App `Session.ixx`; the testbed spawns and tears down
 `Entities/Debug/netPlayerCapsule.pre` per client). **`joined` runs AFTER the Welcome and world replay are queued**,

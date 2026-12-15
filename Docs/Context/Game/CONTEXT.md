@@ -1,12 +1,14 @@
 # Game
 
-> Library documentation for `Code/Game`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
-> direction.
->
-> The game COMPONENTS (`GameUnitComponent` / `GameStructureComponent` / `GameProjectileComponent`)
-> live in Entity — see [`Docs/Context/Entity/CONTEXT.md`](../Entity/CONTEXT.md). Unit steering over the flow
-> fields is in [`Docs/Context/Nav/CONTEXT.md`](../Nav/CONTEXT.md).
+The game library (`Code/Game`): its architecture rule, source files, frame, and the index of all Game topic files.
+Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+
+**Code:** `Code/Game/Private/Match.ixx` (`GameMatch`), `Structures.ixx` (`StructureSystem`), `Npc.ixx` (`NpcSystem`), `Player.ixx`; every
+Game tweak: `Code/Settings/Public/Game.ixx` + `Code/Settings/Private/Game.cpp`.
+
+**See also:** the game COMPONENTS (`GameUnitComponent` / `GameStructureComponent` / `GameProjectileComponent`)
+live in Entity — see [`Docs/Context/Entity/GameComponents.md`](../Entity/GameComponents.md). Unit steering over the flow
+fields is in [`Docs/Context/Nav/Steering.md`](../Nav/Steering.md).
 
 A static lib linked by App; links Entity, Force, Physics and Input. Two modes on one codebase: a
 top-down tactical **PvP** whitebox, and a **co-op** mode — a third-person building game in the SANDBOX
@@ -23,18 +25,41 @@ Without `--game` the testbed is untouched.
 
 ## The documentation files
 
-This file holds the architecture, the frame, the world and save / load. The rest of the Game
-documentation lives in topic files in this folder — read the ones for the area you touch.
+This file holds the names, the architecture, the source partitions, the frame, the SIM LOD focus, the settings and the detached camera.
+The rest of the Game documentation lives in topic files in this folder: read only the ones for the area you touch.
 
-| File | Covers |
+| To change | Read |
 |---|---|
-| [Modes.md](Modes.md) | Game modes: co-op (the sandbox world: the start, the player-placed Base, the enemy outposts' beams, the third-person player, crosshair aim; the light rules, teams, shield-less bodies, waves, the spawn blob, unit types and archetypes, targeting range gates) and PvP (the arenas, teams, structure damage) |
-| [Sync.md](Sync.md) | Multiplayer sync: the three layers (structure mirror, network entities, capsule adoption), the game blob, puppets, client intents, settings, shadow preset, scene focus, detach camera |
-| [Economy.md](Economy.md) | Economy: **the Base's land** (the player-placed Base, the build radius), **the areas and the harvest** (painted Field / Mine / Timber tiles, the workers on them, food), workers, carriers, the cable transport, physical cables and crossings, derived networks, the cell hash, construction, grid placement |
-| [Hotbar.md](Hotbar.md) | Hotbar and interaction modes: the grid hotbar and hover cards, Combat (turret, barracks, followers), Production, cable painting, the Bases, structure health and labels, unit selection, RMB move orders |
-| [Units.md](Units.md) | Units and the player: the unit sim / NpcSystem split, targets, melee, damage, the far tick, parked loose units, friction; the player shield, problem bubbles, world labels, HUD |
-| [Ship.md](Ship.md) | The players' flying ship (`Game:Ship`): the kinematic deck and its pose servo, the flight model, the sea rule, the player on board and the helm (F) |
-| [Sound.md](Sound.md) | Sound: cues (posted, never played), the limits for crowds, the battle and horde beds, ambience, building loops, the synthesized sounds and their file overrides |
+| **Modes and the player** | |
+| Co-op basics: the sandbox world, the start, the third-person player and camera, crosshair aim, the staff beam, co-op teams, targeting range gates, known gaps | [Modes.md](Modes.md) |
+| PvP: the arenas, their rock grid, resource nodes, GMp, teams, structure damage by shots and territory | [Pvp.md](Pvp.md) |
+| Units and the player capsule: the unit sim / NpcSystem split, targets, melee, damage, the far tick, parked loose units, friction; the player's shield battery, healing, respawn | [Units.md](Units.md) |
+| The flying ship: model, collider, flight, sea, landing, stairs, building on the deck, the rail, the helm (F) | [Ship.md](Ship.md) |
+| **Co-op enemies and the night** | |
+| Day and night rules: daylight burn, fields against demons, shadow form, demon bubbles, shield-less bodies; the beacon's beam and cloud hole | [CoopLight.md](CoopLight.md) |
+| The waves: timing, size, spawn place and blob, unit types and costs, archetypes, heavies, body cap, raiders; the weather (rain spells, night air) | [CoopWaves.md](CoopWaves.md) |
+| The faction layer (land ownership and tint), enemy outposts, lightning, the spawn fog and its signal beam | [CoopEvents.md](CoopEvents.md) |
+| **Building and input** | |
+| The hotbar, build bar and pages, hover cards, every key, unit selection, RMB move orders, interaction modes | [Hotbar.md](Hotbar.md) |
+| What a building does: Searchlight, Wall, Gate, light tower, Barracks (followers, rally flag), House, Healer's hut, road painting, the Bases, store priority, emitter shell and starvation | [Structures.md](Structures.md) |
+| World labels, health and store bars, problem badges ("No road" ...), the HUD bars and counters | [Labels.md](Labels.md) |
+| Blueprints, build cost and progress, rubble, repair, the Builder's hut, grid placement and its ground tests, the ghost | [Construction.md](Construction.md) |
+| The Bridge and the Gate on water, the Walkway behind a wall (deck, stairs, legs) | [Walkway.md](Walkway.md) |
+| **Economy** | |
+| The Base's land (the placed Beacon, the build radius), workers and population, food, building buffers | [Economy.md](Economy.md) |
+| Painted Field / Mine / Timber tiles, the harvest workers of the Farm, Quarry and Lumberyard | [Areas.md](Areas.md) |
+| Light on beams: hubs, links, Mirrors, Hearths, Lenses, the light balance, fields that sleep by day | [BeamLight.md](BeamLight.md) |
+| Carriers on the Road: jobs, carts, worker build and repair, urgent needs, the road search | [Carriers.md](Carriers.md) |
+| The cable transport (cells on power cable / pipeline / conveyor), crossings, derived networks, the cell hash | [Transport.md](Transport.md) |
+| **Defence** | |
+| The Cannon, the Ballista, their crews, the Ammo works and Ammo store | [Munitions.md](Munitions.md) |
+| The Armory's guards, their posts and arrows, the Watch post, the Mage tower | [Armory.md](Armory.md) |
+| The ward towers (Resist, Absorb, Retaliate) that strengthen walls | [Wards.md](Wards.md) |
+| **Systems** | |
+| Multiplayer: the game events, the structure mirror, the game blob, puppets, client requests | [Sync.md](Sync.md) |
+| The F9 / F10 save, its keys, the pending wave, `--scenario` | [SaveLoad.md](SaveLoad.md) |
+| When and how loud a sound plays: cues, voice limits, beds, ambience, building loops | [Sound.md](Sound.md) |
+| How a sound is made: the synthesizer, thunder, crowd loops, the sound cache, `.wav` overrides, looking at a sound | [SoundSynth.md](SoundSynth.md) |
 
 ## The names: code words and player words
 
@@ -55,16 +80,16 @@ these documents keep the code words.** The two tables are `structureNames` (Stru
 | Constructor / Medic station | Builder's hut (BUIL) / Healer's hut (HEAL) |
 | Bridge / Gate / Lens | Bridge (BRDG) / Gate (GATE) / Lens (LENS) |
 | Searchlight | Searchlight (SRCH) |
-| Walkway | Walkway (WALK): a road segment on a scaffold, to stand behind a wall and see over it (Economy.md, Grid placement) |
-| Armory | Armory (ARMR): free workers take a bow and stand guard while enemies are near (Economy.md, The Armory) |
-| MageTower | Mage tower (MAGE): free workers take a staff and turn small light cones on the enemies (Economy.md, The Armory) |
+| Walkway | Walkway (WALK): a road segment on a scaffold, to stand behind a wall and see over it (Walkway.md) |
+| Armory | Armory (ARMR): free workers take a bow and stand guard while enemies are near (Armory.md) |
+| MageTower | Mage tower (MAGE): free workers take a staff and lob fireballs at the enemies (Armory.md) |
 | ShipRail | Ship rail (RAIL): the ship's wall, one per edge tile of its deck (Ship.md, Building on the ship) |
-| WardResist / WardAbsorb / WardRetaliate | Resist ward (WRES) / Absorb ward (WABS) / Retaliate ward (WRET): a ward tower against a wall that makes the connected wall segments stronger (Economy.md, The wards) |
-| WatchPost | Watch post (WTCH): a walkable stone tower, the guards' and mages' first post, with a longer reach from it (Economy.md, The Armory) |
-| Ballista | Ballista (BLST): a crewed gun like the Cannon whose bolt goes through a line of demons, shadows too (Economy.md, The Cannon and munitions) |
+| WardResist / WardAbsorb / WardRetaliate | Resist ward (WRES) / Absorb ward (WABS) / Retaliate ward (WRET): a ward tower against a wall that makes the connected wall segments stronger (Wards.md) |
+| WatchPost | Watch post (WTCH): a walkable stone tower, the guards' and mages' first post, with a longer reach from it (Armory.md) |
+| Ballista | Ballista (BLST): a crewed gun like the Cannon whose bolt goes through a line of demons, shadows too (Munitions.md) |
 | Conveyor | Road (ROAD): the carriers walk it (the Bridge is a road segment on water). The Power cable (Light conduit) and the Pipeline (Wood track) are off the hotbar: light moves on beams |
-| Farm | Farm (FARM): makes food from Field tiles (Economy.md, The areas and the harvest) |
-| AreaField / AreaMine / AreaTimber | Field (FIELD) / Mine (MINE) / Timber (TMBR): painted area TILES, not structures (Economy.md, The areas and the harvest) |
+| Farm | Farm (FARM): makes food from Field tiles (Areas.md) |
+| AreaField / AreaMine / AreaTimber | Field (FIELD) / Mine (MINE) / Timber (TMBR): painted area TILES, not structures (Areas.md) |
 | food (store index 4) | food |
 | the hotbar pages (`buildCategoryItems` 0..5) | Emplacement (EMPL) / Unit (UNIT) / Structure (STRC) / Production (PROD) / Resource (RSRC) / Areas (AREA) |
 | HUD: Energy / Materials / Grid energy / Energy gen, use | Staff light / Stone / Stored light / Light in, out |
@@ -100,9 +125,9 @@ these documents keep the code words.** The two tables are `structureNames` (Stru
 ## Partitions
 
 `Game:Match` (the orchestrator), `Game:Player`, `Game:Structures`, `Game:StructureTypes`
-(`EStructureType` + the constexpr type predicates - `isHarvestType`: the Lumberyard, the Quarry and the Farm; `isAreaType` + `EAreaKind`: the three painted areas; `isLineType` / `isBreachable`: the Wall and the Gate; `standsOnWater`: the Gate and the Bridge, which is a cable type (a road segment) -, `ENodeType`, `GameMaxTeams`,
+(`EStructureType` + the constexpr type predicates - `isHarvestType`: the Lumberyard, the Quarry and the Farm; `isAreaType` + `EAreaKind`: the three painted areas; `isLineType` / `isBreachable`: the Wall and the Gate; `standsOnWater`: the Gate, the Bridge and the Walkway, the last two cable types (road segments) -, `ENodeType`, `GameMaxTeams`,
 `GameNumUnitTypes` — `export import`ed by `Game:Structures`, so importers see one surface),
-`Game:Npc`, `Game:Sound` (`GameSound`: every game sound, see [Sound.md](Sound.md)), `Game:Faction` (`FactionLayer`: whose land each cell is, see The faction layer in [Modes.md](Modes.md)),
+`Game:Npc`, `Game:Sound` (`GameSound`: every game sound, see [Sound.md](Sound.md)), `Game:Faction` (`FactionLayer`: whose land each cell is, see [CoopEvents.md](CoopEvents.md)),
 `Game:GameCamera` (top-down + the third-person orbit), `Game:PlayerLocomotion` (the camera-locked strafe
 of a `ThirdPersonAnimator` body — the co-op player's and App's key C capsule's), `Game:Lobby` (the pre-game LOBBY model, `LobbySystem` — multiplayer,
 or LOCAL: offline, one player, Start launches at once — ready checks, the start countdown, the
@@ -120,9 +145,10 @@ prefab table lives here), `StructuresNetwork.cpp` (`rebuildNetworks` + `updateAr
 the tint, `drawDebug`), `StructuresSync.cpp` (the `mirror*` appliers, `saveTo` / `loadFrom` /
 `clearAllStructures`), `Transport.cpp` (the cable transport tick), `Carriers.cpp` (the walkers that move wood,
 stone and food on the road), `Areas.cpp` (the painted area tiles and the harvest buildings' workers on them), `Light.cpp` (the light links and their flow) and `Wards.cpp` (the wards: their wall links, what they
-pay, the pieces on the walls) - see [Economy.md](Economy.md) - and
-`StructuresShip.cpp` (the structures on the ship's deck: their pose, the landing edges, the deck placement, the rails,
-the Beacon on the deck - see [Ship.md](Ship.md)).
+pay, the pieces on the walls) - see [Transport.md](Transport.md), [Carriers.md](Carriers.md), [Areas.md](Areas.md),
+[BeamLight.md](BeamLight.md), [Wards.md](Wards.md) - and
+`StructuresShip.cpp` (the structures on the ship's deck: their pose, the landing edges, the deck placement, the rails
+- see [Ship.md](Ship.md); the Beacon is never on the deck).
 
 **`GameMatch`'s bodies are split over seven implementation units by topic** (all `module Game;`,
 the list is repeated at the end of `Match.ixx`): `Match.cpp` (construction, `spawnWorld`, the three
@@ -138,18 +164,16 @@ of `Structures.ixx` and serve every Game implementation unit (Structures, Npc, t
 > **`GameMatch`, `LobbySystem` and `ChatSystem` are members of App's `Session`** (an
 > `oc::optional<GameMatch>`), which is a stack local in `main()` — GameMatch holds EntityPtrs and
 > Force handles, so a global would need an InitSeg slot. See **Main menu**, **Lobby** and **Chat** in
-> [`Docs/Context/App/CONTEXT.md`](../App/CONTEXT.md) for the flow.
+> [`Docs/Context/App/Menu.md`](../App/Menu.md) for the flow.
 
----
-
-# The frame
+## The frame
 
 Three entry points, all main thread, at three points of the frame loop (rows in the frame table of
 [`Docs/Context/App/CONTEXT.md`](../App/CONTEXT.md)).
 
 | Call | Where | What |
 |---|---|---|
-| `updateWindowed(camera, dt)` | `Session::updateCamera`, after the Sim post-update join (row 10) | Camera overwrite, aim and placement input (`updateGameInput`), ghost + debug draw, HUD. **SKIPPED while the main menu or lobby is active**, so a lobby client's constructed GameMatch simulates but gets no input, camera or HUD. With the "Detach camera" tweak on, the camera overwrite and the input half are skipped (see [Sync.md](Sync.md)). |
+| `updateWindowed(camera, dt)` | `Session::updateCamera`, after the Sim post-update join (row 10) | Camera overwrite, aim and placement input (`updateGameInput`), ghost + debug draw, HUD. **SKIPPED while the main menu or lobby is active**, so a lobby client's constructed GameMatch simulates but gets no input, camera or HUD. With the "Detach camera" tweak on, the camera overwrite and the input half are skipped (see Detach camera, below). |
 | `updatePlayer(dt)` | After `networkManager.receive`, **PRE-PHYSICS** (row 14) | **The PLAYER/CAMERA hot path and nothing else**: capsule adoption on a client, velocity steering, and the shield's body push — the direct body setters that must land BEFORE this frame's physics step. Deliberately minimal so main reaches the spatial and begin-frame kicks as early as possible. |
 | `update(dt)` | AFTER the spatial + begin-frame joins and `NavSystem::update` (row 19) | The whole rest of the tick: SIM LOD focus, structures authority/mirror, materials, unit production, healing, waves, nav staging, net flushes, the labels job kick. **Spawns, destroys and spatial queries are legal again here.** Becomes the server tick in MP. |
 
@@ -163,7 +187,7 @@ are legal there). **The unit sweep is SLICED over Nav's "Rebuild interval"** —
 interval) World roots a frame (non-units skipped), publishing when the cursor wraps — since Nav
 consumes sources only at that cadence; the cull hash a cycle tests against is the previous cycle's
 (one interval stale). Both post-update jobs (nav feed, ambient wander) are Normal and carry
-**pre-emption points** (see Threading) so High work gets through: the nav feed every 256 swept roots,
+**pre-emption points** (see [Threading Scheduling.md](../Threading/Scheduling.md)) so High work gets through: the nav feed every 256 swept roots,
 after the sweep and before the publish; the ambient wander every 16 strolls. A unit or a stroll is
 always handled whole before a point.
 
@@ -203,9 +227,7 @@ no production, no flows, no turret fire.
 `terrainroot.pre` is Global too (with `CullMode None`), so the arena's rocks and markers are selected individually by
 their own position.
 
----
-
-# The world
+## The world: the flat maps
 
 (The co-op SANDBOX WORLD stands on the procedural terrain instead — see [Modes.md](Modes.md). This section is the
 flat maps: PvP.)
@@ -214,111 +236,59 @@ A flat 600 m plane (`Assets/Entities/Game/*.pre`, baseshapes solid meshes with p
 tints), plus the arena's rock terrain and resource nodes. **Every enemy unit's body is the
 shared box-limb model `Debug/CubeGuy.pre`** as a Scene child — size by the reference-site `Scale`,
 colour by `Component GameUnit` `Color`; the GameUnit turns it to the heading and feeds its walk (The
-MODEL, in [`Docs/Context/Entity/CONTEXT.md`](../Entity/CONTEXT.md)). `player.pre` keeps its own shape.
+MODEL, in [`Docs/Context/Entity/GameComponents.md`](../Entity/GameComponents.md)). `player.pre` keeps its own shape.
 
 **NO win condition yet.**
 
-## The arena's terrain grid
+The arenas, their rock terrain grid and the GMp event: [Pvp.md](Pvp.md).
 
-`CoopMap` (PvP only; co-op has no grid) carries its own `cellsX` / `cellsZ` / `cellSize` / `origin`, and
-everything downstream (cell math, flood fill, rect merging, rock spawn, `clampToOpenGround`) reads
-those: a per-arena rectangle at `c_pvpCellSize` 5 m (so `rock.pre`, a 10 m cube, spawns at HALF scale) plus a
-`c_pvpBorderCells` (2) rock border ring = 10 m.
+## Settings
 
-`finishGrid(seedCells)` does the BFS from the seeds, **seals cut-off pockets by
-turning unreachable open cells into rock**, and merges the blocked runs into `m_terrainRects`. Those
-rects are simultaneously the Nav obstacles, the `StructureSystem::setTerrainBlocked` rects and the
-placement bounds.
+Every Game tweak is a member of `Globals::settings.game` (`GameSettings`, module
+`Settings.Game` in `Code/Settings`): `match` (GameMatch), `camera`, `player`, `structures`
+(StructureSystem), `npc` (NpcSystem), plus the component baselines `unitParams` / `structureParams`
+(`GameUnitComponent::params` / `GameStructureComponent::params` are references to them).
+`Settings::registerGame` registers them ONCE at startup, so the values persist across matches. The
+systems read the settings directly (`m_settings` reference members in GameMatch / StructureSystem);
+a reaction to a change is a listener (`Tweak::onChange`) the system attaches and drops itself
+(StructureSystem: the transport tick rate / substeps / spread re-dirty the links).
 
-Blocked cells spawn `rock.pre` (sunk to a 3–4.5 m exposed height) plus
-`terrainmark.pre` — a dark-red ground plane, render-only — under ONE `m_terrainRoot` through
-`spawnBatch`.
+Gameplay tweaks sync automatically through the `Settings.Tweaks` `Synced` flag. **NOT Synced:**
+`Game/Camera/*`, `Game/Player/Detach camera (free fly)` / `Detach focus point`, the `Game/Sim LOD`
+tweaks (per-process performance) and `HUD/Label max distance`.
 
-**A move order or route waypoint clicked into rock is unreachable** (the A* and every unit plan to it
-fail), so `clampToOpenGround` snaps it to the nearest open cell centre.
+## What the match sets in the renderer
 
-## Determinism and the GMp event
+(The shadow preset and the cloud suppression are the top-down camera's: the co-op sandbox world does not apply them, see
+[Modes.md](Modes.md).)
 
-Generation is **pure math** (`MapRng` / `mapHash` — **NEVER `glm::linearRand`**), so every
-instance derives the identical arena.
+**Shadow preset:** the `GameMatch` ctor writes the top-down "Shadows" values into the renderer's live
+tweak block through `setShadowParams` (Max distance 250 m from the player, Split lambda 0.5, Caster
+pad 500 m, both biases 0) and the dtor restores whatever the sandbox had (keeping the current debug
+mode). They remain editable in the tweak panel during the match.
 
-The AUTHORITY broadcasts the arena as the **"GMp"** event (`[u8 EPvpMap]`), **FIRST in `onClientJoined`, before the
-GPl replay** (reliable ch1 order).
+**No volumetric clouds in a match:** the ctor calls `setCloudsSuppressed(true)` and the dtor clears
+it. The clouds are a sandbox feature; the top-down camera sits under them.
 
-**Clients defer terrain and nodes until it arrives**, so a client has no terrain until its join
-replay lands. `rebuildPvpMap` no-ops on repeats.
+**Off-screen casters** are not a game concern: the spatial `Shadow` pass (the view frustum swept
+toward the sun by "Spatial/Culling/Shadow reach (m)") keeps walls and units outside the view casting
+into it — see the Spatial library's docs.
 
-The arena rides the F9 save (`PvpMap`). `loadGame` rebuilds it after clearing structures, and re-broadcasts GMp.
+**Scene focus:** `updateWindowed` calls `setSceneFocus` every frame with the player's X/Z and Y pinned
+at 1 m (a jump must not scroll the GI clipmap or slide the cascades), so every distance-based quality
+falloff measures from the PLAYER: the sun cascades are nested spheres around it ("Shadows/Max
+distance" is metres from the player) and the RTAO fade/early-out use the same origin — the follow
+camera hanging in empty sky plays no part. With the camera detached the focus stays on the player
+unless the local "Game/Player/Detach focus point" tweak is on too (`clearSceneFocus`, the fly camera
+takes it); `~GameMatch` clears it. See "The scene focus" in [RendererVK Lighting.md](../RendererVK/Lighting.md).
 
----
+## Detach camera (F3, free fly)
 
-# Save / load
-
-**F9 save, F10 load — server and single-player only; clients refuse.**
-
-A full sim snapshot to `Assets/Local/gamesave.txt` through AssetParser
-(`StructureSystem::saveTo` / `loadFrom` / `clearAllStructures`, `NpcSystem::saveUnits` / `loadUnits`,
-`GameMatch::saveGame` / `loadGame`): structures with id / type / pos / facing / team /
-blueprint / stores / route — **cable segments are ordinary Structure entries, with NO Cable nodes** — the painted
-area tiles (`Area <kind> <team> <cx> <cz> <cells along X> <state> <s left to grow>`, one node per row run of one state; [Economy.md](Economy.md)),
-plus the PvP arena and `PlayerPos`, the LOCAL player's body position. Co-op saves also carry the wave
-clock (`WaveIndex` waves launched; `WaveTimer` seconds to the next), `MatchTime` (the HUD clock), `NightIndex` /
-`Night` / `TimeOfDay` / `NightWave` / `WaveScale` (the light rules and the night's build-up, [Modes.md](Modes.md)), so
-a load resumes the night. **A structure's HEIGHT comes from the world at load, not from the save**:
-`loadFrom` puts it on the ground under it at its type's stand height NOW (`groundFit`, the placement's own test; the
-water surface for a bridge or a gate), so a type whose model got taller or lower does not float or sink; the saved
-height stays only where this instance has no ground collider under the place. **Shots are NOT saved**; projectiles
-are transient and a load clears them.
-
-**A structure entry writes only NON-DEFAULT keys**: Id, Type and Position always; Facing,
-Team, Blueprint, Health, the five stores (Charge / Fuel / Minerals / Munitions / Food), Fill, OutputFrac, UnitType and
-Route only when the `loadFrom` fallback (no facing, team 0, built, full health, empty stores,
-no fill, dark, Grunt, no route) would not restore them. A blueprint's health is its build progress and
-is always below max, so it is always written.
-
-**The PENDING TRICKLE** rides along too (`saveTrickle` / `loadTrickle`, co-op only): a wave is sized
-in points at `queueWave` and its bodies materialize over the following frames, so without it a save
-mid-wave would drop everything not yet spawned. `WaveTrickle` carries the remaining points
-(`Pending`), WHERE they enter (`Origin`) and march (`Dest`), the blob `Radius`, `LastArchetype`, and
-the wave's rolled, JITTERED `Mix` — which cannot be re-derived from the archetype table. A resumed wave with points
-left **re-seeds its Nav lane**. A save with NO trickle node CLEARS the budget: that file is the complete state. The
-spacing ring (`m_waveRecent`) is deliberately not saved — it only rejects spots for a handful of spawns.
-
-Units save type / team / pos / health / energy / source / route index **plus `Order`, the standing
-MOVE ORDER destination** — written only for a real move order, never for a transient `wanderOrder`
-stroll. **Only NON-DEFAULT keys are written** (a co-op save holds tens of thousands of units):
-Type and Position always, the rest only when the load fallback would not restore it — team 1, a
-fresh spawn's full health and battery, source 0 and route index 0 are omitted. `loadUnits`'s
-fallbacks ARE those defaults; keep the two in step. `loadUnits` replays `Order` through
-`orderMove(pos, fresh=false)`, so a loaded co-op wave keeps marching on the Base instead of parking
-(see **Targeting range gates** ([Modes.md](Modes.md)): the order is the only wave marker), and
-re-seeds each barracks' population tally from the loaded units.
-
-`PlayerPos` is written only when the instance owns a capsule (headless writes no key), and a load
-without the key leaves the player put. The load runs `GamePlayer::teleport`, which follows the same
-**teleport contract** as the death respawn: physics teleport, zeroed velocity, both interpolation
-poses stomped and the step stamp refreshed, plus the standing move order dropped. Both call sites —
-F10 in `updateWindowed` and the `--scenario` timer — are main thread and PRE-`physics.update`, so
-those direct body setters are sanctioned. **REMOTE players are not saved, and no player STATE is**
-(health, energy, materials): a load leaves every player's pools as they are.
-
-> **NO SAVE COMPATIBILITY IS KEPT.** `Type` is the raw enum INT (`EStructureType`, `ENpcType`). A type that is no
-> longer used is REMOVED from the enum and from every table indexed by it (the names and spawn heights in
-> Structures.cpp, the short names in Match.ixx, the prefabs in StructuresPlacement.cpp, the costs and their tweak
-> indices in Settings.Game); an older save or a file in `Assets/Scenarios/` then loads wrong types. No "retired"
-> slot, no load mapping.
-
-`loadFrom` clears first (removal hooks → GRm prune connected clients) preserving ids, then the server
-re-broadcasts everything (GPl, GRt, GBu). Unit entities resync through normal network despawn and
-spawn.
-
-## The profiling scenario
-
-`runScenario(savePath)` — authority only, called once at `--scenario-at`. **In the sandbox world the load WAITS for
-the Base site** (`m_scenarioWaitsForSite`): before `tickBaseSite` there is no player capsule to move and no Base, so
-`tickBaseSite` runs the load right after it spawns both — the save then replaces that Base and puts the player at
-`PlayerPos`, as F10 does. PvP: the select-all +
-move order on the other team's Base runs from the next `update()` (`issueScenarioOrder`, retried up
-to 600 frames until units, the enemy Base and the Nav raster exist). Co-op: no order — the session is
-measured as saved. See **Profiling** in [`Docs/Context/Core/CONTEXT.md`](../Core/CONTEXT.md) for the
-flags.
+**`Game/Player/Detach camera (free fly)`** (local, `GamePlayer::cameraDetached`): `Session::updateCamera`
+runs the testbed `FreeFlyCameraController` INSTEAD of the follow camera (seeded from the follow view
+on the flip via `setPose`, movement enabled), and `updateWindowed` skips `GameCamera::apply` and the
+whole input half (`updateGameInput`: grid hotkeys, hotbar/popup clicks, mode clicks, the RMB move
+order) — LMB-look and WASD belong to the fly camera. The debug draws, labels and HUD keep running; the
+capsule keeps simulating (a standing move order still completes) but takes no new orders, and
+`GamePlayer::tickMovement` ignores WASD. **F3 flips the tweak** (`updateWindowed`, viewport focused): on, it also
+sets "Detach focus point", so the scene focus goes with the fly camera; F3 again gives the view back to the player.

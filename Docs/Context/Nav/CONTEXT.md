@@ -3,13 +3,27 @@
 > Library documentation for `Code/Nav`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
-Sparse per-TEAM fields for crowd pathfinding. Links Threading only.
+Sparse per-TEAM fields for crowd pathfinding: the distance field to the nearest enemy (`TeamField`), the crowd flow lanes
+(`FlowField`) and the pressure (`PressureField`), the obstacles and sources the game feeds in, the build jobs, and the
+`Nav/*` tweaks. Links Threading only.
 
 **Entity-agnostic by design.** The GAME feeds obstacles and sources — it knows footprints and teams —
 and UNITS read the results from the parallel entity pass. This library knows nothing about entities.
 
+**Code:** `Code/Nav/Private/System.cpp` + `System.ixx` (`NavSystem`), `Field.cpp` + `Field.ixx` (`TeamField`), `Density.cpp` +
+`Density.ixx` (`FlowField`, `PressureField`), `Grid.ixx`, `ChunkMap.ixx`. The feed: `GameMatch::gatherNavFeed` in
+`Code/Game/Private/Match.cpp`. Tweaks: "Nav".
+
 `Globals::navSystem` sits in init_seg `OC_SEG_NAV` and is the first global to destruct; its dtor
 waits on in-flight build and seed-path jobs.
+
+## The documentation files — to change X, read Y
+
+| To change | Read |
+|---|---|
+| What an obstacle / wall / gate / ship rail does to a field, the field builds, the flow and pressure fields, the `Nav/*` tweaks, the nav debug draw | this file |
+| The player's move order (goal fields), the lanes (A* seed paths), the rate limiter, who asks for a lane | [SeedPaths.md](SeedPaths.md) |
+| How a unit picks a heading, gets unstuck, follows a target; the `Game/Nav` tweaks | [Steering.md](Steering.md) |
 
 ## What it holds
 
@@ -23,13 +37,17 @@ waits on in-flight build and seed-path jobs.
 
 * `setGoal` / `clearGoal` / `update` / `drawDebug` / `seedPath` / `requestSeedPath` are **MAIN
   THREAD**, outside the entity pass. `seedPath` only QUEUES: its A* runs on a `"Nav seed path"`
-  job and `update` writes the finished lanes (see Seed paths).
+  job and `update` writes the finished lanes (see [SeedPaths.md](SeedPaths.md)).
 * `setObstacles` / `setTeamSources` are main thread OR **the game's nav-feed POST-UPDATE job** (Sim
   batch): that batch runs from the end of the frame until the next frame's Sim join, when nothing on
   main touches Nav, and the field-step job in the same batch holds only the fields — so the
   change-detect compare and the source copy run off main. The batch joins before the next `update`.
 * `teamField()` / `goalField()` / `raster()` / `flow()` / `pressure()` reads are **worker-safe during
   the pass**, because the published pointers and the goal key map only change inside `update()`.
+
+### Scope
+
+Server and single-player only: units gate on authority, and clients feed obstacles only.
 
 ## Inputs from the game
 
@@ -39,7 +57,11 @@ and calls the setters from that job; Nav change-detects them there. The unit swe
 the "Rebuild interval" (`rebuildInterval()`), publishing once per cycle — sources are only ever
 consumed at that cadence.
 
-**`NavObstacle`** — an XZ AABB plus a `cost` byte:
+Clients run no unit sim: the feed there stages **obstacles only**, for the local player's goal field.
+
+### `NavObstacle`: blocked, breachable, gates, walkways, edge walls
+
+An XZ AABB plus a `cost` byte:
 
 * **0 = Blocked**, impassable.
 * **Non-zero = BREACHABLE.** Its cells stay walkable at a `(1 + cost)` step multiplier, rasterized in
@@ -56,17 +78,24 @@ consumed at that cadence.
   lane A* all go around it. **The game's walkways:** a wall for their own team (the enemy still routes through and
   bites them).
 * **`edges`** (bit 0 +X, 1 -X, 2 +Z, 3 -Z): non-zero = no cell obstacle but EDGE WALLS - those sides of every cell it
-  covers are walls (`Chunk::walls`, stamped serially in `rasterizeObstacles`; no cost). No step crosses one: the flood
-  (`floodSolveChunk`, its boundary imports too), the descent (`sample`, `steerPoint`), the A* (`findPath`) and the line
-  of sight (the DDA's every cell step) - a diagonal step when any of the four edges around its corner is a wall
-  (`walledStep`: symmetric, so the flood's fixpoint stands). They apply in the fields the `wallFor` teams walk, in the
-  raster and the goals, and in every field with `wallFor` 0. THE COST stays where the walls are: a field with none
-  checks nothing (`m_hasWalls`), and in one with walls only a chunk flagged `wallsNear` (it holds a cell within one cell
-  of a wall) does - the flood solve of any other chunk, and a `sample` / `stepWalled` from a cell in one, skip the
-  checks after one flag read. Steering's raster probes (`avoid`, `wallPush`, `freeDistance`) do not see them: the bodies' colliders
-  stop a walker there. **The game's ship rails:** the rail tile is walked, its outer sides are never crossed.
+  covers are walls (`Chunk::walls`, stamped serially in `rasterizeObstacles`; no cost). **The game's ship rails:** the
+  rail tile is walked, its outer sides are never crossed. Details below.
 
-**`NavSource`** — `pos`, `stopRadius` (footprint half; it seeds every cell it covers, so a wall is a
+**How edge walls work.** No step crosses one: the flood
+(`floodSolveChunk`, its boundary imports too), the descent (`sample`, `steerPoint`), the A* (`findPath`) and the line
+of sight (the DDA's every cell step) - a diagonal step when any of the four edges around its corner is a wall
+(`walledStep`: symmetric, so the flood's fixpoint stands). They apply in the fields the `wallFor` teams walk, in the
+raster and the goals, and in every field with `wallFor` 0.
+
+THE COST stays where the walls are: a field with none
+checks nothing (`m_hasWalls`), and in one with walls only a chunk flagged `wallsNear` (it holds a cell within one cell
+of a wall) does - the flood solve of any other chunk, and a `sample` / `stepWalled` from a cell in one, skip the
+checks after one flag read. Steering's raster probes (`avoid`, `wallPush`, `freeDistance`) do not see them: the bodies'
+colliders stop a walker there.
+
+### `NavSource`
+
+`pos`, `stopRadius` (footprint half; it seeds every cell it covers, so a wall is a
 target too), `id`, `kind`:
 
 | kind | Fed by |
@@ -75,8 +104,6 @@ target too), `id`, `kind`:
 | 1 | player capsules — our own plus every client twin |
 | 2 | a goal destination (set by `setGoal`) |
 | 3 | units, from the World's root list (every unit is a root) — **no spatial sweep**, and **CULLED to units with another team's unit or player within "Game/Nav/Nav unit source reach" (64 m, a coarse cell hash: reach .. 2× reach)** — a unit's field is only ever read by other teams within `navFollowRadius`, so far ambient enemies contribute nothing but flood area |
-
-Clients run no unit sim: the feed there stages **obstacles only**, for the local player's goal field.
 
 ## Grid
 
@@ -95,7 +122,7 @@ Clients run no unit sim: the feed there stages **obstacles only**, for the local
 
 ## `TeamField`
 
-[Field.ixx:37](../../../Code/Nav/Private/Field.ixx#L37). Per chunk, three parallel arrays:
+[Field.ixx](../../../Code/Nav/Private/Field.ixx). Per chunk, three parallel arrays:
 
 | Array | Meaning |
 |---|---|
@@ -130,27 +157,32 @@ min — and a missed improvement just re-queues the chunk.
 
 ### The build is STEPPED across frames
 
-A build is also **pre-emptible** (see Threading). Every `parallelFor` in it — the three raster
-phases and the waves — runs at the build's own LOW priority, so their automatic between-chunk
-points yield to Normal work as well as High; explicit points sit at every raster phase boundary,
-after the raster, every 64 sources of the seed loop, and after each wave's serial queueing in
-`stepBuild`. Nothing is half-done at any of them — the front lives in members. The field-step job
-adds one per team gather. `floodSolveChunk` and the seed-path A\* carry a `ThreadLocalScope` and
-therefore have NO points inside; their granularity is the chunk / the job.
-
 `beginBuild` (raster + seeds) runs in the `"Nav build"` job together with the first chunk budget;
 the front (`m_wave`/`m_nextWave` plus `m_waveCursor`) lives in the field, and `NavSystem::update`
 submits one `"Nav build step"` job per frame with a CALCULATED chunk budget (`buildStepBudget`):
 **the last completed build's chunk total × dt / "Build spread (s)" (0.25 = the rebuild interval),
 rounded up** — so a build costs the same slice of every frame and lands just as the next rebuild is
 due; a build that grew runs a few extra frames at that slice, a slot with no history (its first
-build) runs in one step. A wave is cut wherever the budget runs out and its remainder resumes next
+build) runs in one step.
+
+A wave is cut wherever the budget runs out and its remainder resumes next
 step (the unsolved remainder keeps `waveDirty`, so it cannot be double-queued, and it reads the
 improved neighbours when its turn comes — relaxation order never changes the fixpoint) — until
 `isBuildDone`, then publishes. **The wave parallelFors run at LOW priority**, so the chunk solves
 fill the gaps between entity batches instead of competing for workers. A dirty obstacle set still
 waits for the in-flight builds to finish (bounded: no NEW build kicks while it is dirty), then
 re-kicks all.
+
+### The build is pre-emptible
+
+A build is also **pre-emptible** (see pre-emption in [Threading Scheduling.md](../Threading/Scheduling.md)). Every
+`parallelFor` in it — the three raster
+phases and the waves — runs at the build's own LOW priority, so their automatic between-chunk
+points yield to Normal work as well as High; explicit points sit at every raster phase boundary,
+after the raster, every 64 sources of the seed loop, and after each wave's serial queueing in
+`stepBuild`. Nothing is half-done at any of them — the front lives in members. The field-step job
+adds one per team gather. `floodSolveChunk` and the seed-path A\* carry a `ThreadLocalScope` and
+therefore have NO points inside; their granularity is the chunk / the job.
 
 > **STANDING RULE for anything inside these jobs: gather buffers must be STACK locals or members,
 > never `thread_local`** — unless the code between taking and last using it provably never waits,
@@ -172,7 +204,7 @@ re-kicks all.
 
 ### `CostWindow` — the per-tick raster snapshot
 
-[Field.ixx:108](../../../Code/Nav/Private/Field.ixx#L108). `snapshotCosts(centre, radiusCells, out)` fills a stack-local
+In [Field.ixx](../../../Code/Nav/Private/Field.ixx). `snapshotCosts(centre, radiusCells, out)` fills a stack-local
 window with a handful of chunk lookups and row copies.
 
 **Why:** the chunk-hash helpers pay a `find()` PER CELL, and a steering unit makes 100+ such reads
@@ -186,7 +218,7 @@ probe.
 ## `NavSystem::update` (main)
 
 Runs in the kick/join window right after `physics.update`, before the game tick and `world.update`
-([main.cpp:305](../../../Code/App/main.cpp#L305)). A build published here is read by the same
+([main.cpp](../../../Code/App/main.cpp)). A build published here is read by the same
 frame's game tick and entity pass.
 
 1. Retire expired seed stamps and **apply the seed plans whose A\* job finished** (`applySeedPlans`:
@@ -208,7 +240,7 @@ frame's game tick and entity pass.
 
 ### The field steps are a post-update job
 
-`runFieldSteps` ([System.cpp:451](../../../Code/Nav/Private/System.cpp#L451)), queued through
+`runFieldSteps` ([System.cpp](../../../Code/Nav/Private/System.cpp)), queued through
 `submitPostUpdate` in the `Sim` batch, so main kicks it just before `present` and joins it before
 the next frame's entity-change drains.
 
@@ -243,126 +275,10 @@ and materialize before the NEXT step; the front moves well under a cell a frame,
 invisible. The step job's gathered `StepItem` lists and the `ChunkMap`'s eviction scratch are kept
 members, so a step allocates nothing.
 
-## Goal fields
-
-**Keyed by `uint64`, not slot index.**
-
-```cpp
-setGoal(key, dest, radius);   clearGoal(key);   goalField(key) -> const TeamField*
-static constexpr uint64 GoalKeyPlayer = 1;
-static uint64 goalKeyRoute(structureId, waypoint);   // declared, no current caller
-static constexpr uint32 GoalExpireFrames = 60;
-```
-
-* The SAME `TeamField` with ONE source (kind 2, a destination), **non-periodic**: rebuilt only when
-  the destination moves more than half a cell or the raster changes. Radius is per goal (min 10 m).
-* **`setGoal` every frame the goal is wanted** — a key not set for `GoalExpireFrames` is dropped
-  (only when idle; a building slot waits its turn).
-* `GoalKeyPlayer` is the local player's RMB move order. `GamePlayer::tickMovement` sets it each frame
-  while an order stands, walks straight while the destination is in line of sight, follows the
-  field's `steerPoint` when something stands in between, goes straight line until the field is
-  built, and clears on arrival ([Player.cpp:130](../../../Code/Game/Private/Player.cpp#L130)).
-* **Works on CLIENTS too** — the nav feed runs there with obstacles only, so the goal field is local.
-
-## Seed paths
-
-The single most important idea here: **nothing per-unit plans. One A\* writes a lane, and the crowd
-follows it.**
-
-`seedPath(team, from, to, speed, laneWidth, clearance)`
-([System.ixx:67](../../../Code/Nav/Private/System.ixx#L67)) plans ONE route with A* over the raster
-(`TeamField::findPath` — straight-shot test first, then octile A*, string-pulled by `lineOfSight`),
-then writes it in TWO places.
-
-> `laneWidth` is how wide the lane is PAINTED; `clearance` is the **planning** width — how much room
-> the planned route keeps from walls. They are separate knobs.
-
-### The A\* is a job; the write is main
-
-`seedPath` returns as soon as it has QUEUED a `SeedPlan` (`m_seedPlans`, heap-owned — the plan
-holds a `JobCounter`; applied plans return to `m_seedPlanPool` and are reused with their path
-capacity, so the steady state allocates no plans) and submitted the `"Nav seed path"` job (Normal
-priority). `TeamField::rasterizeObstacles` likewise keeps its clearance-ring work lists as members
-(`m_ringChunks` / `m_ringKeys`), so a rebuild allocates nothing either. The job touches only the
-plan and the raster, and **holds its own `shared_ptr` to that raster**, so a publish on main during
-the search cannot free it. It also applies the "Seed range" cut. `findPath` never waits, so the
-job's `thread_local` `PathScratch`, pinned by a `ThreadLocalScope` over the call, is valid for the
-whole search. **The scratch is allocation-free in steady state:** the cell → node index is
-`AStarIndex`, a flat open-addressing table cleared by a generation stamp (never a node-based hash
-map, which frees and re-allocates one node per discovered cell on every search), and the node /
-open / cells vectors keep their capacity. Only a search larger than any before it on that thread
-grows the arrays.
-
-The NEXT `update` whose plan counter is done writes the lane and the trough — on main, outside the
-pass, against the CURRENT raster. The only other writer of those buffers is the field-step job,
-which runs in the post-update window. **Cost: one or two frames from order to lane,** invisible
-next to the step's own frame of staleness. `seedPath`'s `true` therefore means "queued", not "a
-route exists" (`false` = no raster yet): a failed search is dropped silently at apply time.
-`waitAll` (`clear`, the dtor) joins in-flight plans before dropping them.
-
-### 1 — Into the team's flow as a lane (`FlowField::seedPath`)
-
-* **Max-magnitude into BOTH buffers**, so it is visible to units immediately and survives the next
-  decay step.
-* The written VECTORS blend between the two segments meeting at each junction, so a 90° corner reads
-  as an arc while the polyline stays put — a rounded path could cut a wall corner.
-* Blocked lateral cells hand their share to the surviving ones, so **a lane squeezing past a wall
-  FOCUSES on its centre instead of thinning**.
-* The `raster` argument is REQUIRED: a wide lane beside a building would otherwise write flow into
-  cells nothing can stand in.
-
-### 2 — As a NEGATIVE-pressure TROUGH (`PressureField::seedPath`)
-
-* **Pressure is where ATTRACTION lives.** Everything reads pressure as "go the other way", so a
-  trough pulls units in AND the pressure→flow push sucks the surrounding flow into it — instead of
-  the lane only existing where it was drawn.
-* `squeezeGain` deepens the trough per BLOCKED cell of the 8-neighbourhood: **a narrow channel is
-  where a crowd most needs to be pulled in, and where the flow has no surrounding cells to support
-  it**, so a gap ends up several times more attractive than the open stretches of the same route.
-* **Min semantics**, so re-seeding the same route is idempotent instead of digging deeper each time.
-
-Only the first "Seed range (m)" metres of a plan are WRITTEN. The A* still runs to the real
-destination — a truncated search would pick the wrong way round an obstacle — but a lane far ahead
-of the group is stale by the time anyone gets there.
-
-### `requestSeedPath` — the rate limiter
-
-[System.ixx:75](../../../Code/Nav/Private/System.ixx#L75). **This is what makes a per-unit request affordable.**
-
-* It refuses a plan when one of the same team was already made within "Seed area" of BOTH its start
-  and its destination inside "Seed cooldown", and caps plan jobs queued at "Seed max/frame".
-* **The test is a DISTANCE, not a bucket test** — two units either side of a bucket border are one
-  request — but the candidates come from a hash of recent plans **BUCKETED BY START at exactly the
-  dedup radius**, so only the 3×3 bucket neighbourhood is scanned. Constant cost per request, no
-  matter how many units ask or how many plans are alive.
-* Stamps retire through an **EXPIRY QUEUE**: one global FIFO of `(time, bucket)`. Stamps are made in
-  time order and each bucket is append-only at the back, so `update` pops exactly what expired and
-  **never walks the map** — usually nothing at all.
-
-### Who asks
-
-| Caller | Where |
-|---|---|
-| A fresh RMB move order for the selected units, started at the centroid of their LARGEST CLUSTER (single-linkage flood fill at "Group cluster radius" 12 m — a straggler must not drag the lane's origin off the bulk) | `GameMatch::orderSelectedUnits`, [MatchInput.cpp](../../../Code/Game/Private/MatchInput.cpp) |
-| Every barracks route change, leg by leg | `GameMatch::seedRouteLane`, [MatchInput.cpp](../../../Code/Game/Private/MatchInput.cpp) |
-| Each co-op wave, once, at `queueWave` (and again when a save with a pending wave loads) | [MatchCoop.cpp](../../../Code/Game/Private/MatchCoop.cpp) |
-| **EVERY unit on its own jittered timer**, while it walks a ROUTE or a MOVE ORDER (never on a wander) — a unit chasing a HUNTED enemy (nav field / local search / engage) requests one only on `GameUnitParams::huntSeedTeam` (the co-op AI team; -1 = none), so friendly units never carve lanes toward enemies | [GameUnitComponent.cpp:633](../../../Code/Entity/Private/Components/Game/GameUnitComponent.cpp#L633), drained in [Npc.cpp:398](../../../Code/Game/Private/Npc.cpp#L398) |
-
-The unit path queues a `SeedRequest{from, to, team, stuck}` every "Seed request interval (s)"
-(×0.75–1.25 jitter, random phase at spawn). **The due time is on the SIM CLOCK** (`m_seedDue` against
-`Time::getSimElapsedSec`), not a countdown of the tick delta — a throttled tick's delta is clipped by
-"Max catch-up", so a countdown runs slow whenever the cap bites. The cadence is therefore independent
-of the SIM LOD tier; the tier only bounds it below by its tick rate (1 s at tier 2). Requests are
-drained on the main thread by `NpcSystem::service` into `requestSeedPath` at "Order lane speed" — or
-"Stuck lane speed" when the unit is stalled past "Unstick after (s)".
-
-**A crowd walking the same way therefore costs ONE plan, and the group's lane keeps up with the group
-as it advances without anyone tracking the group.** There is no group re-seed timer.
-
 ## `FlowField`
 
 [Density.ixx:53](../../../Code/Nav/Private/Density.ixx#L53). Fixed-point `int16` at `Scale` 1024 (±32 m/s summed per
-cell), double-buffered.
+cell), double-buffered. The seeded lanes written into it are in [SeedPaths.md](SeedPaths.md).
 
 * `splat(xz, velocity)` is worker-safe (atomic adds). The read buffer is an **EMA of the splatted
   velocities**, so the steady state is the velocity itself, not a sum.
@@ -406,100 +322,10 @@ negative = seeded lanes.
   hash. So a jam bends the stream upstream of it, and a seeded trough sucks the surrounding lanes in.
 * Chunks grow where pressure reaches a border cell and evict once quiet.
 
-## Unit steering
+## Tweaks: `Nav/*`
 
-Implemented in `GameUnitComponent` (`resolveNavTarget`, `tickSteering`, `steerHeading` in
-[GameUnitComponent.cpp](../../../Code/Entity/Private/Components/Game/GameUnitComponent.cpp)),
-documented here because it is what the fields exist for. **CONTEXT STEERING — no search, and no
-per-unit path state beyond the last heading.**
-
-### Picking the goal direction
-
-1. **The enemy team fields.** Every OTHER team is sampled at the unit's cell and the geodesically
-   nearest source wins → `targetPos`, with `goalDir` = its `descentDir`. This skips the spatial-query
-   target search entirely. A unit is a source of its own team's field, so unit-vs-unit works the same
-   way.
-2. **RANGE-GATED by "Target search radius"** (geodesic). Out of range, a non-locked `hasTarget` from
-   an earlier tick is DROPPED at once — kept, the unit would march to the last known spot for up to a
-   whole retarget interval and ignore the follow radius.
-3. **The NAV FOLLOW band** (search radius .. "Nav follow radius"): too far to target, but if the
-   crowd FLOW field holds a lane at the unit that exceeds `flowKnee × moveSpeed`, it walks the lane.
-   **Pursuit survives a player sprinting out of range** until the target returns or the lane decays.
-4. **Fallback** where no field covers the unit: the local search — a random pick among the 4
-   nearest enemy structures by spatial query, with the nearest enemy player as fallback, re-rolled on
-   a jittered "Retarget interval".
-5. Route waypoints and DSL-locked targets point `goalDir` straight at them.
-
-### Scoring the fan
-
-16 candidate headings **ANCHORED ON THE GOAL**, plus the exact lane direction:
-
-* **k = 0 IS `goalDir` exactly.** The other 15 carry a per-unit angular offset under half a slot, so a
-  crowd sharing one goal heading does not walk in columns along the same sixteen world directions.
-* Anchoring matters because a one-cell gap subtends about one 22.5° slot from a few metres out, so a
-  free-floating fan often has no candidate pointing through it.
-
-```
-score = free · (Goal·dot(d, goal) + Flow·laneW·dot(d, lane) + Persist·dot(d, lastDir))
-      − Pressure·gpW·dot(d, ∇p̂)
-      + wallW·dot(d, wallAway)
-      − clipped · CornerClip
-```
-
-* `laneW = knee(|lane|, FlowKnee × moveSpeed)` and `gpW = knee(|∇p|, PressureKnee)`, where
-  `knee(x, k) = x/(x+k)` is a **COMPRESSIVE** response — the knee is the value scoring 0.5. Steep at
-  low values so ONE stuck unit registers, flattening toward 1 so a hundred never saturate a cell.
-* `free` = the open fraction of a `look`-metre **CENTRE-LINE** march, where
-  `look = max(SteerLook, moveSpeed)` — so a 1-tile gap reads as open.
-* `wallAway` = `CostWindow::wallPush` within `bodyRadius + WallKeep`. **In a gap both walls cancel and
-  the unit centres itself; at a corner the single push swings it wide.** Its weight is
-  `min(|wallAway|, 1) × WallPush`.
-* **A candidate blocked one body-probe ahead is rejected outright.** Two LATERAL body samples at that
-  point each subtract `CornerClip` — clipping a corner the centre-line run cannot see is *discouraged,
-  not forbidden*, so a one-cell gap stays usable.
-* The lane direction is considered separately because it is generally not on the fan's grid.
-
-### Stall handling
-
-Position is checkpointed every 0.75 s. **Moving less than 40 % of the checkpoint's progress at the unit's own walk
-speed (MoveSpeed x its speedScale - the demon slow, the field slow - never more than 0.6 m) accrues stalled time** —
-displacement, not per-tick progress, because a jittering heading never accumulates progress. (A fixed 0.6 m read a
-slow demon in a player field - a Giant at 0.7 m/s - as stalled at every check, and the unstick ESCAPE turned it out of
-the field: it looked pushed.)
-
-| State | Threshold | Weight changes |
-|---|---|---|
-| **stalled** | > 0.4 s | Goal ×0.3, Persist ×0.2, Flow ×2 — the fields become the preference when the unit has problems. |
-| **unstick** | > "Unstick after (s)" | Goal → **ESCAPE at weight 1.5**, Persist → 0, Flow ×0.5, Pressure ×3, plus a ±30° per-unit random rotation on the chosen heading to break symmetric two-unit locks. |
-
-The ESCAPE direction backs away from whatever pins the unit: the wall push first, else away from the
-nearest unit/structure/player from a small 4 m spatial query (scenery filtered out), else simply the
-reverse of the intended direction.
-
-### Live-target tracking
-
-Within "Target track radius" (geodesic) the goal is the field's descent at the target's LIVE position,
-~0.25 s fresh. So the goal weight floors UP to "Track goal" and the seeded lane near-mutes by "Track
-flow mult" — **the lane's periodic re-plans lag a moving player badly.** Between track and search
-radius the unit marches lane-friendly toward the target.
-
-### Contributions back
-
-* **Flow splat.** The unit splats its **MEASURED** planar velocity — never the command, since a pinned
-  unit must not write "into the wall" — scaled by "Flow splat gain", **ONE CELL BEHIND itself**. A
-  unit samples its own cell at double weight, so splatting there would feed its heading back to
-  itself; a trail belongs behind the walker.
-* **Presence pressure**, injected every tick by every unit and player: a weak spacing term next to
-  the seeded lane troughs.
-* **Stuck pressure**, injected while stalled, scaled by `min(stall − 0.4, 1.5)`.
-* **No lane splat while braking.** `tickSteering` BRAKES — planar velocity to zero at the steering
-  accel — whenever the unit has no walk target or has arrived. The unit capsules run `Friction 0`,
-  so without an explicit brake a coasting unit never stops, keeps splatting its velocity into the
-  crowd lane, and the pack follows the ghost trail.
-
-## Tweaks
-
-### `Nav/*` (`NavSettings` = `Globals::settings.nav`, defaults and registration in `Code/Settings` - `Settings.Nav`)
+`NavSettings` = `Globals::settings.nav`, defaults and registration in `Code/Settings` - `Settings.Nav`. The unit steering's
+`Game/Nav` tweaks are in [Steering.md](Steering.md).
 
 | Tweak | Default |
 |---|---|
@@ -523,30 +349,6 @@ radius the unit marches lane-friendly toward the target.
 | Seed range (m) | 20 (0 = the whole path) |
 | Debug draw / Debug team / Debug radius / Debug flow min (m/s) | 0 / 0 / 60 m / 0.1 |
 
-### `Game/Nav` steering (`GameUnitParams` / `GameNpcSettings` in [Settings/Public/Game.ixx](../../../Code/Settings/Public/Game.ixx), registered in `Code/Settings/Private/Game.cpp`)
-
-| Tweak | Default | | Tweak | Default |
-|---|---|---|---|---|
-| Goal | 0.3 | | Look-ahead | 6 m (min; scales with speed) |
-| Flow | 1.0 | | Corner clip penalty | 0.7 |
-| Flow splat gain | 0.5 | | Wall push | 1.0 |
-| Persist | 0.4 | | Wall keep (m) | 0.9 |
-| Track goal | 1.5 | | Presence pressure | 0.01 |
-| Track flow mult | 0.15 | | Stuck pressure | 0.5 |
-| Pressure | 0.5 | | Unstick after (s) | 1.0 |
-| Pressure knee | 0.23 | | Seed request interval (s) | 1.0 |
-| Flow knee | 0.15 × moveSpeed | | Order flow blind (s) | 0 |
-| Order lane speed | 10 | | Stuck lane speed | 10 |
-| Lane width (m) | 3 | | Group cluster radius | 12 m |
-| Nav unit source reach | 64 m | | Height limit (m) | 5 |
-
-Related `Game/Enemies`: Target search radius 15 m, Target track radius 5 m, Nav follow radius 40 m,
-Retarget interval 5 s, Route engage radius 5 m, Unit max speed (m/s) 12 (~1.5x the runner), Nav
-fields on.
-
-> **Flow above Goal is deliberate:** a lane is a proven route, so where one exists it should outweigh
-> walking straight at the goal.
-
 ## Debug draw
 
 `drawDebug(focus, lineSink)` — renderer-agnostic. "Debug team" 0..7 selects a team field; **8 selects
@@ -558,7 +360,3 @@ the local player's move-order goal field**. It draws on the y = 0 plane (Nav kno
 | 0 | off |
 | 1 | Chunk outlines plus descent arrows of the selected field within "Debug radius" of the focus. |
 | 2 | **Crowd FLOW arrows** (green → white, longer with strength, scaled against "Nav/Flow max (m/s)" so a reading means the same thing everywhere; hidden below "Debug flow min (m/s)" so the haze does not bury the lanes) drawn over **PRESSURE columns** — a diamond, bar and top diamond, on a **log scale** so a jam does not flatten the map. Jams rise yellow → red; seeded troughs dip in cyan → deep blue. |
-
-## Scope
-
-Server and single-player only: units gate on authority, and clients feed obstacles only.

@@ -4,7 +4,17 @@
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 A console executable (Core + Network only; VS target `run-netfuzz`). The protocol fuzzer, and **the
-regression gate for wire-format changes — run it after ANY change to the wire.**
+regression gate for wire-format changes — run it after ANY change to the wire.** This file covers its modes (`reader`, `host`,
+`game`), the corpus, the two constants to update by hand, and the rules that keep it testing something.
+
+**Code:** `Code/Tools/NetFuzz/main.cpp`.
+
+**See also:**
+
+* [Network](../Network/CONTEXT.md) — the transport it attacks.
+* [Entity Multiplayer.md](../Entity/Multiplayer.md) — the game protocol behind the `game` mode.
+
+## Running it
 
 **A crash is the finding.** Every mode prints its seed, and the default seed is fixed (`0x1234`, not
 time-based), so a failure reproduces exactly.
@@ -66,10 +76,10 @@ It sends `ENetMsg::Hello` first so the server mints a client id and the owner-ga
 are reachable at all, then fuzzed game messages across 4 channels, half reliable.
 
 > **Two constants are mirrored by hand from
-> [NetworkManager.cpp:14](../../../Code/Entity/Private/NetworkManager.cpp#L14):** `GameProtocolId`
-> (`0x4F43534B`) and `GameNetVersion` (15). Bumping either — which any wire change must do — is
+> [NetworkManager.cpp](../../../Code/Entity/Private/NetworkManager.cpp):** `GameProtocolId`
+> (`0x4F43534B`) and `GameNetVersion` (16). Bumping either — which any wire change must do — is
 > exactly the signal to re-run this mode, and to update
-> [NetFuzz/main.cpp:389](../../../Code/Tools/NetFuzz/main.cpp#L389) and [main.cpp:408](../../../Code/Tools/NetFuzz/main.cpp#L408).
+> [NetFuzz/main.cpp:387](../../../Code/Tools/NetFuzz/main.cpp#L387) and [main.cpp:406](../../../Code/Tools/NetFuzz/main.cpp#L406).
 
 ## Harness constraints
 
