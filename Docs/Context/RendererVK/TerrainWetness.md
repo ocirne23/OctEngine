@@ -137,7 +137,7 @@ the ocean always blends over the film.
   depth writes, which it does not do.
 * The overlay runs the film in two stages (`terrainFilmSurface`, `terrainFilmShade` -> K + ground factor) with its OWN grid-light walk
   (specular only, full light shapes); the ground's wet gloss is off under it. (Merging the film's lights into the lit core's loop was tried and
-  dropped, see "Half floats" ([HalfFloats.md](HalfFloats.md)).)
+  dropped, see "Tried and dropped" in [RegisterCounts.md](RegisterCounts.md).)
 
 ## The hand-over to the ocean
 

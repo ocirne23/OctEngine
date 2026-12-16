@@ -93,6 +93,9 @@ CMake (min 3.14), the Visual Studio 18 2026 generator, build dir `Build/`.
   report. This is Claude's measure → change → re-measure loop; the user does not need to be at the
   screen. **Always `-Config RelWithDebInfo`.** GPU work: **`-Fullscreen -After 20`** (the user's 1440p, after the
   sandbox streaming), **the sun pinned** and nothing else running, each case twice - see `Tools/profile.ps1` in Core's Profiling.md.
+* **Shader register counts** ("measure the registers"): run App with `--quit-after 20 --tweak "Renderer/Log pipeline stats=1"`, read
+  `Assets/Local/pipeline_stats.txt`, compare with (and update) the table in
+  [`Docs/Context/RendererVK/RegisterCounts.md`](../Docs/Context/RendererVK/RegisterCounts.md).
 * **Shader fp16 work:** `Tools/fp16conv.ps1 <shader>.glsl` lists every fp16 <-> fp32 conversion in the
   shader's SPIR-V dump by source line (glslang never warns about implicit widening). Rules and results in
   [`Docs/Context/RendererVK/HalfFloats.md`](../Docs/Context/RendererVK/HalfFloats.md).
@@ -419,9 +422,10 @@ that grows over 30 KB gets split**, and every file starts with what it covers, i
 | ↳ [Scene](../Docs/Context/RendererVK/Scene.md) | Per-frame instance flow (`renderNode`), containers and nodes, single meshes (`RenderMesh`), the sky draw, skinning, tint, emissive |
 | ↳ [Streaming](../Docs/Context/RendererVK/Streaming.md) | Texture mip and mesh data streaming, the mega-buffers' sizes, mesh LODs |
 | ↳ [DrawCompaction](../Docs/Context/RendererVK/DrawCompaction.md) | The culls' draw lists, draw-list compaction, DGC scratch |
-| ↳ [Shaders](../Docs/Context/RendererVK/Shaders.md) | GLSL in `Assets/Shaders/`: folders, includes, compile, the SPIR-V cache, variants, `LIT_*` defines, pipeline statistics |
-| ↳ [ShaderCost](../Docs/Context/RendererVK/ShaderCost.md) | **Shader optimization rules, measured**: hoisted work, registers, interpolants, shadow filter, ray marches |
-| ↳ [HalfFloats](../Docs/Context/RendererVK/HalfFloats.md) | **fp16**: the rules, every shader's register / spill numbers |
+| ↳ [Shaders](../Docs/Context/RendererVK/Shaders.md) | GLSL in `Assets/Shaders/`: folders, includes, compile, the SPIR-V cache, variants, `LIT_*` defines |
+| ↳ [RegisterCounts](../Docs/Context/RendererVK/RegisterCounts.md) | **Register counts**: how to measure, every shader's current registers / spill, the peaks, the rules |
+| ↳ [ShaderCost](../Docs/Context/RendererVK/ShaderCost.md) | **Shader optimization rules, measured**: hoisted work, interpolants, shadow filter, ray marches |
+| ↳ [HalfFloats](../Docs/Context/RendererVK/HalfFloats.md) | **fp16**: the rules, what is half and what stays fp32 |
 | ↳ [LightGrid](../Docs/Context/RendererVK/LightGrid.md) | The point / spot light grid: claim, gather, caps, growth |
 | ↳ [Lighting](../Docs/Context/RendererVK/Lighting.md) | The scene focus, RTAO + normals, the sun cycle (time of day), beam lights |
 | ↳ [GI](../Docs/Context/RendererVK/GI.md) | GI probes: grid, update, gather rays, leaks, warm-up, the TLAS build |

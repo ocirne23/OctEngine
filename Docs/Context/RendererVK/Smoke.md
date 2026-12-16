@@ -218,7 +218,7 @@ while "Smoke/Enabled" is on and the clipmap exists or the ground fog is active.
   already sorted: each cascade from its entry to the finer one's entry, the finest cascade the ray hits from its entry to its exit, then each cascade
   from the finer one's exit to its own (at most 2 x the cascades - 1). Then front to back up to the farthest scene surface of the 2x2 block, "Max
   steps" or transmittance 0.02 (the rest of the range is scaled to 0). There is no max distance: the clipmap's boxes end the march.
-* **THE MARCH HOLDS LITTLE OVER ITS LOOPS** (the register count, see Pipeline statistics in [Shaders.md](Shaders.md)): each interval's slab tests
+* **THE MARCH HOLDS LITTLE OVER ITS LOOPS** (the register count, see [RegisterCounts.md](RegisterCounts.md)): each interval's slab tests
   are done when the march comes to it (`smokeRaySpan`; tried arrays of the intervals, dropped: 160 bytes of local memory per thread), and the jitter,
   the sun's light and the cascade's table row are computed again where they are used. The intervals touch, so the ground fog alone is marched only
   before the first and after the last. A sample with no sun (the night, a full cloud shadow) reads none of the smoke toward the sun.

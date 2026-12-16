@@ -39,9 +39,10 @@ Threading (+ vulkan, glslang PRIVATE). **Minimum spec RTX 2000.**
 | Uploads from the CPU: `StagingManager`, `uploadShared`, the graphics-queue mutex, ReBAR per-frame buffers, `MeshDataManager` growth and memory tags, `BufferHold` | [GpuUploads.md](GpuUploads.md) |
 | Where a class or file is (`Objects/`, `Pipeline/`, `Data/`), the public API split, `self()`, resource handles, no `.ixx` imports Settings, debug names and Nsight labels | [SourceLayout.md](SourceLayout.md) |
 | **The frame UBO (generated GLSL), the tweak locks that bake it into the shaders**, push blocks | [FrameUbo.md](FrameUbo.md) |
-| Shader folders, includes, compile, the SPIR-V cache, shared structs, the lit core's defines, `discard`, debug overlays, pipeline statistics (register counts) | [Shaders.md](Shaders.md) |
-| A shader's speed: measured rules for registers, interpolants, PCSS, ray marches, the atmosphere march, how to stub and measure | [ShaderCost.md](ShaderCost.md) |
-| **Half floats (fp16)**: rules, the current register numbers of every shader | [HalfFloats.md](HalfFloats.md) |
+| Shader folders, includes, compile, the SPIR-V cache, shared structs, the lit core's defines, `discard`, debug overlays | [Shaders.md](Shaders.md) |
+| **Register counts**: how to measure them (pipeline statistics), the current registers / spill of every shader, the peaks, the rules | [RegisterCounts.md](RegisterCounts.md) |
+| A shader's speed: measured rules for hoisted work, interpolants, PCSS, ray marches, the atmosphere march, how to stub | [ShaderCost.md](ShaderCost.md) |
+| **Half floats (fp16)**: the rules, what is half and what stays fp32 | [HalfFloats.md](HalfFloats.md) |
 
 ### The scene: instances, meshes, trees
 

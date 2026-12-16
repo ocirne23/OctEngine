@@ -3,21 +3,20 @@
 > Part of the RendererVK documentation ([CONTEXT.md](CONTEXT.md)) — read that first.
 
 What makes a shader of this engine fast or slow, each rule with its measurement: work hoisted to the UBO, the PCSS search, the
-sun shadow's place, registers and statement order, interpolants (TRAM), ray marches (voxels, atmosphere), how to find a
+sun shadow's place, interpolants (TRAM), ray marches (voxels, atmosphere), how to find a
 bottleneck. Numbers as "64 / 16 B" are registers / local memory bytes per thread.
 
 **Code:** `Assets/Shaders/` - `Lighting/shadows.inc.glsl`, `Lighting/local_lights.inc.glsl`,
 `Mesh/instanced_indirect_lit.inc.glsl`, `Mesh/instanced_indirect.vs.glsl`, `Sky/atmosphere.inc.glsl`,
 `Trees/tree_voxel.inc.glsl`, `Trees/tree_voxel_march.fs.glsl`, `Trees/tree_wind.inc.glsl`.
 
-**See also:** [Shaders.md](Shaders.md) (pipeline statistics: how to measure; the lit core's defines),
-[HalfFloats.md](HalfFloats.md) (fp16 rules, the current number of every shader), [TreeVoxels.md](TreeVoxels.md) and
+**See also:** [RegisterCounts.md](RegisterCounts.md) (how to measure registers, the current number of every shader, the register
+rules), [Shaders.md](Shaders.md) (the lit core's defines), [HalfFloats.md](HalfFloats.md) (fp16 rules), [TreeVoxels.md](TreeVoxels.md) and
 [TreeVoxelMarch.md](TreeVoxelMarch.md) (the voxel tier these march rules come from), [Atmosphere.md](Atmosphere.md), [LightGrid.md](LightGrid.md).
 
 ## Find what is slow
 
-* **Find what holds the register count by stubbing, one part at a time** (the pipeline statistics, ~30 s a try): the voxel
-  march shader was 48 with its loop stubbed AND with its ray setup's extra passes stubbed - two separate peaks, each to cut.
+* **Find what holds the register count by stubbing, one part at a time**: "Find a peak" in [RegisterCounts.md](RegisterCounts.md).
 * **A STUB FOR A TIMING MUST STAY A REAL SHADER.** Two ways a stub measured nothing here: (1) a compile-time stub after
   which no output is written on any path - the driver then runs no fragment shader at all (a march "setup" of 0.04 -
   0.28 ms that is 0.19 ms + the whole register count in the real shader); (2) a switch that compares a tweak's UBO value
@@ -104,46 +103,8 @@ registers / 32 B with one site, 64 / 48 with two.
   probe is 6 wide loads — SH in 3, depth moments in 2, backface + relocation offset packed in 1 — not 24 scalar ones;
   the write side packs the same way. The Chebyshev weight exponent is the fixed `GI_VIS_CHEB_POWER` define (2, no
   tweak), unrolled to multiplies.
-* **Terrain register savers:** `ClimatePick` (terrain_splat.inc.glsl) packs its three indices into one uint (8 bits
-  each), and `pickClimate` keeps its running weights in HALF. **`terrainFbm` is `[[dont_unroll]]`** (its includers
-  enable GL_EXT_control_flow_attributes): unrolled, the 12 corner hashes overlapped and cost the TES ~20 registers.
-
-## Registers
-
-### In a fragment shader
-
-* **The tree fragment shaders hold nothing for the output across the lit core**: LitTree writes alpha 1 (no
-  blending: the texture's alpha and the material's opacity were two values live to the end, across the light loop),
-  and the voxel FS forms its depth and motion vector AFTER the lighting, from the position.
-* **A world position rebuilt in a lit-core fragment costs registers, whatever it is rebuilt from** (the clutter: from
-  its camera-relative interpolant, 64 / 16 B -> 72 / 32 B; the voxel tier's box version: from its grid coordinate and
-  the tree's record, 56 / 32 B -> 64 / 0). It stays an interpolant where there is one (the voxel lighting has none: a
-  full-screen draw, 64 / 0). A value read only AFTER the lit core (the voxel tier's motion) is free to work out there.
-* **A second pass over the same inputs costs registers even when the passes run one after the other**: the inputs
-  stay live across the first pass's temporaries (three slab tests of one ray: 48; one: 40 - leaner passes did not
-  help, only fewer). A loop counter beside a distance limit, an end value beside the running one, and a value the
-  compiler shares with a later use (the pixel's direction, used again after the loop) are each a register across the loop.
-
-### In a vertex shader
-
-* **Statement order sets a vertex shader's registers.** In instanced_indirect.vs.glsl the wind is worked out BEFORE the
-  vertex's own transform: the transformed position and normal held across the wind were 15 registers of the generic
-  lit VS (63 -> 48; unlit 62 -> 48, tree 48 -> 40). Same rule in a helper: `treeWindOfTree` evaluates the gusts first
-  and returns no early zero, so nothing of the tree is held across them (the main cull 53 -> 50). And inside
-  `treeWindVertex`: the vertex's own sway (`treeWindSway`) first, the trunk's part last. The sway output for the shadow
-  lookup (`out_windSway`) as "offset minus the trunk's part" cost the tree VS one register more than this order; the
-  unlit VS is 46 and 30.
-* **The voxel tier's two vertex shaders hold no wind path at all** (ALU, not registers: binary size is the measure). The
-  near tier reads the trunk's vector from its tree's record (no record test, no per-vertex `treeWindOfTree`
-  fallback) and projects the box's corners for its rectangle (16 projections for 4 vertices a tree: 80 registers,
-  11.5 KB - a vertex stage that is 0.2 % of the warps). The far voxel
-  trees have no wind at all (they stand still): 8 projections, 48 registers, 5.1 KB, and their cull works out no
-  trunk vector. Neither works out a value that is one per tree: the fragment shaders build those from the tree's
-  record and the type's box.
-* **An affine proxy needs no loop over its corners.** The voxel shadow caster's rectangle (an orthographic cascade, a
-  box with a shear) comes from the box's corner and three edges in clip space; the inverse of those edges maps clip
-  space to the grid. With 8 projected corners and the cascade matrix's inverse its VS was 96 registers / 59 KB; it is
-  54 / 39 KB.
+* The terrain's register savers (`ClimatePick`, `terrainFbm`) and the other register rules (live values, statement order):
+  "The rules" in [RegisterCounts.md](RegisterCounts.md).
 
 ## Interpolants and triangles (TRAM)
 

@@ -3,13 +3,13 @@
 > Part of the RendererVK documentation ([CONTEXT.md](CONTEXT.md)) — read that first.
 
 The GLSL of the engine: where each shader is, includes, the runtime compile and its SPIR-V cache, the structs shared with C++,
-the lit core's defines, baked toggles, `discard`, debug overlays, and how to read register counts (pipeline statistics).
+the lit core's defines, baked toggles, `discard` and debug overlays.
 
 **Code:** `Assets/Shaders/`, `Code/RendererVK/Private/Objects/` (Shader, ComputePipeline, GraphicsPipeline),
 `Code/RendererVK/Private/Layout.ixx`.
 
-**See also:** [ShaderCost.md](ShaderCost.md) (measured optimization rules: registers, interpolants, marches),
-[HalfFloats.md](HalfFloats.md) (fp16, the current number of every shader), [FrameUbo.md](FrameUbo.md) (the generated UBO, the
+**See also:** [RegisterCounts.md](RegisterCounts.md) (measure register counts, the current number of every shader),
+[ShaderCost.md](ShaderCost.md) (measured optimization rules: interpolants, shadows, marches), [HalfFloats.md](HalfFloats.md) (fp16), [FrameUbo.md](FrameUbo.md) (the generated UBO, the
 per-shader reload, push blocks), [LightGrid.md](LightGrid.md).
 
 ## Folders and includes
@@ -199,20 +199,4 @@ for the same reason.
 
 ## Pipeline statistics (register counts)
 
-`VK_KHR_pipeline_executable_properties` (optional, enabled when offered). **"Renderer/Log pipeline
-stats"** (off): pipelines created while it is on carry `CAPTURE_STATISTICS`, and
-`Device::logPipelineStatistics` writes one tab-separated line per stage - `<debug name> <VS|FS|CS>
-Register Count=.. Binary Size=.. Local Memory Size=.. ...` - to the log AND to
-`Assets/Local/pipeline_stats.txt` (appended since startup; F5 re-creates the pipelines and appends a new
-block). Unattended: `App.exe --quit-after 20 --tweak "Renderer/Log pipeline stats=1"`, then read the file.
-
-* **Register Count sets the occupancy**; a non-zero **Local Memory Size** is spilled registers or
-  dynamically indexed local arrays (both go through L1TEX). Integers print their low 32 bits: the NVIDIA
-  driver reports Local Memory Size as 2^36 + bytes.
-* Measure **RelWithDebInfo** for real numbers: Debug adds `SHADER_STATS` to the cull shaders.
-* Compute and graphics pipelines (every variant) report under their debug name; ImGui's do not.
-* **The `#n` suffix of a variant follows the pipeline creation order, which is not fixed** - compare the lit
-  variants as a group.
-* NVIDIA returns no internal representations (no SASS) through `VK_KHR_pipeline_executable_properties`, so
-  bisecting (stub a block, re-measure) is the only way to locate a peak.
-* The current numbers of every measured shader are in [HalfFloats.md](HalfFloats.md).
+How to measure, the current number of every shader and the rules: [RegisterCounts.md](RegisterCounts.md).
