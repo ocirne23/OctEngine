@@ -1,7 +1,7 @@
 # NetFuzz
 
 > Documentation for `Code/Tools/NetFuzz/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 A console executable (Core + Network only; VS target `run-netfuzz`). The protocol fuzzer, and **the
 regression gate for wire-format changes — run it after ANY change to the wire.** This file covers its modes (`reader`, `host`,

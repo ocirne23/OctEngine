@@ -1,7 +1,7 @@
 # RendererVK
 
 > Library documentation for `Code/RendererVK`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 The Vulkan renderer: everything that is drawn, ray traced or simulated on the GPU. This file holds the rules for the whole
 library, **the index of the topic files**, GPU crash dumps, screenshots, the editor previews and VR. Links Animation, File and

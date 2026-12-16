@@ -6,7 +6,7 @@ of the entity parent/child hierarchy**. Links Threading (and Settings, for its t
 **Code:** `Code/Spatial/Public/` (the API), `Code/Spatial/Private/` (the state); tweaks `Spatial/*`
 (`Code/Settings/Private/Spatial.cpp`).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 ## The documentation files
 

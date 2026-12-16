@@ -5,7 +5,7 @@ frame-rate limit, the in-game HUD's data model, log, math, allocator and the wra
 
 **Code:** `Code/Core/Public/*.ixx` (one module per file), `Code/Core/Private/`.
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 ## The documentation files
 

@@ -8,7 +8,7 @@ files (↳) of the feature you change. One file = one topic, at most about 30 KB
 trees, rocks, rivers, ocean and clutter are in Procedural AND RendererVK. A doc that grows over 30 KB gets split, and every file
 starts with what it covers, its `Code:` files and its `See also:` neighbours.
 
-Rules for the docs (also in [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md)): docs describe the current design only, and a source
+Rules for the docs (also in [`CLAUDE.md`](../../CLAUDE.md)): docs describe the current design only, and a source
 file is referenced as a backticked repo path.
 
 | Library | Covers |

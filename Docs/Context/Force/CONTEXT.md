@@ -6,7 +6,7 @@ the baked pressure field that gameplay reads, and the per-frame update. Links Re
 **Code:** `Code/Force/Private/ForceSystem.ixx` / `Code/Force/Private/ForceSystem.cpp`, `Code/Force/Private/Emitter.ixx` / `Code/Force/Private/Emitter.cpp`; `Assets/Shaders/Force/`; tweaks `Force/*`
 (`Code/Settings/Private/Force.cpp`).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 ## The documentation files
 

@@ -1,7 +1,7 @@
 # Procedural
 
 > Library documentation for `Code/Procedural/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 The procedural world layer: diffusion terrain, rivers, FFT ocean, trees, rocks, ground clutter, terrain physics, and the camera-centered bakes they
 share. Links RendererVK, File, Spatial and Physics (+ onnxruntime, zstd PRIVATE). This file holds the index, the globals, parking, the sampler

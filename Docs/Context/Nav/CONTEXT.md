@@ -1,7 +1,7 @@
 # Nav
 
 > Library documentation for `Code/Nav/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 Sparse per-TEAM fields for crowd pathfinding: the distance field to the nearest enemy (`TeamField`), the crowd flow lanes
 (`FlowField`) and the pressure (`PressureField`), the obstacles and sources the game feeds in, the build jobs, and the

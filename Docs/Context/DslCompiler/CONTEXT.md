@@ -9,7 +9,7 @@ and the tool that turns DSL text into a `.dsl` script. The way to author `.dsl` 
 **See also:** [Script](../Script/CONTEXT.md) (ScriptHost, the ABI, the transpiler, the file format),
 [ScriptEditorSim](../ScriptEditorSim/CONTEXT.md) (the Script Editor driven by simulated keys).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 You write only the DSL text; the tool validates it with the exact same loader the Script Editor uses,
 transpiles it, and writes the dual-purpose `.dsl` file — generated C++ on top, plus the

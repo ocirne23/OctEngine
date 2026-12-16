@@ -11,7 +11,7 @@ listeners), the translate / rotate / scale gizmo, VR controller input, and the f
 **See also:** [App's CONTEXT.md](../App/CONTEXT.md) (the testbed key bindings: `InputControls`, which lives in `Code/App/`),
 [RendererVK's Frame.md](../RendererVK/Frame.md) (frame pacing), [UI's CONTEXT.md](../UI/CONTEXT.md) (viewport focus, the gizmo split).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 Links UI (+ openxr_loader PRIVATE). `Globals::input` drains events; `Globals::vrInput` reads OpenXR.
 

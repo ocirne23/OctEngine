@@ -1,7 +1,7 @@
 # Audio
 
 > Library documentation for `Code/Audio/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 Playing sounds in 3D: the output device and the mix, decoding WAV / FLAC / MP3, HRTF spatial sources, volume glides, the one
 shared reverb, the NaN guards, and `AudioComponent`. Links Core and Settings (the master volume tweak). Two third-party

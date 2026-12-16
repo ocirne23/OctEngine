@@ -12,7 +12,7 @@ Gameplay scripts: `ScriptHost` (compile to a DLL, hot reload with F6, the cooked
 [Entity](../Entity/CONTEXT.md) (script glue, thunk thread-safety), [ScriptEditorSim](../ScriptEditorSim/CONTEXT.md) (the editor's
 test tool).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 **Scripts compile to real DLLs.** This library is the compile/load pipeline plus the DSL subsystem;
 it links File only, and knows nothing about the engine — no renderer, entity or input. The engine-side

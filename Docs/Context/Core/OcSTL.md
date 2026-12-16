@@ -7,7 +7,7 @@ allocator rules that come with it, what stays `std::`, the small / fixed vectors
 `Code/Core/Public/OcBit.ixx`, `Code/Core/Public/Allocator.ixx`,
 `Code/Core/OcSTL.natvis`.
 
-**See also:** [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) (Style: "Containers are `oc::`, never `std::`"; Dependencies: the
+**See also:** [`CLAUDE.md`](../../../CLAUDE.md) (Style: "Containers are `oc::`, never `std::`"; Dependencies: the
 local EASTL patch and how to update it), [Linux](../Linux/CONTEXT.md) (EASTL without header units on clang),
 [Memory.md](Memory.md) (the tracker behind the allocator hooks).
 

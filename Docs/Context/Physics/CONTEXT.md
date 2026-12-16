@@ -1,7 +1,7 @@
 # Physics
 
 > Library documentation for `Code/Physics/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 box3d (Erin Catto's 3D engine, C API) wrapped in `module Physics`: the world and its fixed step, the job-driven solver, the
 body-command queue, bodies, shapes, layers, raycasts, joints, the water sampler and the collider debug draw. box3d links

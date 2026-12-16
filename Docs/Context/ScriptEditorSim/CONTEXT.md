@@ -9,7 +9,7 @@ the regression file `Assets/Scenarios/script-editor-typing.txt`.
 **See also:** [UI Panels](../UI/Panels.md) (the Script Editor panel), [DslCompiler](../DslCompiler/CONTEXT.md) (the language),
 [Script](../Script/CONTEXT.md) (the compile that a save starts).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 The way Claude iterates on the editor's UX: the REAL panel (`Code/UI/Private/ScriptEditor/`) gets simulated key
 presses and shows the result as text or as an image. No window, GPU or initialized engine system. An edit to the

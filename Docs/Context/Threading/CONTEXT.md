@@ -7,7 +7,7 @@ The fiber job system: how to submit and wait for jobs, `parallelFor`, post-updat
 `Code/Threading/Public/JobTypes.ixx`, `Code/Threading/Public/JobSync.ixx`,
 `Code/Threading/Private/JobSystem.cpp`.
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 ## The documentation files
 

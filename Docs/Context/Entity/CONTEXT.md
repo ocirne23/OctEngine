@@ -1,7 +1,7 @@
 # Entity
 
 > Library documentation for `Code/Entity/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 The ECS, and the widest library in the engine: it links RendererVK, File, Script, Physics, Audio,
 Particle, Force, Spatial, Threading, Network and Nav. This file covers what an entity is (layout, names, flags, component

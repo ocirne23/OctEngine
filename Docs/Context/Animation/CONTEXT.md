@@ -1,7 +1,7 @@
 # Animation
 
 > Library documentation for `Code/Animation/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 CPU skeletal animation runtime: the `.clip` format and its keyframes, key interpolation and reduction, retargeting by bone
 name, `AnimationPlayer` (crossfades, blend spaces, bone posing) and the `.apl` state machine. Core-only: it knows nothing

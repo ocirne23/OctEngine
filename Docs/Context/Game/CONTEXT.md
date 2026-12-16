@@ -1,7 +1,7 @@
 # Game
 
 The game library (`Code/Game/`): its architecture rule, source files, frame, and the index of all Game topic files.
-Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 **Code:** `Code/Game/Private/Match.ixx` (`GameMatch`), `Code/Game/Private/Structures.ixx` (`StructureSystem`), `Code/Game/Private/Npc.ixx` (`NpcSystem`), `Code/Game/Private/Player.ixx`; every
 Game tweak: `Code/Settings/Public/Game.ixx` + `Code/Settings/Private/Game.cpp`.

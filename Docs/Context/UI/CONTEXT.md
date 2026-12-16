@@ -6,7 +6,7 @@ draw-data snapshot, the prepare / render split of the panels, the game layout an
 **Code:** `Code/UI/Public/UI.ixx`, `Code/UI/Private/UI.cpp`, `Code/UI/Public/Gizmo.ixx`, one folder per panel in
 `Code/UI/Private/`.
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 ## The documentation files
 

@@ -6,7 +6,7 @@ the GPU simulation and draw, the spawn path for other compute passes (ocean spra
 **Code:** `Code/Particle/Private/System.ixx` / `Code/Particle/Private/System.cpp` (`Globals::particleSystem`), `Code/Particle/Private/Effect.ixx` / `Code/Particle/Private/Effect.cpp` (the `.pfx` grammar);
 `Assets/Shaders/Particles/`; `Assets/Effects/*.pfx`; tweaks `Particles`, `Decals`.
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 **This library is only the gameplay/authoring layer.** The GPU side — `ParticlePipeline`,
 `DecalPipeline` (`Code/RendererVK/Private/Pipeline/`), the GPU structs and the `MAX_*` caps in

@@ -8,7 +8,7 @@ profile report writer.
 (`App.InputControls`), `Code/App/Tools.ixx` (`App.Tools`),
 `Code/App/UnattendedRun.ixx` (`App.UnattendedRun`).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency direction.
 
 ## The documentation files
 

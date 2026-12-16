@@ -7,8 +7,8 @@ Links Animation (+ assimp, zlib, meshoptimizer, zstd PRIVATE).
 **Code:** `Code/File/Private/` (`Code/File/Private/FileSystem.ixx` / `Code/File/Private/FileSystem.cpp`, `Code/File/Private/AssetParser.ixx`, `Code/File/Private/ImageIO.ixx`, `Code/File/Private/ObjectDescription.ixx`, `Code/File/Private/ISceneData.ixx`,
 `Code/File/Private/TextureConvert.ixx`, `Code/File/Private/Pack/`, `Code/File/Private/SceneCache/`, `Code/File/Private/Assimp/`, `Code/File/Private/Procedural/`).
 
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
-> direction. The asset TEXT formats are listed there under **Asset files**.
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency
+> direction. The asset TEXT formats are listed in [`../Build/AssetFormats.md`](../Build/AssetFormats.md).
 
 ## The documentation files
 

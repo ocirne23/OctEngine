@@ -1,7 +1,7 @@
 # Network
 
 > Library documentation for `Code/Network/`.
-> Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
+> Read [`CLAUDE.md`](../../../CLAUDE.md) first — rules, building, style, dependency
 > direction.
 >
 > This is the TRANSPORT only. The game-level replication layer (NetworkManager / NetworkComponent) is
