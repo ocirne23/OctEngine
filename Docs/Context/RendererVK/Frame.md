@@ -5,8 +5,8 @@
 How one frame runs: the FPS limit / vsync pacing, the frame slot fence, the begin-frame job and the cull view, **the order of
 all GPU passes**, the scene stages and their depth rule, what is recorded when, the two submits, barriers and overlap.
 
-**Code:** `Code/RendererVK/Private/Renderer.cpp` (the frame loop), `RendererRecord.cpp` (recording, `buildSceneStages`),
-`Objects/SceneColor.ixx`, `Objects/SwapChain.ixx`; pacing in `Code/Core` (`Core.Time`), "Time" tweaks.
+**Code:** `Code/RendererVK/Private/Renderer.cpp` (the frame loop), `Code/RendererVK/Private/RendererRecord.cpp` (recording, `buildSceneStages`),
+`Code/RendererVK/Private/Objects/SceneColor.ixx`, `Code/RendererVK/Private/Objects/SwapChain.ixx`; pacing in `Code/Core/` (`Core.Time`), "Time" tweaks.
 
 **See also:** [GpuUploads.md](GpuUploads.md) (staging, the queue mutex, ReBAR buffers), [FrameUbo.md](FrameUbo.md) (the
 frame UBO), [SourceLayout.md](SourceLayout.md) (files, debug labels), [App](../App/CONTEXT.md) (the CPU frame loop table).
@@ -97,7 +97,7 @@ waits for it.
 
 * main.cpp kicks right after `setFrameView` and the spatial index's update kick, BEFORE `physics.update`, and
   joins after the physics step, `audio.update` and `navSystem.update`
-  ([main.cpp](../../../Code/App/main.cpp#L381)).
+  (`Code/App/main.cpp`).
 * `kickBeginFrameJob` first runs `applyUboLocks` on main (see [FrameUbo.md](FrameUbo.md)).
 * **Legal because the window is renderer-QUIESCENT**: tweak `onChange` is flushed at the top of the
   frame, force and terrain param setters run after `world.update`, and the streamers' Vulkan work
@@ -236,6 +236,10 @@ Scene forward  (depth READ-ONLY + sampled): Decals → Debug lines → Far trees
   compatible with the base pass (never begun; pipelines and secondaries are built against it) since only
   load/store ops and layouts differ (**the deps are verbatim — they are part of compatibility**), and
   one framebuffer serves them all.
+* **The targets:** the colour, motion and voxel-hit targets are ONE copy for all frame slots (an instance built with
+  `shareTargets` borrows the owner's images and views). The depth stays per slot, because the next frame reads it. The
+  previous frame's readers (TAA, DLSS, eye adaptation, the composite, the VR copy) are ordered before this frame's first
+  clear by the barrier in `RendererState::recordPrimaryPreScene`.
 * **The GI probe debug impostors write depth** (`gl_FragDepth`, they
   sort among themselves), so they run in the opaque group; the AO trace and the decals then see them as
   geometry (debug only).
@@ -297,6 +301,9 @@ their union - instead of each pass's own.
   of a phase still run one after the other (Nsight GPU Trace), so a pass's stamp is exact.
 * "Renderer/Overlap compute" off: the same barriers around each pass alone, each in its own scope
   ("RTAO", "Cloud march", "Far trees", "Smoke march") - for per-pass timing.
+* Barriers: **in** = the depth, the sky map, the cloud shadow, the TLAS, last frame's readers of this slot's images, the far
+  march's restart clear; **mid** = a phase's storage writes to the next phase's reads; **out** = the results to the scene
+  stages' applies (fragment) and next frame's history reads (compute).
 * **Measured gain: ~0.01-0.02 ms**: those passes each fill the GPU, only their tails overlap.
 
 **Tried and dropped:** the cloud shadow + sky recorded after the TLAS build (to run beside it) - no overlap in

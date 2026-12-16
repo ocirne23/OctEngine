@@ -27,20 +27,14 @@ namespace
 	glm::ivec2 chunkCoord(uint64 key) { return glm::ivec2((int32)(uint32)key, (int32)(uint32)(key >> 32)); }
 	int chebyshev(glm::ivec2 a, glm::ivec2 b) { return glm::max(glm::abs(a.x - b.x), glm::abs(a.y - b.y)); }
 
-	// The climate / height grid a chunk is placed from: about one sample per GRID_STEP metres, with a halo of points
-	// around the chunk. Trees only: 1 point (the slope at the border). With ROCKS: GRID_HALO, for the rocks of the
-	// neighbour chunks that reach into this one - their fit is evaluated at their own position, up to ROCK_REACH + 2 m
-	// outside (3 cells), plus the talus probe's TALUS_PROBE uphill of it and the rugged measure's RUGGED_CELLS around it.
+	// Placement grid: one sample per GRID_STEP m, with a halo for the neighbours' rocks that reach in.
 	constexpr float GRID_STEP = 8.0f;
 	constexpr uint32 GRID_HALO = 5;
 	constexpr float RIVER_GRID_STEP = 1.0f; // m: the river influence's own grid (channels are ~1-3 m wide at mpp 5)
 	constexpr float ROCK_REACH = 0.5f * ROCK_MAX_SIZE; // m: the largest rock radius (the halo allows up to 15)
 	constexpr float TALUS_PROBE = 6.0f; // m
 	constexpr uint32 RUGGED_CELLS = 2;  // RUGGED ground = the steepest grid cell within this many cells (16-24 m)
-	// The rocks' VALLEY measure has its own COARSE grid (only when a rule has a `Valley`): a point per ~VALLEY_STEP
-	// metres, the lowest and the highest within VALLEY_CELLS points (~160 m), and a halo of VALLEY_CELLS + 1 points for
-	// the neighbours' rocks. A valley = the low end of that range: none above VALLEY_LOW_START of the way down, full
-	// below VALLEY_LOW_FULL.
+	// The VALLEY measure has its own coarse grid (only when a rule has a `Valley`).
 	constexpr float VALLEY_STEP = 32.0f;
 	constexpr uint32 VALLEY_CELLS = 5;
 	constexpr float VALLEY_LOW_START = 0.5f, VALLEY_LOW_FULL = 0.9f;
@@ -94,16 +88,11 @@ namespace
 		const float out = v <= band.z ? 1.0f : 1.0f - glm::smoothstep(band.z, band.w, v);
 		return in * out;
 	}
-	// The terrain shader's rock coverage (terrain_splat.inc.glsl terrainLayers: steep, or far above the macro
-	// altitude) at the terrain's DEFAULT tweaks ("Terrain/Textures": slope rock start / full, crag start / full) - a
-	// mirror for the rocks' crag fit. Approximate on purpose: it places rocks, it does not shade.
+	// The terrain shader's rock coverage, mirrored for the rocks' crag fit. Approximate on purpose.
 	constexpr float CRAG_SLOPE_START = 0.25f, CRAG_SLOPE_FULL = 0.60f, CRAG_RELIEF_START = 34.0f, CRAG_RELIEF_FULL = 400.0f;
 
-	// The placement grid at Full detail: gpr^2 points from (x0, z0) every `step` m. The points a LOD0 terrain node's own grid
-	// holds (`node`) are COPIED from it, the rest sampled in at most four strips around them. Only on exact lattices (whole
-	// metres, the node's lattice dividing this one): every world point is then the very double the full grid would sample,
-	// and the samplers are pure functions of position - so the records are the same however the chunk was placed (a
-	// chunk regenerated for the keep radius must give back the records the GPU already holds).
+	// Placement grid at Full detail. Node samples are copied and the rest sampled in strips, so the records do not depend on
+	// how the chunk was placed (a regenerated chunk must give back the records the GPU holds).
 	void sampleField(const ITerrainSampler& maps, double x0, double z0, double step, uint32 gpr, const TerrainNodeSamples* node,
 		oc::vector<TerrainPoint>& field)
 	{
@@ -160,7 +149,7 @@ namespace Procedural
 {
 	TreeWorld::~TreeWorld()
 	{
-		// The node hook first: Globals::terrain may be gone already (never called here), or its pumps may be inside the hook.
+		// The node hook may still be running: see HookToken.
 		if (m_hookToken)
 		{
 			m_hookToken->world.store(nullptr);
@@ -418,9 +407,7 @@ namespace Procedural
 			m_configDirty = true;
 		}
 		const float chunkSize = (float)Globals::terrain.chunkSize();
-		// THE RING: the terrain's, but no farther than the records are drawn - the far-tree volume ("Trees/Far end") while it
-		// is on, the far voxel trees ("Trees/Voxel far end (m)") while they are on (+ a chunk: the ring is counted from the
-		// camera's chunk) - a record past it serves nothing - and at least one past the keep radius.
+		// The ring: the terrain's, cut to the far draw distance, and at least one chunk past the keep radius.
 		const FarTreeParams& farTree = Globals::settings.farTree;
 		const FoliageParams& foliage = Globals::settings.foliage;
 		const float drawnEnd = glm::max(farTree.enabled ? farTree.endDistance : 0.0f, foliage.voxelFarTrees ? foliage.voxelFarEnd : 0.0f);
@@ -442,8 +429,7 @@ namespace Procedural
 			restart(renderer, maps);
 		}
 
-		// The record pool's side of what the last bookkeeping job decided, on the POOL JOB (joined before present), then
-		// this frame's bookkeeping inputs.
+		// Pool job side of the last bookkeeping job, then this frame's bookkeeping inputs.
 		m_renderer = &renderer;
 		Globals::jobSystem.submit([this]
 		{
@@ -541,9 +527,7 @@ namespace Procedural
 	{
 		if (!m_settings.enabled || m_chunkSize <= 0.0f)
 			return true;
-		// A TREE'S SIZE: its trunk at the ground (the species' trunk x this record's scale - the expansion's own scale, from
-		// the same seed) over the AVERAGE trunk of the world's trees (the tree species at their mean scale): 1 = an average
-		// tree. Dead wood: x0.7 at its type's mean length, by its length (with the game's size exponent 2: half a tree).
+		// Tree size: its trunk over the average trunk of the world's trees (1 = average). Dead wood: x0.7 at its mean length.
 		constexpr float DEAD_WOOD_SIZE = 0.7f;
 		float trunkSum = 0.0f;
 		int trunkCount = 0;
@@ -576,8 +560,7 @@ namespace Procedural
 					if (glm::dot(d, d) > radiusSq)
 						continue;
 					const FloorType& floor = m_floorTypes[type];
-					// The world position comes from the chunk and the record alone, so one record has the same position
-					// in every survey (the game tells the records of two overlapping circles apart by it).
+					// The world position comes from the chunk and the record alone, so overlapping surveys agree on it.
 					const glm::vec2 world = glm::vec2(coord) * m_chunkSize + recordLocal;
 					const uint32 recordSeed = treeRecordSeed(seed(), coord, record);
 					if (floor.harvest == 2)
@@ -623,7 +606,7 @@ namespace Procedural
 		m_pendingUploads.clear();
 	}
 
-	// The job: the next generated chunks for the GPU pool, within "Upload KB per frame" (the pool job adds them next frame).
+	// The next generated chunks for the GPU pool, within "Upload KB per frame".
 	void TreeWorld::pickUploads()
 	{
 		size_t budget = m_jobUploadBudget;
@@ -1045,24 +1028,14 @@ namespace Procedural
 		}
 		constexpr float TEMP_RANGE = TEMPERATURE_MAX_C - TEMPERATURE_MIN_C;
 
-		// THE TREES' DENSITY at a point, per species (into `weights`, per ha; the sum returned): each species' CLIMATE FIT
-		// - 1 inside its ideal climate box, outside a Gaussian of the distance to the box, faded to 0 between "Climate fade
-		// start" and "end" (fractions of the peak - no long tail of lone trees far from its forests), 0 where its slope /
-		// altitude gates exclude it - then its own density x its fit x its forest patches, suppressed by its fit RELATIVE
-		// TO THE BEST-FITTING species, sharpened ("Climate sharpness": (fit / best)^k) - a dense species' tail does not
-		// reach into a sparse one's core (pines among the acacias); species sharing a climate keep the density (their
-		// self-weighted mean, below). The tree pass picks by it; the rocks' FOREST term reads the total.
-		// GRASSLANDS ("Grassland share" / "size"): a world noise below its threshold is open land, the forests between
-		// keep their density (x 1 past a narrow edge). In the open, "Grassland trees" (t) keeps the most of:
-		// - COPSES: a finer noise (1/8 of the size) above 0.8 - 0.15 t: small groves at 0.7 of the forest's density;
-		// - THE FOREST EDGE: thinning out over 0.1 of the noise into the open, 0.4 t at the edge;
-		// - LONE TREES: 0.05 t everywhere.
+		// Per-species tree density (into `weights`, per ha): climate fit x own density x forest patches, suppressed by the fit
+		// relative to the best-fitting species (sharpened). Grasslands: open land below the noise threshold keeps copses,
+		// a thinning forest edge and lone trees, scaled by "Grassland trees".
 		oc::small_vector<NoiseField, 8> clusterNoise;
 		for (const Species& species : config.species)
 			clusterNoise.push_back(NoiseField(treeHash(config.seed, 1000u + species.type)));
 		const NoiseField grasslandNoise(treeHash(config.seed, 900u));
 		const NoiseField copseNoise(treeHash(config.seed, 901u));
-		// The fbm (x 0.5 + 0.5) spreads about +-0.15 around 0.5: the threshold for about that share of the land.
 		const float grasslandEdge = 0.5f + 0.3f * (config.grasslandShare - 0.5f);
 		const float copseEdge = 0.8f - 0.15f * config.grasslandTrees;
 		oc::small_vector<float, 8> weights(config.species.size(), 0.0f);
@@ -1071,9 +1044,7 @@ namespace Procedural
 		oc::small_vector<NoiseField, 8> forestTypeNoise;
 		for (const Species& species : config.species)
 			forestTypeNoise.push_back(NoiseField(treeHash(config.seed, 1500u + species.type)));
-		// The squared climate distance past which a fit is EXACTLY 0 (its Gaussian under `floor`, which zeroes it - the
-		// fade's smoothstep, a rock rule's cut-off), so its exp need not run: most species are far outside their box at any
-		// point. The 0.1 % margin is far past exp's rounding. FLT_MAX = always evaluated.
+		// Squared climate distance beyond which a fit is exactly 0, so its exp is skipped. FLT_MAX = always evaluated.
 		const auto fitCut = [](float width, float floor)
 		{
 			return width > 0.0f && floor > 0.0f && floor < 0.999f ? -2.0f * width * width * std::log(floor) * 1.001f : FLT_MAX;
@@ -1086,8 +1057,7 @@ namespace Procedural
 			const float slope2 = at.dx * at.dx + at.dz * at.dz;
 			if (at.river > config.riverClear)
 				return 0.0f; // a river's bed (Terrain/Rivers/Vegetation clear)
-			// The climate fits FIRST: they are cheap, and where no species fits the grassland noises below need no evaluation
-			// (the result is 0 either way, every weight 0).
+			// Climate fits first: where no species fits, the grassland noises need no evaluation.
 			const float altitude = at.height - at.water;
 			const glm::vec2 climate(glm::clamp((at.temperature - TEMPERATURE_MIN_C) / TEMP_RANGE, 0.0f, 1.0f), glm::clamp(at.humidity, 0.0f, 1.0f));
 			float best = 0.0f;
@@ -1142,9 +1112,7 @@ namespace Procedural
 				weights[s] = density;
 				total += density;
 			}
-			// OVERLAPS keep the density: the species' densities are AVERAGED (each weighted by itself), not summed - one
-			// species alone keeps its own, two fitting boxes their mean (summed, an oak-birch band grew ~2x the trees).
-			// The shares stay.
+			// Overlapping species' densities are averaged (each weighted by itself), not summed.
 			if (total > 0.0f)
 			{
 				float squares = 0.0f;
@@ -1155,13 +1123,8 @@ namespace Procedural
 					weights[s] *= mean / total;
 				total = mean;
 			}
-			// FOREST TYPES ("Forest type size", "Forest minority"): one species DOMINATES a stand - each species has a
-			// large-scale noise; of those present here the highest noise wins, the others x the minority factor (fully
-			// once 0.06 of the noise behind the winner: a soft border between stands), then all rescaled to the same total
-			// - which trees grow changes, not how many.
-			// Only the species of COMPARABLE density compete (at least FOREST_TYPE_RIVAL x the densest here): a rare one
-			// (Willow, 1 / ha, among Oak's 90) neither wins stands nor is suppressed - it keeps its own density. (Competing,
-			// a won willow stand cut the oaks to the minority and the rescale made ~1 tree in 6 a willow.)
+			// Forest types: of the species of comparable density here (at least FOREST_TYPE_RIVAL x the densest), the highest
+			// large-scale noise dominates; the others are scaled by "Forest minority". Rare species keep their own density.
 			constexpr float FOREST_TYPE_RIVAL = 0.25f;
 			if (config.forestMinority < 1.0f && total > 0.0f)
 			{
@@ -1196,17 +1159,8 @@ namespace Procedural
 			return total;
 		};
 
-		// THE ROCKS FIRST (Docs/Context/Procedural/Rocks.md). Each rock type has its own WORLD lattice (RockSpecies::cell,
-		// anchored at the world origin - NOT at the chunk): a cell's rock is a pure function of (seed, type, cell), so
-		// this chunk computes its neighbours' rocks exactly as they do. Every cell that can put a rock within
-		// ROCK_REACH of the chunk is evaluated: the chunk's own rocks become records, the others only keep the trees
-		// out of them. A type's RULES (its Placement blocks) add. A rule's fit, at the rock's (quantized) record position:
-		// its optional climate box (as a tree's), its altitude and (soft) slope bands, its CRAG fit (the terrain's own
-		// rock coverage: steep ground, or ground far above the macro altitude), its TALUS fit (gentle ground just below
-		// a steep slope), the ground around it (PLAINS / RUGGED low and high end / VALLEY), the FOREST there (the trees'
-		// own density: dead wood lies where trees grow) and its cluster noise. Rocks do not give way to each other:
-		// boulders lie against boulders.
-		// A placed rock keeps its FOOTPRINT, a capsule (a round rock's has no length; a fallen log's runs along its yaw).
+		// Rocks first (Docs: Rocks.md). Each type has a world lattice, so neighbours' rocks are computed exactly: the chunk's own
+		// become records, the others only keep trees out. A type's rules add. Rocks do not give way to each other.
 		struct PlacedRock
 		{
 			glm::vec2 local{ 0.0f }; // in THIS chunk's frame (a neighbour's rock: outside [0, cs])
@@ -1215,9 +1169,7 @@ namespace Procedural
 		};
 		oc::vector<PlacedRock> placedRocks;
 
-		// THE GROUND AROUND A ROCK, for the rules' `Plains` / `Rugged` / `Valley` multipliers (RockPlacementDesc). The
-		// slope under the rock cannot tell: a boulder lies on the gentle ground NEXT to the cliff, and on a valley's
-		// flat floor.
+		// Ground around a rock (the rules' Plains / Rugged / Valley terms): the slope under the rock alone cannot tell.
 		const RockWorldDesc& worldRules = config.rockRules;
 		bool ruggedUsed = false, valleyUsed = false;
 		for (const RockSpecies& rock : config.rocks)
@@ -1226,9 +1178,7 @@ namespace Procedural
 				ruggedUsed |= rule.placement.plains != 1.0f || rule.placement.rugged != glm::vec2(1.0f);
 				valleyUsed |= rule.placement.valley >= 0.0f;
 			}
-		// RUGGED: each grid cell's slope, then the steepest cell within RUGGED_CELLS of it, read between the cell
-		// centres (cell (i, j)'s centre sits at local (i - halo + 0.5, j - halo + 0.5) x step). Its LOW and HIGH end:
-		// the lowest and the highest grid point within RUGGED_CELLS, read between the points.
+		// Rugged: the steepest cell within RUGGED_CELLS; low and high end: the lowest and highest grid points within it.
 		const uint32 cpr = gpr - 1;
 		oc::vector<float> steepest, nearLo, nearHi;
 		if (ruggedUsed)
@@ -1247,9 +1197,7 @@ namespace Procedural
 				heights[k] = field[k].height;
 			windowRange(heights, gpr, RUGGED_CELLS, nearLo, nearHi);
 		}
-		// VALLEY: the coarse grid (VALLEY_STEP; on the chunks' common lattice, as the fine one) - the lowest and the
-		// highest point within VALLEY_CELLS of each point, read between the points (point (i, j) sits at local
-		// (i - valleyHalo, j - valleyHalo) x valleyStep).
+		// Valley: the lowest and highest point of the coarse grid within VALLEY_CELLS of each point.
 		constexpr uint32 valleyHalo = VALLEY_CELLS + 1;
 		const uint32 valleyRes = (uint32)glm::max(1.0f, std::round(cs / VALLEY_STEP));
 		const float valleyStep = cs / (float)valleyRes;
@@ -1483,9 +1431,8 @@ namespace Procedural
 			return cand;
 		};
 
-		// SPACING (`Placement Spacing`): every candidate - this chunk's cells and the neighbours' within spacingCells of it -
-		// on one grid of cells; a candidate gives way to one of HIGHER priority within max(both spacings). Decided on the
-		// candidates (existence + species), not on the surviving trees: no chain, so both chunks of a border agree.
+		// Spacing (`Placement Spacing`): a candidate gives way to one of higher priority within max(both spacings). Decided on
+		// candidates, not surviving trees, so both chunks of a border agree.
 		const int span = (int)n + 2 * spacingCells;
 		oc::vector<Candidate> grid((size_t)span * span);
 		for (int gj = 0; gj < span; ++gj)
@@ -1536,11 +1483,8 @@ namespace Procedural
 			}
 		}
 
-		// THE BUSHES ON THEIR OWN (a `Kind Bush` species with a Placement block - the desert's agaves and aloes): after the
-		// trees, on their own lattice (BUSH_CELL m, at most one per cell), their densities ADDED - independent ground
-		// covers. Each one's climate fit as a tree's (the box, the Gaussian outside it, the fade), its slope / altitude
-		// band and cluster patches - but none of the trees' grassland mask, sharpening or forest types: a bush needs no
-		// forest. Out of the rocks' footprints and BUSH_TREE_CLEAR from this chunk's trees (a tree's undergrowth is its own).
+		// Bushes on their own (a `Kind Bush` species with a Placement block): after the trees, on their own lattice, densities
+		// added. No forest or grassland masks. Kept out of rock footprints and BUSH_TREE_CLEAR from trees.
 		if (config.bushes.empty())
 			return;
 		Globals::jobSystem.preemptionPoint();

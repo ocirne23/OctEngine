@@ -59,8 +59,7 @@ export OC_FWD_ATTACH struct Frustum
         }
     }
 
-    // Vulkan zero-to-one depth variant: the near plane is row z alone (0 <= z), not w + z.
-    // Matches the plane extraction the GPU shadow cull uses on the sun cascade matrices.
+    // Zero-to-one depth variant: the near plane is row z alone (0 <= z), not w + z.
     void fromMatrixZO(const glm::mat4& matrix)
     {
         fromMatrix(matrix);
@@ -110,16 +109,13 @@ export OC_FWD_ATTACH struct Frustum
     }
 };
 
-// A culling-view snapshot handed from the renderer to the spatial index (the two libraries do not
-// link each other, so Core carries the type - the Core.VrSession pattern): the culling camera, its
-// frustum, and the camera-relative reversed-z view-projection for the CPU occlusion rasterizer.
-// valid=false = no view exists yet (the first VR frame - the head pose arrives only inside
-// Renderer::beginFrame, so VR culls one frame latent on the previous head view).
+// Culling-view snapshot from the renderer to the spatial index (Core carries it so neither library links the other).
+// valid=false: no view yet (the first VR frame culls one frame late, on the previous head view).
 export struct CullView
 {
     Camera camera;
     Frustum frustum;
     glm::mat4 viewProjRelCamera = glm::mat4(1.0f);
-    glm::vec3 sunDirection = glm::vec3(0.0f, 1.0f, 0.0f); // toward the sun; the spatial Shadow pass sweeps the frustum up-sun
+    glm::vec3 sunDirection = glm::vec3(0.0f, 1.0f, 0.0f); // toward the sun
     bool valid = false;
 };

@@ -5,7 +5,7 @@
 Texture mip streaming against a VRAM budget, mesh data streaming / eviction, the vertex and index mega-buffers with their initial sizes,
 and the mesh LOD chains with the GPU LOD selection and the shared BLAS.
 
-**Code:** `Data/TextureStreamer`, `Data/MeshStreamer`, `Data/MeshDataManager`, `Data/MeshLodRegistry`; shaders
+**Code:** `Code/RendererVK/Private/Data/TextureStreamer.ixx`, `Code/RendererVK/Private/Data/TextureStreamer.cpp`, `Code/RendererVK/Private/Data/MeshStreamer.ixx`, `Code/RendererVK/Private/Data/MeshStreamer.cpp`, `Code/RendererVK/Private/Data/MeshDataManager.ixx`, `Code/RendererVK/Private/Data/MeshDataManager.cpp`, `Code/RendererVK/Private/Data/MeshLodRegistry.ixx`, `Code/RendererVK/Private/Data/MeshLodRegistry.cpp`; shaders
 `Common/mesh_lod.inc.glsl`, `Mesh/instance_cull.inc.glsl`; tweaks "Texture Streaming", "Mesh Streaming", "LOD", "RT/BLAS ...".
 
 **See also:** [Scene.md](Scene.md) (containers, `RenderMesh` with LOD levels), [File](../File/CONTEXT.md) (the cooked `.vsc` scene cache).
@@ -19,9 +19,22 @@ VRAM budget (`Budget (MB)`) by camera priority (`Mip bias`, `Texel ratio`).
 UPDATE_AFTER_BIND, applied per frame slot after the fence wait. Disk reads run on a worker thread, and
 **old images retire after `NUM_FRAMES_IN_FLIGHT`.**
 
+Off-screen nodes (shadow / GI only, no `PASS_MAIN`) ask for mips two levels coarser (`noteInstanceUse`, `log2P -= 2`).
+
 Rate limits: `Max ops in flight`, `Max MB/frame`, plus `Demote hysteresis frames` and `Decay frames`
 so a briefly-unseen texture is not immediately demoted. `GPU mip copies` moves the mip promotion onto
 the GPU.
+
+**`TextureStreamer::update()` per frame** (`Data/TextureStreamer.cpp`):
+
+1. Apply finished reads: build the replacement image, swap it into the live `Texture`, queue its descriptor rewrite.
+2. Fold this frame's `noteUse` accumulators into the desired mips. Promotions apply at once; demotions wait for the
+   hysteresis. A texture no instance touched decays to its tail after `Decay frames`. The committed-bytes ledger counts
+   in-flight promotions at their target.
+3. Solve the targets under the budget: every texture is owed its tail, the headroom goes one mip at a time to the largest
+   deficit, then resident mips that still fit are kept (most recently seen first).
+4. Issue reads: demotions first, then promotions by desire, within the committed ledger.
+5. Retire replaced images: a swap at streamer frame N was last sampled by frame N-1, so destruction at N+2 is safe.
 
 **Non-DDS, procedural and embedded textures are pinned at full res.**
 
@@ -65,6 +78,9 @@ Over `Mesh budget (MB)`, least-recently-referenced sets unseen for `Mesh cold fr
 **Only cooked static meshes stream.** With Spatial culling everything visible stays referenced, so only
 despawned containers and `Col_` proxies go cold.
 
+**Container teardown** (`MeshStreamer::unregisterSets`) frees a resident set from its CURRENT offsets (re-streams move them);
+a re-stream in flight is discarded when its completion drains.
+
 ## Mesh LODs ("LOD" tweaks)
 
 `MAX_MESH_LODS` is 5.
@@ -95,7 +111,8 @@ back to projected diameter vs `Full-res pixels (Authored Lods)`.
 Also: `Bias`, `Hysteresis`, `Force LOD` (−1 = off).
 
 `renderNode` keeps **every level of a referenced chain warm** (`noteUse`, once per frame per chain),
-and the cull falls back to the nearest resident level during a re-stream.
+and the cull falls back to the nearest resident level during a re-stream. A fresh mesh slot reads as "no LOD chain"
+(`uploadMeshMapping`); a growth re-uploads the whole mapping.
 
 ### LODs in ray tracing (BLAS)
 

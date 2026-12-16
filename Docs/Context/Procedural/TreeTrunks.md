@@ -21,7 +21,7 @@ the very end it stood on an open cut).
 * **The lower trunk:** ONE trunk from the ground to f x the height (the flare, the ridges, the sink, rings packed toward the ground;
   STRAIGHTER than the stems - a third of the trunk shape's curve and wobble, no elbows: the stems' bend made it look bent).
 * **The stems** grow from its top - each `Radius x mix(1, Taper, f) x 1.15 / sqrt(stems)` thick (at most 0.85 of the base's top), starting
-  one base radius down inside it, spread by `StemSpread` around the fork, leaning out by `StemLean` from the base's direction,
+  one top radius down inside it (the joint is hidden), spread by `StemSpread` around the fork, leaning out by `StemLean` from the base's direction,
   `(1 - f) x 0.7..0.95` the height long.
 * **The FIRST stem** instead CONTINUES the lower trunk: from its last ring, as thick, starting along it and bending over its first 30 %
   (`bentPath`) to only 30 % of its lean, 0.85 x as long as it would be (standing near vertical, it topped the crown) - a central leader

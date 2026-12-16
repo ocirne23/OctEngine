@@ -16,11 +16,8 @@ export NetAddress netResolveHost(oc::string_view hostName, uint16 port);
 // callers fill in their own.
 export NetAddress netGetLocalAddress();
 
-// The PUBLIC IPv4 (what internet clients dial): a plain-HTTP GET to public IP-echo services
-// (checkip.amazonaws.com and fallbacks - the engine has no TLS, so HTTPS-only services are out).
-// BLOCKING up to timeoutMs (DNS + TCP round trip) - call from a background thread, never from the
-// main loop. Invalid address (ip 0) on failure/timeout. Port is always 0; callers fill in their
-// own. Note the router must still forward that port for the endpoint to be reachable.
+// The public IPv4 via a plain-HTTP IP-echo service (no TLS). BLOCKING up to timeoutMs: call from a background thread.
+// Invalid address (ip 0) on failure. Port is 0; the router must still forward the port.
 export NetAddress netGetExternalAddress(uint32 timeoutMs = 3000);
 
 export class UdpSocket final

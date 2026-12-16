@@ -4,24 +4,15 @@ import Core;
 import :Layout;
 import :AccelerationStructure;
 
-// The CPU bookkeeping around the acceleration structures: which meshes still owe a BLAS, what each one
-// needs to build it, and how big this frame's TLAS instance buffers have to be. It owns the
-// AccelerationStructure itself, so the whole RT side of the scene is one member of the Renderer.
-//
-// The build watermark is the load-bearing part. A static BLAS is built ONCE per mesh, so
-// takeBuildList() scans forward from `m_blasBuiltCount` to the live MeshInfo count and moves the
-// watermark - which means anything that needs a build BELOW the watermark has to be queued explicitly:
-//  * a RE-STREAMED mesh (its data moved in the mega-buffer), and
-//  * a REUSED slot a destroyed container freed, if it sits under the watermark.
-// SKINNED OUTPUT regions never build a static BLAS at all: their vertices are uninitialized until the
-// skinning compute runs, and their address entries are owned per frame slot by the skinned rebuild, so
-// a static build entering compaction would clobber them with a garbage BLAS. Neither does a mesh created
-// NOT RAYTRACED (Renderer::createMesh): no BLAS, so the TLAS writer makes any instance of it inactive.
+// CPU bookkeeping around the acceleration structures: which meshes owe a BLAS, what each needs, and the GI TLAS
+// instance capacity. Owns the AccelerationStructure.
+// The build watermark: a static BLAS is built once per mesh, so takeBuildList() scans from m_blasBuiltCount. Builds
+// below the watermark (a re-streamed mesh, a reused slot) must be queued explicitly. Skinned output regions and meshes
+// created not raytraced never build a static BLAS (noStaticBlas).
 export class RayTracingScene final
 {
 public:
-    // onGpuIdle runs before the TLAS instance buffers are re-created, onTlasGrown afterwards (resize
-    // the GI pipeline's buffers and re-record: the cached GI secondary bakes them and the dispatch size).
+    // onGpuIdle before the TLAS instance buffers are re-created; onTlasGrown after (re-records the GI pipeline).
     void initialize(uint32 maxUniqueMeshes, oc::function<void()> onGpuIdle, oc::function<void(uint32)> onTlasGrown)
     {
         m_onGpuIdle = oc::move(onGpuIdle);
@@ -33,9 +24,7 @@ public:
     const AccelerationStructure& accel() const { return m_accel; }
 
     // ---- MeshInfo lifetime ----
-    // Called with the slots addMeshInfos just claimed. `reused` distinguishes a recycled range (below
-    // the watermark, so its builds are queued) from a fresh append (the watermark scan catches it).
-    // `noStaticBlas`: skinned output regions, and meshes created not raytraced.
+    // Slots just claimed by addMeshInfos. A reused range is below the watermark, so its builds are queued.
     void onMeshInfosAdded(uint32 base, uint32 count, oc::span<const uint32> vertexCounts, bool noStaticBlas, bool reused)
     {
         if (!reused)
@@ -51,7 +40,7 @@ public:
                 m_pendingRebuilds.push_back(base + i);
         }
     }
-    // Neutralizes a freed range: its BLASes/aliases retire and any queued rebuild for it is dropped.
+    // Neutralizes a freed range: BLASes retire and queued rebuilds are dropped.
     void onMeshInfoRangeFreed(uint32 base, uint32 count)
     {
         for (uint32 i = base; i < base + count; ++i)
@@ -62,12 +51,11 @@ public:
         m_accel.onMeshRangeFreed(base, count);
         oc::erase_if(m_pendingRebuilds, [&](uint32 meshIdx) { return meshIdx >= base && meshIdx < base + count; });
     }
-    // The BLAS goes with the mesh data (rebuilt on re-stream); safe because eviction requires the set
-    // to have been unreferenced for far longer than any in-flight TLAS.
+    // The BLAS goes with the mesh data. Safe: eviction needs the set unreferenced for longer than any in-flight TLAS.
     void onMeshEvicted(uint16 meshInfoIdx) { m_accel.onMeshEvicted(meshInfoIdx); }
     void onMeshStreamedIn(uint16 meshInfoIdx)
     {
-        if (m_accel.getMeshAlias(meshInfoIdx) == meshInfoIdx) // an aliased LOD level builds nothing of its own
+        if (m_accel.getMeshAlias(meshInfoIdx) == meshInfoIdx) // an aliased LOD level builds nothing
             m_pendingRebuilds.push_back(meshInfoIdx);
     }
 
@@ -85,13 +73,11 @@ public:
         return buildList;
     }
     const uint32* getVertexCounts() const { return m_vertexCounts.data(); } // BLAS maxVertex, one per MeshInfo
-    // A static BLAS is (or will be) built for the mesh - false for one created not raytraced (and skinned outputs).
     bool hasStaticBlas(uint32 meshIdx) const { return meshIdx < m_noStaticBlas.size() && !m_noStaticBlas[meshIdx]; }
 
     // ---- The GI TLAS instance buffers ----
     uint32 getMaxTlasInstances() const { return m_maxTlasInstances; }
-    // Doubles until `count` fits; a no-op when it already does. Called before this frame writes any
-    // instances, from last frame's (still live) instance count.
+    // Doubles until count fits. Called before this frame writes instances, from last frame's count.
     void growTlasInstancesFor(uint32 count)
     {
         if (count <= m_maxTlasInstances)

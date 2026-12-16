@@ -20,7 +20,7 @@ void GrassPipeline::buildLayout(ComputePipelineLayout& layout)
     constexpr vk::ShaderStageFlags CS = vk::ShaderStageFlagBits::eCompute;
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 0, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = 1, .stageFlags = CS });
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 1, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = 1, .stageFlags = CS });
-    for (uint32 binding = 2; binding <= 8; ++binding) // ground table, vertices, patches, commands, counts, the near casters, the clutter frame (the floor map)
+    for (uint32 binding = 2; binding <= 8; ++binding)
         b.push_back(vk::DescriptorSetLayoutBinding{ .binding = binding, .descriptorType = vk::DescriptorType::eStorageBuffer, .descriptorCount = 1, .stageFlags = CS });
     // The terrain noise texture (the splat's crag wander): one image, not the bindless array.
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 9, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = 1, .stageFlags = CS });
@@ -39,8 +39,7 @@ void GrassPipeline::initialize(uint32 bladesPerPatch, const LodBlades& lodBlades
     buildLayout(layout);
     m_pipeline.initialize(layout);
     using RendererVKLayout::GRASS_MAX_PATCHES;
-    // A block's cells, those nearest its centre first (the camera is within a cell of it): the slots of a level are in
-    // this order, so its draws run near to far. The same for every level and frame.
+    // Cells nearest the block's centre first, so each level's draws run near to far.
     using RendererVKLayout::GRASS_RING_CELLS;
     oc::array<uint32, GRASS_RING_CELLS * GRASS_RING_CELLS> cellOrder;
     for (uint32 i = 0; i < cellOrder.size(); ++i)
@@ -76,11 +75,8 @@ void GrassPipeline::initialize(uint32 bladesPerPatch, const LodBlades& lodBlades
     setMesh(bladesPerPatch, lodBlades);
 }
 
-// The near grass cascade's casters: the blade VS's GRASS_SHADOW + GRASS_NEAR_SHADOW variant (its own matrix, a
-// single-view pass), depth only (no fragment shader), the shadow pass's depth state (standard Z, its slope-scaled bias),
-// both faces. Its set: the UBO (the matrix, the grass params) and the vertex mega-buffer (the roots) at the main set's
-// binding numbers, so the VS source is the same, plus the terrain noise texture alone at 24 (the value noise's lattice;
-// the main set's bindless array there).
+// Depth-only near-cascade casters (the blade VS with GRASS_SHADOW + GRASS_NEAR_SHADOW). The UBO and the vertex buffer keep the
+// main set's binding numbers; the noise texture sits alone at 24.
 void GrassPipeline::buildNearShadowLayout(GraphicsPipelineLayout& layout)
 {
     layout.vertexShader.debugFilePath = "Shaders/Terrain/grass.vs.glsl";
@@ -90,7 +86,7 @@ void GrassPipeline::buildNearShadowLayout(GraphicsPipelineLayout& layout)
     layout.depthOnly = true;
     layout.depthCompareOp = vk::CompareOp::eLess;
     layout.depthBiasEnable = true;
-    layout.depthBiasConstantFactor = 1.25f; // as ShadowMapGraphicsPipeline
+    layout.depthBiasConstantFactor = 1.25f;
     layout.depthBiasSlopeFactor = 2.5f;
     layout.cullMode = vk::CullModeFlagBits::eNone;
     layout.indirectBindable = false;
@@ -169,10 +165,8 @@ bool GrassPipeline::setMesh(uint32 bladesPerPatch, const LodBlades& lodBlades)
     return true;
 }
 
-// The blade mesh: per LOD (GRASS_LOD_SEGMENTS) a SECTION of m_lodBlades[lod] blades, each a strip of S segments - rows
-// of two vertices (left, right) and one tip vertex. A vertex id is blade << GRASS_BLADE_VERTEX_SHIFT | vertex;
-// grass.vs.glsl builds the vertex from it (the blade: its base cell in the ring cell and its rank there), so there is
-// no vertex buffer.
+// Blade mesh: per LOD a section of blades, each a strip plus a tip. A vertex id is blade << GRASS_BLADE_VERTEX_SHIFT | vertex;
+// grass.vs.glsl builds the vertex from it, so there is no vertex buffer.
 void GrassPipeline::buildIndices()
 {
     using namespace RendererVKLayout;
@@ -238,8 +232,7 @@ void GrassPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, const 
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
     Buffer& count = m_counts[frameIdx];
 
-    // Both lists draw EVERY cell slot (the cull writes each one, empty where culled); the slot's last draws (which read
-    // these buffers) retired with its fence.
+    // Both lists draw every cell slot (empty where culled). The slot's last draws retired with its fence.
     cmd.fillBuffer(count.getBuffer(), 0, 4 * sizeof(uint32), RendererVKLayout::GRASS_MAX_PATCHES);
     const vk::MemoryBarrier2 before{
         .srcStageMask = vk::PipelineStageFlagBits2::eClear,
@@ -279,7 +272,6 @@ void GrassPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, const 
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_pipeline.getPipelineLayout(), 0, 1, &set, 0, nullptr);
     cmd.dispatch(RendererVKLayout::GRASS_MAX_PATCHES / RendererVKLayout::GRASS_CULL_GROUP, 1, 1);
 
-    // To the scene pass: the draw count + commands (indirect), the patch records (instance-rate vertex attributes).
     const vk::MemoryBarrier2 after{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,

@@ -110,7 +110,7 @@ void AnimationEditor::setDocument(ClipAsset&& clip, const oc::string& path)
 	if (!m_clip.previewRig.empty())
 		setRig(m_clip.previewRig);
 	else
-		m_clip.previewRig = m_rigName; // a clip with no rig of its own keeps the one in use
+		m_clip.previewRig = m_rigName;
 	m_baselineText = writeClipAsset(m_clip);
 	m_dirty = path.empty();
 	m_editPending = false;
@@ -268,7 +268,7 @@ void AnimationEditor::doNew()
 {
 	ClipAsset clip;
 	clip.duration = 1.0f;
-	clip.steps = 10; // coarse: subdivide where the motion needs more keys
+	clip.steps = 10;
 	clip.previewRig = m_rigName;
 	setDocument(oc::move(clip), oc::string());
 	aeCopyString(m_saveAsName, sizeof(m_saveAsName), oc::string("NewClip"));
@@ -326,7 +326,7 @@ void AnimationEditor::setRig(const oc::string& containerName)
 	m_framePending = true;
 	if (m_hasDocument && m_clip.previewRig != containerName)
 	{
-		// The rig is a view setting of the file: it is saved with it, but it is no undo step.
+		// The rig is saved with the clip but is not an undo step.
 		m_clip.previewRig = containerName;
 		m_committed.previewRig = containerName;
 	}
@@ -743,7 +743,7 @@ void AnimationEditor::keySelectedBones()
 		showMessage("Select a bone to key (click a joint in the preview, or a row)", true);
 		return;
 	}
-	// Scale only when the bone has scale keys already or is scaled: most rigs never animate it.
+	// Scale only when the bone already has scale keys or is scaled: most rigs never animate it.
 	glm::vec3 p, s;
 	glm::quat r;
 	currentLocalPose(m_selectedBone, p, r, s);
@@ -784,7 +784,6 @@ void AnimationEditor::setClipDuration(float seconds, bool scaleKeys)
 	const float oldDuration = m_clip.duration;
 	if (scaleKeys && oldDuration > 1e-6f)
 	{
-		// The keys stay on their steps: the step count holds, the step scales. Events are normalized, so they follow by themselves.
 		seconds = glm::max(seconds, 1e-3f);
 		const float s = seconds / oldDuration;
 		for (ClipTrack& track : m_clip.tracks)
@@ -796,7 +795,6 @@ void AnimationEditor::setClipDuration(float seconds, bool scaleKeys)
 	}
 	else
 	{
-		// The step holds: the clip is trimmed or extended by whole steps, and the events keep their seconds.
 		const float step = gridStep();
 		m_clip.steps = (uint32)glm::max(glm::round(seconds / step), 1.0f);
 		m_clip.duration = float(m_clip.steps) * step;
@@ -1112,7 +1110,6 @@ void AnimationEditor::renderEmptyState()
 
 void AnimationEditor::renderToolbar()
 {
-	// File
 	if (ImGui::Button("File"))
 		ImGui::OpenPopup("##ae_file");
 	if (ImGui::BeginPopup("##ae_file"))
@@ -1156,7 +1153,6 @@ void AnimationEditor::renderToolbar()
 	else
 		ImGui::TextDisabled("(no clip)");
 
-	// Rig
 	ImGui::SameLine(0.0f, 16.0f);
 	ImGui::AlignTextToFramePadding();
 	ImGui::TextUnformatted("Rig");
@@ -1204,7 +1200,6 @@ void AnimationEditor::renderToolbar()
 	if (!m_hasDocument)
 		return;
 
-	// Transport
 	ImGui::SameLine(0.0f, 16.0f);
 	if (ImGui::Button("|<"))
 		setTime(0.0f);
@@ -1226,7 +1221,6 @@ void AnimationEditor::renderToolbar()
 		setTime(m_clip.duration);
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("End (End)");
 
-	// Record
 	ImGui::SameLine(0.0f, 10.0f);
 	const bool recording = m_recording;
 	if (recording)
@@ -1246,7 +1240,6 @@ void AnimationEditor::renderToolbar()
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("Key the selected bone's pose at the playhead (K)");
 
-	// Frame field
 	ImGui::SameLine(0.0f, 10.0f);
 	int step = stepIndex(m_time);
 	ImGui::SetNextItemWidth(56.0f);
@@ -1260,7 +1253,6 @@ void AnimationEditor::renderToolbar()
 	ImGui::SameLine(0.0f, 4.0f);
 	ImGui::Text("/ %u   %.3f / %.3f s", m_clip.steps, m_time, m_clip.duration);
 
-	// The key grid: subdivide where the motion needs more keys.
 	ImGui::SameLine(0.0f, 10.0f);
 	if (ImGui::Button("Subdivide"))
 		setSteps(m_clip.steps * 2);
@@ -1274,7 +1266,6 @@ void AnimationEditor::renderToolbar()
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 		ImGui::SetTooltip("Half as many key steps. Keys between the new steps stay where they are.");
 
-	// View + clip menu
 	ImGui::SameLine(0.0f, 16.0f);
 	if (ImGui::RadioButton("Dopesheet", !m_curveView))
 		m_curveView = false;
@@ -1319,7 +1310,6 @@ void AnimationEditor::renderToolbar()
 		ImGui::EndPopup();
 	}
 
-	// Status line on the right
 	if (m_messageTimer > 0.0f && !m_message.empty())
 	{
 		ImGui::SameLine(0.0f, 16.0f);

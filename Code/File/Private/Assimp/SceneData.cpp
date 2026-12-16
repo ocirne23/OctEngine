@@ -5,8 +5,6 @@ module;
 
 module File;
 
-// File IS the filesystem library: its readers stream binary ranges directly (Core no longer
-// exports these). Entry points call FileSystem::assertIoThread so the main-thread policy still holds.
 #ifdef _MSC_VER // Linux: Core's `import std.compat` carries both
 import <filesystem>;
 import <fstream>;
@@ -30,11 +28,8 @@ using namespace Assimp;
 namespace
 {
     // ---- Assimp's IO through FileSystem ----
-    // Assimp opens files ITSELF (the model, and the files a format names: an OBJ's .mtl, a glTF's .bin). With this
-    // handler it reads them through FileSystem, so an import works from the .dat packs as well as from loose files -
-    // a skinned or animated scene is never cooked, so the packs alone held no player model without it. Each file is
-    // read whole into memory (models are small; Assimp seeks around in them). The raw new / delete are Assimp's
-    // ownership contract: SetIOHandler takes the system, Close deletes a stream.
+    // Assimp opens the model and the files it names (.mtl, .bin) itself. Reading through FileSystem lets imports come from
+    // the packs. Each file is read whole. Assimp owns the stream: SetIOHandler takes the system, Close deletes the stream.
     class FileSystemIOStream final : public Assimp::IOStream
     {
     public:
@@ -72,8 +67,6 @@ namespace
         size_t m_pos = 0;
     };
 
-    // The import entry points keep the main-thread policy (they ran raw disk reads before this handler): the reads here
-    // allow the main thread.
     class FileSystemIOSystem final : public Assimp::IOSystem
     {
     public:
@@ -101,8 +94,7 @@ namespace
             m.a4, m.b4, m.c4, m.d4);
     }
 
-    // One Assimp animation as a clip asset, its tracks BY NODE NAME (no skeleton): buildAnimationClip resolves them against a rig later. Name-based
-    // resolution is what lets animations come from a different file than the rig: only the bone names must match.
+    // One Assimp animation as a clip keyed by node name (no skeleton). Names let animations come from another file than the rig.
     ClipAsset clipAssetFromAi(const aiAnimation* pAnim)
     {
         const double ticksPerSecond = pAnim->mTicksPerSecond != 0.0 ? pAnim->mTicksPerSecond : 25.0;
@@ -140,7 +132,7 @@ namespace
             }
         }
 
-        // The key grid = the file's frames. FBX gives its scene frame rate as the tick rate; glTF ticks in milliseconds. Otherwise the key spacing tells.
+        // Key grid: FBX ticks are its frame rate, glTF ticks are milliseconds; otherwise the key spacing.
         float frameRate = 30.0f;
         if (ticksPerSecond >= 1.0 && ticksPerSecond <= 240.0)
             frameRate = (float)glm::round(ticksPerSecond);
@@ -151,14 +143,7 @@ namespace
         return clip;
     }
 
-    // Overwrites each animated node's local transform with the value at the start of its animation track.
-    // FBX commonly leaves an animated node's mTransformation at a default (often the origin) and stores its
-    // real placement in the animation channels - so an unskinned mesh on such a node spawns in the wrong
-    // place. Baking frame 0 into mTransformation fixes static (unskinned) placement. Each FBX pivot
-    // sub-node ($AssimpFbx$_Translation/Rotation/Scaling) is its own channel, so baking per node and letting
-    // the graph walk multiply them reconstructs the correct composed pose. Skinned bones are unaffected:
-    // this runs after buildSkeleton() (which already captured the bind pose) and skinned meshes are driven
-    // by the animation palette, not by mTransformation.
+    // Sets each animated node's local transform to its first key (see SceneCache.md). Runs after buildSkeleton().
     void bakeFirstFrameRecursive(aiNode* pNode, const oc::unordered_map<oc::string, const aiNodeAnim*>& channels)
     {
         if (auto it = channels.find(pNode->mName.C_Str()); it != channels.end())
@@ -214,15 +199,10 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
     if (preTransformVertices)
         optimizationFlags |= aiProcess_PreTransformVertices;
     else
-        // PreTransformVertices strips bones, so only request skinning data when we keep the node graph.
-        // LimitBoneWeights caps influences to 4/vertex; PopulateArmatureData fills aiBone::mNode/mArmature.
+        // PreTransformVertices strips bones: request skinning data only when the node graph is kept.
         optimizationFlags |= aiProcess_LimitBoneWeights | aiProcess_PopulateArmatureData;
-    //aiProcess_MakeLeftHanded
-    // JoinIdenticalVertices is load-bearing: FBX exports commonly arrive as unindexed triangle soup
-    // (every triangle carries 3 unique vertices - Bistro is ~3.5x duplicated). Welding restores real
-    // connectivity, without which meshopt_simplify treats every vertex as complex and LOD generation
-    // stalls at level 0 - and it cuts vertex memory by the same factor.
-    m_importer.SetIOHandler(new FileSystemIOSystem()); // the packs too (the importer owns it)
+    // JoinIdenticalVertices is load-bearing: FBX triangle soup stalls meshopt_simplify at LOD 0 and triples vertex memory.
+    m_importer.SetIOHandler(new FileSystemIOSystem());
     m_pScene = m_importer.ReadFile(filePath, aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenNormals | aiProcess_FlipUVs | aiProcess_GenBoundingBoxes | aiProcess_CalcTangentSpace | optimizationFlags);
     if (!m_pScene)
     {
@@ -231,7 +211,7 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
     }
     m_filePath = filePath;
 
-    // Build the skeleton before meshes: per-vertex bone influences are remapped to skeleton bone indices.
+    // Skeleton before meshes: mesh bone influences map to skeleton indices.
     buildSkeleton();
 
     for (uint32 i = 0; i < m_pScene->mNumMeshes; i++)
@@ -241,9 +221,7 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
         assert(res && "Failed to initialize MeshData");
     }
 
-    // --- Unified texture registry ---
-    // Embedded textures occupy indices [0, mNumTextures) and are registered first
-    // so that material paths of the form "*N" map directly to index N.
+    // Unified texture registry: embedded textures take indices [0, mNumTextures), so "*N" paths map to N.
     for (uint32 i = 0; i < m_pScene->mNumTextures; i++)
     {
         TextureData& texture = m_textures.emplace_back();
@@ -251,16 +229,11 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
         assert(res && "Failed to initialize TextureData");
     }
 
-    // Build a path -> index map seeded with embedded textures.
-    // Embedded texture paths use Assimp's "*N" convention.
     oc::unordered_map<oc::string, uint32> texRegistry;
     for (uint32 i = 0; i < (uint32)m_textures.size(); ++i)
         texRegistry[oc::string("*") + oc::to_string(i)] = i;
 
-    // Resolves one texture slot for a material.
-    // Embedded textures are looked up in the registry by "*N" key.
-    // Loose file textures are added to m_textures on first encounter and
-    // de-duplicated by their raw path string.
+    // Loose files are added on first use, de-duplicated by their raw path string.
     auto resolveTexIdx = [&](const aiMaterial* pMat, aiTextureType type) -> uint32
     {
         aiString path;
@@ -274,12 +247,10 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
 
         if (pathStr[0] == '*')
         {
-            // Embedded reference that wasn't pre-registered – shouldn't happen.
             assert(false && "Embedded texture index out of range");
             return UINT32_MAX;
         }
 
-        // Loose file texture not yet seen: add it to the unified list.
         const uint32 newIdx = (uint32)m_textures.size();
         TextureData& tex = m_textures.emplace_back();
         [[maybe_unused]] bool res = tex.initialize(pathStr.c_str());
@@ -302,8 +273,7 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
         material.setMetalRoughnessTexIdx(resolveTexIdx(pMat, aiTextureType_UNKNOWN));
     }
 
-    // Place animated-but-unskinned nodes at their first animation frame (see bakeFirstFrameRecursive).
-    // Must run after buildSkeleton() so skinned bind poses stay intact, and before the node graph is read.
+    // Places animated, unskinned nodes at their first key. After buildSkeleton() (bind poses stay intact), before the graph read.
     if (m_pScene->mNumAnimations > 0)
     {
         oc::unordered_map<oc::string, const aiNodeAnim*> firstFrameChannels;
@@ -325,7 +295,6 @@ bool SceneData::initialize(const char* filePath, bool mergeNodes, bool preTransf
 
 void SceneData::buildSkeleton()
 {
-    // Only build a skeleton if any mesh is actually skinned.
     bool hasBones = false;
     for (uint32 i = 0; i < m_pScene->mNumMeshes; ++i)
     {
@@ -338,11 +307,9 @@ void SceneData::buildSkeleton()
     if (!hasBones)
         return;
 
-    // Flatten the whole node hierarchy parent-before-child (every node becomes a bone, so intermediate
-    // non-skinning nodes keep the transform chain intact).
+    // Every node becomes a bone (parent before child), so non-skinning nodes keep the transform chain.
     addBoneRecursive(m_pScene->mRootNode, -1);
 
-    // Fill inverse-bind (offset) matrices from each mesh's bones, matched by name to the flattened bones.
     for (uint32 m = 0; m < m_pScene->mNumMeshes; ++m)
     {
         const aiMesh* pMesh = m_pScene->mMeshes[m];
@@ -384,9 +351,9 @@ void SceneData::buildAnimations()
 
 bool importAllClipAssets(const char* filePath, oc::vector<ImportedClip>& out, oc::string* error)
 {
-    // No graph optimization: node names must survive so the tracks resolve against a rig by name.
+    // No graph optimization: node names must survive so tracks resolve against a rig by name.
     Assimp::Importer importer;
-    importer.SetIOHandler(new FileSystemIOSystem()); // the packs too (the importer owns it)
+    importer.SetIOHandler(new FileSystemIOSystem());
     const aiScene* pScene = importer.ReadFile(filePath, 0);
     if (!pScene)
     {
@@ -415,7 +382,6 @@ bool ISceneData::loadAnimations(const char* filePath, const Skeleton& targetSkel
     const bool multiple = imported.size() > 1;
     for (uint32 i = 0; i < (uint32)imported.size(); ++i)
     {
-        // One clip per file is the common case (Mixamo etc.); suffix only when a file keeps several.
         const oc::string name = multiple ? baseName + "_" + oc::to_string(i) : baseName;
         addClipToSet(outSet, buildAnimationClip(imported[i].clip, targetSkeleton, name), name);
     }

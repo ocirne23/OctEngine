@@ -142,9 +142,7 @@ void SnowDeformPipeline::createImages()
         map->tex = Globals::textureManager.adoptImage(map->image, map->memory, map->sampledView, DEFORM_SAMPLED_FORMAT, SNOW_DEFORM_RES, SNOW_DEFORM_RES);
 }
 
-// The windows: SNOW_DEFORM_RES texels around the focus, their origin snapped to whole steps (the window's centre within a
-// step of the focus: the fine one reaches >= 28 m out). A window that stepped, an activation, a clear or a rebase runs the
-// maintenance; record commits (a frame that records nothing asks again on the next one).
+// Windows snap to whole steps around the focus. record commits them; a frame that records nothing asks again next time.
 SnowDeformPipeline::Tick SnowDeformPipeline::advance(bool wanted, bool clear, const glm::vec3& focus, double fallMetres)
 {
     using namespace RendererVKLayout;
@@ -170,9 +168,7 @@ SnowDeformPipeline::Tick SnowDeformPipeline::advance(bool wanted, bool clear, co
     const glm::ivec2 park(4 * (int)SNOW_DEFORM_RES); // nothing of the window is held: every texel clears
     tick.finePrev = tick.fresh ? tick.fineOrigin + park : m_fineOrigin;
     tick.coarsePrev = tick.fresh ? tick.coarseOrigin + park : m_coarseOrigin;
-    // THE REBASE: the stamps' clock is the snowfall in mm mod 65536, so a track refilled long ago would open again after
-    // 65.5 m of snowfall. Every 30 m (a track is at most 2 m deep: long refilled by then) the refilled ones are reset. A
-    // clock that went back (a clear) starts the count again.
+    // Rebase: the stamp clock is snowfall in mm mod 65536, so refilled tracks are reset every 30 m of snowfall.
     constexpr double c_rebaseFall = 30.0;
     tick.rebase = !tick.fresh && (fallMetres - m_rebasedAt > c_rebaseFall || fallMetres < m_rebasedAt);
     tick.maintain = tick.fresh || tick.rebase || tick.fineOrigin != m_fineOrigin || tick.coarseOrigin != m_coarseOrigin;
@@ -208,7 +204,7 @@ void SnowDeformPipeline::record(vk::CommandBuffer cmd, uint32 frameIdx, const Ti
         return; // nothing changes
     transition(cmd, true);
 
-    // This slot's set (its fence was waited): the UBO and the ping-pong terrain map are the slot's.
+    // This slot's set (fence waited).
     const vk::DescriptorSet set = m_sets[frameIdx].getDescriptorSet();
     const vk::DescriptorBufferInfo ubo{ params.ubo, 0, UBO_RANGE };
     const vk::DescriptorImageInfo fine{ .imageView = m_fine.storageView, .imageLayout = vk::ImageLayout::eGeneral };

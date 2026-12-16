@@ -10,11 +10,8 @@ namespace Procedural::Diffusion
 {
 	namespace
 	{
-		// Expected sizes for the assets shipped in Assets/TerrainDiffusion (upstream:
-		// huggingface.co/xandergos/terrain-diffusion-30m-onnx @ ad2df557eca5645f588766101cf3bc3682455c3e).
-		// These are a sanity check, not a security one - their real job is catching the two failure modes
-		// that would otherwise surface as an inscrutable protobuf error deep inside ONNX Runtime:
-		// an unfetched git-lfs pointer, and a truncated copy.
+		// Expected sizes of the shipped assets (upstream: huggingface.co/xandergos/terrain-diffusion-30m-onnx @ ad2df557eca5645f588766101cf3bc3682455c3e).
+		// A sanity check: it catches an unfetched git-lfs pointer or a truncated copy before ONNX Runtime reports an opaque protobuf error.
 		struct RequiredAsset
 		{
 			oc::string_view name;
@@ -22,14 +19,8 @@ namespace Procedural::Diffusion
 			bool coarseSetOnly;
 		};
 
-		// sizeBytes = 0 means "do not size-check". The JSONs are TEXT, and git rewrites their line endings
-		// on checkout unless told otherwise (.gitattributes marks *.onnx binary; nothing covers these), so
-		// their byte count is not a property of the file's content - world_pipeline_config.json is 774 bytes
-		// with LF and 817 with CRLF, and pinning either one makes a normal git operation look exactly like a
-		// corrupt download. Neither failure this table exists to catch can reach them anyway: they are not
-		// lfs-tracked, and they are parsed immediately below, so damage surfaces as a JSON error naming the
-		// file rather than as an inscrutable protobuf failure inside ONNX Runtime. The .onnx blobs keep
-		// their sizes - they are binary, lfs-tracked, and fed straight to ORT.
+		// sizeBytes = 0 skips the size check. The JSONs change size with git's line endings (LF vs CRLF), so their byte count
+		// is not content. The .onnx blobs keep their sizes: binary, lfs-tracked, fed straight to ORT.
 		constexpr RequiredAsset REQUIRED[] = {
 			{ "world_pipeline_config.json",          0ull, true },
 			{ "pipeline_data.json",                  0ull, true },
@@ -48,17 +39,12 @@ namespace Procedural::Diffusion
 		// A git-lfs pointer is a small text file. Detect it explicitly so the error can say what to do.
 		bool looksLikeLfsPointer(const oc::string& p)
 		{
-			// Model asset checks run at generator init (a worker job) - no main-thread exemption.
+			// Runs on a worker (generator init): no main-thread IO exemption.
 			const oc::string head = FileSystem::readFileStr(p);
 			return oc::string_view(head).starts_with(LFS_POINTER_MAGIC);
 		}
 
-		// A converted model counts as usable only if it is real weights. No size check, unlike REQUIRED,
-		// which pins exact upstream byte counts - these are converted locally, so there is no known-good
-		// size to compare against, and a bad conversion surfaces as an ORT load error naming the file. But
-		// they sit beside the originals under the repo's "*.onnx filter=lfs" rule, so a clone without
-		// `git lfs pull` leaves a text pointer exactly where the weights should be; feeding that to ORT is
-		// the inscrutable-protobuf-error failure the fp32 check already exists to prevent.
+		// No size check: converted models are built locally. A clone without `git lfs pull` leaves a text pointer here.
 		bool fp16Usable(const oc::string& p)
 		{
 			return FileSystem::exists(p) && !looksLikeLfsPointer(p);
@@ -85,9 +71,7 @@ namespace Procedural::Diffusion
 
 	oc::string ModelAssets::fp16Path(oc::string_view stem)
 	{
-		// Beside the fp32 originals, NOT in Local/: these are shipped assets like the models they came from,
-		// converted once and committed, not a cache the engine may regenerate. Nothing here ever writes
-		// them - Tools/convert_models_fp16.py does, by hand, when the model set changes.
+		// Beside the fp32 originals, committed as assets (not Local/). Nothing in the engine writes them.
 		return assetPath(oc::string(stem) + "_fp16.onnx");
 	}
 
@@ -182,8 +166,7 @@ namespace Procedural::Diffusion
 			if (!cp || cp->asInt() <= 0)
 				return fail("world_pipeline_config: coarse_pooling missing or <= 0");
 			c.coarsePooling = cp->asInt();
-			// The reference throws on anything else, and so do we: coarse_pooling != 1 changes the
-			// conditioning path in ways nothing here implements.
+			// coarse_pooling != 1 changes the conditioning path, which is not implemented here.
 			if (c.coarsePooling != 1)
 				return fail(oc::format("world_pipeline_config: coarse_pooling={} is not supported", c.coarsePooling));
 
@@ -228,8 +211,7 @@ namespace Procedural::Diffusion
 			d.bTempStd = b->asFloat();
 			d.tempStdP1 = p1->asFloat();
 			d.tempStdP99 = p99->asFloat();
-			// noise_quantile_tables is also present in the file but deliberately unused: the noise side is
-			// seed-dependent, so SyntheticMapFactory rebuilds it per world (as the reference does).
+			// noise_quantile_tables is unused: SyntheticMapFactory rebuilds that side per seed.
 			m_data = oc::move(d);
 		}
 

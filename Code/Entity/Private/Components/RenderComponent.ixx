@@ -23,18 +23,15 @@ export struct RenderComponent
         oc::string nodePath;                       // For debug/display. nodeIdx is used at runtime for spawning.
         NodeSpawnIdx nodeIdx = NodeSpawnIdx_ROOT;
         Transform localTransform;                   // applied on top of the spawn base transform
-        glm::vec3 color{ -1.0f };                   // >= 0: solid TINT - the node's materials override
-                                                    // to a flat color (authored as `Color r g b`)
-        float emissive = 0.0f;                      // > 0 with a Color: the tint GLOWS at this strength (`Emissive s`).
-                                                    // Only a node of an UNLIT container shows it (see RenderMaterial)
+        glm::vec3 color{ -1.0f };                   // >= 0: solid tint, the node's materials override (`Color r g b`)
+        float emissive = 0.0f;                      // > 0 with a Color: the tint glows (`Emissive s`); UNLIT containers only
         bool skinned = false;                       // spawn a skinned node (GPU skinning) instead of a static one
-        oc::string rigType;                        // skinned only: "Humanoid" / "Generic" (empty = unspecified; informational, not yet consumed)
+        oc::string rigType;                         // skinned only: "Humanoid" / "Generic"
     };
 
     void spawn(Entity& entity, const SpawnInfo& info, const Transform& base);
     void destroy(Entity& entity, const SpawnInfo& info);
-    // Requires a valid node. The spatial entry refresh and the culled submit are the ENTITY's
-    // (Entity::updateSelf): under CullMode RootOnly the pass mask comes from an ancestor.
+    // Requires a valid node. The spatial refresh and culled submit are Entity::updateSelf's (see CullMode).
     void place(const Transform& world);
 };
 

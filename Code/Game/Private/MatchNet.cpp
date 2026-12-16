@@ -13,10 +13,7 @@ import :Player;
 import :Structures;
 import :Npc;
 
-// MULTIPLAYER: the team slots, the per-client capsules and the join replay, every game event -
-// the server's broadcasts (GPl/GRm/GSt/GCb/GCf/GRt/GBu/GLt/GWv/GMp/GPz/GDm) and the clients'
-// Gq* requests - and the request seams local input shares with them. See the Match.ixx
-// MULTIPLAYER comment and Docs/Context/Game/Sync.md.
+// Multiplayer: team slots, client capsules, the join replay and every game event. See Docs/Context/Game/Sync.md.
 
 void GameMatch::setLobbyTeams(uint8 numTeams, oc::span<const oc::pair<uint32, uint8>> picks)
 {
@@ -27,10 +24,8 @@ void GameMatch::setLobbyTeams(uint8 numTeams, oc::span<const oc::pair<uint32, ui
 uint8 GameMatch::allocateClientTeam(uint32 clientId) const
 {
     if (m_coop)
-        return 0; // co-op: everyone plays on the server's team
-    // The lobby pick wins. Otherwise (command-line start, a late joiner) the least-populated
-    // playable team, lowest index on a tie. The server holds m_team; each connected client's team
-    // lives on its capsule's puppet component, so the live set needs no separate bookkeeping.
+        return 0;
+    // The lobby pick wins, else the least-populated team.
     for (const auto& [id, team] : m_lobbyTeams)
         if (id == clientId && team < m_numTeams)
             return team;
@@ -51,7 +46,7 @@ uint8 GameMatch::allocateClientTeam(uint32 clientId) const
 int GameMatch::clientTeam(uint32 clientId) const
 {
     if (clientId == 0)
-        return (int)m_team; // the server itself
+        return (int)m_team;
     const auto it = m_clientPlayers.find(clientId);
     if (it == m_clientPlayers.end() || !it->second)
         return -1; // unknown: no capsule spawned for that id (never grant it a team's authority)
@@ -61,10 +56,7 @@ int GameMatch::clientTeam(uint32 clientId) const
 
 void GameMatch::onClientJoined(uint32 clientId)
 {
-    // Their player: spawned server-side (player.pre carries Component Network), handed over with
-    // setOwner in the SAME frame; the client adopts + drives it through the claim stream.
-    // Clients spawn beside THEIR team's Base - the team is a freshly allocated slot, and the
-    // capsule's puppet component carries it to the owner through the snapshot game blob.
+    // The client's capsule is spawned here and handed over with setOwner. It carries the team to the owner.
     const uint8 team = allocateClientTeam(clientId);
     const glm::vec3 clientStart = teamStartPos(team);
     EntityPtr player = Globals::world.spawnAssetFile(GamePlayer::prefabPath(m_sandboxWorld),
@@ -75,17 +67,13 @@ void GameMatch::onClientJoined(uint32 clientId)
         Globals::networkManager.setOwner(*player, clientId);
         if (GameUnitComponent* unit = getComponent<GameUnitComponent>(player.get()))
             unit->team = team; // the authoritative assignment: everything else reads it from here
-        // the server-side twin's field carries the client's team (readbacks, visuals)
         if (ForceComponent* fc = getComponent<ForceComponent>(player.get()))
             fc->emitter.setTeam(team);
         Globals::world.addRootEntity(player);
         m_clientPlayers[clientId] = oc::move(player);
         Log::info("Game: client " + oc::to_string(clientId) + " assigned team " + oc::to_string(team));
     }
-    // World-state replay for the late joiner: the PvP arena FIRST (the joiner builds its terrain + nodes from it before
-    // any structure mirror below arrives - reliable ch1 is ordered), then every structure, broadcast (mirrorPlace is
-    // idempotent, so already-connected clients shrug the duplicates off; rebuildPvpMap no-ops on the repeated arena).
-    // Links need no replay - each client derives them locally from the mirrored cable segments.
+    // Late-joiner replay: the PvP arena first (the ordered channel), then the structures, routes and unit types.
     if (m_isServer && m_coopMap.built)
         sendMapSeed(); // the PvP arena - the joiner's terrain + nodes
     for (int i = 0; i < m_structures.structureCount(); ++i)
@@ -98,7 +86,7 @@ void GameMatch::onClientJoined(uint32 clientId)
         if (hasOrderByte(m_structures.structureType(i)))
             sendUnitType(i); // and the order byte (the produced unit type, a store's priority)
     }
-    if (m_paused) // the joiner lands in a paused game: show it the box
+    if (m_paused)
     {
         uint8 buffer[4];
         NetWriter writer(buffer);
@@ -123,7 +111,7 @@ void GameMatch::onClientLeft(uint32 clientId)
 void GameMatch::sendStructurePlaced(int index)
 {
     if (m_structures.structureOnShip(index))
-        return; // the ship's structures are the authority's: a client sees no ship (no sync yet)
+        return;
     uint8 buffer[32];
     NetWriter writer(buffer);
     const glm::vec3 pos = m_structures.structurePos(index);
@@ -136,7 +124,7 @@ void GameMatch::sendStructurePlaced(int index)
     writer.write<float>(facing.x);
     writer.write<float>(facing.y);
     writer.write<uint8>(m_structures.structureTeam(index));
-    writer.write<uint8>(m_structures.structureBlueprint(index) ? 0u : 1u); // built flag (Base replay)
+    writer.write<uint8>(m_structures.structureBlueprint(index) ? 0u : 1u);
     Globals::networkManager.fireNetworkEvent("GPl", writer.data());
 }
 
@@ -180,8 +168,7 @@ void GameMatch::sendStats()
     writer.write<float>(m_structures.gridEnergyCapacity());
     writer.write<float>(m_structures.energyGenPerSec());
     writer.write<float>(m_structures.energyUsePerSec());
-    // CABLE SEGMENTS are excluded: they carry no stores, hundreds of them would blow the 79-record
-    // cap, and their built flip mirrors through the GPl re-send instead (onStructureBuilt).
+    // Cable segments are excluded: they carry no stores, and their built flip goes through GPl.
     constexpr int c_maxRecords = 68; // 13B each + the 114B header stays under the 1024B event cap
     int indices[c_maxRecords];
     int count = 0;
@@ -201,7 +188,7 @@ void GameMatch::sendStats()
         writer.write<uint8>(frac8(m_structures.structureMinerals(i), m_structures.structureMineralCapacity(i)));
         writer.write<uint8>(frac8(m_structures.structureMunitions(i), m_structures.structureMunitionCapacity(i)));
         writer.write<uint8>(frac8(m_structures.structureFood(i), m_structures.structureFoodCapacity(i)));
-        // The output byte doubles as the barracks' POPULATION tally and a gun's TURN (no emitter there).
+        // The output byte is the barracks' population or a gun's turn.
         writer.write<uint8>(isBarracksType(m_structures.structureType(i))
             ? (uint8)glm::clamp(m_structures.structurePopulation(i), 0, 255)
             : isGunType(m_structures.structureType(i))
@@ -214,9 +201,7 @@ void GameMatch::sendStats()
     }
     Globals::networkManager.fireNetworkEvent("GSt", writer.data());
 
-    // GCb: build progress of cable/crossing BLUEPRINTS only (the segments under construction - a
-    // small, changing set; built ones are silent). 5 B per record; a long unbuilt run past the cap
-    // rotates through m_cableSyncCursor over consecutive sends.
+    // GCb: blueprint progress of cables only, with a cursor that rotates when over the cap.
     constexpr int c_maxCableRecords = 190; // 2 + 190 * 5 = 952 B, under the 1024 B event cap
     uint8 cableBuffer[1000];
     NetWriter cableWriter(cableBuffer);
@@ -263,9 +248,9 @@ void GameMatch::sendStats()
     }
 }
 
-// ---- the request seams (local queue on the authority, Gq* events from a client; the SAME server-side validation either way) ----
+// ---- Request seams: a local queue on the authority, a Gq* event from a client. The server validates both the same way. ----
 
-// AN AREA OP on the wire (GqA from a client, GAr to the clients): kind, flags (bit 0 erase), team, the box, the mask.
+// Area op on the wire (GqA, GAr): kind, flags (bit 0 erase), team, the box, the mask.
 static oc::span<const uint8> writeAreaOp(NetWriter& writer, const StructureSystem::AreaOp& op)
 {
     writer.write<uint8>((uint8)op.kind);
@@ -316,7 +301,7 @@ void GameMatch::sendAreaOp(const StructureSystem::AreaOp& op) const
 {
     uint8 buffer[160];
     NetWriter writer(buffer);
-    Globals::networkManager.fireNetworkEvent("GAr", writeAreaOp(writer, op)); // broadcast: a paint is idempotent on a client
+    Globals::networkManager.fireNetworkEvent("GAr", writeAreaOp(writer, op));
 }
 
 void GameMatch::sendAllAreas() const
@@ -380,7 +365,7 @@ void GameMatch::requestSetRoute(uint32 id, oc::span<const glm::vec3> points)
         m_structures.queueRouteRequest(id, points.subspan(0, count), (uint8)m_team);
         return;
     }
-    uint8 buffer[64]; // 6 waypoints = 53B, inside the Gq* request cap
+    uint8 buffer[64]; // 6 waypoints = 53 B, inside the Gq* request cap
     NetWriter writer(buffer);
     writer.write<uint32>(id);
     writer.write<uint8>((uint8)count);
@@ -428,8 +413,7 @@ void GameMatch::requestPause(bool paused)
 void GameMatch::handleNetEvent(oc::string_view name)
 {
     ProfileScope scope("Game net event", EProfileCategory::Game);
-    // Both roles share the hook; each side reacts only to the names meant for it (our own
-    // broadcasts self-dispatch locally and fall through harmlessly).
+    // Both roles share the hook; each reacts only to its own names.
     if (name.size() < 3 || name[0] != 'G')
         return;
     NetReader reader(Globals::networkManager.currentEventData());
@@ -447,15 +431,15 @@ void GameMatch::handleNetEvent(oc::string_view name)
                 m_structures.mirrorPlace(id, (EStructureType)type, glm::vec3(x, y, z), glm::vec2(fx, fz),
                     team, built != 0);
         }
-        else if (name == "GAr") // the area tiles: a paint or an erase the server applied
+        else if (name == "GAr")
         {
             StructureSystem::AreaOp op;
             if (readAreaOp(reader, op))
                 m_structures.mirrorAreaOp(op);
         }
-        else if (name == "GAc") // every area tile is gone (the server loads a save)
+        else if (name == "GAc")
             m_structures.mirrorAreasCleared();
-        else if (name == "GAh") // a worker changed a tile: a field is bare (its load was taken), or the tile starts to grow
+        else if (name == "GAh")
         {
             const int32 cx = reader.read<int32>(), cz = reader.read<int32>();
             const uint8 bare = reader.read<uint8>();
@@ -495,7 +479,6 @@ void GameMatch::handleNetEvent(oc::string_view name)
             }
             if (!reader.overflowed())
                 m_structures.mirrorTotals(minerals, fuel, food, energy, cap, gen, use);
-            // (mirrorTotals takes the spans by value into its own arrays - safe past this scope)
         }
         else if (name == "GCb")
         {
@@ -522,7 +505,7 @@ void GameMatch::handleNetEvent(oc::string_view name)
         }
         else if (name == "GDm")
         {
-            // Unit melee damage the server's sim dealt to OUR player (we own our health).
+            // Damage the server dealt to our player (we own our health).
             const uint8 count = reader.read<uint8>();
             for (uint8 k = 0; k < count && !reader.overflowed(); ++k)
             {
@@ -575,8 +558,7 @@ void GameMatch::handleNetEvent(oc::string_view name)
         }
         else if (name == "GWv")
         {
-            // Co-op wave announcement (the wave itself arrives as replicated unit entities).
-            // With the spawn site (the fog effect; radius 0 = none).
+            // Wave announcement with its spawn site (the fog effect; radius 0 = none).
             const uint16 wave = reader.read<uint16>();
             glm::vec3 fogPos;
             fogPos.x = reader.read<float>(); fogPos.y = reader.read<float>(); fogPos.z = reader.read<float>();
@@ -590,23 +572,20 @@ void GameMatch::handleNetEvent(oc::string_view name)
         }
         else if (name == "GMp")
         {
-            // The server's PvP arena - build the identical terrain + nodes locally (a no-op on the re-broadcasts later
-            // joiners trigger). Sent FIRST in the join replay, so the map exists before any structure mirror lands.
+            // The server's PvP arena: build the identical terrain locally. Sent first in the join replay.
             const uint8 map = reader.read<uint8>();
             if (!reader.overflowed() && !m_coop && map < (uint8)EPvpMap::Count)
                 rebuildPvpMap((EPvpMap)map);
         }
-        // (shield/materials state rides the entity snapshot's game blob now - no GSh event)
         return;
     }
     if (!m_isServer || name[1] != 'q')
         return;
-    // Client requests, validated here + through the same authority seams local input uses. A
-    // sender with no capsule has no assigned team, so it gets no authority to act as one.
+    // Client requests, validated here. A sender with no capsule has no team, so no authority.
     const uint32 sender = Globals::networkManager.currentEventSender();
     if (clientTeam(sender) < 0)
         return;
-    if (name == "GqZ") // any seated player may pause/resume for everyone
+    if (name == "GqZ")
     {
         const uint8 paused = reader.read<uint8>();
         if (!reader.overflowed())
@@ -618,12 +597,12 @@ void GameMatch::handleNetEvent(oc::string_view name)
         const uint8 type = reader.read<uint8>();
         const float x = reader.read<float>(), z = reader.read<float>();
         const float fx = reader.read<float>(), fz = reader.read<float>();
-        const float y = reader.read<float>(); // the client's ground height (the sandbox world, see placeStructure)
+        const float y = reader.read<float>(); // the client's ground height (sandbox world)
         if (!reader.overflowed() && isPlaceableType((EStructureType)type) && std::isfinite(y))
             m_structures.queuePlaceRequest((EStructureType)type, glm::vec3(x, y, z),
                 glm::vec3(fx, 0.0f, fz), requestTeam(sender));
     }
-    else if (name == "GqA") // an area box: the client's survey says which cells, the server tests the rest (applyAreaOp)
+    else if (name == "GqA")
     {
         StructureSystem::AreaOp op;
         if (readAreaOp(reader, op))
@@ -659,7 +638,4 @@ void GameMatch::handleNetEvent(oc::string_view name)
         if (!reader.overflowed()) // team/barracks ownership + type range validated at apply
             m_structures.queueUnitTypeRequest(id, unitType, requestTeam(sender));
     }
-    // (GqE - the owner's shield self-report - now rides the claim stream's game blob, applied by
-    // NetworkManager to the twin's GameUnitComponent + emitter. GqS/GqM went with player combat.
-    // Unknown Gq* names from stale builds simply fall through here.)
 }

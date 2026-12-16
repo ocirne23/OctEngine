@@ -6,7 +6,7 @@
 Footprints, trails, berms and craters: feet, units, walkers and impacts PRESS the snow. This file has the two deformation
 maps, the stamps, the compute pass, the readers (terrain VS / TCS / TES / FS) and who makes the stamps.
 
-**Code:** `SnowDeformPipeline` (`Private/Pipeline/SnowDeformPipeline.ixx/.cpp`), `Assets/Shaders/Terrain/snow_deform.cs.glsl`, the
+**Code:** `SnowDeformPipeline` (`Code/RendererVK/Private/Pipeline/SnowDeformPipeline.ixx`, `Code/RendererVK/Private/Pipeline/SnowDeformPipeline.cpp`), `Assets/Shaders/Terrain/snow_deform.cs.glsl`, the
 readers in `Assets/Shaders/Terrain/snow.inc.glsl` (`SNOW_DEFORM_READ`), `Renderer::addSnowTrack` / `addSnowCrater`. Tweaks
 "Weather/Snow": "Tracks", "Track detail range (m)", "Berm", "Track wall slope".
 

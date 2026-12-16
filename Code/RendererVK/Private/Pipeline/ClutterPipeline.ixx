@@ -11,21 +11,8 @@ import :DescriptorSet;
 import :Sampler;
 import :Layout;
 
-// GROUND CLUTTER (Docs/Context/Procedural/Clutter.md): its compute half, its buffers and its near-shadow casters (the objects
-// draw in StaticMeshGraphicsPipeline: they need the lit core's descriptor set). The model is in clutter.inc.glsl /
-// clutter_cull.cs.glsl: a grid of patches around the camera, per patch and type a ranked list of candidates, kept by
-// the type's density there.
-//
-// Per frame: CULL (a workgroup per patch: the kept records + their bucket keys + the bucket counts) -> PREFIX (one
-// workgroup: the buckets' ranges + one indexed draw per bucket) -> SCATTER (the records into their buckets' ranges, the
-// draws' instance-rate attributes). The buckets: CLUTTER_FLOWER_BUCKETS for the flowers, one per (topology, LOD) (a
-// fixed draw of that many commands), then one per (mesh, LOD) - their draw count is written by the prefix pass. Each
-// bucket's range starts with its NEAR CASTERS (within the near grass cascade's reach): their counts, bases and draws
-// sit at CLUTTER_MAX_BUCKETS + bucket, so the near cascade draws only them.
-//
-// The ASSETS (setAssets: the types, the rigid meshes) live in device-local buffers and change only on a load (GPU idle).
-// The CLUTTER FRAME (ClutterFrameGpu: the patch grid, the counts, the flower index ranges, the FOREST FLOOR MAP) is
-// host-visible per frame slot, written in present (Renderer::uploadClutterFrame).
+// ---- Ground clutter: compute half, buffers, near-shadow casters ----
+// The assets (setAssets) are device-local and change only on a load (GPU idle). The clutter frame is host-visible per slot.
 export class ClutterPipeline final
 {
 public:
@@ -38,8 +25,7 @@ public:
     void initialize(uint32 maxTextures, uint32 numTextureDescriptors);
     void resizeTextureDescriptors(uint32 numTextureDescriptors); // GPU idle (BindlessTextures' capacity change)
     void updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view);
-    // The near grass cascade's casters (the near casters' draws: the second half of the commands): against its
-    // ShadowMap's pass.
+    // The near grass cascade's casters, against its ShadowMap's pass.
     void initializeNearShadow(vk::RenderPass nearShadowRenderPass);
     void reloadShaders();
 
@@ -64,13 +50,12 @@ public:
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, const RecordParams& params);
     // A frame without the cull: no draws (the recorded draws read the counts and the flower commands).
     void recordClear(vk::CommandBuffer primary, uint32 frameIdx);
-    // The near grass cascade's casters into its extra-layer pass (inside its secondary; the viewport is set).
-    // noiseView: the terrain noise texture (the flower stems' wind ripple: grass.inc.glsl's value noise).
+    // Inside the near cascade's secondary, viewport set. noiseView: the terrain noise (the flower stems' wind ripple).
     void recordNearShadow(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo, Buffer& vertexBuffer, vk::ImageView noiseView);
     // Points the terrain-data binding (UPDATE_AFTER_BIND) at the active ping-pong image.
     void updateTerrainDescriptor(uint32 frameIdx, vk::ImageView terrainView, vk::Sampler terrainSampler);
 
-    // This slot's clutter frame (present, after the slot's fence; the floor map part is written only when it changed).
+    // This slot's clutter frame (write in present, after the slot's fence).
     RendererVKLayout::ClutterFrameGpu& frame(uint32 frameIdx) { return *m_mappedFrames[frameIdx]; }
     void flushFrame(uint32 frameIdx, bool withFloor);
     Buffer& frameBuffer(uint32 frameIdx) { return m_frames[frameIdx]; }

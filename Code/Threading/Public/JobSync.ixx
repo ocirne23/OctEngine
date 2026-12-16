@@ -6,9 +6,6 @@ import :JobTypes;
 import :JobSystem;
 import :JobSyncState; // the state
 
-// The synchronization types job code uses: the fiber-parking mutex, the manual-reset event, the per-context slots and the thread-local pin. The state is
-// in JobSyncState.ixx; the multi-line bodies are below the classes.
-
 // Fiber-parking mutex: a contended lock() in a job parks the fiber, not the worker. Barging, not fair.
 export class JobMutex final : public JobMutexState
 {
@@ -103,8 +100,7 @@ inline bool JobMutex::tryLock()
 
 inline void JobMutex::unlock()
 {
-    // seq_cst pairs with the blocked-thread announce in the lock slow path (Dekker): either we see the blocked count here, or the blocker sees the cleared
-    // lock bit before waiting
+    // seq_cst pairs with the blocked-thread announce in the lock slow path (Dekker): either we see the blocked count, or the blocker sees the cleared bit
     const uint32 old = m_state.fetch_and(~LockedBit, oc::memory_order_seq_cst);
     assert(old & LockedBit);
     if (old & WaitersBit)

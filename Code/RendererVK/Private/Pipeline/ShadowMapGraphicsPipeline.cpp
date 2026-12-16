@@ -27,8 +27,7 @@ void ShadowMapGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& layo
     layout.depthBiasSlopeFactor = 2.5f;
     layout.cullMode = vk::CullModeFlagBits::eFront;
 
-    // No vertex input at all: this ONE pipeline draws MeshVertex and TerrainVertex casters, so the VS reads them from the storage
-    // buffer (binding 2) by gl_VertexIndex, and the caster from the cull's buffer (binding 1) by gl_InstanceIndex (its draw slot).
+    // No vertex input: the VS reads vertices from binding 2 by gl_VertexIndex and the caster from binding 1 by gl_InstanceIndex.
 
     auto& descriptorSetBindings = layout.descriptorSetLayoutBindings;
     descriptorSetBindings.push_back(vk::DescriptorSetLayoutBinding{ // main UBO (cascade view-projs)
@@ -39,12 +38,10 @@ void ShadowMapGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& layo
         .binding = 2, .descriptorType = vk::DescriptorType::eStorageBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eVertex });
     descriptorSetBindings.push_back(vk::DescriptorSetLayoutBinding{ // diffuse texture array (alpha-mask discard)
         .binding = 7, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = maxTextures, .stageFlags = vk::ShaderStageFlagBits::eFragment });
-    // The texture array (the set's highest binding) is variable-count: the layout declares the fixed
-    // device-limit cap, the live size comes from the descriptor set allocation. UPDATE_AFTER_BIND so the
-    // TextureStreamer can rewrite swapped slots without re-recording the cached draw CB.
+    // Variable-count texture array (highest binding): the layout holds the fixed cap. UPDATE_AFTER_BIND lets the streamer rewrite slots without a re-record.
     layout.descriptorBindingFlags.resize(descriptorSetBindings.size());
     layout.descriptorBindingFlags.back() = vk::DescriptorBindingFlagBits::ePartiallyBound | vk::DescriptorBindingFlagBits::eVariableDescriptorCount | vk::DescriptorBindingFlagBits::eUpdateAfterBind;
-    // The cascade is selected per multiview view via gl_ViewIndex, so no push constant is needed.
+    // The cascade is selected per view via gl_ViewIndex: no push constant.
 }
 
 void ShadowMapGraphicsPipeline::buildDepthCasterLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& caster)
@@ -54,11 +51,8 @@ void ShadowMapGraphicsPipeline::buildDepthCasterLayout(const GraphicsPipelineLay
     caster.vertexShader.text = FileSystem::readFileStr(caster.vertexShader.debugFilePath);
     caster.fragmentShader.debugFilePath = "Shaders/Trees/tree_shadow_depth.fs.glsl";
     caster.fragmentShader.text = FileSystem::readFileStr(caster.fragmentShader.debugFilePath);
-    // FRONT faces culled, as the main shadow pipeline: the shadow billboards are two-faced cards, and the cascade matrices
-    // (lookAtRH x orthoRH_ZO, no y flip) mirror the winding. A VOXEL caster is a rectangle its vertex shader builds in clip
-    // space (tree_shadow_depth.vs.glsl): the box mesh's bottom quad with its grid x / z as clip x / y is clockwise in the
-    // framebuffer (no flipped viewport here) = a back face, so it stays. The FS writes each caster's depth, so the
-    // rasterizer's depth bias does not reach it (the FS adds its own).
+    // Front faces culled, as the main shadow pipeline. Voxel casters are back faces in clip space, so they stay.
+    // Their FS writes depth, so the rasterizer's depth bias does not reach them (the FS adds its own).
     caster.cullMode = vk::CullModeFlagBits::eFront;
     caster.indirectBindable = false; // plain indexed indirect draws, never DGC
 }
@@ -69,7 +63,7 @@ void ShadowMapGraphicsPipeline::buildFarLayout(const GraphicsPipelineLayout& mai
     far.vertexShader.debugFilePath = "Shaders/Trees/tree_shadow_far.vs.glsl"; // the FS stays shadow_depth.fs.glsl: flat cards
     far.vertexShader.text = FileSystem::readFileStr(far.vertexShader.debugFilePath);
     far.indirectBindable = false; // plain indexed indirect draws, never DGC
-    // The record (TreeVoxelFarPipeline::InstanceGpu, 32 B) instance-rate at binding 1; the vertices stay storage reads.
+    // The far record (32 B) is instance-rate at binding 1; the vertices stay storage reads.
     far.vertexLayoutInfo.bindingDescriptions.clear();
     far.vertexLayoutInfo.attributeDescriptions.clear();
     far.vertexLayoutInfo.bindingDescriptions.push_back(vk::VertexInputBindingDescription{ .binding = 1, .stride = 32, .inputRate = vk::VertexInputRate::eInstance });
@@ -88,9 +82,7 @@ void ShadowMapGraphicsPipeline::updateTextureDescriptor(vk::DescriptorSet descri
 
 void ShadowMapGraphicsPipeline::buildIndirectState(uint32 maxUniqueMeshes)
 {
-    // The shadow pass renders all cascades in a single multiview render pass (non-zero viewMask), where DGC
-    // forbids an Indirect Execution Set. We only ever use the one depth-only pipeline anyway, so the commands
-    // layout omits the EXECUTION_SET token and we bind the pipeline explicitly + pass a null execution set.
+    // Multiview forbids an Indirect Execution Set: the commands omit the EXECUTION_SET token, the pipeline is bound explicitly.
     m_indirectCommandsLayout.initialize("Shadow.dgcLayout", m_graphicsPipeline.getPipelineLayout(),
         vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, /*useExecutionSet*/ false);
 
@@ -104,10 +96,8 @@ void ShadowMapGraphicsPipeline::resizeMeshCapacity(uint32 maxUniqueMeshes)
 
 void ShadowMapGraphicsPipeline::queryPreprocessSize(uint32 maxUniqueMeshes)
 {
-    // The requirement depends on the PIPELINE too, so reloadShaders asks again for its new one (the static mesh
-    // pipeline's stale size failed VUID-VkGeneratedCommandsInfoEXT-preprocessSize-11071 after a wireframe toggle).
-    // GROW-ONLY. The scratch itself is the static mesh pass's opaque one: the Renderer hands this to
-    // StaticMeshGraphicsPipeline::reserveOpaquePreprocess after every call.
+    // The requirement depends on the pipeline too: reloadShaders asks again. Grow-only. The scratch is the static mesh
+    // pass's opaque one (the Renderer hands it to StaticMeshGraphicsPipeline::reserveOpaquePreprocess).
     m_maxUniqueMeshes = maxUniqueMeshes;
     // With no execution set, DGC needs the pipeline it will generate draws for supplied via pNext.
     vk::GeneratedCommandsPipelineInfoEXT pipelineInfo{ .pipeline = m_graphicsPipeline.getPipeline() };
@@ -162,8 +152,7 @@ void ShadowMapGraphicsPipeline::reloadShaders(uint32 maxTextures)
         printf("ShadowMapGraphicsPipeline: shader reload failed, keeping previous pipeline\n");
         return;
     }
-    // No execution set to rebuild: the multiview shadow pass binds its single pipeline directly.
-    queryPreprocessSize(m_maxUniqueMeshes); // the new pipeline can need more scratch
+    queryPreprocessSize(m_maxUniqueMeshes);
 }
 
 void ShadowMapGraphicsPipeline::record(CommandBuffer& commandBuffer, RecordParams& params)
@@ -193,15 +182,13 @@ void ShadowMapGraphicsPipeline::record(CommandBuffer& commandBuffer, RecordParam
     vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_graphicsPipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
     vkCommandBuffer.bindIndexBuffer(params.indexBuffer.getBuffer(), 0, vk::IndexType::eUint32);
 
-    // One multiview execute renders all cascades (gl_ViewIndex selects the layer/matrix).
-    // With no execution set, the target pipeline must be supplied via pNext (matches the memory-requirements query).
-    // The sequence count is the cull's compacted count (see StaticMeshGraphicsPipeline).
+    // One multiview execute renders all cascades. The pipeline is supplied via pNext (as in the memory-requirements query).
     const uint32 maxSequences = (uint32)(params.indirectCommandBuffer.getSize() / sizeof(RendererVKLayout::IndirectDrawSequence));
     vk::GeneratedCommandsPipelineInfoEXT pipelineInfo{ .pipeline = m_graphicsPipeline.getPipeline() };
     vk::GeneratedCommandsInfoEXT generatedCommandsInfo{
         .pNext = &pipelineInfo,
         .shaderStages = vk::ShaderStageFlagBits::eVertex,
-        .indirectExecutionSet = VK_NULL_HANDLE, // single pipeline, bound explicitly above (multiview disallows an execution set)
+        .indirectExecutionSet = VK_NULL_HANDLE,
         .indirectCommandsLayout = m_indirectCommandsLayout.getHandle(),
         .indirectAddress = params.indirectCommandBuffer.getDeviceAddress(),
         .indirectAddressSize = params.indirectCommandBuffer.getSize(),
@@ -213,9 +200,7 @@ void ShadowMapGraphicsPipeline::record(CommandBuffer& commandBuffer, RecordParam
     };
     vkCommandBuffer.executeGeneratedCommandsEXT(vk::False, generatedCommandsInfo);
 
-    // THE CASTERS THAT WRITE THEIR DEPTH (count [1]): the near trees' SHADOW BILLBOARDS (always) and their VOXEL casters
-    // ("Trees/Voxel shadows"). They write FragDepth, so plain indexed indirect draws over the cull's compacted list (offset 4
-    // skips the pipelineIndex word). The execute left the state undefined.
+    // Depth-writing casters (count [1]): near shadow billboards and voxel casters. Plain indexed draws; offset 4 skips the pipelineIndex word.
     if (m_depthCasterBuilt)
     {
         constexpr vk::DeviceSize stride = sizeof(RendererVKLayout::IndirectDrawSequence);
@@ -226,8 +211,7 @@ void ShadowMapGraphicsPipeline::record(CommandBuffer& commandBuffer, RecordParam
             params.drawCountBuffer.getBuffer(), sizeof(uint32), (uint32)(params.voxelCommandBuffer.getSize() / stride), (uint32)stride);
     }
 
-    // THE FAR SHADOW CASTERS: one indexed indirect draw per billboard mesh over its sorted records (the unused buckets draw
-    // 0 instances).
+    // Far shadow casters: one indexed draw per billboard mesh; unused buckets draw 0 instances.
     if (m_farBuilt && params.farInstances && params.farCommands && params.farMaxDraws > 0)
     {
         vkCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_farPipeline.getPipeline());

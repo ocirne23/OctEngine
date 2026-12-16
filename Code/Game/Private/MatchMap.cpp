@@ -11,12 +11,8 @@ import Nav;
 import :Match;
 import :Structures;
 
-// THE PVP ARENAS (see Match.ixx, CoopMap): a rock cell grid, its flood fill and the rock spawn. Everything here is pure
-// math on the authority AND the clients, so every instance derives the identical layout. (Co-op has no grid: its map is
-// the procedural terrain.)
+// PvP arenas: a rock cell grid, its flood fill and the rock spawn (see Pvp.md). Pure math, identical on every instance.
 
-// The PVP arenas (EPvpMap): rock-terrain layouts on a 5 m cell grid, each ringed by a 10 m rock
-// border (the old borderwall.pre fence is gone). The Lane is the original corridor along X.
 static constexpr float c_pvpWideHalfWidth = 40.0f;   // Wide lane / Chokepoints z extent
 static constexpr float c_pvpChokeWallHalf = 5.0f;    // Chokepoints: the middle wall's x half-width
 static constexpr float c_pvpCircleRadius = 65.0f;    // Circle: the open disc
@@ -59,10 +55,7 @@ int GameMatch::coopCellAt(const glm::vec3& pos) const
     return z * m_coopMap.cellsX + x;
 }
 
-// The PvP arena layouts: pure functions of (arena, team count) - identical on every instance.
-// A rock BORDER ring surrounds each open area; the flood fill from team 0's Base seals anything
-// the layout cut off, and every Base cell gets a rock-free disc (a middle team's Base on the
-// Chokepoints wall line carves its own gap).
+// Arena layout as a pure function of (arena, team count): a rock border, a rock-free disc at each Base.
 void GameMatch::generatePvpGrid()
 {
     CoopMap& map = m_coopMap;
@@ -114,9 +107,7 @@ void GameMatch::generatePvpGrid()
     finishGrid(seeds);
 }
 
-// Flood fill from the seed cells (4-connected BFS = geodesic cell distance). Any open cell it
-// never reaches becomes rock - so EVERY open cell is reachable from the Base by construction, and
-// everything placed on open ground (nodes, move orders) is reachable too. Then the merged obstacle rects.
+// Flood fill from the seed cells: unreached open cells become rock, so every open cell is reachable from the Base.
 void GameMatch::finishGrid(oc::span<const int> seedCells)
 {
     CoopMap& map = m_coopMap;
@@ -163,8 +154,6 @@ void GameMatch::finishGrid(oc::span<const int> seedCells)
         map.maxDepth = map.depth[i] > map.maxDepth ? map.depth[i] : map.maxDepth;
     }
 
-    // Merged obstacle rects (horizontal runs): one rect serves Nav, placement (cellsFree) and the
-    // spawn probes - a few hundred instead of ~1300 per-cell entries.
     m_terrainRects.clear();
     for (int z = 0; z < nz; ++z)
         for (int x = 0; x < n; )
@@ -184,14 +173,12 @@ void GameMatch::finishGrid(oc::span<const int> seedCells)
         }
 }
 
-// Rocks under ONE root entity (removed whole on regeneration), then the arena's nodes. Deterministic: MapRng seeded
-// off the arena index.
+// Rocks under one root entity, then the arena's nodes. Seeded from the arena index.
 void GameMatch::spawnTerrain()
 {
     MapRng rng{ mapHash(((uint32)m_coopMap.pvpMap + 17u) ^ 0xC0FFEEu) };
     const float rockScale = m_coopMap.cellSize / c_rockCellSize; // rock.pre/terrainmark.pre are 10 m cells
-    // A Scene-only prefab, NOT createEmptyEntity: that one has no components at all, and an
-    // entity without a SceneComponent refuses children (the pieces would end up unparented).
+    // Scene-only prefab: an entity without a SceneComponent refuses children.
     m_terrainRoot = Globals::world.spawnAssetFile("Entities/Game/terrainroot.pre", Transform(), true);
     if (m_terrainRoot)
     {
@@ -206,12 +193,10 @@ void GameMatch::spawnTerrain()
     {
         if (!m_coopMap.blocked[i])
             continue;
-        // The rock is a cube (10 m × rockScale) sunk a random depth: exposed height 3..4.5 m for a 5 m arena block
-        // (always above the player's jump, never floating), tops varying so a field of them reads as terrain, not tiling.
+        // Exposed height 3..4.5 m (above a jump), varied tops.
         const float exposed = 3.0f + rng.next01() * 1.5f;
         requests.push_back({ "Entities/Game/rock.pre",
             Transform(coopCellCenter(i) + glm::vec3(0.0f, exposed - 5.0f * rockScale, 0.0f), rockScale, identity) });
-        // + the ground marker: a tinted plane wider than the block outlines the blocked cell
         requests.push_back({ "Entities/Game/terrainmark.pre", Transform(coopCellCenter(i), rockScale, identity) });
     }
     oc::vector<EntityPtr> spawned = Globals::world.spawnBatch(requests, /*addRoots*/ false);
@@ -228,9 +213,7 @@ void GameMatch::spawnTerrain()
     spawnPvpNodes();
 }
 
-// The arena node tables: the lane's 180°-symmetric set (every node on a SIDE, the center empty,
-// each side's forward fuel node the exposed prize), widened with an outer band on the wide
-// arenas; the Circle rings its nodes between the Bases. A node whose cell is rock is skipped.
+// Node tables per arena (see Pvp.md). A node on a rock cell is skipped.
 void GameMatch::spawnPvpNodes()
 {
     const auto nodeIfOpen = [this](float x, float z, ENodeType type)
@@ -243,7 +226,7 @@ void GameMatch::spawnPvpNodes()
     {
         for (int k = 0; k < 6; ++k)
         {
-            const float a = ((float)k + 0.5f) * glm::pi<float>() / 3.0f; // between the two-team Bases
+            const float a = ((float)k + 0.5f) * glm::pi<float>() / 3.0f;
             nodeIfOpen(std::cos(a) * 38.0f, std::sin(a) * 38.0f, (k & 1) ? ENodeType::Fuel : ENodeType::Mineral);
             nodeIfOpen(std::cos(a) * 56.0f, std::sin(a) * 56.0f, (k & 1) ? ENodeType::Mineral : ENodeType::Fuel);
         }
@@ -335,10 +318,7 @@ glm::vec3 GameMatch::clampToOpenGround(const glm::vec3& pos) const
 
 glm::vec3 GameMatch::baseGroundPos(uint8 team) const
 {
-    // Circle: the Bases sit evenly around the ring, team 0 at the west. The lane arenas: two
-    // teams = the corridor's ends (the original layout); more spread EVENLY along the x axis
-    // between them on the corridor's center line, so every team keeps the same node symmetry
-    // and the middle teams sit between two neighbours (generatePvpGrid clears rock around each).
+    // Circle: Bases on the ring. Lane arenas: the corridor's ends, more teams evenly along the centre line.
     if (m_pvpMap == EPvpMap::Circle)
     {
         const float a = glm::pi<float>() + glm::two_pi<float>() * (float)team / (float)glm::max((int)m_numTeams, 1);
@@ -354,9 +334,7 @@ glm::vec3 GameMatch::teamStartPos(uint8 team) const
 {
     if (m_coop)
         return m_playerStart; // one shared Base - everyone spawns/respawns beside it
-    // One Base per playable team; the spawn sits just beside it. Prefer the LIVE Base of that
-    // team (on a client the mirrored one - it never learned the lobby's team count), else the
-    // layout formula.
+    // The team's live Base (a client has the mirrored one), else the layout formula.
     const glm::vec3 offset(0.0f, 1.0f, -6.0f);
     for (int i = 0; i < m_structures.structureCount(); ++i)
         if (m_structures.structureType(i) == EStructureType::Base && m_structures.structureTeam(i) == team)

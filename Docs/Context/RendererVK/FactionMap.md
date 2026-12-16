@@ -6,7 +6,7 @@ The game's faction layer on the GPU: one texture that says whose land each place
 the clutter, the trees, the rocks and the fog by it. Read it to change the enemy / player land colour, its curve, the night, or to
 make a new shader follow it.
 
-**Code:** `Data/TerrainResources.ixx` / `.cpp`, `Objects/BakedWorldMap.ixx` / `.cpp`, `RendererUbo.cpp` (`factionTint`) under
+**Code:** `Code/RendererVK/Private/Data/TerrainResources.ixx` / `Code/RendererVK/Private/Data/TerrainResources.cpp`, `Code/RendererVK/Private/Objects/BakedWorldMap.ixx` / `Code/RendererVK/Private/Objects/BakedWorldMap.cpp`, `Code/RendererVK/Private/RendererUbo.cpp` (`factionTint`) under
 `Code/RendererVK/Private/`; `Assets/Shaders/Terrain/terrain_faction.inc.glsl`. Tweaks: "Game/Faction".
 
 **See also:** The faction layer (the game side: who owns each cell) in [`Docs/Context/Game/CoopEvents.md`](../Game/CoopEvents.md);

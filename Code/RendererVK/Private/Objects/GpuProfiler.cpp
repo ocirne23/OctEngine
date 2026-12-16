@@ -79,9 +79,7 @@ void GpuProfiler::collect(uint32 frameIdx)
     Profiler& profiler = Globals::profiler;
     const double ticksPerNs = profiler.getTicksPerMs() * 1e-6;
 
-    // Map GPU timestamps onto the CPU tick timeline. Calibrated: sample {GPU now, QPC now} and place
-    // each timestamp by its distance behind GPU-now. Fallback: anchor the frame's first timestamp at
-    // the CPU submit tick (drops the queue latency, keeps all durations exact).
+    // Maps GPU timestamps onto the CPU tick timeline (calibrated, else anchored at the submit tick).
     uint64 anchorTick = slot.cpuSubmitTick;
     uint64 anchorGpu = queryResults[0] & m_timestampMask;
     if (m_useCalibration)
@@ -91,7 +89,7 @@ void GpuProfiler::collect(uint32 frameIdx)
 #ifdef _MSC_VER
             vk::CalibratedTimestampInfoKHR{ .timeDomain = vk::TimeDomainKHR::eQueryPerformanceCounter },
 #else
-            // The clock Core.Windows' QueryPerformanceCounter reads. NVIDIA answers a QPC request here with VK_SUCCESS and 0.
+            // The QPC domain. NVIDIA answers a QPC request with VK_SUCCESS and 0.
             vk::CalibratedTimestampInfoKHR{ .timeDomain = vk::TimeDomainKHR::eClockMonotonic },
 #endif
         };
@@ -112,9 +110,7 @@ void GpuProfiler::collect(uint32 frameIdx)
 
     const auto toTick = [&](uint64 gpuTimestamp) -> uint64
     {
-        // Signed distance from the anchor (calibrated: the anchor is sampled AFTER the frame ran, so
-        // deltas are negative). With < 64 valid timestamp bits, subtract in the masked domain and
-        // sign-extend around its half range.
+        // Signed distance from the anchor (see Core/Profiling.md).
         int64 delta;
         if (m_timestampMask == ~0ull)
             delta = (int64)(gpuTimestamp - anchorGpu);
@@ -136,8 +132,7 @@ void GpuProfiler::collect(uint32 frameIdx)
         records[i].depth = slot.scopes[i].depth;
         records[i].category = (uint8)EProfileCategory::GPU;
     }
-    // The track contract wants pushes ordered by END time (scopes are stored in begin order; a
-    // parent ends after its children but was stored first).
+    // The track wants pushes ordered by END time.
     oc::sort(records.begin(), records.begin() + slot.numScopes,
         [](const ProfileRecord& a, const ProfileRecord& b) { return a.end < b.end; });
     for (uint32 i = 0; i < slot.numScopes; ++i)
@@ -157,8 +152,7 @@ void GpuProfiler::beginRecord(vk::CommandBuffer cmd, uint32 frameIdx)
 
 void GpuProfiler::beginScope(vk::CommandBuffer cmd, const char* name)
 {
-    // The same scope as a debug-utils label - the marker range Nsight / RenderDoc show. Before every
-    // early-out, and endScope mirrors it, so the labels stay paired whatever the timestamps do.
+    // The same scope as a debug-utils label, before every early-out, so the labels stay paired.
     Globals::device.beginDebugLabel(cmd, name);
     if (!m_supported)
         return;

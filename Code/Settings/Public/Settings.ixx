@@ -26,9 +26,7 @@ export import Settings.Game;
 import Core;
 import Core.Time;
 
-// THE SETTINGS: every tweak's value, in one aggregate. Each domain module (Settings.<Domain>) holds its plain-data
-// types and registers them (Settings::register<Domain>); registerAll runs them all once at startup, before any system
-// initializes. Systems read Globals::settings directly and attach their reactions to a change with Tweak::onChange.
+// Every tweak's value, in one aggregate. Each Settings.<Domain> module holds its plain-data types and registers them.
 export struct EngineSettings
 {
     TimeSettings time;
@@ -97,7 +95,6 @@ export namespace Globals
 
 export namespace Settings
 {
-    // Every tweak, once: main, before any system initializes (a system's Tweak::onChange needs its row) and before
-    // TweakRegistry::loadSaved. The order is the panel's row order inside a shared category.
+    // Called once from main, before any system initializes and before TweakRegistry::loadSaved.
     void registerAll();
 }

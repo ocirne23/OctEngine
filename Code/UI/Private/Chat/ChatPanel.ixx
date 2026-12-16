@@ -9,16 +9,8 @@ import Core.imgui;
 import Core.glm;
 import Core.Rect;
 
-// The multiplayer TEXT CHAT widget: a scrolling message log + an input line. Game's ChatSystem is
-// the model (messages arrive over the "ChM" network event); main pushes a ChatView snapshot when
-// the log changed (setView, between the widget-pass join and kick) and polls takeOutgoing() for
-// the line the player sent - the same sequencing every menu/lobby action uses.
-//
-// Drawn in two places: EMBEDDED in the lobby page (renderEmbedded) and as an OVERLAY window in the
-// bottom-right corner of the game viewport (renderOverlay). Enter opens the input line when no
-// widget is active (in-game: the viewport window is focused, so nothing else is), Enter sends,
-// Esc cancels; both hand ImGui focus back to the named window so the game's viewport-focus gate
-// re-enables the grid hotkeys the moment typing ends.
+// The multiplayer text chat widget: a message log and an input line. Embedded in the lobby page (renderEmbedded) or
+// an overlay in the game viewport's bottom-right corner (renderOverlay). Both hand focus back to the named window.
 export struct ChatView
 {
 	struct Message
@@ -68,8 +60,7 @@ public:
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
 			| ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
 			| ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav;
-		// Nearly invisible while idle (the text carries its own shadow-free contrast over the
-		// world); a light tint only while typing so the input line reads as a field.
+		// Near-transparent while idle; a light tint while typing.
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, m_typing ? 0.2f : 0.05f));
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, m_typing ? 0.15f : 0.0f));
 		ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, m_typing ? 0.35f : 0.05f));
@@ -128,9 +119,7 @@ private:
 
 	void renderInput(const char* refocusWindow)
 	{
-		// Enter with nothing active = start typing. The key is read through ImGui (every SDL event
-		// reaches ImGui before the engine's input gate), so this works while the game viewport owns
-		// the keyboard.
+		// Enter with nothing active starts typing. Read through ImGui: it sees every SDL event before the input gate.
 		if (!m_typing && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
 			m_focusPending = true;
 		if (m_focusPending)

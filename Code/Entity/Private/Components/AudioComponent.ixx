@@ -20,16 +20,13 @@ export enum class EAudioSelect : uint8
 export const char* audioSelectToken(EAudioSelect select);
 export EAudioSelect audioSelectFromToken(oc::string_view token);
 
-// A set of named, triggerable sounds ("Component Audio" in .pre files): each Sound entry pairs an
-// alias with one or more sound-file clips (each with its own playback settings) and a Select mode that
-// picks a clip per trigger. Gameplay (or the script "Trigger Audio" node, via ctx->entityTriggerAudio)
-// plays one by alias; playing spatial sounds follow the entity unless the trigger supplied a position.
+// Named, triggerable sounds ("Component Audio" in .pre files). Gameplay or the script "Trigger Audio" node plays one
+// by alias; spatial sounds follow the entity unless the trigger gives a position.
 export struct AudioComponent
 {
     static constexpr EComponentID getId() { return EComponentID_Audio; }
 
-    // One playable file behind a Sound alias, with its own settings. A `Path` line in the .pre, whose
-    // child lines (Volume/Pitch/...) are these fields.
+    // One file behind a Sound alias (a `Path` line in the .pre; its child lines set these fields).
     struct Clip
     {
         oc::string path;                         // sound file, relative to Assets/ (WAV/FLAC/MP3)
@@ -38,7 +35,7 @@ export struct AudioComponent
         float pitch = 1.0f;
         bool loop = false;
         bool relative = false;                    // 2D playback (no spatialization/attenuation)
-        float referenceDistance = 1.0f;           // inverse-clamped attenuation (see AudioSource::setAttenuation)
+        float referenceDistance = 1.0f;           // inverse-clamped attenuation
         float maxDistance = FLT_MAX;
         float rolloff = 1.0f;
     };
@@ -55,8 +52,7 @@ export struct AudioComponent
         oc::vector<SoundDesc> sounds;
     };
 
-    // Per-trigger overrides for the authored settings; unset fields keep the selected clip's values. A
-    // set position pins the sound at that world position instead of following the entity.
+    // Per-trigger overrides; unset fields keep the clip's values. A set position pins the sound instead of following the entity.
     struct TriggerOverrides
     {
         oc::optional<glm::vec3> position;
@@ -66,10 +62,10 @@ export struct AudioComponent
 
     struct Voice // playback state per SoundDesc (parallel to info->sounds)
     {
-        AudioSource source;   // created lazily on first trigger
-        int currentClip = -1; // clip index currently loaded into source (-1 = none)
-        int lastClip = -1;    // last clip played, for RandomNoRepeat
-        int cycleNext = -1;   // next clip index for Cycle
+        AudioSource source;   // created on first trigger
+        int currentClip = -1; // clip loaded into source (-1 = none)
+        int lastClip = -1;
+        int cycleNext = -1;
         bool follow = true;   // track the entity's world position while playing
     };
 

@@ -6,7 +6,7 @@ The camera-centred bake of height, water level, climate and fog that the GPU and
 (quick pass, cancellation, the ocean-reach rule, the flow directions), the baked splat textures and the "Terrain/Water" tweak list.
 
 **Code:** `Code/Procedural/Private/HeightMapBaker.ixx` (`HeightMapBaker`, `BakedTerrainData`, `packTerrainDataGpu`, `applyWaterReach`,
-`applyFlowField`), `TerrainStreamer.ixx` / `.cpp` (the hand-over, `updateTerrainTextures`, `kickTexBake`), `SnowRelief.ixx` / `.cpp`. Shader
+`applyFlowField`), `Code/Procedural/Private/TerrainStreamer.ixx` / `Code/Procedural/Private/TerrainStreamer.cpp` (the hand-over, `updateTerrainTextures`, `kickTexBake`), `Code/Procedural/Private/SnowRelief.ixx` / `Code/Procedural/Private/SnowRelief.cpp`. Shader
 side: `Assets/Shaders/Terrain/terrain_height.inc.glsl`. Tweaks: "Terrain" ("Data map ...", "Ocean reach ..."), "Terrain/Textures",
 "Terrain/Water".
 

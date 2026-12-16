@@ -27,7 +27,7 @@ public:
         Buffer& inMeshInstanceOffsetsBuffer;  // 3
         Buffer& inMeshInfoBuffer;             // 4
         Buffer& inFirstInstancesBuffer;       // 5
-        // 6, 8: the MAIN cull's out buffers, borrowed: the shadow cull + draw run before the main cull writes them.
+        // 6 and 8 are the MAIN cull's out buffers, borrowed: the shadow cull and draw run before the main cull writes them.
         Buffer& outMeshInstancesBuffer;       // 6 - OutShadowMeshInstance per draw slot, in the main cull's (larger) stride's capacity
         Buffer& outIndirectCommandBuffer;     // 8 - its opaque list
         Buffer& inMaterialInfoBuffer;         // 9 - resolves the alpha-mask texture per caster

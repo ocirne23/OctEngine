@@ -3,7 +3,7 @@
 The walkers that carry goods along the Road: who becomes a carrier, how it picks a job, loads on foot, carts between stores, build and
 repair work by workers, the urgent needs (hungry Houses, empty guns), and the road search and its cost.
 
-**Code:** `Code/Game/Private/Carriers.cpp` (`tickCarriers`, `carrierHousePass`, `carrierJobCost`, `findRoadTarget`), `Structures.ixx`.
+**Code:** `Code/Game/Private/Carriers.cpp` (`tickCarriers`, `carrierHousePass`, `carrierJobCost`, `findRoadTarget`), `Code/Game/Private/Structures.ixx`.
 Prefab `carrier.pre`, road `cableConveyor.pre`. Tweaks: "Game/Carriers"; buffers in "Game/Economy".
 
 **See also:** [Economy.md](Economy.md) (workers, food), [Areas.md](Areas.md) (the harvest workers and their cart rule),
@@ -50,7 +50,7 @@ next to it the walker is removed, and its house sends a worker again at the next
 * **The entity:** `carrier.pre`: render-only, `Global true`, no physics and no unit sim; the tick writes its `pos` / `rot` (it faces its
   walking direction: an entity's forward is -Z) and shows its LOAD (the prefab's second child, held in front of the body) only while it
   carries one on foot. On a transport trip it pulls the CART (the children from the fourth on; the third is the cart's load, shown while
-  the cart is full), out and back.
+  the cart is full), out and back. On foot with munitions the MUNITIONS crystal (child index 7) shows in its hands instead of the load.
 * **Removed** when it arrives home, when its house is gone, or when no road leads home.
 * The per-building counters (`Ref::walkers`, `walkersIdle`, `homeWalkers`) are counted from `m_walkers` at the top of every tick, so a
   removed building needs no bookkeeping.

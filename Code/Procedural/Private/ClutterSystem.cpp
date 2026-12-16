@@ -18,7 +18,7 @@ import :ClutterTexture;
 import :TreeLeafTexture;
 import :TreeSystem;
 import :TreeWorld;
-import :TreeGenerator; // treeHash
+import :TreeGenerator;
 import :TerrainSampler;
 import :MeshCache;
 
@@ -67,9 +67,7 @@ namespace
 
 	uint64 hashCombine(uint64 h, uint64 v) { return (h ^ v) * 0x100000001B3ull; }
 
-	// A closed mesh uses every edge exactly twice: the edges used once (holes) and more than twice (non-manifold fans,
-	// folds). The branch tubes are open on purpose at their twigs' roots and thin ends, so only the stones and the
-	// mushrooms' parts are expected to be closed.
+	// Every edge must be used twice. Branch tubes are open on purpose at their twigs; stones and mushrooms must be closed.
 	void countBadEdges(const Renderer::ClutterMesh& mesh, uint32 lod, uint32& open, uint32& nonManifold)
 	{
 		open = nonManifold = 0;
@@ -82,7 +80,7 @@ namespace
 			{
 				const uint64 a = key(idx[t + e]), b = key(idx[t + (e + 1) % 3]);
 				if (a == b)
-					continue; // a degenerate edge
+					continue;
 				++uses[glm::min(a, b) * 0x9E3779B97F4A7C15ull ^ glm::max(a, b)];
 			}
 		for (const auto& [edge, count] : uses)
@@ -111,7 +109,7 @@ namespace Procedural
 		(void)maps; // the clutter stands on the drawn terrain chunks (the renderer's ground table), not on the sampler
 		if (!m_settings.enabled || !renderer.isInitialized())
 		{
-			// The types stay loaded (an enable draws at once); the floor map goes (the grass's canopy thinning reads it).
+			// The types stay loaded (an enable draws at once); only the floor map goes.
 			if (m_floorSet)
 			{
 				renderer.setClutterFloorMap(glm::vec2(0.0f), {});
@@ -191,8 +189,7 @@ namespace Procedural
 
 	void ClutterSystem::kickGeneration()
 	{
-		// One Low job per type (each single-threaded inside), in the BACKGROUND: finishGeneration hands the meshes over
-		// once the last one is done. m_types is not resized until the counter is joined.
+		// One Low job per type, in the background. m_types is not resized until the counter is joined.
 		const uint32 resolution = (uint32)glm::clamp(m_settings.meshResolution, 8, 64);
 		for (uint32 t = 0; t < (uint32)m_types.size(); ++t)
 		{
@@ -209,8 +206,7 @@ namespace Procedural
 					generateClutterMeshes(type.desc, resolution, type.meshes);
 					saveClutterMeshes(path, hash, type.meshes);
 				}
-				// The flower's texture (a frond, a petal, an ear): once per load (the mesh resolution does not change it), cached
-				// AS UPLOADED (MeshCache's CachedTexture, keyed by the .clutter file's text): coverage-preserving mips, BC3.
+				// The flower texture is cached as uploaded (MeshCache's CachedTexture).
 				if (!type.texture.isValid())
 				{
 					const oc::string texPath = oc::format("{}/{}.tex", CLUTTER_TEXTURE_DIR, type.desc.name);
@@ -241,11 +237,10 @@ namespace Procedural
 		m_generating = true;
 	}
 
-	// Every type's meshes into one list, a GPU type per Placement block (their densities add), to the renderer. The CPU
-	// meshes are freed after.
+	// Every type's meshes into one list, a GPU type per Placement block, handed to the renderer.
 	void ClutterSystem::finishGeneration(Renderer& renderer)
 	{
-		Globals::jobSystem.wait(m_genCounter); // every job has decremented; this only retires the counter
+		Globals::jobSystem.wait(m_genCounter);
 		m_generating = false;
 		oc::vector<ClutterTypeGpu> types;
 		oc::vector<Renderer::ClutterMesh> meshes;
@@ -300,8 +295,7 @@ namespace Procedural
 		Log::info(oc::format("Clutter: {} types ({} flowers), {} placement rules, {} meshes", m_types.size(), flowers, types.size(), meshes.size()));
 	}
 
-	// THE CANOPY MAP of a finished bake as a texture, handed to the renderer (nullptr: none). The texture it replaces
-	// stays alive until the NEXT one arrives: a frame in flight may still name it.
+	// Hands a finished canopy map to the renderer (nullptr: none). The replaced texture lives until the next one: a frame in flight may name it.
 	void ClutterSystem::setCanopyMap(Renderer& renderer, FloorBake* bake)
 	{
 		constexpr uint32 M = RendererVKLayout::CANOPY_MAP_DIM;
@@ -320,8 +314,7 @@ namespace Procedural
 			renderer.setCanopyMap(0, glm::vec2(0.0f), 0.0f);
 	}
 
-	// THE FOREST FLOOR MAP: kick a bake when the camera left the map's centre or the records under it changed; hand a
-	// finished bake to the renderer.
+	// Forest floor map: kicks a bake when the camera or the records under it change, and hands a finished bake to the renderer.
 	void ClutterSystem::updateFloorMap(Renderer& renderer, const Camera& camera)
 	{
 		if (m_floorBake && m_floorInFlight.load(oc::memory_order_acquire) == 0)
@@ -333,7 +326,7 @@ namespace Procedural
 			m_floorBake.reset();
 		}
 		if (m_floorBake)
-			return; // one bake at a time
+			return;
 
 		const TreeWorld& world = Globals::trees.world();
 		if (!world.enabled())
@@ -349,8 +342,6 @@ namespace Procedural
 		}
 		const float chunkSize = world.chunkSize();
 		const glm::vec2 cam(camera.position.x, camera.position.z);
-		// The records under a map at `centre`: which chunks the CPU holds, and how many records each - a chunk that
-		// arrives, leaves or regenerates changes it.
 		const auto signatureAt = [&](glm::vec2 centre, glm::ivec2& c0, glm::ivec2& c1) {
 			c0 = glm::ivec2(glm::floor((centre - FLOOR_HALF - FLOOR_REACH) / chunkSize));
 			c1 = glm::ivec2(glm::floor((centre + FLOOR_HALF + FLOOR_REACH) / chunkSize));
@@ -364,7 +355,6 @@ namespace Procedural
 				}
 			return h;
 		};
-		// The camera may move this far before the map no longer covers the clutter's range around it.
 		const float maxShift = glm::max(FLOOR_HALF - renderer.groundRange() - 2.0f, 4.0f);
 		const float rebake = glm::min(glm::max(m_settings.floorRebakeDistance, 1.0f), maxShift);
 		glm::ivec2 c0, c1;
@@ -374,7 +364,6 @@ namespace Procedural
 		if (!moved && signature == m_floorSignature && world.generation() == m_floorGeneration)
 			return;
 
-		// A snapshot for the job: the records under the map and what their types mean.
 		auto bake = oc::make_unique<FloorBake>();
 		bake->centre = centre;
 		bake->chunkSize = chunkSize;
@@ -409,14 +398,7 @@ namespace Procedural
 		}, { "Clutter floor map", EProfileCategory::Procedural }, EJobPriority::Low, &m_floorCounter);
 	}
 
-	// Every record under the map splats its footprint (MAX blend per channel):
-	//   a TREE - the canopy (1 inside 0.75 x its crown, none past 1.1 x), the trunk proximity (1 at the trunk, none at
-	//            max(3 m, 0.8 x the crown)), occupied inside the trunk;
-	//   a ROCK - the rock proximity (1 up to 0.85 x its radius, none at 1.6 x + 1.5 m: the apron at its foot), occupied
-	//            inside 0.85 x its radius (its scale is the record's, rockRecordScale);
-	//   DEAD WOOD - a fallen trunk's footprint is a capsule along its yaw (TreeWorld::FloorType::footprint): the TRUNK
-	//            proximity around it (mushrooms and fallen branches gather at dead wood too), occupied inside it.
-	// A rock's distance is to its capsule too (a round rock's has no length).
+	// Splats every record's footprint into the floor bake (MAX blend per channel). The channel meanings: Clutter.md.
 	void ClutterSystem::bakeFloor(FloorBake& bake)
 	{
 		const uint32 N = CLUTTER_FLOOR_DIM;
@@ -463,7 +445,6 @@ namespace Procedural
 					const float crown = glm::max(bake.crown[type], 0.5f);
 					const float trunk = glm::max(bake.trunk[type], 0.05f);
 					splat(channels[0], p, glm::vec2(0.0f), 1.1f * crown, [&](float d) { return 1.0f - glm::smoothstep(0.75f * crown, 1.1f * crown, d); });
-					// The canopy map's top: the tallest crown over the texel.
 					const float top = bake.height[type] * (1.0f / RendererVKLayout::CANOPY_MAP_MAX_HEIGHT);
 					splat(canopyTop, p, glm::vec2(0.0f), 1.1f * crown, [&](float) { return top; });
 					const float trunkReach = glm::max(3.0f, 0.8f * crown);
@@ -471,7 +452,7 @@ namespace Procedural
 					splat(channels[3], p, glm::vec2(0.0f), trunk + 0.15f, [](float) { return 1.0f; });
 					continue;
 				}
-				// A rock's or dead wood's capsule: the record's scale and yaw (TreeSystem's placeRock: hashes 103, 104).
+				// Capsule scale and yaw as TreeSystem's placeRock draws them (hashes 103, 104).
 				const uint32 seed = treeRecordSeed(bake.worldSeed, chunk.coord, record);
 				const float scale = rockRecordScale(seed, bake.rockScale[type]);
 				const float yaw = treeHash01(treeHash(seed, 104u)) * 6.28318531f;
@@ -493,9 +474,7 @@ namespace Procedural
 		for (size_t i = 0; i < bake.texels.size(); ++i)
 			bake.texels[i] = (uint32)channels[0][i] | ((uint32)channels[1][i] << 8) | ((uint32)channels[2][i] << 16) | ((uint32)channels[3][i] << 24);
 
-		// THE CANOPY MAP (RendererVK canopy_occlusion.inc.glsl): the canopy channel at half the resolution, BLURRED over
-		// 6 m - a point on the ground sees the crowns AROUND it, not only the one above it - and the canopy's top as the
-		// cover-weighted mean of the crowns in that reach.
+		// Canopy map: the canopy channel at half resolution, blurred over 6 m (Clutter.md).
 		constexpr uint32 M = RendererVKLayout::CANOPY_MAP_DIM;
 		static_assert(M * 2 == CLUTTER_FLOOR_DIM, "the canopy map is the floor map at half the resolution");
 		oc::vector<float> cover((size_t)M * M), coverTop((size_t)M * M), scratch((size_t)M * M);
@@ -517,7 +496,7 @@ namespace Procedural
 		const auto blur = [&](oc::vector<float>& image)
 		{
 			constexpr int R = 3;
-			constexpr float NORM = 1.0f / 16.0f; // 1 2 3 4 3 2 1
+			constexpr float NORM = 1.0f / 16.0f;
 			for (int pass = 0; pass < 2; ++pass)
 			{
 				for (int y = 0; y < (int)M; ++y)

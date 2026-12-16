@@ -31,37 +31,26 @@ void Input::update(double deltaSec)
     ProfileScope profileScope("Input", EProfileCategory::Input);
     ImGuiIO& imguiIO = ImGui::GetIO();
 
-    // The window thread pumped while main blocked on the frame fence (requestPump at the loop
-    // top); this waits out the rare case where it is still mid-pump, then drains the buffer.
-    // Everything below (ImGui event processing, the listeners) runs on MAIN, exactly as before -
-    // the window thread never touches the ImGui context or engine state.
+    // Waits out the rare case where the window thread is still mid-pump. Everything below runs on main.
     {
         ProfileScope waitScope("Input wait pump", EProfileCategory::Wait);
         m_window->waitPumpDone();
     }
-    // Dispatch straight out of the window's buffer, held under its lock: the window thread only
-    // appends mid-pump, and the next pump is a whole frame away, so the hold is uncontended.
     oc::vector<SDL_Event>& events = m_window->lockEvents();
     for (SDL_Event& evt : events)
     {
         ImGui_ImplSDL3_ProcessEvent(&evt);
-        if (evt.type == SDL_EVENT_KEY_DOWN) // the Script Editor's raw-key path ignores everything else
+        if (evt.type == SDL_EVENT_KEY_DOWN)
             Globals::ui.handleKeyEvent(evt);
 
-        // The DSL Script Editor handles its own raw key events (see ScriptEditor's class comment) rather than
-        // through a normal ImGui widget, so it never sets WantCaptureKeyboard/WantTextInput on its own --
-        // isScriptEditorFocused() is checked alongside those so typing a digit there (e.g. a vector literal's
-        // "1.0,2.0,3.0") doesn't ALSO fire whatever global gameplay shortcut that key is bound to below.
-        // Esc always reaches the listeners unless a text field is being edited (ImGui's own
-        // Esc-cancels-edit): with keyboard nav on, ANY focused ImGui window sets WantCaptureKeyboard,
-        // so the escape-menu overlay itself (focused while open) would eat the Esc that closes it.
+        // Capture gate, Script Editor and Esc rules: see CONTEXT.md, The ImGui capture gate.
         const bool escapeDown = evt.type == SDL_EVENT_KEY_DOWN && evt.key.scancode == SDL_SCANCODE_ESCAPE
             && !imguiIO.WantTextInput && !Globals::ui.isScriptEditorFocused();
         if (evt.type >= SDL_EVENT_KEY_DOWN && evt.type <= SDL_EVENT_TEXT_INPUT
             && (imguiIO.WantCaptureKeyboard || imguiIO.WantTextInput || Globals::ui.isScriptEditorFocused())
             && !Globals::ui.isViewportFocused() && !escapeDown)
             continue;
-        if (!(evt.type == SDL_EVENT_MOUSE_BUTTON_UP && evt.button.button == 1 && Globals::ui.isViewportGrabbed())) // pass through mouse button up when viewport is grabbed to prevent stuck mouse
+        if (!(evt.type == SDL_EVENT_MOUSE_BUTTON_UP && evt.button.button == 1 && Globals::ui.isViewportGrabbed()))
             if (evt.type >= SDL_EVENT_MOUSE_MOTION && evt.type <= SDL_EVENT_MOUSE_WHEEL && (imguiIO.WantCaptureMouse && (!Globals::ui.isViewportFocused() || Globals::ui.isViewportGrabbed())))
                 continue;
 
@@ -108,8 +97,6 @@ void Input::update(double deltaSec)
         case SDL_EVENT_KEY_DOWN:
             if (evt.key.repeat == 0)
             {
-                // The heavy one-shot handlers live here: F5 shader reload, F6 script recompile,
-                // the spawn/possess keys - a fat "Input" frame is almost always one of these.
                 ProfileScope scope("Key dispatch", EProfileCategory::Input);
                 for (auto& listener : m_keyboardListeners)
                     if (listener->onKeyPressed) listener->onKeyPressed(evt.key);

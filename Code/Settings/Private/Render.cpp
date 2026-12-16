@@ -19,19 +19,17 @@ namespace
     constexpr oc::string_view s_giDebugModeNames[] = { "Irradiance", "Cascade / LOD colour", "Update priority", "Relocation / backface", "Visibility" };
 }
 
-// The sun, the ambient and the up axis are the UBO's root (live): Runtime, so the "Sky" lock leaves them editable.
+// Runtime tweaks stay editable under the "Sky" lock (their values are never baked).
 void Settings::registerSky(SkyParams& s)
 {
     SkyParams* p = &s;
-    // THE SUN CYCLE, at the top of "Sky". It writes the time and the sun direction every frame: Runtime (never baked,
-    // editable under the lock).
+    // THE SUN CYCLE writes the time and the sun direction every frame: Runtime.
     Tweak::boolean("Sky", "Sun cycle", &s.sunCycle, {}, ETweakFlags::Runtime);
     Tweak::boolean("Sky", "Sun cycle paused", &s.sunCyclePaused, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky", "Time of day (h)", &s.timeOfDay, 0.0f, 24.0f, 0.01f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky", "Sun cycle speed (x real time)", &s.sunCycleSpeed, 0.0f, 3600.0f, 1.0f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky", "Latitude (deg)", &s.latitude, -90.0f, 90.0f, 0.1f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky", "Day of year", &s.dayOfYear, 1.0f, 365.0f, 1.0f, {}, ETweakFlags::Runtime);
-    // "Sky/Sun": the sun itself and the light that goes with it.
     Tweak::float3("Sky/Sun", "Sun Direction", &s.sunDirection, 0.01f, [p]() { p->sunDirection = glm::normalize(p->sunDirection); }, ETweakFlags::Runtime);
     Tweak::color3("Sky/Sun", "Sun Color", &s.sunColor, &s.sunIntensity, 0.0f, FLT_MAX, 0.05f, {}, ETweakFlags::Runtime);
     Tweak::color3("Sky/Sun", "Ambient", &s.ambientColor, &s.ambientIntensity, 0.0f, 0.2f, 0.001f, {}, ETweakFlags::Runtime);
@@ -42,15 +40,15 @@ void Settings::registerSky(SkyParams& s)
     Tweak::floatVar("Sky/Sun", "Sun Angle Cos", &s.sunAngularCos, 0.9995f, 1.0f, 0.000001f);
     Tweak::floatVar("Sky/Sun", "Sun Glow", &s.sunGlow, 0.01f, 5.0f, 0.01f);
 
-    Tweak::boolean("Sky/Atmosphere", "Enabled", &s.enabled); // the sky draw (the atmosphere, the sun disc, the stars)
+    Tweak::boolean("Sky/Atmosphere", "Enabled", &s.enabled);
     Tweak::floatVar("Sky/Atmosphere", "Scatter Boost", &s.scatterBoost, 0.0f, 32.0f);
     Tweak::floatVar("Sky/Atmosphere", "Saturation", &s.saturation, 0.0f, 3.0f, 0.01f);
-    // Air = the gas scattering that colours the sky blue (Rayleigh); Haze = the aerosol scattering round the sun (Mie).
+    // Air = Rayleigh, Haze = Mie.
     Tweak::floatVar("Sky/Atmosphere", "Air scattering", &s.rayleighScatter, 0.0f, 8.0f, 0.01f);
     Tweak::floatVar("Sky/Atmosphere", "Haze scattering", &s.mieScatter, 0.0f, 8.0f, 0.01f);
     Tweak::floatVar("Sky/Atmosphere", "Humidity", &s.humidity, 0.0f, 0.9f, 0.005f); // x the haze: 1 / (1 - humidity)^2
     Tweak::floatVar("Sky/Atmosphere", "Multiple scattering", &s.multiScatter, 0.0f, 4.0f, 0.01f);
-    // The haze's two lobes: the wide one, and a sharp one round the sun (its share of the haze's scattering).
+    // Haze lobes: the wide one, and the sharp one round the sun.
     Tweak::floatVar("Sky/Atmosphere", "Haze forward scatter", &s.mieG, 0.0f, 0.99f);
     Tweak::floatVar("Sky/Atmosphere", "Haze sun glow sharpness", &s.hazeSharpG, 0.8f, 0.99f, 0.001f);
     Tweak::floatVar("Sky/Atmosphere", "Haze sun glow share", &s.hazeSharpShare, 0.0f, 1.0f, 0.005f);
@@ -75,7 +73,7 @@ void Settings::registerSky(SkyParams& s)
     Tweak::float3("Sky", "Up Axis", &s.up, 0.01f, [p]() { p->up = glm::normalize(p->up); }, ETweakFlags::Runtime);
 }
 
-// THE wind is live under the "Sky" lock (ETweakFlags::Runtime): its UBO values are never baked.
+// The wind is Runtime: live under the "Sky" lock, never baked.
 void Settings::registerWind(WindParams& s)
 {
     Tweak::floatVar("Sky/Wind", "Speed (m/s)", &s.speed, 0.0f, 40.0f, 0.1f, {}, ETweakFlags::Runtime);
@@ -101,7 +99,6 @@ void Settings::registerShadow(ShadowParams& s)
 
 void Settings::registerFoliage(FoliageParams& s)
 {
-    // In the Procedural TreeSystem's "Trees" category: the trees are their only user.
     Tweak::floatVar("Trees", "Canopy sky occlusion", &s.canopyOcclusion, 0.0f, 1.0f, 0.01f);
     Tweak::floatVar("Trees", "Foliage transmission", &s.transmission, 0.01f, 4.0f, 0.01f);
     Tweak::floatVar("Trees", "Foliage transmission focus", &s.transmissionFocus, 1.0f, 64.0f, 0.1f);
@@ -404,15 +401,14 @@ void Settings::registerFog(FogParams& s)
     Tweak::boolean("Fog/Quality", "Light Shadows", &s.lightShadows);
 }
 
-// Enabled, the two shadow bools, Checkerboard and Debug mode are baked defines: the Renderer's listener reloads.
+// Enabled, the shadow bools, Checkerboard and Debug mode are baked defines: the listener reloads.
 void Settings::registerClouds(CloudParams& s)
 {
     CloudParams* p = &s;
     Tweak::boolean("Sky/Clouds", "Enabled", &s.enabled);
     Tweak::floatVar("Sky/Clouds", "Bottom (m)", &s.bottom, 0.0f, 12000.0f, 10.0f, [p]() { p->top = oc::max(p->top, p->bottom + 100.0f); }, ETweakFlags::Runtime);
     Tweak::floatVar("Sky/Clouds", "Top (m)", &s.top, 100.0f, 10000.0f, 10.0f, [p]() { p->bottom = oc::min(p->bottom, p->top - 100.0f); }, ETweakFlags::Runtime);
-    // Live under the "Sky/Clouds" lock: the values it feeds (upper coverage, the shadow's mean) are never baked.
-    // "Coverage" is THE coverage, always the user's. The "Day variation" tweaks ADD to it over the day (0 = none).
+    // Day variation adds to the coverage over the day (0 = none).
     Tweak::floatVar("Sky/Clouds", "Coverage", &s.coverage, 0.0f, 1.0f, 0.01f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky/Clouds/Day variation", "Low sun coverage", &s.lowSunCoverage, 0.0f, 1.0f, 0.01f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky/Clouds/Day variation", "Low sun span (deg)", &s.lowSunCoverageSpanDeg, 0.1f, 90.0f, 0.1f, {}, ETweakFlags::Runtime);
@@ -425,7 +421,6 @@ void Settings::registerClouds(CloudParams& s)
     Tweak::floatVar("Sky/Clouds/Far coverage", "Start (km)", &s.farCoverageStartKm, 0.0f, 200.0f, 0.1f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky/Clouds/Far coverage", "End (km)", &s.farCoverageEndKm, 1.0f, 300.0f, 0.1f, {}, ETweakFlags::Runtime);
     Tweak::boolean("Sky/Clouds/Vortex", "Enabled", &s.vortexEnabled);
-    // Live under the lock: a blend to drag (or animate) without a shader rebake per change.
     Tweak::floatVar("Sky/Clouds/Vortex", "Strength", &s.vortexStrength, 0.0f, 1.0f, 0.01f, {}, ETweakFlags::Runtime);
     Tweak::floatVar("Sky/Clouds/Vortex", "Upper clear radius (x eye)", &s.vortexUpperClearScale, 0.1f, 50.0f, 0.01f);
     Tweak::floatVar("Sky/Clouds/Vortex", "Centre X (km)", &s.vortexCentreXKm, -500.0f, 500.0f, 0.1f);
@@ -442,7 +437,7 @@ void Settings::registerClouds(CloudParams& s)
     Tweak::floatVar("Sky/Clouds/Vortex/Tornado", "Wobble waves", &s.vortexWobbleWaves, 0.0f, 8.0f, 0.01f);
     Tweak::floatVar("Sky/Clouds/Vortex", "Eye radius (km)", &s.vortexEyeRadiusKm, 0.05f, 50.0f, 0.01f);
     Tweak::floatVar("Sky/Clouds/Vortex", "Eye size scale", &s.vortexEyeScale, 0.02f, 1.0f, 0.01f, {}, ETweakFlags::Runtime);
-    Tweak::floatVar("Sky/Clouds/Vortex", "Eye shape", &s.vortexEyeShape, -1.0f, 1.0f, 0.01f); // -1 cone, 0 cylinder, 1 inverted cone
+    Tweak::floatVar("Sky/Clouds/Vortex", "Eye shape", &s.vortexEyeShape, -1.0f, 1.0f, 0.01f);
     Tweak::floatVar("Sky/Clouds/Vortex", "Eyewall width (km)", &s.vortexEyewallWidthKm, 0.05f, 30.0f, 0.01f);
     Tweak::intVar("Sky/Clouds/Vortex", "Arms", &s.vortexArms, 1, 8);
     Tweak::floatVar("Sky/Clouds/Vortex", "Spiral tightness", &s.vortexTightness, 0.1f, 20.0f, 0.05f);
@@ -548,7 +543,7 @@ void Settings::registerClouds(CloudParams& s)
 void Settings::registerRT(RTParams& s)
 {
     Tweak::boolean("RT", "Enable RT", &s.enabled);
-    Tweak::boolean("GI", "Enable GI", &s.giEnabled); // its own Graphics category (with the GiSettings knobs); still needs "RT/Enable RT"
+    Tweak::boolean("GI", "Enable GI", &s.giEnabled); // needs "RT/Enable RT"
     Tweak::boolean("RT", "RT Lights", &s.rtLightShadows);
     Tweak::boolean("RT", "RT Sun", &s.rtSunShadow);
     Tweak::intVar("RT", "RT Sun Rays", &s.sunShadowRays, 1, 8);
@@ -642,11 +637,10 @@ void Settings::registerLightGrid(LightGridParams& s)
     Tweak::floatVar("LOD/Light grid", "LOD start (m)", &s.lodStart, 0.0f, 1000.0f, 1.0f);
     Tweak::floatVar("LOD/Light grid", "LOD step (m)", &s.lodStep, 0.5f, 1000.0f, 0.5f);
     Tweak::floatVar("LOD/Light grid", "LOD power", &s.lodPower, 0.1f, 4.0f, 0.05f);
-    // (Min cell 1 = 2 m, 1.7 MB a near grid: 1 m cells make a 64 m grid 262 144 cells - 13.6 MB.)
     Tweak::intVar("LOD/Light grid", "Min cell (log2 m)", &s.minCellLog2, 1, 6, 1.0f);
     Tweak::intVar("LOD/Light grid", "Max cell (log2 m)", &s.maxCellLog2, 1, 6, 1.0f);
     Tweak::intVar("LOD/Light grid", "Per-cell budget (cells)", &s.cellBudget, 8, 32768, 8.0f);
-    // The LIGHT_GRID_DEBUG define on the lit fragments (the listener reloads them). Sun cascades: the baked "Shadows/Debug mode".
+    // LIGHT_GRID_DEBUG define on the lit fragments (reloaded by the listener).
     Tweak::enumVar("LOD/Light grid", "Debug mode", &s.debugMode, s_lightGridDebugNames);
 }
 
@@ -654,7 +648,6 @@ void Settings::registerRenderer(RendererSettings& s)
 {
     Tweak::boolean("Editor", "Wireframe", &s.wireframe);
     Tweak::boolean("Editor", "Freeze scene focus", &s.freezeSceneFocus);
-    // The scene textures' max anisotropy (materials + terrain splat).
     Tweak::enumVar("Renderer/Textures", "Anisotropy", &s.anisotropyLevel, s_anisotropyNames, {}, ETweakFlags::Saved);
     Tweak::boolean("Decals", "Enabled", &s.decals);
     Tweak::boolean("Renderer", "Log pipeline stats", &s.logPipelineStats); // F5 re-creates the pipelines with it
@@ -665,8 +658,7 @@ void Settings::registerRenderer(RendererSettings& s)
     Tweak::boolean("Terrain/Water", "Diffusion on", &s.terrainWetDiffusion);
 }
 
-// The grid shape and the volume are shader defines (every probe-sampling shader); the debug colour and radius are
-// push constants of a cached secondary. The Renderer's listeners handle both.
+// Grid shape and volume: shader defines (the listener reloads). Debug colour and radius: push constants of a cached secondary.
 void Settings::registerGi(GiSettings& s)
 {
     GiGridConfig& grid = s.grid;

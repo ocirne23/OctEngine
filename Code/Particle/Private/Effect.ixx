@@ -4,17 +4,13 @@ import Core;
 import Core.glm;
 import RendererVK;
 
-// Authoring-side particle/decal configuration. A particle EFFECT is a named set of emitters (fire =
-// flames + smoke + embers) loaded from a .pfx text asset (AssetParser grammar, see loadParticleEffect)
-// or built in code; the ParticleSystem instantiates effects and drives the renderer's GPU emitter
-// slots from them every frame, so descs stay plain data.
+// Authoring-side configuration: plain data. ParticleSystem drives the renderer's GPU emitter slots from it each frame.
 
 export struct ParticleEmitterDesc
 {
     oc::string name;
 
-    // Appearance. An empty texturePath renders a procedural soft round sprite. A flipbook atlas plays
-    // cols x rows frames at fps (0 = no flipbook).
+    // Appearance. An empty texturePath renders a procedural soft sprite.
     oc::string texturePath;
     bool textureSRGB = true;
     uint32 flipbookCols = 0;
@@ -41,32 +37,16 @@ export struct ParticleEmitterDesc
     glm::vec3 localDirection{ 0.0f, 1.0f, 0.0f }; // cone axis in emitter space
     float inheritVelocity = 0.0f;             // fraction of the emitter's velocity added at spawn
 
-    // Weather volume (rain / snow). A non-zero volume turns the emitter into a BOX of half extents
-    // volume around its position: particles spawn uniformly inside it, WRAP at its faces (leaving one
-    // face re-enters through the opposite one) and never age out, so `count` particles fill the box
-    // once (spawned over the first frames, spawn-cap limited) and stay. With followCamera the emitter
-    // rides the camera (position = camera + localOffset, identity rotation), so the box never
-    // drains. occlude enables the shelter test against the renderer's top-down rain occlusion map: a
-    // particle under a roof restarts at the box top at a random XZ. Rate/Burst still work on top.
-    // precipitation (rain, snow) replaces the restart with a steady stream: the box is prefilled once, then
-    // new drops enter at the top at the rate that keeps `count` in a free box (count x inflow speed / box
-    // height), and a drop that lands (box bottom, roof, terrain, water) DIES. The arrivals never depend on
-    // the landings, so a mass landing cannot turn into a wave that repeats every fall.
-    glm::vec3 volume{ 0.0f };    // box half extents (m); zero = ordinary point/sphere emitter
-    uint32 count = 0;            // particles filling the box (volume emitters only; precipitation: in a FREE box)
+    // Weather volumes (rain, snow, dust, underwater): see WeatherVolumes.md.
+    glm::vec3 volume{ 0.0f };    // box half extents (m); zero = ordinary emitter
+    uint32 count = 0;            // particles filling the box (volume emitters only)
     bool followCamera = false;
-    bool occlude = false;
-    bool precipitation = false;
-    float windResponse = 0.0f;   // 1/s: how fast the horizontal velocity relaxes onto the renderer's weather
-                                 // wind ("Particles/Wind *"; heavy drops ~1, flakes ~4); 0 = ignores wind
-    bool underwater = false;     // volume lives BELOW the live ocean surface: a particle above it is relocated
-                                 // to a random depth under it, and the draw hides the volume while the camera
-                                 // is above sea level (silt, bubbles)
-    bool aboveWater = false;     // the inverse: a particle under the surface is relocated above it, and the
-                                 // draw hides the volume while the camera is under sea level (dust). On a
-                                 // NON-volume emitter only the draw gate applies (the ocean spray)
-    float heightFalloff = 0.0f;  // m: alpha falls off as exp(-height above the ground (terrain / water) / this);
-                                 // 0 = off (dust hugging the ground)
+    bool occlude = false;        // shelter under roofs (rain occlusion map)
+    bool precipitation = false;  // steady stream of landing drops, not a restart
+    float windResponse = 0.0f;   // 1/s: how fast horizontal velocity relaxes onto the weather wind; 0 = ignores wind
+    bool underwater = false;     // volume lives below the live ocean surface
+    bool aboveWater = false;     // volume lives above the live ocean surface
+    float heightFalloff = 0.0f;  // m: alpha falls off as exp(-height above ground / this); 0 = off
 
     // Motion.
     float lifeMin = 1.0f;
@@ -78,9 +58,7 @@ export struct ParticleEmitterDesc
     float turbulenceScroll = 0.0f;     // field scroll speed (m/s, upward)
     bool collide = false;        // screen-space depth collision
     float collisionBounce = 0.3f;
-    bool waterFloor = false;     // the LIVE wave surface is a floor: a finite-life particle reaching it lands,
-                                 // stops and fades out there; a VOLUME particle (no life to end) restarts at
-                                 // the box top at a fresh random XZ instead, so rain never sinks through a wave
+    bool waterFloor = false;     // the live wave surface is a floor (WeatherVolumes.md)
 
     // Shape over life.
     float sizeStart = 0.1f;      // m
@@ -95,9 +73,8 @@ export struct ParticleEmitterDesc
     // m/s down: the terminal speed gravity / drag when both are set, else the mean spawn speed along -Y.
     float fallSpeed() const;
 
-    // Fills the static part of the GPU config; the ParticleSystem overwrites the per-instance fields
-    // (position/rotation/velocity) each frame. textureIdx = renderer bindless index (PARTICLE_TEX_NONE
-    // for the procedural sprite).
+    // Static part of the GPU config. ParticleSystem overwrites position, rotation and velocity per instance.
+    // textureIdx = renderer bindless index (PARTICLE_TEX_NONE for the procedural sprite).
     RendererVKLayout::ParticleEmitterGpu toGpu(uint16 textureIdx) const;
 };
 

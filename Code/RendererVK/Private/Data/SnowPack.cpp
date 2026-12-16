@@ -21,9 +21,7 @@ float SnowPack::snowFraction(float airC, float snowBelow, float rainAbove)
     return 1.0f - glm::smoothstep(snowBelow, glm::max(rainAbove, snowBelow + 0.01f), airC);
 }
 
-// The ice's absorption per channel (m^-1, from its imaginary index: gamma = 4 pi k / lambda; good to ~2x), the dust's at
-// full grime (a look value: dust absorbs blue most; the shaders take it through u_snow_grimeAbs, grimeAbsorption), and the
-// absorption path per grain diameter. snow.inc.glsl has the ice's and the path (SNOW_ICE_ABS, SNOW_ABS_PATH).
+// Ice and grime absorption (m^-1) and the absorption path; the same values as snow.inc.glsl (SNOW_ICE_ABS, SNOW_ABS_PATH).
 static const glm::vec3 ICE_ABS = glm::vec3(0.31f, 0.046f, 0.016f);
 static const glm::vec3 GRIME_ABS = glm::vec3(6.0f, 8.0f, 11.0f);
 static constexpr float ABS_PATH = 13.0f;
@@ -40,15 +38,8 @@ glm::vec3 SnowPack::grimeAbsorption(float strength, float brownness)
     return glm::max(strength, 0.0f) * glm::mix(glm::vec3(mean), GRIME_ABS, glm::clamp(brownness, 0.0f, 1.0f));
 }
 
-// Per cell, over the step: + the snowfall x the catch, then the settling, then the melt (degree-hours over 0 C plus the
-// sun's share, which fades out in cold air: none below -8 C), clamped to [0, max depth]. In doubles: a slow snowfall
-// adds micrometres per frame.
-// THE STATE (in doubles too: its per-frame increments are as small): new snow renews the surface (over "Surface layer":
-// fresh grains, no grime, dry; a bare cell that gets snow again starts fresh); the melt over "Wet melt rate" (and the rain on
-// the pack) wets it - in sub-zero air the sun's melt refreezes in the surface (none stays liquid from -4 C) - and the meltwater drains (above
-// 0 C) or freezes (below), stepped exactly (no step-length bias); dry grains grow slowly (slower in deep cold), wet ones
-// fast (corn snow); the grime settles, and the melt concentrates it. A melted-out cell KEEPS its state (the melting edge's
-// bilinear neighbours see old snow, not fresh), and its meltwater keeps decaying: the ground stays wet as it melts out.
+// Per cell, over the step: snowfall x catch, settling, then melt. Doubles throughout: the per-frame increments are small.
+// A melted-out cell keeps its state, so the melting edge's bilinear neighbours see old snow.
 void SnowPack::advance(const Step& s)
 {
     if (s.gameHours <= 0.0)
@@ -69,8 +60,6 @@ void SnowPack::advance(const Step& s)
         const double fall = (double)(s.snowfallRate * s.precipitation * snowShare) * hours;
         const float meltPerHour = s.meltRate * glm::max(air, 0.0f) + s.sunMelt * glm::max(s.sunHeight, 0.0f) * glm::smoothstep(-8.0f, 0.0f, air);
         const double melt = (double)meltPerHour * hours;
-        // The share of the melt that stays liquid in the surface: in sub-zero air the sun's melt refreezes, and only the melt
-        // OVER "Wet melt rate" wets it - a gentle thaw's water evaporates and soaks away as it forms (the depth still goes).
         const double wetShare = meltPerHour > 0.0f ? (double)(glm::max(meltPerHour - s.wetMeltRate, 0.0f) / meltPerHour) : 0.0;
         const double meltLiquid = (double)glm::smoothstep(-4.0f, 0.5f, air) * wetShare;
         const double rainWetRate = (double)((1.0f - snowShare) * s.precipitation) * 2.0; // rain soaks the surface in ~0.5 h
@@ -91,13 +80,13 @@ void SnowPack::advance(const Step& s)
 
             StateD& st = m_stateD[i];
             if (before <= 0.0 && fallen > 0.0)
-                st = StateD{ freshGrain, 0.0, 0.0 }; // new snow on bare ground
+                st = StateD{ freshGrain, 0.0, 0.0 };
             const double meltApplied = glm::min(melt, glm::max(settled, 0.0));
             const double renew = 1.0 - std::exp(-fallen / surfaceLayer);
             st.grainMm += (freshGrain - st.grainMm) * renew;
             st.grime *= 1.0 - renew;
             st.liquid *= 1.0 - renew;
-            // d(liquid)/dt = rate - liquid / drainHours, exact over the step (the melt only while snow lies).
+            // Exact over the step: d(liquid)/dt = rate - liquid / drainHours.
             const double rate = d > 0.0 ? meltApplied * meltLiquid / (meltHold * hours) + rainWetRate : 0.0;
             const double liquidBefore = st.liquid;
             st.liquid = glm::clamp(st.liquid * drain + rate * drainHours * (1.0 - drain), 0.0, 1.0);
@@ -124,8 +113,6 @@ void SnowPack::seed(float startDepth, float tempFull, float tempNone, float cove
     float deepest = 0.0f;
     for (uint32 t = 0; t < TEMP_BINS; ++t)
     {
-        // Over the permanent snow's band: up to the full cover (the white edge as wide as that band); one band colder: the
-        // rest of the start depth.
         const float tempC = binTemperature(t);
         const float edge = 1.0f - glm::smoothstep(tempFull, tempFull + band, tempC);
         const float deep = 1.0f - glm::smoothstep(tempFull - band, tempFull, tempC);

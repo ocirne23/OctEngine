@@ -3,7 +3,7 @@
 How overlapping same-team bubbles merge into one group sphere (join / leave rules, the merge job and its passes, smoothing, the
 membership states, readback of merged members), and the point light that every bubble carries, with its own light merging.
 
-**Code:** `Code/Force/Private/ForceSystem.cpp` / `.ixx` (`updateMerging`, `joinMerge`, `recomputeCover`, `stepBubbleLight`,
+**Code:** `Code/Force/Private/ForceSystem.cpp` / `Code/Force/Private/ForceSystem.ixx` (`updateMerging`, `joinMerge`, `recomputeCover`, `stepBubbleLight`,
 `clusterBubbleLights`, `pushClusterLights`); tweaks `Force/Merge`, `Force/Glow` ("Bubble light ...").
 
 **See also:** [CONTEXT.md](CONTEXT.md) (the field, the handles, the Active gate, the `update()` pass order, tweak defaults),
@@ -98,7 +98,7 @@ grows the slot vector with capacity kept and clears the slots in use), `fn` inde
 pass's item count, not the machine's context count, and no thread-local state is involved — the
 merge passes run inside the merge job, whose `parallelFor` joins park the fiber. The one
 `PerWorker` left is the bake `BakeKeySet` (a fixed 4096-entry hash table per slot — few, full slots
-dedupe best; see ForceSystem.ixx).
+dedupe best; see `Code/Force/Private/ForceSystem.ixx`).
 
 ### Smoothing the group sphere
 

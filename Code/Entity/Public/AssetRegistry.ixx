@@ -2,10 +2,9 @@ export module Entity:AssetRegistry;
 
 import Core;
 import File;
-import :AssetRegistryState; // the name tables and the directory scan
+import :AssetRegistryState;
 
-// The registry of named assets under Assets/ (Globals::assetRegistry): ObjectContainers (.oc), clips (.clip keyframe files and .anm FBX references),
-// animator graphs (.apl) and prefabs (.pre), registered by World::initialize's scan. The state is in AssetRegistryState.ixx.
+// Named assets under Assets/ (Globals::assetRegistry): ObjectContainers, clips, animator graphs and prefabs, registered by World's scan.
 export class AssetRegistry final : public AssetRegistryState
 {
 public:
@@ -14,9 +13,9 @@ public:
     const oc::string* findPrefab(const oc::string& name) const; // the .pre path
     void addPrefab(const oc::string& name, const oc::string& path);
     const oc::string* findClipFile(const oc::string& name) const; // the .clip path
-    void addClipFile(const oc::string& name, const oc::string& path); // main thread (World's SaveAnimationClip)
+    void addClipFile(const oc::string& name, const oc::string& path); // main thread
 
-    // For editor tooling (the Entity Editor, the Animation Editor) to offer searchable lists.
+    // For editor pickers.
     const oc::unordered_map<oc::string, ObjectContainerDesc>& getObjectContainers() const { return m_objectContainers; }
     const oc::unordered_map<oc::string, AnimatorDesc>& getAnimators() const { return m_animators; }
     const oc::unordered_map<oc::string, oc::string>& getPrefabs() const { return m_prefabs; }

@@ -12,14 +12,9 @@ import :GraphicsPipeline;
 import :Layout;
 import :Sampler;
 
-// The editor previews (the Entity Editor's, the Animation Editor's): a small colour + depth target PER PANEL, drawn with plain drawIndexed calls straight from
-// the mesh mega-buffers, re-recorded in the primary each frame its panel is visible. It does not touch the instance stream, the cull, the frame UBO or any
-// lighting state of the scene, so what is previewed is never in the live world. The pipelines are created on the first submit, a target on its panel's first
-// submit: a session that never opens a panel pays nothing for it.
-//
-// ONE target per panel for both frame slots: every use is on the graphics queue, so the render pass's external dependency orders it against the sampled read
-// of the frame before. A fixed size, so its ImTextureID never changes and a resize never stalls: the panel draws into a sub-rect and shows it through its UVs.
-// Each target has its own descriptor sets and frame buffer (camera + skinning palette), so two targets record in one command buffer with no shared write.
+// ---- Editor previews (Entity Editor and Animation Editor panels) ----
+// One fixed-size target per panel, shared by both frame slots: the panel shows a sub-rect through its UVs, so the
+// ImTextureID never changes. Nothing here touches the scene's instance stream, cull, frame UBO or lighting.
 export class EntityPreviewPipeline final
 {
 public:

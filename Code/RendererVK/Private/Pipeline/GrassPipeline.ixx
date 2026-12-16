@@ -11,20 +11,10 @@ import :DescriptorSet;
 import :Sampler;
 import :Layout;
 
-// PROCEDURAL GRASS, its compute half and its buffers (the blades draw in StaticMeshGraphicsPipeline: they need the
-// lit core's descriptor set). The model is in grass.inc.glsl: the blades are ranked per base cell of a world grid, and
-// drawn in RING CELLS around the camera (RendererVKLayout::GRASS_RING_*), each the first K blades of its LOD's mesh.
-//
-// Per frame slot: the FRAME TABLE (host-visible: the ring levels + the terrain chunks under them, written in present),
-// and the cull's outputs - the cell records (instance-rate vertex attributes) and two lists of one indexed draw per
-// CELL SLOT (the main view's; the NEAR GRASS CASCADE's casters - in view or not, around its box): every slot is
-// written each frame, an empty draw where the cell is culled, so the lists are in the slots' order - near to far.
-// The cull (grass_cull.cs.glsl) is a cached secondary: one thread per slot.
-// THE BLADE MESH (the index buffer of vertex ids): one section per LOD, sized for the ring cell that draws the most
-// blades at that LOD (setMesh: the renderer's ring layout) - a cell never draws past its ring's worst case.
-// The near CASTERS draw here too (recordNearShadow): the blade VS's GRASS_SHADOW + GRASS_NEAR_SHADOW variant, depth
-// only, into the near grass cascade's own map (it binds the UBO, the vertex mega-buffer and the noise only - its own set). The
-// blades never cast into the scene cascades.
+// ---- Procedural grass: compute half and buffers ----
+// The blades draw in StaticMeshGraphicsPipeline (they need the lit core's set). Every cell slot is written each frame,
+// empty where culled, so the draw lists run near to far. The blade mesh is one section per LOD.
+// The near casters draw here too (recordNearShadow); the blades never cast into the scene cascades.
 export class GrassPipeline final
 {
 public:
@@ -37,8 +27,7 @@ public:
     // The near grass cascade's caster pipeline: against its ShadowMap's pass.
     void initializeNearShadow(vk::RenderPass nearShadowRenderPass);
     void reloadShaders();
-    // The blades per base cell and the mesh sections. Rebuilds the index buffer when a section changes; true then (the
-    // caller has idled the GPU and re-records: the draw binds the buffer).
+    // Rebuilds the index buffer when a section changes. Returns true then: the caller idles the GPU and re-records.
     bool setMesh(uint32 bladesPerPatch, const LodBlades& lodBlades);
     uint32 getBladesPerPatch() const { return m_bladesPerPatch; }
     uint32 lodBlades(uint32 lod) const { return m_lodBlades[lod]; }

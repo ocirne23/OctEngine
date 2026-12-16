@@ -3,8 +3,7 @@ module Settings.Clutter;
 import Core;
 import Settings.Tweaks;
 
-// "Mesh resolution" regenerates the meshes and "Reload types" re-reads the files: ClutterSystem::initialize attaches
-// those listeners. Everything else is a UBO value (live) or read per frame.
+// Mesh resolution and Reload types have listeners (ClutterSystem::initialize).
 void Settings::registerClutter(ClutterSettings& s)
 {
 	Tweak::boolean("Clutter", "Enabled", &s.enabled);

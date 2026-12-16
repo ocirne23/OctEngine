@@ -10,16 +10,13 @@ namespace
 {
 	using ST = DSLSymbol::SymbolType;
 
-	// The registry owns this mapping -- it builds the array emit templates against it too, and those template
-	// arguments must agree with what's declared here or a `T[]` wouldn't compile (see ScriptBindings::build).
+	// Must agree with ScriptBindings' array emit templates, or a T[] does not compile.
 	const char* cppTypeName(DSLType type)
 	{
 		return Globals::scriptBindings.cppTypeName(type);
 	}
 
-	// The type-appropriate default an unresolved value falls back to -- a committed document never actually
-	// holds one (the editor's no-placeholder rule refuses to confirm), but Placeholder/field-initializer emit
-	// both want the SAME rule if one ever slips through, so it's one switch, not two.
+	// Type default for an unresolved value (a committed document never holds one).
 	oc::string defaultValueText(DSLType type, const ScriptBindings& bindings)
 	{
 		if (dslIsArrayType(type))
@@ -259,25 +256,17 @@ namespace
 
 		// ---- statements / blocks ----
 
-		// One currently-open nested block. `trailing` is a statement emitted just before the closing brace --
-		// the write-back of a `ref` element binding, which has to be the LAST thing in the block whichever way
-		// the block ends up closed (a sibling at the same level, an else, or the function's end).
+		// An open nested block. `trailing` is emitted just before its closing brace (the ref write-back).
 		struct OpenScope
 		{
 			int scopeLevel;
 			oc::string trailing;
 		};
 
-		// Names the hoisted source locals (see the ForEach/IfExist cases). Monotonic per FUNCTION rather than
-		// keyed on nesting depth: two sibling loops at the same depth would otherwise both declare `ocSrc1`, and
-		// unlike the loop index -- which lives in the for-init and is scoped to its own loop -- these sit in the
-		// enclosing block, where a repeated name is a redefinition.
+		// Hoisted source locals are numbered per function: sibling loops must not both declare the same name.
 		int sourceLocalCounter = 0;
 
-		// Whether the block opened at `headerIndex` assigns to `boundVar` anywhere -- directly (`p = ...`) or
-		// through a member (`p.x = ...`). What decides if a `ref` binding needs its write-back at all: a
-		// read-only body pays nothing. Every symbol on a line is a peer in its flat `symbols` list (see DSL.ixx's
-		// ownership model), so a scan finds nested assignments without a tree walk.
+		// Whether the block at headerIndex assigns to boundVar (directly or through a member): decides the ref write-back.
 		bool blockAssignsTo(const DSLSymbol* boundVar, int headerIndex) const
 		{
 			const int blockEnd = dslBlockEnd(document.file, headerIndex);
@@ -300,14 +289,7 @@ namespace
 			return false;
 		}
 
-		// The write-back statement for a `ref` element binding, or "" when none is needed: the binding isn't
-		// `ref`, the body never assigns to it, the container declared its elements read-only, or the element is
-		// HANDLE-typed (an Entity is already a reference -- writes reach the real object through it, so there is
-		// nothing to copy back). `receiverText` is the HOISTED source local, never the source expression itself
-		// -- re-evaluating that here would run it a second time; `keyText` is the loop index for a foreach, the
-		// `at` key for an ifexist.
-		// iterText: the loop's hoisted local (ForEach only, empty elsewhere). A container that resolved its
-		// storage there writes back through it; everything else re-resolves from the receiver.
+		// The ref write-back statement, or "" when none is needed. Uses the hoisted source local, never the source expression.
 		oc::string elementWriteBack(const DSLCodeLine& line, const DSLSymbol::FlowControl* flow,
 			const DSLSymbol::VariableDeclaration& bound, const oc::string& receiverText, const oc::string& keyText,
 			const oc::string& iterText = {})
@@ -342,27 +324,8 @@ namespace
 			emitLine("}");
 		}
 
-		// A function's full C++ signature (return type, name, ctx/self/scriptData + declared params, or the exact
-		// real ABI shape for a recognized entry point) with no trailing ';' or '{' -- shared by the forward
-		// declaration pass (transpile) and emitFunction's own header line, so the two can never drift apart.
-		//
-		// A recognized ScriptAPI entry point (ScriptEditor's EXPORTS toggles, see EntryPointDef) transpiles
-		// to its EXACT real exported signature -- `cppSuffix` spells out everything after "ctx, self"
-		// verbatim, including parameters no DSLType can represent yet (scriptData always; OnPhysicsEvent's
-		// other/contactId), which the DSL body simply never references, and is marked SCRIPT_EXPORT: the host
-		// resolves it by exact name (GetProcAddress in the DLL build; the REGISTER_*() macro in the cooked
-		// build), so it must keep C linkage/dllexport. Every OTHER function is a plain internal helper --
-		// `static`, never SCRIPT_EXPORT -- exactly like the node editor's own generated helper functions
-		// (Scene.cpp's emitFunctions): nothing outside this file ever calls one by name, so it has no ABI
-		// surface to keep, and `static` avoids needlessly exporting it from the DLL (or, in the cooked build's
-		// per-script namespace, needlessly widening its linkage beyond that namespace).
-		//
-		// `ctx`/`self` are auto-injected as the first two parameters either way, invisible to the DSL author,
-		// so self.thing/thunk-function calls resolve without one (see the ScriptBindings emit templates, all
-		// written in terms of these two names) and so user-function calls (callText) can thread them straight
-		// through too. Non-entry functions ALSO get `scriptData` as their 3rd (self.data needs it in scope
-		// wherever it's dotted into, not just from an entry point) -- an entry point already has one,
-		// positioned wherever the real ABI puts it (see cppSuffix).
+		// Full C++ signature, shared by the forward declarations and the definition. A recognized entry point gets the
+		// exact ABI signature (cppSuffix) and SCRIPT_EXPORT. Every other function is a static helper.
 		oc::string functionSignature(int headerIndex)
 		{
 			const DSLSymbol::FunctionDeclaration& func =
@@ -391,8 +354,7 @@ namespace
 			return signature;
 		}
 
-		// One function: header line + every body line up to (not including) `bodyEnd`. Blocks mirror
-		// Syntax::format's scopeLevel derivation -- an elseif/else continues its chain's open block.
+		// One function: header plus body. Blocks follow the scopeLevel rules (else / elseif continue the chain).
 		void emitFunction(int headerIndex, int bodyEnd)
 		{
 			const DSLSymbol::FunctionDeclaration& func =
@@ -428,10 +390,7 @@ namespace
 
 				emitStatement(line, head, flow, openScopes);
 			}
-			// Blocks still open at the end of the body close here -- `end` lines aren't stored (the formatter
-			// re-derives them), so a block that is the LAST statement in a function is never closed by the
-			// per-line path above. It has to emit the trailing statement too, or a `ref` element's write-back
-			// is silently dropped for exactly the loops that end a function.
+			// Blocks open at the body's end close here too, so a last-statement loop still gets its ref write-back.
 			while (!openScopes.empty())
 			{
 				if (!openScopes.back().trailing.empty())
@@ -523,10 +482,7 @@ namespace
 				const DSLSymbol::VariableDeclaration& elem = oc::get<DSLSymbol::VariableDeclaration>(flow->forLoopVar->data);
 				const DSLType elemType = oc::get<DSLSymbol::TypeDeclaration>(elem.typeSymbol->data).type;
 
-				// The sequence expression is hoisted into a local ONLY when it is named more than once: a
-				// source that is a CALL (world.entitiesInRadius(...)) must not run per element. A container
-				// with a begin emit names it exactly once -- the begin emit resolves it and count/at read that
-				// result -- so there the hoist local never appears at all.
+				// Hoisted only when the sequence is named more than once (a call source must not run per element).
 				const auto localId = sourceLocalCounter++;
 				const oc::string sourceText = expressionText(flow->condition);
 				const oc::string sourceName = "ocSrc" + oc::to_string(localId);
@@ -548,8 +504,7 @@ namespace
 					}
 					countText = substituteEmit(object->sequenceCountEmit, { iterName });
 					atText = substituteEmit(object->sequenceAtEmit, { iterName, {}, {}, indexName });
-					// A `ref` element binds straight into the storage when the container names it as an
-					// lvalue: no copy in, no write-back out, so the two cannot drift.
+					// A ref element binds to the storage lvalue directly (no copy, no write-back).
 					if (elem.isRef && object->sequenceBeginEmit != nullptr && object->sequenceElementRefEmit != nullptr)
 						refAtText = substituteEmit(object->sequenceElementRefEmit, { iterName, {}, {}, indexName });
 				}
@@ -570,24 +525,15 @@ namespace
 			}
 			case DSLFlowControl::IfExist:
 			{
-				// The lookup's own success flag IS the condition -- there is no separate bounds check to emit,
-				// and no way to author the read without it. The element is declared in the if's INIT-statement
-				// so the lookup can write through it and the branch can read it; C++ scopes that declaration
-				// across an attached `else` too, which is exactly why the DSL reserves the name there (see
-				// isChainComponentBinding) even though it isn't readable in that branch.
+				// The lookup's success flag is the condition; the element is declared in the if's init-statement.
 				const DSLSymbol::VariableDeclaration& bound = oc::get<DSLSymbol::VariableDeclaration>(flow->forLoopVar->data);
 				const DSLType elemType = oc::get<DSLSymbol::TypeDeclaration>(bound.typeSymbol->data).type;
-				// The source is hoisted into a local ONLY when it is used more than once -- i.e. when a copied
-				// `ref` binding needs a write-back at block end, where re-evaluating a source that is a call
-				// would run it twice. The component fetch and the pointer lookup below each name it exactly
-				// once, so they inline it and the local never appears.
+				// The source is hoisted only when a copied ref binding needs it twice (a call source must not run twice).
 				const oc::string sourceText = expressionText(flow->condition);
 				const oc::string sourceName = "ocSrc" + oc::to_string(sourceLocalCounter++);
 				const oc::string keyText = (flow->forCondition != nullptr) ? expressionText(flow->forCondition) : oc::string();
 
-				// A COMPONENT is fetched off the entity rather than looked up in a container: the fetch call IS
-				// the condition (a null handle is the miss), so it needs no lookup registration of its own --
-				// the component type's own fetch emit is the whole story. Everything downstream is identical.
+				// A component is fetched off the entity: a null handle is the miss.
 				if (dslIsComponentType(elemType))
 				{
 					const char* fetchEmit = bindings.componentFetchEmit(elemType);
@@ -601,11 +547,7 @@ namespace
 
 				const BindingObject* container = bindings.objectFor(dslValueType(flow->condition));
 
-				// A `ref` element binds to the storage itself when the container can hand back a pointer: the
-				// pointer IS the miss test, so there is no default-initialized copy to seed and no store to
-				// emit at block end. The pointer lives in the if's init-statement (scoped across an attached
-				// `else`, like the copy it replaces) and the DSL's name is a reference to it inside the body --
-				// which keeps every expression that reads the binding exactly as it was.
+				// A ref element binds to the storage through a pointer when the container offers one (no write-back needed).
 				if (bound.isRef && container != nullptr && container->lookupRefEmit != nullptr)
 				{
 					const oc::string pointerName = "ocPtr" + oc::to_string(sourceLocalCounter++);
@@ -617,8 +559,7 @@ namespace
 					return;
 				}
 
-				// The write-back is resolved BEFORE anything is emitted: it decides whether the source is named
-				// twice, and therefore whether the hoist local is needed at all.
+				// The write-back is resolved first: it decides whether the hoist local is needed.
 				const oc::string writeBack = elementWriteBack(line, flow, bound, sourceName, keyText);
 				const oc::string receiver = writeBack.empty() ? sourceText : sourceName;
 				if (!writeBack.empty())
@@ -658,22 +599,9 @@ oc::string Transpiler::transpile(const DSL& document, const ScriptBindings& bind
 
 	emitter.emitLine("// Generated by the DSL transpiler -- do not edit (the source is the //@@dsl block below).");
 
-	// The ocArrGet/ocArrSet/ocArrPush the array emits call live in ScriptAPI.h, which is force-included (/FI)
-	// into every script TU -- nothing to emit here.
 
-	// self.data's backing struct, plus one cached pointer field per required component (//@@require) the HOST
-	// (not this generated code) fills in straight off getComponent<T>() right after allocating the block
-	// (ScriptComponent::spawn), before OnSpawn runs. ALWAYS declared, even empty: every generated function takes
-	// a "ScriptData* scriptData" parameter regardless of whether this document uses it (see functionSignature/
-	// EntryPointDef::cppSuffix) -- ScriptDataSize()/ScriptRequiredComponents() (and their REGISTER_*() calls)
-	// are the only pieces that stay conditional, since an all-default ScriptData needs no host-side allocation
-	// or component population.
-	//
-	// Required-component fields are sorted by EComponentID bit (componentBit) and emitted FIRST, ahead of the
-	// document's own data fields: the host has zero visibility into this struct's layout (same as any other
-	// ScriptData field), so it can only fill these in by scanning ScriptRequiredComponents' bitmask bit-by-bit
-	// and writing sequential pointer-sized slots from the FRONT of the block -- this struct's field order must
-	// match that scan order exactly, or the host writes the right pointers into the wrong fields.
+	// The ScriptData struct. Always declared. Required-component pointer fields come first, sorted by EComponentID bit:
+	// the host fills them in that order, so the field order must match the bitmask scan.
 	{
 		oc::vector<DSLType> requiredSorted = document.requiredComponents;
 		oc::sort(requiredSorted.begin(), requiredSorted.end(), [&](DSLType a, DSLType b)
@@ -698,9 +626,7 @@ oc::string Transpiler::transpile(const DSL& document, const ScriptBindings& bind
 		{
 			emitter.emitLine("");
 			emitter.emitLine("SCRIPT_EXPORT unsigned int ScriptDataSize(void) { return sizeof(ScriptData); }");
-			// Hashed from the FIELD LAYOUT, not the size: the host reuses an existing data block across a
-			// hot-reload only while this matches, so reinterpreting one layout as another can't happen (see
-			// ScriptDataLayoutIdFn). Required components are part of it -- they occupy the block's leading slots.
+			// Hash of the field layout: the host keeps a data block across a reload only while it matches.
 			{
 				uint32 layoutHash = 2166136261u; // FNV-1a over "<type>:<name>;" per field, in layout order
 				const auto hashText = [&layoutHash](const oc::string& text)
@@ -720,10 +646,7 @@ oc::string Transpiler::transpile(const DSL& document, const ScriptBindings& bind
 			}
 			emitter.emitLine("REGISTER_SCRIPT_DATA_SIZE()");
 
-			// The EXPOSED fields (see OcScriptField): what lets the editor show and set them by name, since the
-			// engine otherwise knows this block only as a size and a hash. Offsets come from offsetof rather
-			// than being computed here, so the table cannot drift from the struct the compiler actually laid
-			// out. Hidden fields -- the default -- are absent, so a script that exposes nothing emits nothing.
+			// Exposed fields (OcScriptField). Offsets come from offsetof, so the table cannot drift from the struct.
 			{
 				oc::vector<const DSLDataField*> exposed;
 				for (const DSLDataField& field : document.dataFields)
@@ -780,11 +703,7 @@ oc::string Transpiler::transpile(const DSL& document, const ScriptBindings& bind
 		}
 	}
 
-	// Forward-declare every DSL function up front, in document order, so call order in the .dsl never matters --
-	// a function can call one authored later in the file (the editor itself has no such restriction: any
-	// in-scope function name is a valid call candidate regardless of where it's declared). Repeating the
-	// leading qualifier (SCRIPT_EXPORT or static, see functionSignature) on both the declaration and the
-	// definition below is standard practice either way; functionSignature is the single source of truth for both.
+	// Forward declarations, so call order in the .dsl never matters. functionSignature is the one source for both.
 	bool anyFunctions = false;
 	for (int i = 0; i < static_cast<int>(document.file.lines.size()); ++i)
 	{

@@ -10,7 +10,7 @@ export class RenderTreeSetState
 {
 protected:
 
-    friend class Renderer; // setTreeRecordTypes names the set
+    friend class Renderer;
     friend class RendererState;
 
     void moveFrom(RenderTreeSetState& other)

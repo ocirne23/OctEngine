@@ -1,7 +1,5 @@
 module;
-// OcScriptField: ScriptModule carries the exposed-field table as void* (it doesn't depend on the script ABI),
-// so the panel needs the real struct to read it. In the GLOBAL module fragment -- a plain #include after
-// `module UI;` lands in the module purview and collides with the std header units Core re-exports.
+// OcScriptField is included in the global module fragment: after `module UI;` it collides with the std header units.
 #include "ScriptAPI.h"
 #include "ImguiGmf.h"
 module UI;
@@ -11,7 +9,7 @@ import Core.imgui;
 import Core.glm;
 import Entity;
 import RendererVK;
-import Script; // ScriptModule's exposed-field table -- the only description of a ScriptData block's layout
+import Script;
 import :PropertiesPanel;
 
 void PropertiesPanel::render(Entity* selected)
@@ -50,7 +48,7 @@ void PropertiesPanel::render(Entity* selected)
 			ImGui::Text("Enabled");
 			ImGui::SameLine(80.0f);
 			bool enabled = selected->isEnabled();
-			if (ImGui::Checkbox("##pp_enabled", &enabled)) // queued: setEnabled is main-thread work (physics walk)
+			if (ImGui::Checkbox("##pp_enabled", &enabled)) // queued: setEnabled walks physics bodies on main
 				m_changes.push_back({ EntityChange::SetEnabled{ EntityPtr(selected), enabled } });
 		}
 	}
@@ -127,23 +125,6 @@ void PropertiesPanel::render(Entity* selected)
 		{
 			ImGui::AlignTextToFramePadding();
 			ImGui::Text("Script");
-			/*
-			ImGui::SameLine(80.0f);
-			ImGui::SetNextItemWidth(-1.0f);
-			char scriptBuf[256];
-			strncpy_s(scriptBuf, sizeof(scriptBuf), script->scriptPath.c_str(), sizeof(scriptBuf) - 1);
-			scriptBuf[sizeof(scriptBuf) - 1] = '\0';
-			if (ImGui::InputText("##pp_script", scriptBuf, sizeof(scriptBuf), ImGuiInputTextFlags_EnterReturnsTrue))
-				script->scriptPath = scriptBuf;
-			if (ImGui::BeginDragDropTarget())
-			{
-				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCRIPT_FILE"))
-					script->scriptPath = static_cast<const char*>(payload->Data);
-				ImGui::EndDragDropTarget();
-			}
-			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Type a path or drag a .scr here");
-			ImGui::AlignTextToFramePadding();*/
 			ImGui::Text("Enabled");
 			ImGui::SameLine(80.0f);
 			ImGui::Checkbox("##pp_script_enabled", &script->enabled);
@@ -152,25 +133,18 @@ void PropertiesPanel::render(Entity* selected)
 	}
 }
 
-// The script's EXPOSED ScriptData fields (the DSL's "//@@data private int num"), edited LIVE: these write
-// straight into the running instance's data block and are deliberately NOT serialized -- the .pre stores the
-// INITIAL value, authored in the Entity Editor, and this is for poking at a live entity.
-//
-// The field table comes from the loaded module (ScriptModule::dataFields), which is the only thing that knows
-// this block's layout -- so nothing shows until the script has compiled, and a script that exposes nothing
-// shows nothing.
+// The exposed ScriptData fields, edited LIVE in the running instance. NOT serialized: the .pre keeps the initial value.
+// The layout comes from the loaded module's field table.
 void PropertiesPanel::drawScriptDataFields(ScriptComponent& script)
 {
 	const ScriptModule* module = script.scriptModule;
 	if (module == nullptr || module->dataFields == nullptr || module->numDataFields <= 0)
 		return;
-	// A block allocated against a DIFFERENT layout must not be read with this table: a hot-reload that changed
-	// the fields reallocates on the next entry point, and until then these offsets don't describe it.
+	// After a hot-reload that changed the fields, this table is stale until the next entry point reallocates the block.
 	if (script.scriptData == nullptr || script.scriptDataLayoutId != module->dataLayoutId)
 		return;
 
-	// ScriptModule carries the table as void* (it doesn't depend on the script ABI); this is where it regains
-	// its type, once, rather than at every use below.
+	// The table is void* in ScriptModule: cast it once here.
 	const OcScriptField* fields = static_cast<const OcScriptField*>(module->dataFields);
 
 	ImGui::SeparatorText("Script Data");
@@ -178,7 +152,7 @@ void PropertiesPanel::drawScriptDataFields(ScriptComponent& script)
 	{
 		const OcScriptField& field = fields[i];
 		if (field.offset < 0 || static_cast<uint32>(field.offset) >= script.scriptDataSize)
-			continue; // defensive: a table that doesn't match the block it came with
+			continue;
 		void* value = script.scriptData.get() + field.offset;
 
 		ImGui::PushID(i);
@@ -197,9 +171,7 @@ void PropertiesPanel::drawScriptDataFields(ScriptComponent& script)
 		case OC_FIELD_QUAT:  ImGui::DragFloat4("##v", &static_cast<glm::quat*>(value)->x, 0.01f); break;
 		case OC_FIELD_STRING:
 		{
-			// The field holds a const char* into ENGINE-interned storage, so a new value has to be interned
-			// rather than copied into the block. Committed on Enter: interning every keystroke would leave a
-			// permanent entry per intermediate spelling (the intern set never shrinks).
+			// Interned, not copied: commit on Enter, since the intern set never shrinks.
 			const char* current = *static_cast<const char* const*>(value);
 			char buffer[256];
 			strncpy_s(buffer, sizeof(buffer), current != nullptr ? current : "", sizeof(buffer) - 1);

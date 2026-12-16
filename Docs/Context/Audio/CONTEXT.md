@@ -1,6 +1,6 @@
 # Audio
 
-> Library documentation for `Code/Audio`.
+> Library documentation for `Code/Audio/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 Playing sounds in 3D: the output device and the mix, decoding WAV / FLAC / MP3, HRTF spatial sources, volume glides, the one
@@ -10,18 +10,18 @@ libraries, both PRIVATE — neither API leaks, because every public type holds a
 * **miniaudio** — device, mixing, decoding. `MINIAUDIO_IMPLEMENTATION` lives in Engine.cpp.
 * **Steam Audio** (`phonon`) — HRTF binaural. Static `phonon(d).lib`.
 
-**Code:** `Code/Audio/Private/` — `System` (`AudioSystem`), `Engine` (the nodes), `Source`, `Buffer`, `Reverb.ixx`;
+**Code:** `Code/Audio/Private/` — `Code/Audio/Private/System.ixx` (`AudioSystem`), `Code/Audio/Private/Engine.ixx` (the nodes), `Code/Audio/Private/Source.ixx`, `Code/Audio/Private/Buffer.ixx`, `Code/Audio/Private/Reverb.ixx`;
 `Code/Entity/Private/Components/AudioComponent.cpp`. Tweaks: "Audio/System", "Audio/Reverb".
 
 **See also:** [Game Sound.md](../Game/Sound.md) — the game's own sounds: cues, voice limits, ambience.
 
 ## `Globals::audio` (`AudioSystem`)
 
-[System.ixx:11](../../../Code/Audio/Private/System.ixx#L11).
+`Code/Audio/Private/System.ixx:11`.
 
 | Call | Notes |
 |---|---|
-| `initialize()` | Opens the default output device — 48 kHz stereo — then the Steam Audio context and HRTF (`IPL_SIMDLEVEL_AVX2`, `IPL_HRTFTYPE_DEFAULT`). Applies the `Audio/System → Master Volume` tweak (`Globals::settings.audio.masterVolume`, registered in `Code/Settings`) and attaches its listener. Returns false and logs on failure. |
+| `initialize()` | Opens the default output device — 48 kHz stereo — then the Steam Audio context and HRTF (`IPL_SIMDLEVEL_AVX2`, `IPL_HRTFTYPE_DEFAULT`). Applies the `Audio/System → Master Volume` tweak (`Globals::settings.audio.masterVolume`, registered in `Code/Settings/`) and attaches its listener. Returns false and logs on failure. |
 | `update(camera[, listenerVelocity])` | **Once per frame, game thread.** Places the listener and recomputes every source's HRTF direction, distance attenuation and doppler. The audio thread reads the results through the node's atomics. |
 | `loadSound(path, fileBytes)` | Decodes a WAV / FLAC / MP3 file's bytes. Audio does not link File: the caller reads them through `FileSystem` (so packs work); `path` names the sound in the log. |
 | `createBuffer(format, pcm, rate)` | Procedural sounds. |
@@ -31,7 +31,7 @@ libraries, both PRIVATE — neither API leaks, because every public type holds a
 
 ### Threading
 
-`m_sourceMutex` ([System.ixx:50](../../../Code/Audio/Private/System.ixx#L50)) serializes **source list edits only**. They
+`m_sourceMutex` (`Code/Audio/Private/System.ixx:50`) serializes **source list edits only**. They
 come from parallel entity spawn/despawn jobs — an `AudioComponent`'s voices die with its entity — and
 from script triggers on workers.
 
@@ -48,7 +48,7 @@ from script triggers on workers.
 
 ### The binaural node
 
-`BinauralNode` ([Engine.ixx:38](../../../Code/Audio/Private/Engine.ixx#L38)) is a custom miniaudio node: stereo in,
+`BinauralNode` (`Code/Audio/Private/Engine.ixx:38`) is a custom miniaudio node: stereo in,
 downmixed to mono, `iplBinauralEffectApply`, binaural stereo out. Steam Audio processes **fixed
 `IplFrameSize` blocks (256 frames, ~5.3 ms at 48 kHz)** while the node graph asks for arbitrary frame
 counts, so input and output are staged through one-block FIFOs inside the node.
@@ -90,11 +90,12 @@ compiler may take such a test as always true and remove it.
 
 ## The shared reverb and the distance filter
 
-**ONE reverb for every spatial source** (`FdnReverb`, [Reverb.ixx](../../../Code/Audio/Private/Reverb.ixx)), tweaks
+**ONE reverb for every spatial source** (`FdnReverb`, `Code/Audio/Private/Reverb.ixx`), tweaks
 "Audio/Reverb" (Level, Time, Tone, Size). One reverb for all, not one baked into each sound, is what puts sounds in
 the same place: a far sound is mostly its reverb, a near one mostly itself.
 
-* **The reverb** is a feedback delay network: four allpasses smear the input, then eight delay lines of unlike
+* **The reverb** is a feedback delay network: a one-pole low cut at 150 Hz (a reverb of the lows is mud), four allpasses
+  smear the input, then eight delay lines of unlike
   lengths, each low-passed (the highs die first), all mixed into each other through a Hadamard matrix and fed back.
   The echoes double on every trip, so after about 60 ms there is a tail and no single echo. (Not parallel combs:
   those ring at their own pitches.) Plain data, no allocation: the audio thread runs it; `configure` (the game
@@ -112,8 +113,8 @@ the same place: a far sound is mostly its reverb, a near one mostly itself.
 
 ## Handles
 
-`AudioBuffer` ([Buffer.ixx:7](../../../Code/Audio/Private/Buffer.ixx#L7)) and `AudioSource`
-([Source.ixx:10](../../../Code/Audio/Private/Source.ixx#L10)) are move-only RAII, like `PhysicsMesh` / `PhysicsBody`.
+`AudioBuffer` (`Code/Audio/Private/Buffer.ixx:7`) and `AudioSource`
+(`Code/Audio/Private/Source.ixx:10`) are move-only RAII, like `PhysicsMesh` / `PhysicsBody`.
 
 * **A buffer must outlive every source playing it.** Destroying one stops and detaches those sources
   (`AudioSystem::detachBuffer`).
@@ -138,13 +139,13 @@ clips, each with its own `Volume` / `Pitch` / `Loop` / `Relative` / `ReferenceDi
 * Playing spatial sounds otherwise follow the entity every update.
 * Demo: `Entities/Debug/physicsCube.pre`.
 
-**The GAME's sounds do not use `AudioComponent` or the one-shot pool.** `GameSound` (Code/Game) owns its own
+**The GAME's sounds do not use `AudioComponent` or the one-shot pool.** `GameSound` (`Code/Game/`) owns its own
 `AudioSource` voices and buffers (`createBuffer` from synthesized PCM, or `loadSound`), with the engine's distance
 falloff off (`setAttenuation(1, max, 0)`: the distance is in the gain) — see
 [`Docs/Context/Game/Sound.md`](../Game/Sound.md).
 
 **DSL surface** — `self.audio.trigger(string alias)` and `self.audio.stop(string alias)`, registered
-in `registerScriptDslBindings` ([ScriptContext.cpp](../../../Code/Entity/Private/ScriptContext.cpp)).
+in `registerScriptDslBindings` (`Code/Entity/Private/ScriptContext.cpp`).
 They lower to the `ctx->audioTrigger` / `ctx->audioStop` ABI thunks; `audioTrigger` takes an
 `overrideMask` (bit 0 position, bit 1 volume, bit 2 pitch) that the DSL binding passes as 0. Only the
-legacy NodeEditor's "Trigger Audio" node (`UI/Private/NodeEditor`) passes a real mask.
+legacy NodeEditor's "Trigger Audio" node (`Code/UI/Private/NodeEditor/`) passes a real mask.

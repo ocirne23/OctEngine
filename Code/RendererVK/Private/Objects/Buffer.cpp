@@ -34,8 +34,7 @@ bool Buffer::initialize(vk::DeviceSize size, vk::BufferUsageFlags2 usage, vk::Me
     m_hostAccess = hostAccess;
     m_hasBackingStore = useBackingStore;
     m_uploadOffset = 0;
-    // BufferUsageFlags2 is carried in the pNext chain (maintenance5). The device-address allocation flag
-    // is added automatically by VMA for buffers that request shaderDeviceAddress usage.
+    // The usage rides in the pNext chain (maintenance5).
     vk::BufferUsageFlags2CreateInfo usageInfo{ .usage = usage };
     vk::BufferCreateInfo bufferInfo = {};
     bufferInfo.pNext = &usageInfo;
@@ -109,8 +108,7 @@ vk::DeviceAddress Buffer::getDeviceAddress() const
 
 oc::span<uint8> Buffer::mapMemory(uint64 offset, uint64 size)
 {
-    // Host-visible allocations are persistently mapped by VMA, so this just hands back a view into the
-    // existing mapping. Device-local buffers have no mapped pointer.
+    // A view into the persistent mapping; device-local buffers have none.
     if (!m_mappedData)
     {
         assert(false && "Buffer is not host-visible / not mapped");
@@ -121,12 +119,11 @@ oc::span<uint8> Buffer::mapMemory(uint64 offset, uint64 size)
 
 void Buffer::unmapMemory()
 {
-    // No-op: the allocation stays persistently mapped for the buffer's lifetime.
+    // No-op: the mapping stays for the buffer's lifetime.
 }
 
 void Buffer::flushMappedMemory(size_t size, size_t offset)
 {
-    // VMA handles non-coherent atom alignment internally and treats vk::WholeSize natively; it is a no-op
-    // when the underlying memory is host-coherent.
+    // VMA handles the non-coherent atom alignment.
     Globals::gpuAllocator.flushAllocation(m_allocation, offset, (size == (size_t)vk::WholeSize) ? vk::WholeSize : size);
 }

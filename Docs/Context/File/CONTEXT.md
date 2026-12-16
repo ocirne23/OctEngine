@@ -4,8 +4,8 @@ Disk access and asset import: `FileSystem` (**the engine's only disk seam**, wit
 into it), `FileReader` (byte ranges), `ImageIO`, the `AssetParser` text format, the `.oc` description, scene import and cooking.
 Links Animation (+ assimp, zlib, meshoptimizer, zstd PRIVATE).
 
-**Code:** `Code/File/Private/` (`FileSystem.ixx` / `.cpp`, `AssetParser`, `ImageIO`, `ObjectDescription`, `ISceneData`,
-`TextureConvert.ixx`, `Pack/`, `SceneCache/`, `Assimp/`, `Procedural/`).
+**Code:** `Code/File/Private/` (`Code/File/Private/FileSystem.ixx` / `Code/File/Private/FileSystem.cpp`, `Code/File/Private/AssetParser.ixx`, `Code/File/Private/ImageIO.ixx`, `Code/File/Private/ObjectDescription.ixx`, `Code/File/Private/ISceneData.ixx`,
+`Code/File/Private/TextureConvert.ixx`, `Code/File/Private/Pack/`, `Code/File/Private/SceneCache/`, `Code/File/Private/Assimp/`, `Code/File/Private/Procedural/`).
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
 > direction. The asset TEXT formats are listed there under **Asset files**.
@@ -20,7 +20,7 @@ Links Animation (+ assimp, zlib, meshoptimizer, zstd PRIVATE).
 
 ## `FileSystem` — THE disk seam
 
-[FileSystem.ixx](../../../Code/File/Private/FileSystem.ixx). **Only File's own sources import
+`Code/File/Private/FileSystem.ixx`. **Only File's own sources import
 `<filesystem>` and `<fstream>`.** Core does not export them, so no other library can touch the disk behind
 its back — a library that needs the disk links File.
 

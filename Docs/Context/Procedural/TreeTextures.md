@@ -4,8 +4,8 @@ The procedural textures of the trees: the leaf types (single leaves, cluster car
 leaf textures shared between species and coloured per species, the bark (fissures, birch and aspen marks), the GPU formats (BC
 compression) and the `.tex` cache files.
 
-**Code:** `Code/Procedural/Private/TreeLeafTexture.cpp` / `.ixx`, `TreeBarkTexture.cpp` / `.ixx`, `TreeSystem.cpp` (`loadLeafTexture`,
-`pumpLoad`), `MeshCache.ixx` (`CachedTexture`); shaders `Assets/Shaders/Trees/tree_type.inc.glsl` (`treeLeafAlbedo`),
+**Code:** `Code/Procedural/Private/TreeLeafTexture.cpp` / `Code/Procedural/Private/TreeLeafTexture.ixx`, `Code/Procedural/Private/TreeBarkTexture.cpp` / `Code/Procedural/Private/TreeBarkTexture.ixx`, `Code/Procedural/Private/TreeSystem.cpp` (`loadLeafTexture`,
+`pumpLoad`), `Code/Procedural/Private/MeshCache.ixx` (`CachedTexture`); shaders `Assets/Shaders/Trees/tree_type.inc.glsl` (`treeLeafAlbedo`),
 `Assets/Shaders/Mesh/instanced_indirect_tree.fs.glsl` (LitTree). Tweaks: `Trees/Compress textures`, `Trees/Regenerate textures`.
 
 **See also:**

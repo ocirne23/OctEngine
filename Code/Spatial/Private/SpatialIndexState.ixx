@@ -20,16 +20,14 @@ export class SpatialIndex; // declared before their friend lines / self()
 export class SpatialEntry;
 export class SpatialStressTest;
 
-// A traversal's reference position: the fine lattice cell holding it and its offset inside that cell (x, y, z, 0 each). A cell's min
-// relative to it is (cellMinFine - fine) * FineCellSize - frac: an exact integer subtract, an exact scale, one rounding (relMin).
+// A traversal's reference: its fine lattice cell and the float offset inside it.
 struct TraversalRef
 {
     __m128i fine; // not clamped to the world bound: a query volume may reach past it
     __m128 frac;
 };
 
-// Everything of SpatialIndex but its public API (SpatialIndex.ixx): the storage, the commit, the traversals, the stamps, the cull job and the hand-over
-// lists. A helper reaches the API through self().
+// The state of SpatialIndex, below its public API (SpatialIndex.ixx). Helpers reach the API through self().
 export class SpatialIndexState
 {
 protected:
@@ -42,11 +40,9 @@ protected:
 
     void unregisterEntry(SpatialHandle handle); // neutralized immediately, unindexed at commit (SpatialEntry::reset)
 
-    // The per-frame visibility pass: commit, then the Main + Shadow stamps (one traversal), then Near. sunDirection points at the sun;
-    // viewProjRelCamera is reversed-Z.
+    // The per-frame pass: commit, Main + Shadow stamps, Near. viewProjRelCamera is reversed-Z.
     void update(const Camera& camera, const Frustum& frustum, const glm::mat4& viewProjRelCamera, const glm::vec3& sunDirection);
-    // Each mark call starts a new stamp generation for its passes. markVisibleSet stamps Main (and fills the collect lists); with a
-    // shadowFrustum (which must contain mainFrustum) it stamps Shadow in the same traversal.
+    // Each call starts a new stamp generation. A shadowFrustum (must contain mainFrustum) is stamped in the same traversal.
     void markVisibleSet(const Frustum& mainFrustum, const glm::dvec3& cameraPos, float mainMaxDist, uint32 mainLayers, IOcclusionTester* occlusion,
                         const Frustum* shadowFrustum, float shadowMaxDist, uint32 shadowLayers);
     void markVisibleSphere(ESpatialPass pass, const glm::dvec3& center, float radius, uint32 layerMask);
@@ -60,7 +56,7 @@ protected:
         uint32 gen;
         EType type;
         uint8 newLevel;
-        uint8 layerMask; // Index only: the lane's SpatialLayer_* bits (the pool keeps none; a Move takes them from the old lane)
+        uint8 layerMask; // Index only: the lane's SpatialLayer_* bits
     };
     static_assert(sizeof(PendingOp) == 32);
     struct EmptyCandidate
@@ -69,7 +65,7 @@ protected:
         uint32 level;
     };
     struct CompactEntry { LaneCode code; uint64 userData; uint32 poolIdx; uint8 layer; };
-    // Per-traversal counters, merged into m_stats once at the end (traversals run concurrently). Counted only when SpatialStatsEnabled.
+    // Per-traversal counters, merged into m_stats once. Counted only when SpatialStatsEnabled.
     struct TraverseStats
     {
         int cellsTested = 0;
@@ -97,10 +93,9 @@ protected:
     }
     static uint32 passBits(__m128i lanes) { return uint32(_mm_movemask_epi8(_mm_packs_epi16(lanes, _mm_setzero_si128()))); }
 
-    // ---- Register / update ---- updateEntry's same-cell path has no call: the body and the key math are force-inlined, the cold
-    // parts (the top level, the op push) out of line, so their register needs stay out of its prologue.
+    // ---- Register / update ----
 
-    // levelForRadius clamped to the level count; the top level (clamped, maybe oversize: tracks the radius) is out of line.
+    // Clamped to the level count; the top level is out of line.
     OC_FORCEINLINE uint32 entryLevel(float radius)
     {
         const uint32 level = Morton::levelForRadius(radius);
@@ -111,11 +106,8 @@ protected:
     uint32 entryLevelTop(float radius);
     void queueOp(const PendingOp& op);
 
-    // pos -> its cell key at `level` (returned) and its lane position in that cell (`code` x, y, z; the radius is not touched), all
-    // three axes 4-wide. The lattice offset is added in double, so floor(lattice / cell) is the fine coordinate and no integer offset
-    // or constant has to stay in a register; the cell min is the fine coordinate with its low 2 * level bits cleared. pos + 2^23 m
-    // rounds at ~2e-9 m: a position that close to a cell boundary may land in the neighbour cell, which the half-cell loose bounds
-    // cover. lattice - cellMin is exact and the quantum scale a power of two (8 m fine cells), so the truncation is the exact floor.
+    // pos -> cell key at `level` (returned) and lane position (code x, y, z). A position within ~2e-9 m of a cell boundary may land
+    // in the neighbour cell; the half-cell loose bounds cover that.
     static OC_FORCEINLINE uint64 locate(const glm::dvec3& pos, uint32 level, LaneCode& code)
     {
         const __m256d p = _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_loadu_pd(&pos.x)), _mm_load_sd(&pos.z), 1); // x, y, z, 0
@@ -138,15 +130,14 @@ protected:
         code.z = uint16(packed >> 32);
         return key;
     }
-    // The lane radius: rounded up, saturated at LaneRadiusMax (a NaN saturates too: minss returns its 2nd operand).
+    // Rounded up, saturated at LaneRadiusMax (a NaN saturates too).
     static OC_FORCEINLINE int16 quantizeRadius(float radius, uint32 level)
     {
         const __m128 scaled = _mm_min_ss(_mm_set_ss(radius * g_laneScales.level[level].radiusScale), _mm_set_ss(float(LaneRadiusMax)));
         return int16(_mm_cvtss_si32(_mm_round_ss(scaled, scaled, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC)));
     }
 
-    // updateEntry after the handle check, at a known level: inlined into updateEntry (every level below the top) and into the
-    // out-of-line updateEntryTop.
+    // updateEntry after the handle check, at a known level.
     OC_FORCEINLINE void updateEntryAt(SpatialHandle handle, const glm::dvec3& pos, float radius, uint32 level)
     {
         const uint32 idx = handle.idx;
@@ -156,12 +147,12 @@ protected:
         const uint8 flags = m_pool.flags[idx];
         if (!(flags & (RecordFlag_PendingMove | RecordFlag_Unindexed)) && key == m_pool.cellKey[idx] && level == m_pool.level[idx])
         {
-            // Same cell, indexed: the lane is the only copy. Its four rows share the block's first cache line.
+            // Same cell, indexed: update the lane in place.
             const uint32 slot = m_pool.storeIdx[idx];
             CellBlock& block = m_blocks[level].blocks[BlockStore::blockOf(slot)];
             const uint32 lane = BlockStore::laneOf(slot);
             if (code.x == block.posX[lane] && code.y == block.posY[lane] && code.z == block.posZ[lane] && code.radius == block.radius[lane])
-                return; // untouched (no move past a quantum): no store into a line the queries read
+                return; // unchanged
             block.posX[lane] = code.x;
             block.posY[lane] = code.y;
             block.posZ[lane] = code.z;
@@ -174,15 +165,12 @@ protected:
     }
     void updateEntryTop(SpatialHandle handle, const glm::dvec3& pos, float radius);
 
-    // ---- Commit bookkeeping (see BlockStore) ---- A Move's path has no call: applyMove and the fast paths of retireLane / insertLane
-    // are force-inlined (a few loads and stores each), the rare parts out of line (a cell's last lane, a block's last lane, the
-    // compaction, a new cell's occupancy bits; CellMap::grow and BlockStore::allocBlock too).
+    // ---- Commit bookkeeping ----
 
     void commitOps(oc::vector<PendingOp>& ops, int& cellMoves); // one PerWorker slot's ops (commitFrame)
     void indexEntry(const PendingOp& op); // an Index op: the lane and the spawn-guard stamps
 
-    // A Move op (its entry indexed): retire the old lane, re-key the pool row, insert the new lane with the old lane's layers. The op's
-    // fields are copied first: a store into a pool row may alias `op` as far as the compiler knows, so it would reload them each time.
+    // A Move op: retire the old lane, re-key the pool row, insert with the old lane's layers. Op fields are copied first (a pool store may alias op).
     OC_FORCEINLINE void applyMove(const PendingOp& op)
     {
         const uint32 idx = op.idx;
@@ -196,7 +184,6 @@ protected:
         insertLane(idx, newLevel, newKey, code, layerMask);
     }
 
-    // level / key: the pool row's (the caller just stored them; passed on, so the hash does not wait on a store-forwarded reload).
     OC_FORCEINLINE void insertLane(uint32 idx, uint32 level, uint64 key, const LaneCode& code, uint32 layerMask)
     {
         bool created;
@@ -204,7 +191,7 @@ protected:
         m_pool.storeIdx[idx] = m_blocks[level].insert(rec.head, code, layerMask, m_pool.userData[idx], idx);
         ++rec.count;
         ++m_levelEntityCount[level];
-        if (created) // a cell in the map has its parent bit set: setOccupancyBits sets it, only the sweep clears it (with the cell)
+        if (created) // sets the parent bits; only sweepEmptyCells clears them
             setOccupancyBits(level, key);
     }
 
@@ -232,8 +219,7 @@ protected:
         }
         if (block.live == 0)
             unlinkBlock(store, *rec, b);
-        // compact once the dead lanes would fill a whole block (frees at least one block per pass, so the cost stays one cell walk
-        // per 8 retirements)
+        // Compact once the dead lanes fill a whole block.
         const uint32 numBlocks = store.blocks[rec->head].chainBlocks;
         assert(numBlocks == [&]() { uint32 n = 0; for (uint32 cur = rec->head; cur != UINT32_MAX; cur = store.blocks[cur].next) ++n; return n; }());
         if (numBlocks >= 2 && numBlocks * CellBlock::Lanes - rec->count >= CellBlock::Lanes)
@@ -247,20 +233,17 @@ protected:
     void setOccupancyBits(uint32 level, uint64 key);
     void sweepEmptyCells();
 
-    // ---- Traversal ---- `active`: the tester's still-undecided bounds; 0 = the cell is fully inside.
+    // ---- Traversal ---- `active`: the tester's undecided bounds; 0 = fully inside.
 
-    // emit returns true to go on, false to stop the traversal.
     void forEachInSphereImpl(const glm::dvec3& center, float radius, uint32 layerMask, uint32 skipStampedIn, void* ctx, bool (*emit)(void*, uint64)) const;
     void forEachInFrustumImpl(const Frustum& frustumRelCamera, const glm::dvec3& cameraPos, float maxDist, uint32 layerMask,
                               IOcclusionTester* occlusion, void* ctx, bool (*emit)(void*, uint64)) const;
 
-    // EARLY STOP: an emit that returns bool stops the traversal with false; a void emit never does (its checks fold away). The
-    // traversal functions below return false once stopped. traverseParallel ignores it: its emits (the stamps) never stop.
+    // A bool emit returning false stops the traversal (the functions return false). traverseParallel ignores it.
     template <typename Tester, typename EmitFunc>
     void traverse(const Tester& tester, const glm::dvec3& refPos, uint32 layerMask, const EmitFunc& emit) const;
 
-    // A cell that passed its test: emits its entries, then recurses into the children that pass. minFine: the cell's min corner on the
-    // fine lattice; cellMin: the same corner relative to the reference.
+    // A cell that passed its test: emits its entries, then recurses into the passing children.
     template <typename Tester, typename EmitFunc>
     bool traverseCell(const Tester& tester, const TraversalRef& ref, uint32 layerMask,
                       uint64 key, uint32 level, const CellRecord& rec, const __m128i& minFine, const glm::vec3& cellMin, uint32 active,
@@ -277,79 +260,22 @@ protected:
                       const CellRecord& rec, const __m128i& minFine, const glm::vec3& cellMin, uint32 active,
                       TraverseStats& stats, const ChildFunc& onChild) const;
 
-    // emit(block, lane, decode, passes) per hit of the cell, 8 lanes at a time: the emit reads what it needs from the lane (userData,
-    // poolIdx, layer; `decode` turns the lane's position and radius into metres relative to the reference, for the emits that need a
-    // distance). passes: bit 0 = the tester's first pass, bit 1 = its second (a two-pass tester; a one-pass one always passes 1).
+    // emit(block, lane, decode, passes) per hit, 8 lanes at a time. passes: bit 0 = first tester pass, bit 1 = second.
     template <typename Tester, typename EmitFunc>
     bool emitCellEntries(const Tester& tester, const glm::vec3& cellMin, uint32 layerMask,
                          const CellRecord& rec, uint32 level, uint32 active,
                          TraverseStats& stats, const EmitFunc& emit) const;
 
-    // Serial frontier expansion, then a parallelFor over the roots. emit must be thread-safe; a chunk-aware emit (one more uint32 chunk
-    // argument) gets prepareChunks(n) first. Uses m_frontier: one call at a time.
+    // Serial frontier expansion, then a parallelFor over the roots. emit must be thread-safe. One call at a time (m_frontier).
     template <typename Tester, typename EmitFunc, typename PrepareFunc>
     void traverseParallel(const Tester& tester, const glm::dvec3& refPos, uint32 layerMask,
                           TraverseStats& stats, const EmitFunc& emit, const PrepareFunc& prepareChunks);
 
-    // markVisibleSet's traversal: the Main (+ Shadow) stamps, and with `collect` the hand-over lists of the Main hits.
+    // markVisibleSet's traversal: the Main (+ Shadow) stamps; with `collect`, the Main hand-over lists.
     template <typename Tester>
     void stampFrustum(const Tester& tester, const glm::dvec3& cameraPos, uint32 layerMask, bool collect, TraverseStats& stats);
 
-    // ---- Storage ----
-    //
-    // A LEVEL is one grid of cubic cells. Level 0 cells are SPATIAL_FINEST_CELL_SIZE (8 m); each level up is 4x larger per axis, so one cell
-    // holds 4x4x4 = 64 cells of the level below (11 levels, a top cell is ~8389 km). One axis of one level-2 cell:
-    //
-    //   level 2  |                             128 m                             |
-    //   level 1  |     32 m      |     32 m      |     32 m      |     32 m      |
-    //   level 0  |8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|
-    //
-    // An entry lives at exactly ONE level: the smallest whose cell fits its sphere (cellSize >= 2 * radius), in the cell holding its centre, so
-    // it reaches at most half a cell out of it. A unit (radius 0.5 m) is level 0, a 20 m house level 1, a 100 m crag level 2.
-    // A Morton key names a cell: the parent's key is key >> 6, and the low 6 bits pick which of its 64 children it is.
-    //
-    // Per level, a CellMap finds a cell and a BlockStore holds its entries:
-    //
-    //   m_levels[L]  CellMap: Morton key -> CellRecord { childMask, head, count }   (the key sits next to its record: one line per hit)
-    //                                                               |
-    //                              +--------------------------------+
-    //                              v
-    //   m_blocks[L]  BlockStore:  [CellBlock] --next--> [CellBlock] --next--> UINT32_MAX   (the cell's CHAIN, newest block first)
-    //
-    // childMask: one bit per occupied child cell one level down, so a descent visits only those. count: the entries with a lane in the chain.
-    //
-    // A CellBlock (192 B, three cache lines) is 8 LANES in SIMD layout: lane i is index i of every row, and one lane is one entry.
-    //
-    //                   lane:  0   1   2   3   4   5   6   7
-    //  line 0  posX[8]       | x | x | x | x | x | x | x | x |  -+
-    //          posY[8]       | y | y | y | y | y | y | y | y |   |  test8: one 16-byte load per row, 8 entries at once; fixed point (the
-    //          posZ[8]       | z | z | z | z | z | z | z | z |   |  lane encoding, BlockStore): uint16 quanta of cellSize / 65536 from the
-    //          radius[8]     | r | r | r | - | r | r | - | - |  -+  cell's min corner, the radius int16. - = tombstone (negative)
-    //  line 1  poolIdx[8]    | the entry's m_pool slot  -----+---->  m_pool row: gen, flags, stamps, userData, cellKey, level, storeIdx
-    //          layer[8]      | SpatialLayer_* bits per lane, one byte each                                                       |
-    //          next, count, live, chainBlocks (head block only)                                                                  |
-    //  line 2  userData[8]   | a copy of the pool row's userData (it never changes): what a query hands out                      |
-    //                                                                                                                            |
-    //   storeIdx = block * 8 + lane: the way back from the pool row to the lane (UINT32_MAX while Unindexed) <-------------------+
-    //
-    // A SpatialEntry (SpatialTypes.ixx) is how an OWNER - an Entity, a terrain chunk, an ocean sector - holds its entry:
-    //
-    //   owner --holds--> SpatialEntry (RAII, move-only)
-    //                      m_handle: SpatialHandle { idx, gen } --idx--> m_pool row --userData--> the owner again (Entity*, Resident*, ...)
-    //
-    //   * registerEntry returns the handle; the entry is Unindexed until the next commit.
-    //   * gen: the row's gen goes up when its slot is freed, so a handle to a freed and reused slot finds nothing (isValidAlive).
-    //   * ~SpatialEntry / reset() unregisters: the lane (if any) is tombstoned at once, and the Unindex op frees the slot at commit.
-    //
-    // The two ways through the storage:
-    //
-    //   owner moves:  owner -> SpatialEntry -> handle.idx -> m_pool row -> storeIdx -> lane      updateEntry writes the lane
-    //   a query:      cell -> chain -> CellBlock -> lane -> userData -> owner                    the query hands out the lane's userData
-    //   a stamp:      cell -> chain -> CellBlock -> lane -> poolIdx -> m_pool row (stamps)       the visibility passes
-    //
-    // So a LANE is one entry, a CellBlock is 8 entries in a SIMD layout, a CHAIN is all the entries of one cell, a BlockStore is all the chains
-    // of one level, and the CellMap finds a cell's chain by its key. m_pool holds what a handle needs (and the stamps), and a SpatialEntry is
-    // the owner's handle to its m_pool row.
+    // ---- Storage (the layout: CellBlocks.md) ----
 
     oc::array<CellMap, Morton::MaxLevels> m_levels;
     oc::array<BlockStore, Morton::MaxLevels> m_blocks;
@@ -378,10 +304,10 @@ protected:
     oc::vector<FrontierCell> m_frontierNext;
     oc::vector<oc::vector<uint64>> m_tierHitChunks;
 
-    // ---- Visible set hand-over ---- chunk list 0 = the serial expansion, 1 + i = fan-out chunk i; merged per slot.
+    // ---- Visible set hand-over ---- chunk list 0 = serial expansion, 1 + i = fan-out chunk i.
 
-    static constexpr uint32 NumVisibleCollectSlots = 2; // public as SpatialIndex::NumVisibleCollectSlots
-    enum class ECollect : uint8 { Handles, UserData };  // public as SpatialIndex::ECollect
+    static constexpr uint32 NumVisibleCollectSlots = 2;
+    enum class ECollect : uint8 { Handles, UserData };
     uint32 m_visibleCollectLayers[NumVisibleCollectSlots] = {};
     ECollect m_visibleCollectWhat[NumVisibleCollectSlots] = {};
     oc::vector<oc::vector<SpatialHandle>> m_visibleCollectChunks[NumVisibleCollectSlots];

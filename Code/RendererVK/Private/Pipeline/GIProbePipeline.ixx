@@ -16,27 +16,11 @@ import :Layout;
 import :UboBlock;
 import :PushBlock;
 
-// Diffuse GI probe system over a single persistent, world-space CASCADED CLIPMAP volume. GI_NUM_CASCADES
-// nested toroidal probe grids (centred on the SCENE FOCUS - u_sceneFocus: the game's player, else the camera -
-// with doubling spacing) store SH-L1 irradiance at absolute lattice
-// positions; toroidal addressing carries irradiance forward in place with no hash table, copy, or ping-pong.
-// Three compute passes per frame:
-//   1. TLAS-instance pass : writes the per-instance VkAccelerationStructureInstanceKHR array on the GPU.
-//   2. Sky-map pass       : bakes skyRadiance into a small lat-long image the trace samples on MISS rays
-//                           (one 8x8-workgroup dispatch instead of an atmosphere march per miss).
-//   3. Trace pass         : ray-queries the TLAS per probe, shades hits (reusing the light grid + sun), and
-//                           temporally blends into each probe's SH-L1 (full replace for probes that just
-//                           scrolled into the clipmap). The probe set + window is derived from the scene focus.
-//                           A wave (4x4x4 probe block) traces every max(1, "GI/Update Interval Mult" x its
-//                           priority factor) frames - close blocks cancel the multiplier, down to every frame -
-//                           with the alpha scaled by the interval (same wall-time convergence); fresh probes
-//                           always trace. See giWaveUpdateInterval in gi_probe.inc.glsl.
-// The TLAS is built by the AccelerationStructure object between passes 1 and 3 (orchestrated by the Renderer).
+// ---- GI probes: a persistent world-space cascaded clipmap of SH-L1 irradiance ----
+// Toroidal addressing carries irradiance forward in place. The TLAS is built between the TLAS-instance and trace passes.
 
-// The irradiance volume as EVERY consumer binds it (forward lit set, ocean, terrain, decals, particles, fog,
-// the trace's bounce lookup): one sampler3D array of GI_VOLUME_MAX_IMAGES, partially bound - the cascades
-// from element 0 (cascade-major, GI_VOLUME_IMAGES_PER_CASCADE each) and the sky SH at GI_VOLUME_SKY_IMAGE.
-// Empty while the volume is off: the consumers' shaders then take the probe-buffer path and skip the writes.
+// The irradiance volume as every consumer binds it: GI_VOLUME_MAX_IMAGES, partially bound. Cascades from element 0,
+// the sky SH at GI_VOLUME_SKY_IMAGE. Empty while the volume is off (consumers then take the probe-buffer path).
 export struct GiVolumeDescriptors
 {
     oc::span<const vk::ImageView> cascadeViews;
@@ -65,27 +49,20 @@ export class GIProbePipeline final
 {
 public:
     ~GIProbePipeline();
-    // maxTextures = fixed device-limit cap baked into the trace layout; numTextureDescriptors = live
-    // variable count the trace sets are allocated with. Both owned by the Renderer.
+    // maxTextures: the fixed layout cap. numTextureDescriptors: the live count the trace sets are allocated with.
     void initialize(uint32 maxTlasInstances, uint32 maxTextures, uint32 numTextureDescriptors);
     void reloadShaders(uint32 maxTextures);
-    // The "GI" settings live in Globals::settings.gi. The grid shape (gi.grid: cascades, probes per axis, focus Y
-    // offset) is a shader #define in EVERY pipeline that samples the probes, so the Renderer's listener waits for
-    // the GPU, calls resizeGrid(), reloads ALL shaders (Renderer::reloadShaders) and re-records. The two
-    // irradiance-volume settings call resizeVolume() instead - the probe buffer and its history stay.
-    // Re-allocates the persistent SH clipmap buffer (+ the per-wave visit stamps and the volume) for the
-    // current gi.grid and schedules the one-time clear (nothing is preserved - the toroidal slots mean
-    // something else now). GPU must be idle.
+    // The grid shape is a #define in every probe-sampling pipeline: the listener waits for the GPU, calls resizeGrid(),
+    // reloads all shaders and re-records. The volume settings call resizeVolume() instead.
+    // Re-allocates the SH clipmap, the wave stamps and the volume for gi.grid. Nothing is preserved. GPU must be idle.
     void resizeGrid();
-    // Re-creates only the irradiance volume for the current gi.grid.volume / volumeRes (a full bake
-    // follows). GPU must be idle.
+    // Re-creates only the irradiance volume for gi.grid.volume / volumeRes. GPU must be idle.
     void resizeVolume() { createVolume(); }
     // Grows the per-frame TLAS instance buffers (GPU scratch, nothing preserved; GPU must be idle).
     void resizeTlasInstanceBuffers(uint32 maxTlasInstances);
     // Re-allocates the trace descriptor sets with a grown live texture count (GPU must be idle).
     void resizeTextureDescriptors(uint32 numTextureDescriptors);
 
-    // One-time clear of BOTH ping-pong grid tables (so the first frames' prev lookups are empty).
     void recordClearPersistent(CommandBuffer& commandBuffer);
     bool needsClear() const { return !m_cleared; }
     void markCleared() { m_cleared = true; }
@@ -108,16 +85,11 @@ public:
         uint32 treeRtPieces;     // the tree list's RT section (push constant; tree_cull.inc.glsl treeCullTlasInstance)
         uint32 treeAoPieces;     // ... and its first part: the trees that take a second slot, their bark for RTAO
     };
-    // Per frame (the GI prep secondary): one thread per live instance; the range bound rides the UBO.
+    // One thread per live instance; the range bound rides the UBO.
     void recordTlasInstances(CommandBuffer& commandBuffer, uint32 frameIdx, TlasInstanceParams& params);
 
-    // Bakes this frame's sky into the sky map: layer 0 = skyRadiance (GI miss rays, the forward pass's
-    // skyRadiance(up) ambient), layer 1 = the mirror sky (ocean / terrain-film reflection rays: 12-step
-    // march, saturation curve, no ground term), both with the volumetric clouds composited from
-    // skyClouds (CloudPipeline's lat-long cloud image, rendered earlier in the frame); layer 2 = ONE texel,
-    // (0, 0): the clouds' ambient, skyRadiance without clouds averaged over 5 directions. Self-contained barriers: last frame's compute + fragment reads
-    // of the single image -> this write -> this frame's compute + fragment reads. Recorded on EVERY frame
-    // (ahead of the RT toggle) because the forward pass samples it.
+    // Bakes the sky map: layer 0 = skyRadiance (miss rays, the ambient), layer 1 = the mirror sky, both with the clouds
+    // composited in; layer 2 = the clouds' ambient at texel (0, 0). Self-contained barriers. Recorded every frame.
     void recordSkyMap(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo, vk::ImageView skyCloudsView, vk::Sampler skyCloudsSampler);
     vk::ImageView getSkyMapView() const { return m_skyMapView; }
     vk::Sampler getSkyMapSampler() const { return m_skyMapSampler; }
@@ -137,15 +109,11 @@ public:
         vk::ImageView shadowMapView;
         vk::Sampler shadowMapSampler;
     };
-    // Cached (recorded once per invalidation): the frame index, the previous focus and the tweaks ride the
-    // UBO (u_frameIndex, u_rt_gi*, u_gi - see getTraceParams0 / getTlasRange).
+    // Cached: the frame index, the previous focus and the tweaks ride the UBO (see getTraceParams0 / getTlasRange).
     void recordTrace(CommandBuffer& commandBuffer, uint32 frameIdx, TraceParams& params);
 
-    // THE IRRADIANCE VOLUME (gi.grid.volume, "GI/Irradiance volume"): bakes the probe field into per-cascade
-    // 3D textures (gi_volume_bake.cs.glsl) right after the trace, plus the sky SH into its own small image,
-    // for every probe consumer's filtered lookup (evalProbeCoverage / giEvalSkySH). Its own barriers:
-    // the trace's writes and last frame's reads -> the bake -> this frame's fragment, vertex and compute
-    // reads (the next frame's trace reads it for the bounce). No-op while the volume is off.
+    // The irradiance volume: bakes the probe field into per-cascade 3D textures and the sky SH into its own image, after the
+    // trace. No-op while the volume is off.
     void recordVolumeBake(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo);
     // GENERAL layout for life; empty while the volume is off.
     GiVolumeDescriptors getVolumeDescriptors() const
@@ -155,27 +123,19 @@ public:
     }
     // Rewrites one slot of the trace set's texture array (binding 15) with a new or streamed texture's view.
     void updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view);
-    // x = rays per probe, y = temporal alpha of THIS frame (u_gi_temporalAlpha), z = max ray distance, w = update
-    // interval multiplier (u_rt_giRaysPerProbe / giMaxRayDistance / giIntervalMult).
-    // "GI/Temporal Alpha" is the per-frame blend AT 60 FPS; y is that rate compounded over this frame's wall
-    // delta, so the field converges in the same WALL time at any frame rate. Per frame and uncorrected, 0.01
-    // is a 1.7 s time constant at 60 fps but 0.4 s at 240 fps, and the blend's noise wanders 4x faster - it
-    // reads as flicker. The delta is clamped so a hitch frame cannot replace the history.
+    // x = rays per probe, y = temporal alpha for this frame (wall-time compounded), z = max ray distance, w = interval multiplier.
+    // The delta is clamped so a hitch frame cannot replace the history.
     glm::vec4 getTraceParams0(float wallDeltaSec) const;
     float getTlasRange() const;
     // u_rt_giPriorityDist / Falloff / FrustumWeight: x = nominal-rate distance from the focus (m), y = distance falloff exponent, z = frustum weight.
     glm::vec3 getPriorityParams() const;
 
-    // Debug visualization: a sphere impostor at every clipmap probe, drawn into the main color pass - the SH
-    // evaluated per pixel (x "GI/Strength") in the irradiance mode, a shaded flat colour in the other modes.
-    // initializeDebug must be called after the main render pass exists.
+    // Sphere impostor at every probe. initializeDebug must run after the main render pass exists.
     void initializeDebug(vk::RenderPass renderPass);
     void reloadDebugShaders(vk::RenderPass renderPass);
     void recordDebugDraw(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo);
-    // The "GI/Debug probe*" settings. Enabled is a per-frame stage flag; the colour mode (0 = irradiance, 1 = cascade/LOD,
-    // 2 = update priority, 3 = relocation / backface, 4 = visibility) and the radius are lockable push values
-    // (debugPushBlock) in the CACHED debug secondary, so a change re-records (the Renderer's listener) and, while locked,
-    // re-bakes.
+    // Enabled is a per-frame stage flag. The colour mode and radius are lockable push values in the cached debug secondary:
+    // a change re-records.
     void registerDebugPushFields();
     PushBlock& debugPushBlock() { return m_debugBlock; }
     bool isDebugEnabled() const;
@@ -184,14 +144,10 @@ public:
     // Persistent GI clipmap SH volume (consumed by the main pass's fragment shader).
     Buffer& getGiGridDataBuffer() { return m_giGridData; }
     float getStrength() const;
-    // The u_rt_gi* entries (Renderer::registerUboValues, inside its rt block): its tweaks are private. rtEnabled /
-    // giEnabled are long-lived RTParams members: the lambdas keep the references.
+    // The u_rt_gi* entries. The lambdas keep rtEnabled / giEnabled by reference.
     void registerUboFields(UboBlock& list, const bool& rtEnabled, const bool& giEnabled) const;
-    // A FULL volume bake is due (u_gi_fullBake): the volume images were (re)created or a Chebyshev knob changed (the
-    // baked value depends on them) - the bake is otherwise partial (only voxels whose probes the trace visits), and a
-    // far probe can go hundreds of frames without a visit. Called ONCE per frame by the UBO build. The request is held
-    // until markFullBakeDone: present() calls it on the frame whose bake RAN with the flag (a frame with no instances,
-    // or with RT / GI off, runs no bake).
+    // A FULL volume bake is due (u_gi_fullBake) after the volume was (re)created or a Chebyshev knob changed. Called once
+    // per frame by the UBO build. Held until markFullBakeDone, which present() calls on a frame whose bake ran with the flag.
     bool fullBakeDue();
     void markFullBakeDone() { m_volumeFullBake = false; }
 
@@ -202,8 +158,7 @@ private:
     void buildDebugLayout(GraphicsPipelineLayout& layout);
     void buildVolumeBakeLayout(ComputePipelineLayout& layout);
     void createSkyMap();
-    // (Re)creates the volume images for the current gi.grid (or only destroys them while it is off),
-    // cleared to zero. GPU must be idle.
+    // (Re)creates the volume images for gi.grid (or only destroys them while off), cleared to zero. GPU must be idle.
     void createVolume();
     void destroyVolume();
 
@@ -223,14 +178,9 @@ private:
     DebugPush m_debugPush{ { m_debugBlock } };
     vk::RenderPass m_debugRenderPass;
 
-    // Sky map (gi_sky_map.cs.glsl): a small lat-long RGBA16F 3-layer array, GENERAL layout for life, rewritten
-    // every frame. Single-buffered under recordSkyMap's barriers. 256x128: reflections look along the horizon
-    // band, where the sunset gradient needs ~1.4 deg rows.
+    // Sky map: GENERAL for life, rewritten every frame, single-buffered under recordSkyMap's barriers.
+    // Layer layout: atmosphere.inc.glsl SKY_MAP_LAYER_*. CloudPipeline's sky clouds image uses the same width / height.
 public:
-    // Layers: skyRadiance + clouds in a 64x32 corner only (SKY_MAP_GI_*), mirror sky + clouds (full size), per-frame
-    // constants in single texels, the CLEAR mirror sky cache (re-marched 1/4 per frame; atmosphere.inc.glsl
-    // SKY_MAP_LAYER_* / SKY_MAP_*_TEXEL). The bake's dispatch covers layers 0 and 1 (SKY_MAP_DISPATCH_LAYERS).
-    // CloudPipeline's sky clouds image uses the same width / height (one texel per sky-map texel).
     static constexpr uint32 SKY_MAP_WIDTH = 256, SKY_MAP_HEIGHT = 128, SKY_MAP_LAYERS = 4, SKY_MAP_DISPATCH_LAYERS = 2;
 private:
     vk::Image m_skyMapImage;
@@ -238,9 +188,7 @@ private:
     vk::ImageView m_skyMapView;
     vk::Sampler m_skyMapSampler; // linear, U repeat (azimuth wraps), V clamp (poles)
 
-    // The irradiance volume: per cascade the 4 images of RendererVKLayout::GI_VOLUME_FORMATS, volumeDim^3 texels,
-    // GENERAL for life. Views are cascade-major (GiVolumeDescriptors); the images/allocations parallel them,
-    // with the sky SH image (3x1x1 RGBA16F, its own view) appended LAST.
+    // Per cascade 4 images (GI_VOLUME_FORMATS), volumeDim^3, GENERAL for life. The sky SH image is appended last.
     oc::vector<vk::Image> m_volumeImages;
     oc::vector<VmaAllocation> m_volumeMemory;
     oc::vector<vk::ImageView> m_volumeViews;
@@ -250,17 +198,12 @@ private:
     glm::vec3 m_lastVisKnobs{ -1.0f };
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_volumeBakeSets;
 
-    // Single persistent GI clipmap SH volume: irradiance carries forward in place (toroidal addressing),
-    // so there is no prev/cur ping-pong. Read across frames by the fragment shader and read+written by the
-    // trace compute; GI is low-frequency so the cross-frame hazard is tolerated (slightly stale reads).
+    // Persistent clipmap SH volume: no ping-pong. GI is low-frequency, so the cross-frame hazard is tolerated.
     Buffer m_giGridData;
-    // One uint per trace WAVE (4x4x4 probe block = one trace workgroup, indexed by giWaveWorkgroup): the trace
-    // writes u_frameIndex + 1 on a wave's regular visit, the volume bake re-bakes the voxels over the waves
-    // stamped this frame. The trace's own decision, so the partial bake cannot drift from the schedule.
+    // One uint per trace wave: the trace stamps u_frameIndex + 1 on a regular visit; the volume bake re-bakes the waves stamped this frame.
     Buffer m_waveStamps;
 
-    // Per-frame instance buffer: written each frame by the TLAS-instance compute and consumed by that
-    // frame's TLAS build; double-buffered for the same cross-frame-hazard reason as the TLAS itself.
+    // Double-buffered like the TLAS.
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_tlasInstanceBuffer;
 
     Sampler m_textureSampler;
@@ -270,10 +213,7 @@ private:
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_traceSets;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_debugSets;
 
-    // PERSISTENT descriptor-update scratch (built once by buildUpdateScratch): the per-frame records only
-    // patch buffer/image handles into these, so "Record GI" allocates nothing after its first frame - the
-    // old per-call DescriptorSetUpdateInfo temporaries cost ~20 heap vectors plus a texture-count-sized
-    // one every frame. The texture list keeps its capacity across frames (clear + push_back).
+    // Persistent descriptor-update scratch: the per-frame records only patch handles, so Record GI allocates nothing after frame 1.
     void buildUpdateScratch();
     bool m_updateScratchBuilt = false;
     oc::array<DescriptorSetUpdateInfo, 12> m_tlasUpdates;  // bindings 0..7 of the TLAS-instance set + the UBO (8) + the tree pieces / types / list (9, 10, 11)

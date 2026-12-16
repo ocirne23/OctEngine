@@ -162,7 +162,7 @@ void SceneView::renderEntityNode(Entity* entity, bool ancestorLocked)
 			m_renamingEntity = nullptr;
 		}
 		if (!ImGui::IsItemActive() && !ImGui::IsItemFocused() && !m_focusRenameNext)
-			m_renamingEntity = nullptr;  // clicked away
+			m_renamingEntity = nullptr;
 	}
 	else if (isScene)
 	{
@@ -170,8 +170,7 @@ void SceneView::renderEntityNode(Entity* entity, bool ancestorLocked)
 	}
 	else
 	{
-		// AllowOverlap: the row spans the full width, so without it the Selectable eats the clicks
-		// meant for the enable toggle drawn on top of its right edge (the TreeNode path does the same).
+		// AllowOverlap: the enable toggle draws over the row's right edge.
 		ImGui::Selectable(displayLabel(entity), isSelected,
 			ImGuiSelectableFlags_SpanAvailWidth | ImGuiSelectableFlags_NoPadWithHalfSpacing | ImGuiSelectableFlags_AllowOverlap);
 	}
@@ -203,7 +202,7 @@ void SceneView::renderEntityNode(Entity* entity, bool ancestorLocked)
 		ImGui::PushStyleColor(ImGuiCol_Text, entity->isEnabled()
 			? ImGui::GetStyleColorVec4(ImGuiCol_Text)
 			: ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-		if (ImGui::SmallButton(entity->isEnabled() ? "o" : "-")) // queued: setEnabled is main-thread work (physics walk)
+		if (ImGui::SmallButton(entity->isEnabled() ? "o" : "-")) // queued: setEnabled walks physics bodies on main
 			m_changes.push_back({ EntityChange::SetEnabled{ EntityPtr(entity), !entity->isEnabled() } });
 		ImGui::PopStyleColor(2);
 		ImGui::PopID();
@@ -227,13 +226,12 @@ void SceneView::renderContextMenu(Entity* entity, bool locked)
 
 	m_selected = EntityPtr(entity);
 
-	// An entity can be edited as a whole (renamed/deleted) unless it's an internal part of a locked
-	// prefab instance - i.e. only when its parent isn't itself locked.
+	// Rename and delete only when the parent is not locked.
 	const bool canEdit = (entity->getParent() == nullptr) || !entity->getParent()->isPrefabLocked();
 
 	if (locked)
 	{
-		if (ImGui::MenuItem("Unpack Prefab"))   // break the link so the instance becomes editable
+		if (ImGui::MenuItem("Unpack Prefab"))
 		{
 			if (Entity* root = entity->nearestPrefabInstance())
 				root->setPrefabInstance(false);
@@ -254,10 +252,7 @@ void SceneView::renderContextMenu(Entity* entity, bool locked)
 	ImGui::EndPopup();
 }
 
-// The selection is an owning EntityPtr, so it can never dangle - but an entity deleted from OUTSIDE this
-// panel (a script, the debug light keys, another editor) is gone from the world while the handle keeps it
-// alive. Drop it as soon as its tree is no longer rooted in the world, so the gizmo stops following a
-// detached entity and the entity itself is actually freed.
+// Drop the selection once its tree leaves the world, so the gizmo stops following a detached entity.
 void SceneView::pruneSelection(const oc::vector<EntityPtr>& rootEntities)
 {
 	if (!m_selected)
@@ -277,7 +272,7 @@ void SceneView::applyPendingMutations()
 	{
 		if (m_selected.get() == m_pendingDelete)  m_selected.release();
 		if (m_renamingEntity == m_pendingDelete)  m_renamingEntity = nullptr;
-		m_changes.push_back({ EntityChange::Delete{ EntityPtr(m_pendingDelete) } }); // own it until polled, before detachFromOwner drops the scene-graph ref
+		m_changes.push_back({ EntityChange::Delete{ EntityPtr(m_pendingDelete) } }); // owned until polled: detachFromOwner drops the scene-graph ref first
 		m_pendingDelete->detachFromOwner();
 		m_pendingDelete = nullptr;
 	}
@@ -300,9 +295,7 @@ void SceneView::applyPendingMutations()
 
 void SceneView::render(const oc::vector<EntityPtr>& rootEntities)
 {
-	// Keyboard shortcuts (F2 rename, Delete) must only act when this panel owns focus - otherwise pressing
-	// Delete while editing a script in the Node editor would still delete the hierarchy selection. Capture it
-	// here (before BeginChild) so RootAndChildWindows covers the tree's child window too.
+	// F2 and Delete act only when this panel has focus. Captured before BeginChild, so it covers the tree's child window.
 	m_panelFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
 	pruneSelection(rootEntities);

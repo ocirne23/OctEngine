@@ -17,8 +17,7 @@ void Entity::detachFromOwner()
 {
     if (!parent)
         return;
-    // Deletion path: the child leaves the tree while the allocation lives on (external refs may even
-    // keep it alive past the root), so the whole allocation reverts to per-entity freeing.
+    // Deletion path: the allocation reverts to per-entity freeing.
     breakContiguousAllocation(this);
     detachFromParent(parent, this);
 }
@@ -41,10 +40,7 @@ Entity* EntityState::findAllocationRoot(Entity* entity)
     return nullptr;
 }
 
-// Every intact contiguous non-root child of `parent` (except `skip`) becomes the root of its own
-// allocation: subtrees are contiguous DFS ranges within the block, and each member's template caches
-// its exact subtree size, so a promoted root frees its range in one deallocate when it dies intact.
-// (Through EntityState: a free function cannot reach the flags, a static member can.)
+// Each intact contiguous non-root child of `parent` (except `skip`) becomes the root of its own allocation.
 void EntityState::promoteChildSubtrees(Entity* parent, const Entity* skip)
 {
     SceneComponent* sc = getComponent<SceneComponent>(parent);
@@ -54,7 +50,7 @@ void EntityState::promoteChildSubtrees(Entity* parent, const Entity* skip)
     {
         Entity* child = c.get();
         if (child == skip || !(child->flags & EEntityFlag_ContiguousAllocation) || (child->flags & EEntityFlag_RootAllocation))
-            continue; // the path continues below / broken member / grafted allocation - self-managing
+            continue; // self-managing: path, broken, or grafted
         child->flags |= EEntityFlag_RootAllocation;
     }
 }
@@ -62,15 +58,13 @@ void EntityState::promoteChildSubtrees(Entity* parent, const Entity* skip)
 void EntityState::breakContiguousAllocation(Entity* member)
 {
     if (!((member->flags & EEntityFlag_ContiguousAllocation) && !(member->flags & EEntityFlag_RootAllocation)))
-        return; // standalone/broken, or an allocation root - moving a whole allocation never breaks it
+        return; // standalone, broken, or an allocation root
     if (!findAllocationRoot(member))
     {
         assert(false); // a flagged member always has an intact chain to its root
         return;
     }
-    // Split instead of a full clear: every ancestor on the path to the allocation root becomes a lone
-    // per-entity slice, each off-path subtree becomes its own intact allocation, and the departing
-    // member leaves as one too. Only the path loses chunk freeing.
+    // Split: path ancestors become per-entity slices; off-path subtrees and the member keep their own allocations.
     const Entity* pathChild = member;
     for (Entity* p = member->parent; ; p = p->parent)
     {
@@ -87,9 +81,7 @@ void EntityState::breakContiguousAllocation(Entity* member)
 void EntityState::breakContiguousAllocationFromRoot(Entity* root)
 {
     assert(root->flags & EEntityFlag_RootAllocation);
-    // Destroy-time fallback: the root reverts to freeing its own slice, each child subtree becomes its
-    // own allocation and re-runs the solely-owned check at its own death - so an externally referenced
-    // member only degrades the path leading to it, recursively, instead of the whole tree.
+    // Destroy-time fallback: each child subtree becomes its own allocation.
     promoteChildSubtrees(root, nullptr);
     root->flags &= uint8(~(EEntityFlag_ContiguousAllocation | EEntityFlag_RootAllocation));
 }
@@ -103,7 +95,7 @@ bool EntityState::contiguousTreeSolelyOwned(Entity* entity)
     {
         Entity* child = c.get();
         if (!(child->flags & EEntityFlag_ContiguousAllocation) || (child->flags & EEntityFlag_RootAllocation))
-            continue; // self-managing (broken member or grafted allocation root) - not part of this block
+            continue; // self-managing, not part of this block
         if (oc::atomic_ref<uint16>(child->refCount).load(oc::memory_order_relaxed) != 1)
             return false; // an external EntityPtr would outlive the tree teardown
         if (!contiguousTreeSolelyOwned(child))

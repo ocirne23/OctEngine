@@ -27,55 +27,38 @@ import :Structures;
 import :Npc;
 import :Sound;
 
-// The orchestrator's CORE: construction, the world spawn, the three frame entry points, the nav
-// feed, the player ticks and the HUD. The rest of GameMatch is split by topic - see the file list
-// at the end of Match.ixx.
+// Match core: construction, world spawn, the frame entry points, the nav feed, player ticks and the HUD.
 
 GameMatch::GameMatch(bool enabled, bool coop) : m_coop(coop), m_enabled(enabled)
 {
     if (!m_enabled)
         return;
-    m_sandboxWorld = coop; // co-op is the sandbox world (the procedural terrain); the flat maps are PvP's
-    GameSound::discardPosted(); // what a previous match's teardown posted
-    // Only the co-op AI carves seed lanes toward HUNTED targets; player-team units seed for routes
-    // and move orders alone (see GameUnitParams::huntSeedTeam). PvP has no AI team: none.
+    m_sandboxWorld = coop;
+    GameSound::discardPosted();
+    // Only the co-op AI seeds lanes toward hunted targets. PvP has no AI team.
     Globals::settings.game.unitParams.huntSeedTeam = coop ? (int)CoopAiTeam : -1;
-    Globals::settings.game.unitParams.localTeam = m_team; // own-team units tint green (re-stamped when the team changes)
-    // The sandbox world's terrain: no y = 0 plane for the unit height rules, ground tests for placement, the
-    // third-person player (falling through the world is far below any terrain, not under y = 0).
+    Globals::settings.game.unitParams.localTeam = m_team;
+    // Sandbox: no y = 0 plane for the unit height rules.
     Globals::settings.game.unitParams.flatGround = !m_sandboxWorld;
-    stampLightRules(); // the neutral values outside the sandbox world (a PvP match after a co-op one)
+    stampLightRules();
     m_structures.setTerrainGround(m_sandboxWorld);
     m_structures.setBaseLand(m_sandboxWorld); // the players place the Base, and build only on its land
     m_player.setDirectControl(m_sandboxWorld);
     if (m_sandboxWorld)
         m_player.setKillFloor(-1000.0f);
     Globals::gameHud.setCrosshair(m_sandboxWorld);
-    // A time of day set BY HAND is no day that passed (tickWaves). The sun cycle writes the value directly, which
-    // fires no listener: only the tweak panel (and a tweak override) does.
+    // A time of day set by hand is no day that passed. The sun cycle writes the value without a listener.
     Tweak::onChange(Globals::settings.sky.timeOfDay, this, [this] { m_timeOfDayEdited = true; });
-    // The black smoke of a shadow that the light makes solid (GameUnitComponent::setSolid): the particle system's
-    // capped puffs. Only where there are shadows: the sandbox world.
     Globals::settings.game.unitParams.revealPuff = m_sandboxWorld ? Globals::particleSystem.createPuffStream("Effects/reveal_smoke.pfx") : UINT32_MAX;
-    // The burst of an enemy unit that dies (GameUnitComponent::kill): the same capped puffs, in every mode.
     Globals::settings.game.unitParams.deathPuff = Globals::particleSystem.createPuffStream("Effects/demon_death.pfx");
-    // The burst of a cannon shell's impact (GameProjectileComponent::destroy, ImpactPuff shells).
     GameProjectileComponent::params.impactPuff = Globals::particleSystem.createPuffStream("Effects/shell_blast.pfx");
     GameProjectileComponent::params.impactFlash = Globals::particleSystem.createPuffStream("Effects/shell_flash.pfx");
-    // ... and of a mage's fireball (FireImpact shots).
     GameProjectileComponent::params.fireImpactPuff = Globals::particleSystem.createPuffStream("Effects/fire_blast.pfx");
     GameProjectileComponent::params.fireImpactFlash = Globals::particleSystem.createPuffStream("Effects/fire_flash.pfx");
-    // ... and of its launch (MuzzleFlash shells: GameProjectileComponent::spawn).
     GameProjectileComponent::params.muzzlePuff = Globals::particleSystem.createPuffStream("Effects/muzzle_flash.pfx");
     GameProjectileComponent::params.muzzleSmoke = Globals::particleSystem.createPuffStream("Effects/muzzle_smoke.pfx");
 
-    // Top-down shadow preset. The cascades are nested spheres around the PLAYER (setSceneFocus, fed
-    // by updateWindowed), so "Max distance" is metres from the player: 250 m reaches the zoomed-out
-    // view with an even near/log split, the caster pad only needs the tallest structure, and the biases
-    // go to zero because the ground plane is flat and the casters sit on it. Written into the live
-    // "Shadows" tweaks (still editable in the panel); the sandbox values come back in ~GameMatch.
-    // The volumetric clouds are a sandbox feature: the top-down camera sits under them and never sees them.
-    // The SANDBOX WORLD keeps the sandbox's shadows and clouds: its camera is down at the player, over real terrain.
+    // Top-down shadow preset (the sandbox world keeps its own shadows and clouds).
     m_sandboxShadowParams = Globals::rendererVK.shadowParams();
     if (!m_sandboxWorld)
     {
@@ -90,8 +73,7 @@ GameMatch::GameMatch(bool enabled, bool coop) : m_coop(coop), m_enabled(enabled)
     }
     else
     {
-        // The palette of the light rules: the players' fields are warm gold lantern light, the demons' glow is violet.
-        // Written into the live "Force/Teams" tweaks (still editable in the panel); the old colours come back in ~GameMatch.
+        // Light-rule palette: warm gold for the players, violet for the demons. Restored in ~GameMatch.
         glm::vec3* colors = Globals::settings.force.teamColors;
         m_savedTeamColors[0] = colors[0];
         m_savedTeamColors[1] = colors[CoopAiTeam];
@@ -101,26 +83,19 @@ GameMatch::GameMatch(bool enabled, bool coop) : m_coop(coop), m_enabled(enabled)
         Tweak::notifyChanged(colors[CoopAiTeam]);
     }
 
-    Globals::navSystem.initialize(); // "Nav" tweaks + density staging (job system is up by now)
-    // Co-op: players share team 0, the AI is team 1 - the force shaders/bakes shrink to fit. PvP
-    // sets the default cap EXPLICITLY: exit-to-menu can chain a co-op session into a PvP one in
-    // the same process, so the previous mode's count must never linger (a no-op when unchanged).
+    Globals::navSystem.initialize();
+    // Set the team cap explicitly: a co-op session can chain into a PvP one in the same process.
     Globals::forceSystem.setNumTeams(m_coop ? 2 : 8);
 
-    // The structure roster replaces every world-wide spatial query for structures: it deregisters
-    // through this ONE notification, which every removal path funnels into (destroy requests,
-    // editor deletes, network despawns). Units and projectiles have no roster - the World's root
-    // list is walked instead (NpcSystem::queryAllUnits). Cleared in ~GameMatch - the world
-    // outlives this object.
+    // The structure roster deregisters through this one notification. Cleared in ~GameMatch.
     Globals::world.setOnRootEntityRemoved([this](const Entity* entity)
     {
         m_structures.onWorldRootRemoved(entity);
     });
-    // Route change -> the barracks' live units (the march index is KEPT and clamped: an appended
-    // route continues where the unit was, a finished unit marches to the new tail).
+    // Route change: live units keep their march index, clamped to the new route.
     m_structures.onRouteLiveUnits = [](uint32 sourceId, oc::span<const glm::vec3> route)
     {
-        for (const EntityPtr& e : Globals::world.rootEntities()) // every unit is a World root
+        for (const EntityPtr& e : Globals::world.rootEntities())
             if (GameUnitComponent* u = getComponent<GameUnitComponent>(e.get()); u && u->sourceId == sourceId)
             {
                 u->routeCount = (uint8)glm::min((int)route.size(), (int)GameUnitComponent::MaxRoutePoints);
@@ -131,20 +106,17 @@ GameMatch::GameMatch(bool enabled, bool coop) : m_coop(coop), m_enabled(enabled)
     };
 
     m_mouse = Globals::input.addMouseListener();
-    // MIDDLE-drag yaws the camera. RMB cannot: holding it steers the player (RTS move order), and
-    // a held button cannot mean two things at once - Q/E remain the keyboard yaw.
+    // Middle drag yaws the camera; RMB steers the player.
     m_mouse->onMouseMoved = [this](const SDL_MouseMotionEvent& evt)
     {
         if (m_sandboxWorld)
         {
-            // THE BUILD UI: the cursor is free and IS the aim - unless the middle button turns the camera.
             if (m_buildUi && !m_mmbDown)
             {
                 m_mousePos = glm::vec2(float(evt.x), float(evt.y));
                 return;
             }
-            // Mouse look (the window is in relative mode): only the motion counts - the aim is the crosshair, so
-            // m_mousePos stays on the viewport center (updateWindowed). Not while a menu owns the mouse.
+            // Relative mouse: only the motion counts. The aim is the crosshair.
             if (Globals::input.isWindowHasFocus() && Globals::ui.isViewportFocused() && !Globals::ui.isEscapeMenuOpen()
                 && !Globals::ui.isMainMenuActive())
                 m_lookDelta += glm::vec2(evt.xrel, evt.yrel);
@@ -171,7 +143,7 @@ GameMatch::GameMatch(bool enabled, bool coop) : m_coop(coop), m_enabled(enabled)
         {
             m_placeClicked = true;
             m_lmbDown = true;
-            m_lmbDownPos = m_sandboxWorld ? m_mousePos : glm::vec2(float(evt.x), float(evt.y)); // crosshair: never a box drag
+            m_lmbDownPos = m_sandboxWorld ? m_mousePos : glm::vec2(float(evt.x), float(evt.y));
         }
     };
     m_mouse->onMouseReleased = [this](const SDL_MouseButtonEvent& evt)
@@ -204,10 +176,8 @@ GameMatch::~GameMatch()
     Globals::gameHud.removeCounter("Hint|Ship");
     Globals::gameHud.removeCounter("Hint|Flag");
     Globals::gameHud.setTabs({}, -1); // the build bar's tab strip
-    Globals::rendererVK.clearSceneFocus(); // back to camera-based cascades and RTAO falloff for the sandbox/menu
-    // The ctor's top-down preset off again. The debug mode stays as it is NOW: it is a baked shader
-    // define, and only its tweak callback reloads the pipeline - a silent write would desync the two.
-    // (The sandbox world never set the preset: whatever the panel holds now stays.)
+    Globals::rendererVK.clearSceneFocus();
+    // The debug mode stays as it is: it is a baked shader define, and only its tweak callback reloads the pipeline.
     if (!m_sandboxWorld)
     {
         ShadowParams restored = m_sandboxShadowParams;
@@ -225,8 +195,8 @@ GameMatch::~GameMatch()
     }
     restoreBeacon();
     if (m_coop)
-        setCoopWeather(false, /*matchEnd*/ true); // the co-op weather ends with the match (a no-op with "Co-op weather" off)
-    Globals::settings.game.unitParams.fieldPush = true; // the light rules' runtime params back to neutral
+        setCoopWeather(false, /*matchEnd*/ true);
+    Globals::settings.game.unitParams.fieldPush = true;
     Globals::settings.game.unitParams.sunBurnTeam = -1;
     Globals::settings.game.unitParams.shadowTeam = -1;
     Globals::settings.game.unitParams.lightPointCount = 0;
@@ -244,22 +214,16 @@ GameMatch::~GameMatch()
     Globals::gameHud.setCrosshair(false);
     Globals::gameHud.removeCounter("World|Sun");
     Globals::gameHud.removeCounter("Hint|Can't build");
-    // The tweaks are global settings (registered once at startup). This object's one listener (the time of day):
     Tweak::removeListeners(this);
-    // StructureSystem drops its own listeners in its dtor.
     applyPause(false); // a shared pause must not outlive the match (exit-to-menu mid-pause)
     Globals::navSystem.clear(); // waits on in-flight builds before the world goes
-    // The WHOLE World is wiped below (NpcSystem::clear): every holder drops its EntityPtrs FIRST,
-    // so the World's batch release is the last reference to everything and the teardown fans out
-    // over the job system. StructureSystem::clear also resets its tables (and joins the transport
-    // job, which holds component pointers) - its per-entity removals just find the roots still
-    // there.
+    // Holders drop their EntityPtrs first, so the World's batch release is the last reference to everything.
     m_structures.clear();
     m_player.despawn();
     m_clientPlayers.clear();
     m_selectedUnits.clear();
-    m_terrainRoot = {}; // co-op rocks + barrier segments (children)
-    m_ground = {};      // corridor walls are its children
+    m_terrainRoot = {};
+    m_ground = {};
     m_outposts.clear();
     Globals::world.setOnRootEntityRemoved(nullptr); // before the wipe: the callback captures this object
     m_npcs.clear();
@@ -271,15 +235,13 @@ void GameMatch::spawnWorld()
         return;
     m_isServer = Globals::networkManager.role() == ENetRole::Server;
     m_isClient = Globals::networkManager.role() == ENetRole::Client;
-    m_weatherNight = -1; // the co-op weather is set at the first update (setCoopWeather)
+    m_weatherNight = -1;
     if (m_coop)
     {
-        // CO-OP: the sandbox world - the players place their one Base themselves. Waves come at night, once it is built
-        // (tickWaves: the first at dusk).
+        // Co-op: the players place their own Base. Waves come at night, once it is built.
         m_basePos = m_worldAnchor;
         m_playerStart = m_worldAnchor;
         m_waveTimer = 0.0f;
-        // The light rules: the match starts in the morning, with the sun cycle running (the night is the wave clock).
         if (!m_isClient && m_settings.startTimeOfDay >= 0.0f)
         {
             Globals::settings.sky.sunCycle = true;
@@ -287,7 +249,6 @@ void GameMatch::spawnWorld()
         }
     }
 
-    // The flat maps stand on a 600 m ground box; the sandbox world stands on the terrain.
     if (!m_sandboxWorld)
         m_ground = Globals::world.spawnAssetFile("Entities/Game/ground.pre",
             Transform(glm::vec3(0.0f, -0.5f, 0.0f)), true); // box top = walkable y 0
@@ -309,8 +270,7 @@ void GameMatch::spawnWorld()
             writer.write<uint32>(id);
             Globals::networkManager.fireNetworkEvent("GRm", writer.data());
         };
-        // A completed blueprint re-fires GPl: cables sit outside the GSt stat sync, so this is the
-        // only way a client learns a segment finished building (mirrorPlace applies it idempotently).
+        // Cables sit outside the GSt stats, so a finished blueprint re-fires GPl.
         m_structures.onStructureBuilt = [this](uint32 id)
         {
             if (const int index = m_structures.structureIndexById(id); index >= 0)
@@ -342,21 +302,17 @@ void GameMatch::spawnWorld()
         Globals::networkManager.setEventFilter([](uint32, oc::string_view name, oc::span<const uint8> data, Entity*)
         {
             return (name.size() >= 2 && name[0] == 'G' && name[1] == 'q' && data.size() <= 64)
-                || (name == "GqA" && data.size() <= 160) // an area box: its header + a bit per cell (30 x 30)
+                || (name == "GqA" && data.size() <= 160)
                 || (name == "ChM" && data.size() <= 256);
         });
     }
 
     if (!m_isServer && !m_isClient) // single player: the server binding above did not run
         m_structures.onRouteChanged = [this](uint32 id) { seedRouteLane(id); };
-    // CO-OP: the procedural terrain IS the map: no rock grid, no bounds, no resource nodes (the lumberyards and the
-    // quarries work the world's own trees and rocks).
+    // Co-op: the terrain is the map (no rock grid or resource nodes).
     if (!m_coop)
     {
-        // PvP ARENA: rock terrain + nodes from the lobby's map pick (setPvpMap). The AUTHORITY
-        // builds now; a CLIENT builds the identical layout when the server's GMp event names the
-        // arena (first in its join replay) - nodes included.
-        // Until then the Lane's bounds stand in (cellsFree needs some before the map lands).
+        // PvP arena: the authority builds now; a client builds the same layout when GMp arrives.
         if (!m_isClient)
             rebuildPvpMap(m_pvpMap);
         else
@@ -368,8 +324,7 @@ void GameMatch::spawnWorld()
     {
         if (!m_coop)
         {
-            // One Base per playable team (clients get them through the GPl mirror stream); the
-            // server's own capsule sits beside ITS lobby-picked team's Base.
+            // One Base per playable team. The server's capsule sits beside its own team's Base.
             for (uint8 t = 0; t < m_numTeams; ++t)
                 m_structures.spawnBase(baseGroundPos(t), t);
             m_team = allocateClientTeam(0);
@@ -377,11 +332,7 @@ void GameMatch::spawnWorld()
             m_player.setTeam(m_team);
             m_playerStart = teamStartPos((uint8)m_team);
         }
-        // (Co-op: the Base waits for the terrain - tickBaseSite.)
-        // Respawns land on a FREE cell near the anchor: buildings placed on the spawn spot after
-        // the fact (a wall ring around the Base, a house) must not swallow the capsule. Rings of
-        // 1x1 probes outward from the anchor, cables walk-through; a fully built-over area falls
-        // back to the anchor itself.
+        // Respawn on a free cell near the anchor, so that buildings do not swallow the capsule.
         m_player.setRespawnResolver([this](const glm::vec3& anchor)
         {
             constexpr float c_step = StructureSystem::GridCellSize;
@@ -408,9 +359,7 @@ void GameMatch::spawnWorld()
     else if (m_sandboxWorld)
         m_player.setRespawnPos(m_worldAnchor); // until the adopted capsule exists
 
-    // Spawn view faces the MAP CENTER from wherever this instance's player starts (each end of
-    // the corridor looks inward at the other team; co-op starts everyone at the central Base).
-    // (The sandbox world keeps the default heading: there is no map center.)
+    // Spawn view faces the map centre (the sandbox world keeps its start direction).
     const glm::vec3 cameraAnchor = m_isClient && !m_coop
         ? m_enemyBasePos + glm::vec3(0.0f, 1.0f, -6.0f) : m_playerStart;
     if (m_sandboxWorld)
@@ -418,8 +367,6 @@ void GameMatch::spawnWorld()
     else
         m_camera.setYawToward(glm::vec3(0.0f) - cameraAnchor);
 
-    // The grid hotbar is always up in game mode: the ROOT page in Select/Delete, a category page in
-    // Build. refreshBuildHotbar rebuilds it every windowed frame.
     if (m_sandboxWorld)
         Globals::gameHud.setHotbarLayout(0, c_buildBarKeyLabels); // one row: the build bar
     else
@@ -445,9 +392,8 @@ void GameMatch::spawnWorld()
 
 void GameMatch::spawnLocalPlayer()
 {
-    m_player.spawn(m_playerStart); // clients ADOPT the capsule the server spawns for them
-    // The server's own capsule is a PRIMARY: never handed to a client by the proximity
-    // transfer, and it re-claims transferred objects it walks up to (the client symmetric).
+    m_player.spawn(m_playerStart); // clients adopt the capsule the server spawns for them
+    // The server's own capsule is primary: never handed off by proximity transfer.
     if (m_isServer && m_player.entity())
         Globals::networkManager.setServerPrimary(*m_player.entity(), true);
 }
@@ -456,11 +402,9 @@ void GameMatch::spawnLocalPlayer()
 
 void GameMatch::tickBaseSite(float deltaSec)
 {
-    // Wait for the terrain collider under the anchor (the camera sits there, so the ring streams in around it), and
-    // then a moment more: the tree and rock world colliders follow the terrain, and a site judged before they exist
-    // could land on a trunk.
+    // Wait for the terrain under the anchor, then a moment more for the tree and rock colliders.
     constexpr float c_settleSec = 2.0f;
-    constexpr float c_giveUpSec = 60.0f; // no ground at all (terrain off?): put the Base at the anchor anyway
+    constexpr float c_giveUpSec = 60.0f; // no ground at all: the Base goes at the anchor
     m_siteWaitTimer += deltaSec;
     const float anchorGround = groundY(m_worldAnchor.x, m_worldAnchor.z, -FLT_MAX);
     if (anchorGround == -FLT_MAX && m_siteWaitTimer < c_giveUpSec)
@@ -469,18 +413,15 @@ void GameMatch::tickBaseSite(float deltaSec)
     if (anchorGround != -FLT_MAX && m_siteGroundTimer < c_settleSec)
         return;
 
-    // The player starts ON the anchor (the sandbox camera's start). NO BASE: the players place it (a blueprint, from
-    // the ship or on foot), and only then the land around it is theirs to build on.
+    // The player starts on the anchor. No Base yet: the players place it, and then the land around it is theirs.
     const float startY = anchorGround == -FLT_MAX ? m_worldAnchor.y : anchorGround;
     m_playerStart = glm::vec3(m_worldAnchor.x, startY + 1.5f, m_worldAnchor.z);
     glm::vec2 ahead(m_worldAnchorDir.x, m_worldAnchorDir.z);
     ahead = glm::dot(ahead, ahead) > 1e-6f ? glm::normalize(ahead) : glm::vec2(0.0f, -1.0f);
     if (Globals::settings.game.ship.enabled)
     {
-        // THE GAME STARTS IN THE AIR, ON THE SHIP: it flies 50 m over the start (its deck's middle line over the anchor,
-        // the bow along the view), and the player is at the helm - the first things to do are to pick a place for the
-        // Base and a landing site (L). The respawn point stays on the ground at the anchor.
-        constexpr float c_startHeight = 50.0f; // the deck over the ground at the anchor
+        // The game starts in the air on the ship, 50 m over the start, with the player at the helm.
+        constexpr float c_startHeight = 50.0f;
         const float yaw = std::atan2(-ahead.x, -ahead.y);
         const glm::quat shipRot = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f));
         const glm::vec3 centre = glm::vec3(m_worldAnchor.x, startY + c_startHeight, m_worldAnchor.z)
@@ -491,9 +432,9 @@ void GameMatch::tickBaseSite(float deltaSec)
         m_structures.setShipPose(true, m_ship.position(), m_ship.rotation(), false);
         m_structures.tickShipStructures();
         m_structures.ensureShipRails();
-        m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z); // the ground under it (the reference until a Base stands)
+        m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z);
         m_player.setRespawnPos(m_playerStart);
-        m_playerStart = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 1.5f, 0.0f)); // on board, at the helm
+        m_playerStart = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 1.5f, 0.0f));
         spawnLocalPlayer();
         m_piloting = true;
         Log::info(oc::format("Sandbox world: the ship flies over the start at ({:.0f}, {:.1f}, {:.0f})", centre.x, centre.y, centre.z));
@@ -504,7 +445,7 @@ void GameMatch::tickBaseSite(float deltaSec)
         }
         return;
     }
-    m_siteFound = true; // (no ship: "Game/Ship" "Enabled" off - the player starts on foot)
+    m_siteFound = true; // no ship: the player starts on foot
     m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z);
     m_player.setRespawnPos(m_playerStart);
     spawnLocalPlayer();
@@ -516,13 +457,13 @@ void GameMatch::tickBaseSite(float deltaSec)
     }
 }
 
-// main.cpp calls this where the tree records are readable (see setHarvestSource): the answer to the build input's probe.
+// Called by main where the tree records are readable (see setHarvestSource).
 void GameMatch::surveyHarvest()
 {
     SurveyProbe& probe = m_survey;
     if (!probe.wanted)
     {
-        probe.known = false; // nobody asked this frame: the next one asks again
+        probe.known = false;
         return;
     }
     probe.wanted = false;
@@ -533,7 +474,7 @@ void GameMatch::surveyHarvest()
 const oc::vector<StructureSystem::SurveyRecord>* GameMatch::askSurvey(const glm::vec2& centre, float radius)
 {
     SurveyProbe& probe = m_survey;
-    if (!m_structures.hasHarvestSource()) // the flat maps: no trees, no rocks
+    if (!m_structures.hasHarvestSource())
     {
         probe.records.clear();
         return &probe.records;
@@ -550,7 +491,7 @@ const oc::vector<StructureSystem::SurveyRecord>* GameMatch::askSurvey(const glm:
 
 // ---- the frame ----
 
-// Pre-physics, before the spatial/begin-frame kicks - ONLY the player body writes (see Match.ixx).
+// Pre-physics: only the player body writes here (see Match.ixx).
 void GameMatch::updatePlayer(float deltaSec)
 {
     if (!m_enabled)
@@ -558,17 +499,12 @@ void GameMatch::updatePlayer(float deltaSec)
     ProfileScope scope("Game player", EProfileCategory::Game);
     if (m_isClient)
     {
-        // CLIENT: adopt + drive our own capsule (the owner simulates; claims stream the state);
-        // shield/health run on LOCAL readbacks against the mirrored fields. World sim is remote.
+        // Client: adopt and drive our own capsule; the world sim is remote.
         m_player.clientAdopt(teamStartPos((uint8)m_team));
     }
-    // (No building ever stands on a player: a player in the footprint refuses the placement, StructureSystem::actorInFootprint.)
     tickShip(deltaSec); // the ship moves first: the player's walk is relative to its deck
     m_player.tickMovement(m_camera.forwardPlanar(), deltaSec);
-    // THE STAFF LIGHT COMES BACK FROM LIGHT, NOT BY ITSELF (the sandbox world): by day as the daylight, and near a light
-    // store - a Crystal store or the Beacon of the own team within "Hub reach (m)" that holds light - as a building
-    // takes it: the authority pays the regen from that store. (A client's own capsule regens there too, but the server's
-    // store does not pay for it.) The other modes keep the plain regen.
+    // Sandbox staff light regenerates by daylight and from a nearby light store, which the authority pays from.
     if (m_sandboxWorld && m_player.entity())
     {
         float scale = daylight();
@@ -607,16 +543,9 @@ void GameMatch::update(float deltaSec)
         return;
     ProfileScope scope("Game update", EProfileCategory::Game);
     if (m_scenarioOrderPending && !m_isClient)
-        issueScenarioOrder(); // after runScenario's load: units come from the World's root list, the Base/raster from the ticks below
+        issueScenarioOrder();
 
-    // SIM LOD focus = every player: our capsule plus (server) each client's twin, so a unit is
-    // never throttled near ANY player. Published before world.update reads it (main.cpp order).
-    // PLUS FRIENDLY UNIT CLUSTERS: combat only runs inside the selection, so an army fighting far
-    // from every player - and the enemies around it - would otherwise be dormant. Greedy clusters
-    // over the non-AI units, refreshed every 0.25 s (the selection tolerates a frame of staleness
-    // anyway): a unit farther than "Unit cluster focus radius" from every focus point seeds a new
-    // one, up to the focus cap; the remaining slots go to the first clusters found in World root
-    // order.
+    // SIM LOD focus: every player, plus friendly unit clusters (refreshed every 0.25 s; see Game CONTEXT.md).
     {
         ProfileScope focusScope("Sim LOD focus", EProfileCategory::Game);
         glm::vec3 focus[World::MaxSimLodFocus];
@@ -642,7 +571,7 @@ void GameMatch::update(float deltaSec)
                     if (nearPoint(c, p))
                         return true;
                 return false; };
-            for (const EntityPtr& e : Globals::world.rootEntities()) // every unit is a World root
+            for (const EntityPtr& e : Globals::world.rootEntities())
             {
                 if (focusCount + (uint32)m_focusClusters.size() >= World::MaxSimLodFocus)
                     break;
@@ -652,15 +581,11 @@ void GameMatch::update(float deltaSec)
                 if (!nearAnyFocus(e->pos))
                     m_focusClusters.push_back(e->pos);
             }
-            // The base fields as ZONES (tier 1 + band): the structures are Global (always ticking,
-            // fields always projected), but a unit in their field beyond every focus point was
-            // unselected - teleported by the far tick straight through the barrier.
+            // Shield bubbles as zones, so a unit in a far field stays selected.
             m_fieldZones.clear();
-            m_structures.collectShieldBubbles(m_fieldZones, World::MaxSimLodZones - 1); // (one slot for the base area)
-            // THE BASE AREA as one more zone: the Base's place, out to its team's farthest built structure + a margin.
-            // A demon anywhere around the base is then tier 1 - it ticks, and its bubble stays on (World's gate:
-            // "Force bubbles max tier") - not only near a player or a field.
-            constexpr float c_baseZoneMargin = 20.0f; // m past the farthest structure (+ the LOD's own zone margin)
+            m_structures.collectShieldBubbles(m_fieldZones, World::MaxSimLodZones - 1);
+            // The Base area as one more zone, so a demon around the Base keeps ticking.
+            constexpr float c_baseZoneMargin = 20.0f;
             m_simLodZones.assign(m_fieldZones.begin(), m_fieldZones.end());
             for (const StructureSystem::Ref& base : m_structures.structures())
             {
@@ -677,7 +602,6 @@ void GameMatch::update(float deltaSec)
                 break; // one base area (the co-op Base)
             }
             Globals::world.setSimLodZones(m_simLodZones.data(), (uint32)m_simLodZones.size());
-            // The same spheres for the units' flat field test on the terrain (GameUnitParams::fieldZones).
             GameUnitParams& unit = Globals::settings.game.unitParams;
             const int zones = m_sandboxWorld ? (int)glm::min(m_fieldZones.size(), (size_t)64) : 0;
             for (int i = 0; i < zones; ++i)
@@ -688,16 +612,16 @@ void GameMatch::update(float deltaSec)
                 unit.fieldZones[i][3] = m_fieldZones[i].w;
             }
             unit.fieldZoneCount = zones;
-            unit.fieldZoneTeam = 0; // co-op: every player is on team 0
+            unit.fieldZoneTeam = 0;
         }
         for (const glm::vec3& c : m_focusClusters)
             if (focusCount < World::MaxSimLodFocus)
                 focus[focusCount++] = c;
         Globals::world.setSimLodFocus(focus, focusCount);
     }
-    stampLightRules();    // every instance: a client's fields sleep by day on its own sun too
+    stampLightRules();
     {
-        // The staff lights: every player's position (ours and the client twins'), for the units' shadow form.
+        // Staff lights: every player (ours and the client twins), for the units' shadow form.
         GameUnitParams& unit = Globals::settings.game.unitParams;
         int count = 0;
         const auto add = [&](const glm::vec3& pos)
@@ -717,52 +641,47 @@ void GameMatch::update(float deltaSec)
         }
         unit.lightPointCount = count;
     }
-    tickBeacon(deltaSec); // every instance: the cloud hole, the Shroud and the beam follow the mirrored Base
-    tickFogEffects(deltaSec); // the spawn sites' fog, and the fields' clearings (m_fieldZones, refreshed above)
-    tickLightning(deltaSec);  // the night's flashes in the clouds and their arcs
-    tickFaction(deltaSec);    // whose land each cell is: the sources (m_fieldZones, the spawn sites) and the spread
+    tickBeacon(deltaSec);
+    tickFogEffects(deltaSec);
+    tickLightning(deltaSec);
+    tickFaction(deltaSec);
 
     if (m_isClient)
     {
-        // Our team is the SERVER's assignment, carried on our capsule's puppet component by the
-        // snapshot game blob (never derived from the clientId - see allocateClientTeam). It lands
-        // a snapshot or two after adoption; follow it whenever it changes.
+        // Our team is the server's assignment, read off our capsule's puppet component.
         if (m_player.team() != m_team)
         {
             m_team = m_player.team();
-            Globals::settings.game.unitParams.localTeam = m_team; // replicated units re-tint as their next snapshot lands
+            Globals::settings.game.unitParams.localTeam = m_team;
             m_player.setRespawnPos(teamStartPos((uint8)m_team));
             Log::info("We are team " + oc::to_string(m_team));
         }
         tickBaseHealing(deltaSec);
-        tickMedicHealing(deltaSec); // own player only on a client (units heal on the server)
+        tickMedicHealing(deltaSec);
         m_structures.tickMirror(deltaSec);
-        m_npcs.drawBeamLights(); // HERE, not in the windowed pass: a light record added before the begin-frame job is reset by it
-        GameProjectileComponent::drawImpactLights(); // (the same rule)
-        submitNavFeed(deltaSec); // obstacles only: the local player's move-order goal field
+        // Here, not in updateWindowed: the begin-frame job resets light records.
+        m_npcs.drawBeamLights();
+        GameProjectileComponent::drawImpactLights();
+        submitNavFeed(deltaSec);
         submitWorldLabels(deltaSec);
         return;
     }
 
     if (m_sandboxWorld && !m_siteFound)
-        tickBaseSite(deltaSec); // the Base, the player and the nodes wait for the terrain under the anchor
+        tickBaseSite(deltaSec);
     const glm::vec3 playerPos = m_player.bodyPos();
-    m_matchTime += deltaSec; // the HUD clock: authority sim time (a pause stops the sim delta)
+    m_matchTime += deltaSec;
     stampLightRules();
     m_structures.tickAuthority(playerPos, deltaSec);
     tickStaffBeam(deltaSec); // after the structures' cones (publishSearchlights resets the list)
-    m_npcs.drawBeamLights(); // HERE, not in the windowed pass: a light record added before the begin-frame job is reset by it
-    GameProjectileComponent::drawImpactLights(); // (the same rule)
+    m_npcs.drawBeamLights();
+    GameProjectileComponent::drawImpactLights();
     tickBaseHealing(deltaSec);
     tickMedicHealing(deltaSec);
     tickPlayerMelee(deltaSec);
     tickFollowers(deltaSec);
 
-    // (No player-target publish step: units find enemy players - puppet GameUnitComponents -
-    // through the same spatial queries as structures, and damage them through the same damage().)
-
-    // MATERIALS loop (server-authoritative for every player): refill the carried inventory from
-    // nearby own-team Silos/Base, invest it into nearby blueprints.
+    // Materials loop: refill from nearby own-team stores, invest into nearby blueprints.
     {
         ProfileScope materialsScope("Player materials", EProfileCategory::Game);
         const auto tickPlayerMaterials = [&](const glm::vec3& pos, uint8 team, float& materials)
@@ -775,10 +694,7 @@ void GameMatch::update(float deltaSec)
         float serverMaterials = m_player.materials();
         tickPlayerMaterials(playerPos, (uint8)m_team, serverMaterials);
         m_player.setMaterials(serverMaterials);
-        // Client twins: the puppet component IS the store - materialsFrac holds the
-        // server-authoritative inventory (the snapshot game blob carries it back to the owner),
-        // so it dies with the capsule and no clientId-keyed map exists. Team is stamped here too:
-        // claims never apply it (client-forgeable), and units read it straight off the component.
+        // Client twins: the puppet component holds the inventory and the team (claims never apply the team).
         const float materialsMax = glm::max(m_player.materialsMax(), 1e-3f);
         for (const auto& [id, p] : m_clientPlayers)
             if (p)
@@ -792,13 +708,12 @@ void GameMatch::update(float deltaSec)
                     }
     }
 
-    // The unit SIM runs inside the entity pass (GameUnitComponent); this drains what it queued
-    // (shots to spawn, deaths) and runs production.
+    // Drains what the unit sim queued (shots, deaths) and runs production.
     m_npcs.service(m_structures);
-    for (const StructureSystem::GuardShot& shot : m_structures.guardShots()) // the Armory guards' arrows: a flying arrow each
+    for (const StructureSystem::GuardShot& shot : m_structures.guardShots())
         m_npcs.addBeam(shot.from, shot.to, NpcSystem::EBeamKind::Arrow, shot.arc);
     m_structures.guardShots().clear();
-    for (const StructureSystem::CannonShot& shot : m_structures.cannonShots()) // the guns' and mages' shots (replicated entities)
+    for (const StructureSystem::CannonShot& shot : m_structures.cannonShots())
         if (shot.kind == StructureSystem::EShotKind::Bolt)
             m_npcs.fireBallistaBolt(shot.from, shot.velocity, shot.team);
         else if (shot.kind == StructureSystem::EShotKind::Fireball)
@@ -806,7 +721,7 @@ void GameMatch::update(float deltaSec)
         else
             m_npcs.fireCannonShell(shot.from, shot.velocity, shot.team);
     m_structures.cannonShots().clear();
-    // An Ammo store that blew up (the damage is done): a burst of light charges, a flash and the crash. Authority only.
+    // Ammo store blasts: light bursts, a flash and the crash.
     for (const StructureSystem::Blast& blast : m_structures.blasts())
     {
         if (m_blastPuff == UINT32_MAX)
@@ -817,7 +732,7 @@ void GameMatch::update(float deltaSec)
         GameSound::post(EGameSound::SplashImpact, blast.pos, 2.0f, glm::max(blast.radius * 0.5f, 1.0f));
     }
     m_structures.blasts().clear();
-    if (m_isServer) // strikes (turret lightning, melee hits) are pure visuals on clients: broadcast this frame's
+    if (m_isServer) // strikes are visuals only: broadcast this frame's
     {
         ProfileScope beamScope("Strike broadcast", EProfileCategory::Game);
         for (const NpcSystem::Beam& beam : m_npcs.newBeams())
@@ -831,12 +746,9 @@ void GameMatch::update(float deltaSec)
             Globals::networkManager.fireNetworkEvent("GLt", writer.data());
         }
     }
-    // THE WEATHER's own dusk / dawn edge (authority): independent of the waves, so a peaceful match has it too, and
-    // m_weatherNight -1 (a new match, a load) sets the weather of the time it is now.
     if (m_coop && Globals::networkManager.role() != ENetRole::Client)
         tickCoopWeather(deltaSec);
-    // THE BASE (the sandbox world: the players placed it): the waves' home, the fields' bake slice and the physics focus
-    // follow it. NO WAVE comes while no built Base stands: before that the players have nothing to defend.
+    // The Base is the waves' home. No wave comes while no built Base stands.
     bool baseBuilt = !m_sandboxWorld;
     if (m_sandboxWorld)
         for (const StructureSystem::Ref& ref : m_structures.structures())
@@ -854,9 +766,6 @@ void GameMatch::update(float deltaSec)
         tickRaiders(deltaSec);
     }
 
-    // Flow fields: obstacles + per-team sources staged for the NEXT frame's NavSystem::update
-    // (which runs in main.cpp's kick/join window, BEFORE this bulk tick - one frame of source
-    // latency, well inside nav's own async tolerances). The gather is a post-update job.
     submitNavFeed(deltaSec);
 
     if (m_isServer)
@@ -864,15 +773,11 @@ void GameMatch::update(float deltaSec)
         m_statTimer -= deltaSec;
         if (m_statTimer <= 0.0f)
         {
-            sendStats(); // (its own "Game send stats" scope)
-            m_statTimer = 0.2f; // ~5 Hz volatile-state mirror
+            sendStats();
+            m_statTimer = 0.2f;
         }
         ProfileScope damageScope("Damage flush", EProfileCategory::Game);
-        // GDm: damage banked on the client twins' puppet inboxes (unit melee, projectile hits -
-        // the same damage() call every victim gets) is owed to each owner, whose GamePlayer runs
-        // the shield-absorb rules (health is owner-computed). The component inbox accumulates
-        // between flushes, so no clientId-keyed map is needed. Our own capsule's inbox drains in
-        // GamePlayer::tickShieldAndHealth.
+        // GDm: damage banked on the client twins is owed to each owner, whose GamePlayer runs the shield rules.
         m_damageTimer -= deltaSec;
         if (m_damageTimer <= 0.0f)
         {
@@ -909,17 +814,9 @@ void GameMatch::update(float deltaSec)
 
 // ---- the nav feed ----
 
-// The nav feed rides the post-update batch: everything it reads is stable once the entity pass is
-// done (rosters change only on main during the tick, positions are the pass's output), and the
-// Nav setters it ends with are legal there too - the batch joins at the top of the next frame,
-// before that frame's NavSystem::update, and nothing on main touches Nav during present (the Nav
-// field-step job in the same batch has only the fields). So the change-detect compare and the
-// source copy run on the job as well. Same one-frame latency as the old inline feed, none of it
-// in front of the entity batch submit.
+// The nav feed runs on the post-update batch, which joins before the next frame's Nav update.
 void GameMatch::submitNavFeed(float deltaSec)
 {
-    // Sim batch: joined before the next frame's entity-change drains (the first point main mutates
-    // rosters), so the sweep also runs through the input/camera stretch.
     Globals::jobSystem.submitPostUpdate([this, deltaSec] { gatherNavFeed(deltaSec); }, { "Game nav feed", EProfileCategory::Game },
         EJobPriority::Normal, 0, JobSystem::EPostUpdateBatch::Sim);
 }
@@ -927,20 +824,12 @@ void GameMatch::submitNavFeed(float deltaSec)
 void GameMatch::gatherNavFeed(float deltaSec)
 {
     ProfileScope scope("Game nav feed", EProfileCategory::Game);
-    // THE UNIT SWEEP IS SLICED: Nav consumes sources once per "Rebuild interval", so the World's
-    // root list (every unit is a root; other roots are skipped) is walked over that many frames -
-    // ceil(n * dt / interval) roots a frame, a constant slice - and the lists publish when the
-    // cursor wraps. Culling (see below) tests each unit against the team cell hash the PREVIOUS
-    // cycle built: one interval stale, a metre or two of motion against 64 m cells. Clients (no
-    // unit sim) have an empty sweep and publish every frame. The root list only mutates on main,
-    // after this job joins.
+    // Sliced unit sweep: ceil(n * dt / interval) roots a frame; the lists publish when the cursor wraps.
+    // Culling tests against the team cell hash of the previous cycle (one interval stale).
     const float cell = glm::max(m_settings.navUnitSourceReach, 8.0f);
     const auto cellKey = [&](const glm::vec3& p) {
         return (uint64)(uint32)(int)glm::floor(p.x / cell) << 32 | (uint32)(int)glm::floor(p.z / cell); };
-    // A unit's field is read only by OTHER teams' units within navFollowRadius of it, so a unit
-    // with no other team's unit or player anywhere near contributes nothing but flood area - and
-    // thousands of ambient enemies as sources tiled the whole map with the AI team's field. A
-    // unit stays a source when the 3x3 cells around it hold another team (reach .. 2x reach).
+    // A unit is a source only while another team stands in its 3x3 cells.
     const auto otherTeamNear = [&](const glm::vec3& p, uint8 team) {
         const int cx = (int)glm::floor(p.x / cell), cz = (int)glm::floor(p.z / cell);
         const uint8 own = uint8(1u << team);
@@ -965,9 +854,7 @@ void GameMatch::gatherNavFeed(float deltaSec)
             m_navCellTeamsNext.orTeams(cellKey(e->pos), uint8(1u << u->team));
             if (otherTeamNear(e->pos, (uint8)u->team))
                 m_navUnitSources[u->team].push_back(Nav::NavSource{ e->pos, glm::max(u->bodyRadius, 0.25f), 0, 3 });
-            // Pre-emption point every 256 roots (see JobSystem::preemptionPoint): a Normal job
-            // in the present window, so High work (physics tasks, spatial chunks) gets through.
-            // Every unit is fully recorded before the point - the sweep resumes at i + 1.
+            // Pre-emption point every 256 roots, so High work gets through.
             if ((i & 255) == 255)
                 Globals::jobSystem.preemptionPoint();
         }
@@ -976,9 +863,8 @@ void GameMatch::gatherNavFeed(float deltaSec)
             return; // mid-cycle: nothing publishes this frame
     }
 
-    // CYCLE END: the cheap parts (players into the hash, obstacles + structure sources, player
-    // sources), then the publish.
-    Globals::jobSystem.preemptionPoint(); // sweep complete, cycle end not started
+    // Cycle end: players into the hash, obstacles and sources, then the publish.
+    Globals::jobSystem.preemptionPoint();
     m_navFeedCursor = 0;
     const auto markPlayer = [&](Entity* e, uint8 team) {
         if (e && team < Nav::MaxTeams)
@@ -988,37 +874,29 @@ void GameMatch::gatherNavFeed(float deltaSec)
         markPlayer(p.get(), (uint8)requestTeam(id));
     m_navCellTeams.swap(m_navCellTeamsNext);
     m_navCellTeamsNext.clear();
-    // Obstacles: every structure footprint (the same half-extent math as cellsFree) over the static
-    // border ring. Change-detected inside Nav, so rebuilding the list per cycle costs a hash.
+    // Obstacles: structure footprints over the border ring.
     m_navObstacles.assign(m_wallObstacles.begin(), m_wallObstacles.end());
     for (oc::vector<Nav::NavSource>& v : m_navSources)
         v.clear();
     for (const StructureSystem::Ref& s : m_structures.structures())
     {
-        // Cables/crossings/solars are WALK-THROUGH: no nav obstacle (units path straight over
-        // them) and never a NavSource (enemies do not march at power lines).
-        if (isWalkThrough(s.type) || s.state->rubble) // rubble is walked over too, and it is no target
+        // Walk-through pieces (cables, crossings, solars) and rubble are no obstacle and no source.
+        if (isWalkThrough(s.type) || s.state->rubble)
             continue;
         if (s.onShip && !m_structures.shipJoined())
-            continue; // on the FLYING ship: in the air over the ground, no obstacle or target down there
+            continue;
         const float half = StructureSystem::footprintCellsOf(s.type) * StructureSystem::GridCellSize * 0.5f;
         const glm::vec2 c(s.entity->pos.x, s.entity->pos.z);
-        // WALLS are BREACHABLE obstacles ("Wall breach cost"): the field routes through one where
-        // the detour is longer, the units walk into it and chew it down instead of skirting it.
+        // Walls are breachable: the field routes through one only where the detour is longer.
         const uint8 breach = isBreachable(s.type) && !s.state->blueprint
             ? (uint8)glm::clamp(m_structures.wallBreachCost(), 1, 254) : (uint8)0;
-        // A BUILT GATE is OPEN for its own team: its army walks through (the Friend physics layer) and paths through it
-        // (Nav leaves it out of the fields that team walks); the enemy still has to breach it.
+        // A built gate and a ship rail are open for their own team; the enemy still breaches them.
         const uint8 ownBit = s.state->team < Nav::MaxTeams ? uint8(1u << s.state->team) : uint8(0);
-        // A BUILT SHIP RAIL is open for its own team too: the own army walks along the rail tiles (the enemy breaches it).
         const uint8 openFor = (s.type == EStructureType::Gate || s.type == EStructureType::ShipRail) && !s.state->blueprint ? ownBit : uint8(0);
-        // A WALKWAY is a WALL for its own team (nothing passes under the deck, and Nav is flat: no way up the stairs),
-        // and for the raster and the goals; the enemy's field keeps it breachable.
+        // A Walkway is a wall for its own team; the enemy's field keeps it breachable.
         const uint8 wallFor = s.type == EStructureType::Walkway ? ownBit : uint8(0);
         m_navObstacles.push_back(Nav::NavObstacle{ c - half, c + half, breach, openFor, wallFor });
-        // ITS RAIL PIECES are EDGE WALLS for its own team (and the raster and the goals): the own army walks the rail
-        // tile but never steps off the ship across them - only through the entrances. The enemy's field has no such
-        // walls: it comes up to the rail from outside and bites it.
+        // A landed ship's rail pieces are edge walls for its own team.
         if (s.type == EStructureType::ShipRail && !s.state->blueprint && s.onShip)
             if (const uint8 sides = m_structures.railWorldSides(s))
             {
@@ -1026,16 +904,13 @@ void GameMatch::gatherNavFeed(float deltaSec)
                 edge.edges = sides;
                 m_navObstacles.push_back(edge);
             }
-        // Sources: what units of OTHER teams walk toward - the same filter the local search used
-        // (alive, not the invulnerable Base). Clients run no unit sim: obstacles only, for the
-        // local player's goal field.
+        // Sources: alive structures, not the invulnerable Base. Clients get obstacles only.
         if (m_isClient || s.state->invulnerable || !s.state->alive() || s.state->team >= Nav::MaxTeams)
             continue;
         m_navSources[s.state->team].push_back(Nav::NavSource{
             s.entity->pos, glm::max(s.state->meleeRadius, half), s.state->structureId, 0 });
     }
-    // Enemy UNITS are targets too (unit-vs-unit combat): the cycle's sliced sweep above collected
-    // them (the NpcSystem roster IS the world-wide unit list - no spatial sweep).
+    // Enemy units are targets too; the sliced sweep above collected them.
     for (uint32 t = 0; t < Nav::MaxTeams; ++t)
     {
         m_navSources[t].insert(m_navSources[t].end(), m_navUnitSources[t].begin(), m_navUnitSources[t].end());
@@ -1057,8 +932,7 @@ void GameMatch::gatherNavFeed(float deltaSec)
         for (const auto& [id, p] : m_clientPlayers)
             addPlayer(p.get(), requestTeam(id));
     }
-    // The Nav setters (change-detected: a compare per source, a copy on change) - on the job, see
-    // submitNavFeed for why that is legal.
+    // The Nav setters, on the job.
     Globals::jobSystem.preemptionPoint(); // lists complete, publish not started
     {
         ProfileScope publishScope("Game nav publish", EProfileCategory::Game);
@@ -1072,10 +946,7 @@ void GameMatch::gatherNavFeed(float deltaSec)
 
 void GameMatch::tickPlayerMelee(float deltaSec)
 {
-    // AUTHORITY ONLY (called from the authority branch): units simulate here, so a client-side
-    // hit would be stomped by the next snapshot blob. Every player capsule - the server's own AND
-    // each client twin - grinds adjacent enemy UNITS (never puppets: players fighting players is
-    // not a melee aura's job) through the unified GameUnitComponent::damage().
+    // Authority only. Each player capsule grinds adjacent enemy units (never puppets).
     if (m_settings.meleeDps <= 0.0f || m_settings.meleeRadius <= 0.0f)
         return;
     ProfileScope scope("Player melee", EProfileCategory::Game);
@@ -1087,8 +958,7 @@ void GameMatch::tickPlayerMelee(float deltaSec)
             GameUnitComponent* u = getComponent<GameUnitComponent>(other);
             if (!u || u->puppet || u->team == team || !u->alive())
                 return;
-            // The query matches bounding spheres - the melee rule is the CENTER distance (XZ,
-            // the same measure the units' own melee probes use).
+            // Centre distance in XZ, as the units' own melee probes measure it.
             const glm::vec2 d = glm::vec2(other->pos.x, other->pos.z) - glm::vec2(pos.x, pos.z);
             if (glm::dot(d, d) <= m_settings.meleeRadius * m_settings.meleeRadius)
                 u->damage(m_settings.meleeDps * deltaSec);
@@ -1109,7 +979,7 @@ void GameMatch::tickStaffBeam(float deltaSec)
     if (glm::dot(m_beamDir, m_beamDir) < 1e-4f || unit.lightConeCount >= GameUnitParams::MaxLightCones)
         return;
     m_player.drain(m_settings.staffBeamLightPerSec * deltaSec);
-    // ONE 3D CONE along the aim (the camera's forward, its pitch included) is both the damage area and the light.
+    // One 3D cone along the aim is both the damage area and the light.
     const glm::vec3 axis = glm::normalize(m_beamDir);
     const glm::vec3 staff = m_player.bodyPos() + glm::vec3(0.0f, 1.2f, 0.0f);
     const glm::vec3 from = staff + axis * 0.6f;
@@ -1126,12 +996,10 @@ void GameMatch::tickStaffBeam(float deltaSec)
     cone[8] = from.y;
     cone[9] = axis.y;
     cone[10] = 1.0f; // a 3D cone
-    // The light of the cone: a SpotLight with the cone's own apex, axis, half angle and range.
     const glm::vec3 color(1.0f, 0.92f, 0.7f);
     Globals::rendererVK.addLightInfo(SpotLight(from, m_settings.staffBeamRange, color,
         Globals::settings.game.structureParams.searchlightIntensity * 0.4f, axis, halfAngle, 0.15f));
-    // Its core: a thin column on the axis. The column is turned 180 degrees about its middle (the same segment, the
-    // other way): drawn with `axis` its fade read as a beam coming toward the camera.
+    // The core: a thin column, turned 180 degrees so its fade reads as a beam toward the camera.
     Globals::rendererVK.addLightInfo(BeamLight(from + axis * (m_settings.staffBeamRange * 0.5f), 5.0f, color, 2.0f,
         -axis, 0.08f, m_settings.staffBeamRange, m_settings.staffBeamRange * 0.3f));
 }
@@ -1148,7 +1016,7 @@ void GameMatch::tickShip(float deltaSec)
         m_structures.setShipPose(false, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false);
         return;
     }
-    // At the helm: the keys are the ship's (W / S the throttle lever, A / D the rudder, Space / Ctrl the height, X the brake).
+    // At the helm the keys are the ship's.
     GameShip::Input input;
     const Input& keys = Globals::input;
     const bool focused = keys.isWindowHasFocus() && Globals::ui.isViewportFocused() && !m_player.cameraDetached();
@@ -1158,14 +1026,13 @@ void GameMatch::tickShip(float deltaSec)
         input.throttle = (keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_W) ? 1.0f : 0.0f) - (keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_S) ? 1.0f : 0.0f);
         input.turn = (keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_A) ? 1.0f : 0.0f) - (keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_D) ? 1.0f : 0.0f);
         input.climb = (keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_SPACE) ? 1.0f : 0.0f) - (keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_LCTRL) ? 1.0f : 0.0f);
-        input.brake = keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_X); // (X is no landing key at the helm: MatchInput)
+        input.brake = keys.isKeyDown(SDL_Scancode::SDL_SCANCODE_X);
     }
     else if (m_piloting)
         input.piloted = true; // the window lost focus: the lever holds, nothing steers
     m_ship.tick(deltaSec, input, [this](float x, float z, float fallback) { return groundY(x, z, fallback); });
 
-    // THE STRUCTURES ON THE DECK follow it (and join the world when it has landed, leave it when it lifts off); the
-    // ship's body carries their boxes while it flies.
+    // The structures on the deck follow the ship; its body carries their boxes while it flies.
     m_structures.setShipPose(true, m_ship.position(), m_ship.rotation(), m_ship.landed());
     m_structures.tickShipStructures();
     if (m_structures.shipRevision() != m_shipBoxRevision)
@@ -1175,15 +1042,14 @@ void GameMatch::tickShip(float deltaSec)
         m_structures.shipColliderBoxes(boxes);
         m_ship.setStructureBoxes(boxes);
     }
-    if (m_ship.landed()) // THE HOME SITE: where it stands (the landing ghost snaps back to it)
+    if (m_ship.landed()) // the home site: where it stands
     {
         m_hasShipHome = true;
         m_shipHome = m_ship.landedPos();
         m_shipHomeTurns = m_ship.quarterTurns();
     }
 
-    // The own player on the deck goes with it; at the helm it is SEATED: put at the helm every tick (GamePlayer::setSeat),
-    // so nothing throws it off. A death unseats it (the respawn): that lets go of the helm.
+    // At the helm the player is seated every tick. A death unseats it, which lets go of the helm.
     if (!m_player.entity())
         return;
     if (m_piloting && m_helmSeated && !m_player.seated())
@@ -1223,13 +1089,11 @@ const char* GameMatch::shipLandingSite(const glm::vec3& at, int turns, glm::vec3
             high = glm::max(high, h);
             low = glm::min(low, h);
         }
-    // The deck top at the HIGHEST ground under it (no ground pokes through it); the hull may not hang in the air at the
-    // low side.
+    // Deck top at the highest ground; the hull may not hang in the air on the low side.
     if (high - low > GameShip::KeelDepth - 1.0f)
         return "too steep";
     outCentre = glm::vec3(centre.x, high + 0.05f, centre.z);
-    // Trees and rocks through the hull or the deck: one box per run of rows of the same width (a quarter turn keeps it
-    // axis aligned in the world).
+    // Trees and rocks through hull or deck: one box per run of rows of equal width.
     for (int row = 0; row < GameShip::DeckRows;)
     {
         const int half = GameShip::rowHalfTiles(row);
@@ -1266,7 +1130,7 @@ void GameMatch::toggleShipLanding()
         m_landPlacing = false;
         return;
     }
-    // The ghost starts in the home site's turn (so it snaps there), else in the ship's own.
+    // The ghost starts in the home's turn, else the ship's own.
     m_landPlacing = true;
     m_landPlaceTurns = m_hasShipHome ? m_shipHomeTurns : GameShip::quarterTurnsOf(m_ship.yaw());
     m_landCacheTurns = -1;
@@ -1291,7 +1155,7 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
             m_landPlaceTurns = (m_landPlaceTurns + (k == 0 ? 1 : 3)) & 3;
         m_landRotKeyWasDown[k] = down;
     }
-    // The crosshair on the TERRAIN (the ship's own deck never stops this aim).
+    // The crosshair on the terrain (the ship's deck never blocks this aim).
     const Ray ray = camera.screenToRay(Globals::ui.getViewportRect(), m_mousePos);
     constexpr float c_reach = 400.0f;
     const PhysicsWorld::RayHit hit = Globals::physics.castRayClosest(ray.origin, ray.dir * c_reach, PhysicsLayers::bit("Terrain"));
@@ -1300,16 +1164,16 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
         hud.setCounterText("Hint|Ship", "aim at the ground", glm::vec3(1.0f, 0.9f, 0.5f));
         return;
     }
-    // The ghost's centre is the deck's middle line under the crosshair (the origin is 1 m off it, on a tile corner).
+    // The ghost centre is the deck's middle line under the crosshair.
     const glm::quat rot = glm::angleAxis(GameShip::yawOfQuarterTurns(m_landPlaceTurns), glm::vec3(0.0f, 1.0f, 0.0f));
     glm::vec3 at = hit.point - rot * glm::vec3(GameShip::DeckCentreX, 0.0f, 0.0f);
     at = GameShip::snapCentre(at);
-    // THE HOME SITE pulls it (within 8 m, in the home's turn): back to the very same spot.
+    // The home site pulls the ghost within 8 m, in the home's turn.
     const bool home = m_hasShipHome && m_landPlaceTurns == m_shipHomeTurns
         && glm::length(glm::vec2(at.x - m_shipHome.x, at.z - m_shipHome.z)) < 8.0f;
     if (home)
         at = m_shipHome;
-    // The site test (one ray per deck tile): only when the snapped place or the turn changed.
+    // Site test (one ray per deck tile), only when the place or the turn changed.
     if (at.x != m_landCacheAt.x || at.z != m_landCacheAt.z || m_landPlaceTurns != m_landCacheTurns)
     {
         m_landCacheAt = at;
@@ -1317,12 +1181,11 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
         m_landCacheWhy = shipLandingSite(at, m_landPlaceTurns, m_landCacheCentre);
     }
     const char* why = m_landCacheWhy;
-    constexpr float c_viewRange = 300.0f; // from the ship: the ghost tests sites this far
+    constexpr float c_viewRange = 300.0f;
     const float distance = glm::length(glm::vec2(at.x - m_ship.position().x, at.z - m_ship.position().z));
     if (!why && distance > c_viewRange)
         why = "too far";
-    // OUT OF REACH: a good site farther than "Land distance (m)" (5 tiles) from the ship shows (yellow), but the ship
-    // does not land there - fly over it first. The landing's travel is no fast way to move the ship.
+    // A good site beyond the land distance shows yellow: fly closer first.
     const float reach = glm::max(Globals::settings.game.ship.landDistance, 2.0f);
     const bool outOfReach = !why && distance > reach;
     const glm::vec3 shown = why ? glm::vec3(at.x, hit.point.y, at.z) : m_landCacheCentre;
@@ -1342,7 +1205,7 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
 
 void GameMatch::drawShipFootprint(const glm::vec3& centre, int turns, uint32 color) const
 {
-    // The deck's outline (every tile edge with no deck tile beyond it), a hand over the ground, and the bow's line.
+    // Deck outline and the bow line.
     const glm::quat rot = glm::angleAxis(GameShip::yawOfQuarterTurns(turns), glm::vec3(0.0f, 1.0f, 0.0f));
     constexpr float c_tile = StructureSystem::GridCellSize;
     const glm::vec3 lift(0.0f, 0.3f, 0.0f);
@@ -1368,13 +1231,12 @@ void GameMatch::drawShipFootprint(const glm::vec3& centre, int turns, uint32 col
 void GameMatch::requestShipPlace(EStructureType type, const glm::vec3& local, int turn)
 {
     if (m_isClient)
-        return; // the ship is the authority's (a client sees none)
+        return;
     m_structures.queueShipPlaceRequest(type, local, (uint8)m_team, turn);
 }
 
 void GameMatch::drawShipGhost(EStructureType type, const glm::vec3& local, uint32 color) const
 {
-    // The footprint box on the deck, turned and tilted with the ship.
     const float half = StructureSystem::footprintCellsOf(type) * StructureSystem::GridCellSize * 0.5f;
     const float height = StructureSystem::spawnHeightOf(type) * 2.0f;
     const glm::vec3 corner[4] = { local + glm::vec3(-half, 0.0f, -half), local + glm::vec3(half, 0.0f, -half),
@@ -1399,7 +1261,7 @@ void GameMatch::updateShipHud()
         return;
     }
     if (m_piloting && m_landPlacing)
-        return; // updateLandPlacement writes the counter
+        return;
     if (m_piloting && m_shipNoteTimer > 0.0f && m_shipNote)
         hud.setCounterText("Hint|Ship", m_shipNote, glm::vec3(1.0f, 0.45f, 0.35f));
     else if (m_piloting && m_ship.grounded())
@@ -1415,7 +1277,7 @@ void GameMatch::updateShipHud()
         hud.setCounterText("Hint|Ship", text, m_ship.sailing() ? glm::vec3(0.5f, 0.75f, 1.0f) : glm::vec3(1.0f, 0.9f, 0.5f));
     }
     else if (m_ship.onDeck(m_player.bodyPos()))
-        hud.setCounterText("Hint|Ship", "F at the deck: pilot", glm::vec3(1.0f, 0.9f, 0.5f)); // on board (F with the crosshair on the deck)
+        hud.setCounterText("Hint|Ship", "F at the deck: pilot", glm::vec3(1.0f, 0.9f, 0.5f));
     else
         hud.removeCounter("Hint|Ship");
 }
@@ -1456,19 +1318,18 @@ void GameMatch::tickFollowers(float deltaSec)
                     bestSq = dSq;
                     leader = &l;
                 }
-        // THE RALLY FLAG (the own team's): it is the leader instead of the player.
+        // The rally flag replaces the player as leader.
         const bool rally = m_rallyActive && u->team == (uint8)m_team;
         if (!leader && !rally)
             continue; // no player of its team: its AI holds
         const glm::vec3 leaderPos = rally ? m_rallyPos : leader->pos;
-        // Its OWN place by the leader: a stable angle and radius from its address, so the group stands in a loose ring
-        // around the player (or the flag) instead of in one heap.
+        // A stable place per unit on a loose ring around the leader.
         const uint32 hash = (uint32)(reinterpret_cast<uintptr_t>(followers[i].get()) >> 4) * 2654435761u;
         const float angle = (float)(hash >> 8) / (float)(1u << 24) * glm::two_pi<float>();
         const float ring = 2.5f + (float)(hash & 3u) * 1.0f;
         const glm::vec3 place = clampToOpenGround(glm::vec3(leaderPos.x + std::cos(angle) * ring, 0.0f, leaderPos.z + std::sin(angle) * ring));
         const float leaderDist = glm::distance(glm::vec2(pos.x, pos.z), glm::vec2(leaderPos.x, leaderPos.z));
-        const bool hunting = u->hasTarget && !u->targetLocked; // the AI has an enemy: let it fight near the player (the flag)
+        const bool hunting = u->hasTarget && !u->targetLocked;
         const float placeDist = glm::distance(glm::vec2(pos.x, pos.z), glm::vec2(place.x, place.z));
         if (u->moveOrder && u->targetLocked)
         {
@@ -1483,8 +1344,7 @@ void GameMatch::tickFollowers(float deltaSec)
 void GameMatch::tickBaseHealing(float deltaSec)
 {
     ProfileScope scope("Base healing", EProfileCategory::Game);
-    // Own player only: health is OWNER-computed, so every instance heals its own capsule against
-    // its LOCAL structure mirror (clients hold the Bases through the GPl replay) - no sync needed.
+    // Own player only: health is owner-computed, so each instance heals its own capsule.
     if (m_settings.baseHealRate <= 0.0f || m_settings.baseHealRadius <= 0.0f || !m_player.entity())
         return;
     const glm::vec3 pos = m_player.bodyPos();
@@ -1502,10 +1362,7 @@ void GameMatch::tickBaseHealing(float deltaSec)
     }
 }
 
-// MEDIC STATIONS, the PLAYER half: every BUILT + POWERED own-team medic within "Medic heal radius"
-// heals the own capsule at "Medic heal/s" - HEALTH and the SHIELD BATTERY alike - on EVERY
-// instance against the local mirror (health/energy are owner-computed; `powered` reaches clients
-// through GSt). One heal per tick however many stations overlap. Units are the component's job.
+// Medic stations heal the own capsule, health and shield battery alike, on every instance.
 void GameMatch::tickMedicHealing(float deltaSec)
 {
     ProfileScope scope("Medic healing", EProfileCategory::Game);
@@ -1530,8 +1387,6 @@ void GameMatch::tickMedicHealing(float deltaSec)
                 break;
             }
     }
-    // (UNITS are healed by the station's own component update in the parallel pass - one spatial
-    // query per powered station, banked into the unit's heal inbox. Nothing to do here.)
 }
 
 // ---- the HUD and the windowed frame ----
@@ -1539,14 +1394,10 @@ void GameMatch::tickMedicHealing(float deltaSec)
 void GameMatch::updateHud()
 {
     GameHud& hud = Globals::gameHud;
-    // THE STATUS PANEL's entries are "Group|Label" (GameHudOverlay draws a group under its title); the group "Hint" is
-    // the hint lines at the top centre (the keys, why a placement fails: MatchInput, the ship).
-    // The player-facing names are the setting's: the staff's light (the shield battery), the carried stone (materials).
+    // Status panel entries are "Group|Label". The group "Hint" is the hint lines at the top centre.
     hud.setBar("Player|Health", m_player.health(), m_player.healthMax(), glm::vec3(0.9f, 0.25f, 0.2f));
     hud.setBar("Player|Staff light", m_player.energy(), m_player.energyMax(), glm::vec3(1.0f, 0.85f, 0.4f));
-    hud.setBar("Player|Stone", m_player.materials(), m_player.materialsMax(), glm::vec3(0.7f, 0.68f, 0.64f)); // carried inventory
-    // (Pressure, density and the shield radius are deliberately NOT counters: they read on the structure labels and the
-    // tweaks, and the panel is kept to what a player acts on.)
+    hud.setBar("Player|Stone", m_player.materials(), m_player.materialsMax(), glm::vec3(0.7f, 0.68f, 0.64f));
     hud.setBar("Light|Stored", m_structures.gridEnergy(), glm::max(m_structures.gridEnergyCapacity(), 1.0f),
         glm::vec3(1.0f, 0.9f, 0.3f));
     {
@@ -1555,8 +1406,7 @@ void GameMatch::updateHud()
         hud.setCounterText("Light|In / out per s", text, glm::vec3(1.0f, 0.9f, 0.3f));
     }
     {
-        // THE WORKERS: all of them (red, with the number it is short of, when production runs slow for want of houses
-        // with food), and what they do now, two kinds to a row. The breakdown is the authority's (a client has no walkers).
+        // Workers: the total (red when short of jobs) and what they do now. The breakdown is the authority's.
         const int jobs = m_structures.teamJobs((uint8)m_team), workers = m_structures.teamWorkers((uint8)m_team);
         const glm::vec3 plain(0.8f, 0.9f, 0.75f);
         char text[48];
@@ -1580,9 +1430,7 @@ void GameMatch::updateHud()
         }
     }
     {
-        // THE TEAM'S STOCKS: what its stores hold (the Storehouses, the Beacon, the Ammo stores - and the Ammo works' own
-        // buffer), not the buffers of the buildings that make or use a good. Munitions: + what is in the guns. Summed here
-        // from the structures' stores, which every instance has (GSt).
+        // The team's stocks, summed from the stores. Munitions include those in the guns.
         float wood = 0.0f, ammo = 0.0f, ammoInGuns = 0.0f;
         for (const StructureSystem::Ref& s : m_structures.structures())
         {
@@ -1614,7 +1462,6 @@ void GameMatch::updateHud()
         char clock[16];
         snprintf(clock, sizeof(clock), "%d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60);
         hud.setCounterText("World|Time", clock, glm::vec3(0.9f, 0.9f, 0.9f));
-        // The light rules: the sun is the wave clock.
         const float hours = Globals::settings.sky.timeOfDay;
         char sun[32];
         snprintf(sun, sizeof(sun), "%s %d  %02d:%02d", m_night ? "Night" : "Day", m_night ? m_nightIndex : m_nightIndex + 1,
@@ -1632,10 +1479,8 @@ void GameMatch::updateHud()
 
 void GameMatch::updateGameInput(const Camera& camera)
 {
-    // Grid keys first, then the active mode consumes the clicks. Requests queue here and are
-    // validated/applied in the authority tick. Whatever RMB the mode does NOT consume becomes a
-    // player MOVE ORDER below. The HOTBAR eats clicks over it: LMB on a slot activates it (same
-    // path as its key), and neither button reaches the world through the hotbar.
+    // Grid keys first, then the active mode consumes the clicks. Requests queue here and are applied in the
+    // authority tick. Unconsumed RMB becomes a move order. The hotbar eats clicks over it.
     ProfileScope modeScope("Game mode input", EProfileCategory::Game);
     updateModeSwitching();
     if (m_fTapPending)
@@ -1651,8 +1496,8 @@ void GameMatch::updateGameInput(const Camera& camera)
     }
     else
         Globals::gameHud.removeCounter("Hint|Flag");
-    m_frameBuildReason = "";  // a refused ghost below sets it (the HUD line)
-    m_frameBuildNote.clear(); // the Base's ghost and an area box below set it (the HUD line)
+    m_frameBuildReason = "";
+    m_frameBuildNote.clear();
     m_rmbConsumed = false;
     bool lmbEdge = m_placeClicked;
     bool rmbEdge = m_rmbClicked;
@@ -1660,8 +1505,7 @@ void GameMatch::updateGameInput(const Camera& camera)
     m_rmbClicked = false;
     if (const int button = Globals::gameHud.popupButtonAtScreenPos(m_mousePos); button >= 0)
     {
-        // The barracks' unit-type picker or a store's priority picker (drawn last frame over the selected building) eats
-        // clicks the same way the hotbar does.
+        // Picker popups eat clicks the way the hotbar does.
         if (const int sel = m_selectedId != 0 ? m_structures.structureIndexById(m_selectedId) : -1; lmbEdge && sel >= 0)
         {
             if (hasStorePriority(m_structures.structureType(sel)))
@@ -1681,7 +1525,7 @@ void GameMatch::updateGameInput(const Camera& camera)
         rmbEdge = false;
         m_rmbMoveDrag = false; // dragging a move order onto the hotbar ends it
     }
-    else if (const int tab = Globals::gameHud.tabAtScreenPos(m_mousePos); tab >= 0) // the build bar's page tabs
+    else if (const int tab = Globals::gameHud.tabAtScreenPos(m_mousePos); tab >= 0)
     {
         if (lmbEdge)
             activateTab(tab);
@@ -1689,8 +1533,7 @@ void GameMatch::updateGameInput(const Camera& camera)
         rmbEdge = false;
         m_rmbMoveDrag = false;
     }
-    // The build UI: a right click CLOSES it at once, whatever is armed or half done (setMode drops both). The
-    // item stays the page's last one, so Tab arms it again.
+    // A right click closes the build UI at once. The page keeps its last item.
     if (m_sandboxWorld && m_buildUi && rmbEdge)
     {
         setMode(EPlayerMode::Select);
@@ -1704,12 +1547,11 @@ void GameMatch::updateGameInput(const Camera& camera)
         updateLandPlacement(camera, confirmEdge, rmbEdge);
         return;
     }
-    // THE STAFF BEAM: LMB held in PLAY (the sandbox world, the build UI closed, Select mode) shines along the crosshair.
-    // The press still picks what is under the crosshair (a barracks, to set its unit type with the number keys).
+    // Staff beam: LMB held in PLAY shines along the crosshair; the press still picks what is under it.
     m_beamHeld = m_sandboxWorld && !m_buildUi && m_mode == EPlayerMode::Select && m_lmbDown && m_player.entity();
     if (m_beamHeld)
         m_beamDir = glm::normalize(glm::vec3(glm::inverse(camera.viewMatrix) * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f)));
-    refreshBuildHotbar(); // page + counts + highlight, every frame
+    refreshBuildHotbar();
 
     switch (m_mode)
     {
@@ -1717,26 +1559,19 @@ void GameMatch::updateGameInput(const Camera& camera)
     case EPlayerMode::Delete: updateDeleteMode(camera, confirmEdge); break;
     case EPlayerMode::Select: updateSelectMode(camera, confirmEdge, rmbEdge); break;
     }
-    m_lmbReleased = false; // a release the active mode did not consume (box select runs in Select
-                           // and in Build with nothing armed)
+    m_lmbReleased = false;
     showBuildReason(m_frameBuildReason);
     showBuildNote();
     updateShipHud();
 
-    // MOVE ORDER (RTS right-click): RMB ALWAYS moves the player. Cancelling rides along on the
-    // same press - disarming a ghost, dropping a Wall anchor or a picked link endpoint, or
-    // leaving a link tool all happen AND the capsule starts walking, because a cancel that also
-    // ate the movement felt like a dropped input.
-    // CTRL held on the press = UNITS ONLY: the selected units take the order and the player stays
-    // put (latched for the whole hold, so a held re-aim keeps excluding the capsule).
+    // RMB always moves the player; CTRL on the press orders the selected units only.
     if (!m_rmbDown)
         m_rmbMoveDrag = false;
     if (rmbEdge) // the sandbox world's player walks with WASD: RMB orders only the selected units
         m_rmbUnitsOnly = m_sandboxWorld || (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
     if (rmbEdge && !m_rmbConsumed)
     {
-        // Cables/crossings/solars are WALK-THROUGH - an RMB near one is a plain ground order,
-        // never a walk-to-its-face building order.
+        // Walk-through pieces take a plain ground order.
         int hover = hoveredStructure(camera);
         if (hover >= 0 && isWalkThrough(m_structures.structureType(hover)))
             hover = -1;
@@ -1755,13 +1590,12 @@ void GameMatch::updateGameInput(const Camera& camera)
         const glm::vec3 dest = clampToOpenGround(glm::vec3(moveGround.x, 0.0f, moveGround.z));
         if (!m_rmbUnitsOnly)
             m_player.setMoveTarget(dest);
-        orderSelectedUnits(dest, rmbEdge); // the selected units follow the same order (re-aimed while held; the lane wipe only on the press)
+        orderSelectedUnits(dest, rmbEdge);
     }
     if (m_player.hasMoveTarget()) // destination marker until the capsule arrives
         drawCircle(m_player.moveTarget() + glm::vec3(0.0f, 0.15f, 0.0f), 0.6f,
             packColor(glm::vec3(0.3f, 0.95f, 0.6f)), 16);
 
-    // Faint ring at the estimated equilibrium shield radius - compare it against the drawn bubble.
     const float shieldR = m_player.shieldRadius();
     if (shieldR > 0.05f)
         drawCircle(m_player.interpolatedPos(), shieldR, packColor(glm::vec3(0.3f, 0.8f, 1.0f)), 32);
@@ -1773,11 +1607,7 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
         return;
     ProfileScope scope("Game windowed", EProfileCategory::Game);
 
-    // DETACHED ("Game/Player/Detach camera"): main already ran the fly camera into `camera`; the
-    // follow camera and every game input stand down (LMB/WASD are the fly controls now). The
-    // listener-fed edges are still drained so no click lands the moment the tweak flips back.
-    // F3 flips that tweak: fly around, and the same key gives the view back to the player. The key also turns
-    // "Detach focus point" on, so the scene focus goes with the fly camera.
+    // Detached camera: the fly camera is running, so the follow camera and game input stand down. F3 toggles it.
     const bool flyKeyDown = Globals::input.isWindowHasFocus() && Globals::ui.isViewportFocused()
         && Globals::input.isKeyDown(SDL_Scancode::SDL_SCANCODE_F3);
     if (flyKeyDown && !m_flyKeyWasDown)
@@ -1791,8 +1621,7 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
     const bool detached = m_player.cameraDetached();
     if (m_sandboxWorld)
     {
-        // Crosshair aim: every cursor ray (placement, hover, picking) leaves through the viewport center. In the
-        // BUILD UI the cursor is free and m_mousePos is the cursor (the mouse listener), with no crosshair.
+        // Crosshair aim, except in the build UI where the cursor is free.
         if (!m_buildUi)
         {
             const Rect viewport = Globals::ui.getViewportRect();
@@ -1806,7 +1635,6 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
         if (!detached)
         {
             const PhysicsComponent* pc = m_player.entity() ? getComponent<PhysicsComponent>(m_player.entity()) : nullptr;
-            // At the helm the camera orbits the SHIP (its middle, a little up), far enough out to see all of it.
             const bool helm = m_piloting && m_ship.exists();
             m_camera.applyThirdPerson(camera, helm ? m_ship.toWorld(glm::vec3(0.0f, 6.0f, 4.0f)) : m_player.interpolatedPos(),
                 m_lookDelta, m_wheelAccum, pc && pc->body.isValid() ? &pc->body : nullptr,
@@ -1817,24 +1645,19 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
     else if (!detached)
     {
         Input& input = Globals::input;
-        // Camera yaw on the ARROW keys (Q/E belong to the grid hotkeys) + middle-drag.
+        // Arrow keys yaw the camera (Q/E are grid hotkeys).
         const float yawAxis = (input.isKeyDown(SDL_Scancode::SDL_SCANCODE_RIGHT) ? 1.0f : 0.0f)
                             - (input.isKeyDown(SDL_Scancode::SDL_SCANCODE_LEFT) ? 1.0f : 0.0f);
         m_camera.apply(camera, m_player.interpolatedPos(), deltaSec, yawAxis, m_dragDeltaX, m_wheelAccum);
     }
     m_dragDeltaX = 0.0f;
     m_wheelAccum = 0.0f;
-    // SCENE FOCUS = the player: sun cascades are nested spheres around it, picked by distance to it,
-    // the RTAO fade measures from it and the GI clipmap centres on it - not on the follow camera hanging
-    // in empty sky. With the camera detached the focus STAYS on the player (inspect its lighting from
-    // anywhere) unless "Detach focus point" is on too, which hands it to the fly camera.
+    // Scene focus is the player: the sun cascades, RTAO and GI centre on it. Detaching keeps it there unless "Detach focus point" is on.
     if (detached && m_player.focusDetached())
         Globals::rendererVK.clearSceneFocus();
     else
     {
-        // Player X/Z only, Y pinned at 1 m over the ground (the y = 0 plane, or the terrain under the player): a
-        // jump must not slide the shadow cascades, the RTAO falloff and the GI clipmap window up and down with the
-        // capsule.
+        // Player X/Z only, Y pinned to the ground: a jump must not slide the cascades.
         const glm::vec3 playerPos = m_player.interpolatedPos();
         Globals::rendererVK.setSceneFocus(glm::vec3(playerPos.x, groundY(playerPos.x, playerPos.z, playerPos.y - 0.8f) + 1.0f, playerPos.z));
     }
@@ -1852,8 +1675,7 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
     m_structures.drawDebug(m_mode == EPlayerMode::Build || m_buildUi, armedType(), m_selectedId);
     m_npcs.drawBeams(deltaSec); // ages the strikes, draws the melee hit lines (the turret's light: drawBeamLights, in update)
     {
-        // THE SOUND: what was posted and reported since the last windowed frame, heard from the player (the camera
-        // gives the direction; with the camera detached it is the ear too).
+        // Sound: what was posted since the last frame, heard from the player (or the camera when detached).
         GameSound::Frame sound;
         sound.camera = &camera;
         sound.ear = detached ? camera.position : m_player.interpolatedPos();
@@ -1866,8 +1688,7 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
     if (Globals::navSystem.debugMode() > 0)
     {
         ProfileScope navDrawScope("Nav debug draw", EProfileCategory::Game);
-        // Nav draws on the y = 0 plane (it knows no terrain): each line end goes up by the ground under it. One ground
-        // probe per 1 m square (a debug view: thousands of lines, so the probes are cached for this frame).
+        // Nav draws on y = 0: each line end is lifted to the ground (probes cached per metre square).
         oc::unordered_map<uint64, float> ground;
         const auto lift = [&](const glm::vec3& p)
         {
@@ -1882,8 +1703,7 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
             [&](const glm::vec3& a, const glm::vec3& b, uint32 color) { Globals::rendererVK.addDebugLine(lift(a), lift(b), color); });
     }
 
-    // Barracks unit routes (own team): line chain from the barracks through its waypoints, each
-    // with its destination circle - bright for the selected barracks, dim otherwise.
+    // Barracks routes (own team): bright for the selected barracks, dim otherwise.
     ProfileScope routesScope("Barracks routes", EProfileCategory::Game);
     for (int i = 0; i < m_structures.structureCount(); ++i)
     {
@@ -1901,9 +1721,7 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
             prev = p;
         }
     }
-    // House links (own team): a line from a linked house to its barracks, only while either end is selected (bright), or
-    // while a barracks or a house is on the build ghost (all links, dim). A selected house also shows its link radius, a
-    // selected constructor its build/repair reach.
+    // House links (own team), bright while an end is selected, dim while a barracks or house is armed.
     const int sel = m_structures.structureIndexById(m_selectedId);
     const EStructureType selType = sel >= 0 ? m_structures.structureType(sel) : EStructureType::Count;
     if (selType == EStructureType::Constructor)
@@ -1935,11 +1753,10 @@ void GameMatch::updateWindowed(Camera& camera, float deltaSec)
 
     routesScope.stop();
 
-    // The world labels are built on a JOB kicked at the end of the game tick (submitWorldLabels):
-    // this frame's final camera and viewport are captured here for it.
+    // The labels job (submitWorldLabels) reads this frame's camera and viewport captured here.
     m_labelsCamera = camera;
     {
-        const int hover = hoveredStructure(camera); // here, on the main thread: the job only reads the id
+        const int hover = hoveredStructure(camera);
         m_labelsHoverId = hover >= 0 ? m_structures.structureId(hover) : 0;
     }
     m_labelsViewport = Globals::ui.getViewportRect();

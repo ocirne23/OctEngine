@@ -13,46 +13,37 @@ import :EntityState;
 import :NetworkManagerState;
 import :NetworkManager;
 
-// Bump on ANY wire format change: the transport handshake denies mismatched protocol ids, so old
-// builds fail to connect instead of misparsing. GameNetVersion rides in Hello/Welcome purely so the
-// mismatch produces a readable log line when the protocolId was forgotten.
-constexpr uint32 GameProtocolId = 0x4F43534B; // batched Spawn/Despawn (u16 count + records)
-constexpr uint16 GameNetVersion = 16; // 16: GSt carries munitions, GMp only the PvP arena, LbS no co-op map
+// Bump on ANY wire format change (see WireFormat.md): the handshake denies mismatched protocol ids.
+constexpr uint32 GameProtocolId = 0x4F43534B;
+constexpr uint16 GameNetVersion = 16;
 
-// Engine-reserved event: Synced-flagged tweak values, server -> clients (full set at join +
-// re-broadcast on change). Intercepted in fireEventAttributed - never reaches scripts or the
-// game hook, and a client-sent copy is dropped (only clients APPLY it).
+// Engine-reserved event: Synced tweak values, server -> clients. Intercepted in fireEventAttributed, never reaches scripts.
 constexpr oc::string_view TweakSyncEventName = "OcTweakSync";
 
 enum class ENetMsg : uint8
 {
-    Hello = 1, // client -> server, ch2
-    Welcome,   // server -> client, ch2
-    Deny,      // server -> client, ch2
-    Snapshot,  // server -> client, ch0
-    Event,     // both directions, ch1
-    Spawn,       // server -> client, ch2 (ordered after Welcome): [u16 count] + records
-    Despawn,     // server -> client, ch2: [u16 count][varuint baseId x count]
-    Claim,       // owner client -> server, ch3
-    OwnerChange, // server -> client, ch2: [varuint netId][varuint ownerClientId] (per ENTITY, unlike Spawn's per-tree owner)
+    Hello = 1,
+    Welcome,
+    Deny,
+    Snapshot,
+    Event,
+    Spawn,
+    Despawn,
+    Claim,
+    OwnerChange,
 };
 
-// Bounds on a quantization range read off the wire. The sender declares its own live tweak values,
-// so a hostile or misconfigured peer can otherwise scale every decoded velocity in the message.
+// Bounds on a quantization range read off the wire: a peer declares its own live tweak values.
 constexpr float MinWireQuantizeRange = 1.0f;
 constexpr float MaxWireQuantizeRange = 1000.0f;
 
-constexpr size_t MaxEventNameLength = 64;  // event names; real ones are identifiers
-constexpr size_t MaxEventDataBytes = 1024; // payload cap: bounded so one event stays in one packet
-// type byte + senderClientId + senderNetId + name length + name + payload length (varints are <= 5B
-// at these magnitudes). Both caps are enforced before send, so a valid event always fits.
+constexpr size_t MaxEventNameLength = 64;
+constexpr size_t MaxEventDataBytes = 1024;
 constexpr size_t MaxEventMessageBytes = 1 + 5 + 5 + 5 + MaxEventNameLength + 5 + MaxEventDataBytes;
-// Events are reliable, so exceeding this would only fragment (correct, just more packets) - the
-// assert exists to make that a DECISION rather than something a grown header does behind our backs.
 static_assert(MaxEventMessageBytes <= netMaxSinglePacketMessage(NetHostConfig{}.maxPacketSize, true),
     "an event no longer fits one packet: raise maxPacketSize, lower the caps, or accept fragmenting");
-constexpr size_t MaxClients = 32;         // connection-slot cap: each accepted client costs a world
-                                          // replay + whatever the app spawns for it in onClientJoined
+// Connection-slot cap: each accepted client costs a world replay.
+constexpr size_t MaxClients = 32;
 static_assert(MaxClients <= NetMaxPeerSlots, "per-entity sentTick slots must cover every client");
 
 constexpr uint8 SnapshotFlag_Quantized = 1 << 0;
@@ -61,25 +52,13 @@ constexpr uint8 ChannelEvent = 1;
 constexpr uint8 ChannelSession = 2;
 constexpr uint8 ChannelClaim = 3;
 
-// ---- settings (Globals::settings.network: server send policy; correction thresholds live in NetSyncParams) --
-// Bound under their file-local names: references, so every use reads the live value.
-static float& s_snapshotHz = Globals::settings.network.snapshotHz;       // matches the physics fixed step
+// ---- Settings (server send policy; correction thresholds are in NetSyncParams) ----
+static float& s_snapshotHz = Globals::settings.network.snapshotHz;
 static bool&  s_quantize = Globals::settings.network.quantize;
-// Snapshots are UNRELIABLE, so an oversized one is DROPPED, not fragmented - this must stay under
-// the transport's single-packet budget, which is why the default must equal the derived cap.
+// Snapshots are unreliable: an oversized one is dropped, not fragmented. The default must match the single-packet cap.
 static int&   s_snapshotMaxBytes = Globals::settings.network.snapshotMaxBytes;
 static_assert(NetworkSettings{}.snapshotMaxBytes == int(netMaxSinglePacketMessage(NetHostConfig{}.maxPacketSize, true)) - 64,
     "the Network/Snapshot max bytes default no longer matches the transport's single-packet budget");
-// SNAPSHOT POLICY (per PEER - see sendSnapshotTick). An entity is due for a peer when it CHANGED
-// since that peer last received it (awake body, sleep edge, moved transform, flag or game-blob
-// change), thinned by the cadence of its distance TIER to that peer's own player: NEAR (< "Near
-// radius") every tick, MID (< "Mid radius", the sim LOD's outer tier) every "Mid every ticks",
-// FAR every "Far every ticks" - far units do move (the Game's far tick walks a wave in from the
-// spawn ring) and the client applies them directly while unselected (handleSnapshot), so it only
-// needs them roughly right until they cross its player's radius. KEYFRAMES repair lost packets:
-// an entity is re-sent unchanged on its tier's rotation, slowest for a SLEEPING body (nothing
-// moves it, so a lost sleep-edge record is the only thing to repair). A peer without a player
-// yet (joining) sees everything as far. Budget per peer per tick, near first, far capped.
 static int&   s_maxEntitiesPerTick = Globals::settings.network.maxEntitiesPerTick;
 static int&   s_keyframeEveryTicks = Globals::settings.network.keyframeEveryTicks;
 static float& s_nearRadius = Globals::settings.network.nearRadius;
@@ -89,63 +68,43 @@ static int&   s_farEveryTicks = Globals::settings.network.farEveryTicks;
 static int&   s_farKeyframeEveryTicks = Globals::settings.network.farKeyframeEveryTicks;
 static int&   s_asleepKeyframeEveryTicks = Globals::settings.network.asleepKeyframeEveryTicks;
 static int&   s_farMaxPerTick = Globals::settings.network.farMaxPerTick;
-// SPAWN STREAM flow control (server, per ready peer, per frame): records drained while the peer's
-// session channel holds fewer than "Queue target" reliable messages, at most "Records per frame".
-// The transport disconnects a peer past maxQueuedReliablePerChannel (1024) - the target keeps a
-// bulk stream far below that, and the per-frame cap bounds the receiving client's spawn work
-// (a replicated spawn is a real prefab instantiation on its main thread).
 static int&   s_spawnRecordsPerFrame = Globals::settings.network.spawnRecordsPerFrame;
 static int&   s_spawnQueueTarget = Globals::settings.network.spawnQueueTarget;
 static float& s_sendPosEpsilon = Globals::settings.network.sendPosEpsilon;
 static float& s_sendRotEpsilonDeg = Globals::settings.network.sendRotEpsilonDeg;
-static float& s_maxVel = Globals::settings.network.maxVel;       // velocity quantization range (m/s); sent per message so both ends agree
-static float& s_maxAngVel = Globals::settings.network.maxAngVel; // angular velocity quantization range (rad/s)
+static float& s_maxVel = Globals::settings.network.maxVel;
+static float& s_maxAngVel = Globals::settings.network.maxAngVel;
 static bool&  s_showStats = Globals::settings.network.showStats;
-// ECDH handshake + AES-128-GCM on every payload packet. Not a tweak: the transport reads it at
-// open() and it cannot change on a live host, and both ends must agree or the handshake denies.
-// Without it a peer is identified only by source address, so anyone able to forge one (trivial on a
-// shared LAN) can inject packets as another player. Costs +16 B/packet and well under 1% of a core.
+// ECDH handshake + AES-128-GCM on every payload packet. Both ends must agree or the handshake denies.
 static bool  s_encrypt = true;
 
-// Thinning limit, not a clock: claims fire on physics step boundaries (see send()), so this only
-// caps them lower and above the step rate never binds. The two ends need not agree - the
-// displacement budget is wall-clock, so an inflated rate buys nothing.
 static float& s_maxUpdateHz = Globals::settings.network.maxUpdateHz;
-static float& s_maxClaimSpeed = Globals::settings.network.maxClaimSpeed; // m/s the movement token bucket refills at (cap = half a second
-                                          // of it); must exceed the fastest LEGITIMATE motion, free fall included
-// How hard the server's twin chases an accepted claim (1/sec - 1/step closes the gap in one step).
-// It follows through the solver rather than being teleported onto the claim; see handleClaimMessage.
+static float& s_maxClaimSpeed = Globals::settings.network.maxClaimSpeed;
 static float& s_twinFollowGain = Globals::settings.network.twinFollowGain;
-static float& s_twinResyncDistance = Globals::settings.network.twinResyncDistance; // past this the follow can't close it: hard teleport
-static float& s_maxClaimVelocity = Globals::settings.network.maxClaimVelocity;     // cap on the claimed linear velocity magnitude
-static float& s_maxClaimAngVel = Globals::settings.network.maxClaimAngVel;         // ...and angular (rad/s); both applied on every accept path
-static float& s_claimTeleportCap = Globals::settings.network.claimTeleportCap;     // hard displacement cap regardless of elapsed time
-static bool&  s_claimPathRaycast = Globals::settings.network.claimPathRaycast;     // reject claims whose path crosses world geometry
-static int&   s_forcedTicks = Globals::settings.network.forcedTicks;               // snapshot ticks the owner stays force-corrected after a rejection
-static float& s_claimReanchorRadius = Globals::settings.network.claimReanchorRadius; // a claim this close to the twin's CURRENT state always accepts (guaranteed rejection recovery)
-static int&   s_claimRedundancy = Globals::settings.network.claimRedundancy;       // past claims carried in EVERY packet (<= ring capacity 8): a claim survives unless this many consecutive packets drop
-// Claim passthrough: re-emit an accepted claim extrapolated this far forward along its velocity,
-// cancelling the hold until the next snapshot tick. Must stay CONSTANT - a varying, arrival-phase
-// dependent shift is what makes remote motion pulse. Higher = prediction, and overshoot on turns.
+static float& s_twinResyncDistance = Globals::settings.network.twinResyncDistance;
+static float& s_maxClaimVelocity = Globals::settings.network.maxClaimVelocity;
+static float& s_maxClaimAngVel = Globals::settings.network.maxClaimAngVel;
+static float& s_claimTeleportCap = Globals::settings.network.claimTeleportCap;
+static bool&  s_claimPathRaycast = Globals::settings.network.claimPathRaycast;
+static int&   s_forcedTicks = Globals::settings.network.forcedTicks;
+static float& s_claimReanchorRadius = Globals::settings.network.claimReanchorRadius;
+static int&   s_claimRedundancy = Globals::settings.network.claimRedundancy;
+// Claim passthrough shift must stay constant: a varying, arrival-phase dependent shift makes remote motion pulse.
 static float& s_ownerPredictTicks = Globals::settings.network.ownerPredictTicks;
 
-// proximity ownership transfer (server): a server-owned dynamic body near a client's PRIMARY owned
-// body transfers to that client (its physics then drives the object, claims-validated); it reverts
-// once outside the release radius for the delay. Release > transfer = hysteresis, no flapping.
 static bool&  s_transferEnabled = Globals::settings.network.transferEnabled;
 static float& s_transferRadius = Globals::settings.network.transferRadius;
 static float& s_releaseRadius = Globals::settings.network.releaseRadius;
 static float& s_releaseDelaySec = Globals::settings.network.releaseDelaySec;
-static float& s_arbitrateSec = Globals::settings.network.arbitrateSec; // player-vs-player contact: how long both primaries stay server-arbitrated (refreshed per contact)
-static float& s_contestSec = Globals::settings.network.contestSec;     // object touched by two DISTINCT clients within this window = contested -> server-owned until it decays
+static float& s_arbitrateSec = Globals::settings.network.arbitrateSec;
+static float& s_contestSec = Globals::settings.network.contestSec;
 
-// Every wire float passes this before reaching physics or a transform: NaN defeats the plausibility
-// gate silently, since every comparison against it is false ("not greater than the cap").
+// Every wire float passes this before reaching physics or a transform: NaN defeats the plausibility gate silently.
 static bool isFinite(float v) { return std::isfinite(v); }
 static bool isFinite(const glm::vec3& v) { return isFinite(v.x) && isFinite(v.y) && isFinite(v.z); }
 static bool isFinite(const glm::quat& q) { return isFinite(q.x) && isFinite(q.y) && isFinite(q.z) && isFinite(q.w); }
 
-// wire quaternions must also be UNIT - box3d builds a rotation matrix from it
+// Wire quaternions must also be unit length: box3d builds a rotation matrix from them.
 static bool sanitizeRotation(glm::quat& q)
 {
     if (!isFinite(q))
@@ -163,8 +122,6 @@ static float quatAngleDeg(const glm::quat& a, const glm::quat& b)
     return glm::degrees(2.0f * glm::acos(d));
 }
 
-// Smallest-three quaternion packing: 2-bit largest-component index + 3x10-bit snorm over
-// [-1/sqrt2, 1/sqrt2] (the largest component is >= the others, so the rest fit that range).
 static uint32 packQuat(const glm::quat& q)
 {
     const float comps[4] = { q.x, q.y, q.z, q.w };
@@ -172,7 +129,7 @@ static uint32 packQuat(const glm::quat& q)
     for (uint32 i = 1; i < 4; ++i)
         if (glm::abs(comps[i]) > glm::abs(comps[largest]))
             largest = i;
-    const float sign = comps[largest] < 0.0f ? -1.0f : 1.0f; // q and -q are the same rotation
+    const float sign = comps[largest] < 0.0f ? -1.0f : 1.0f;
     constexpr float invSqrt2 = 0.70710678f;
     uint32 packed = largest << 30;
     uint32 shift = 0;
@@ -228,7 +185,6 @@ void NetworkManager::initialize()
     ProfileScope scope("NetworkManager::initialize", EProfileCategory::Network);
     m_initialized = true;
 
-    // live-editable transport link simulation (outgoing packets): the host keeps its own copy, which open() resets
     const NetworkSettings& settings = Globals::settings.network;
     Tweak::onChange(settings.simPacketLoss, this, [this] { applyLinkSim(); });
     Tweak::onChange(settings.simLatencyMs, this, [this] { applyLinkSim(); });
@@ -275,7 +231,6 @@ bool NetworkManager::startClient(const oc::string& address, uint16 defaultPort)
     NetAddress addr = NetAddress::fromString(address);
     if (!addr.isValid())
     {
-        // not a dotted quad: treat as hostname[:port]
         const size_t colon = address.rfind(':');
         oc::string host = address;
         uint16 port = defaultPort;
@@ -303,7 +258,7 @@ bool NetworkManager::startClient(const oc::string& address, uint16 defaultPort)
         return false;
     }
     applyLinkSim();
-    m_serverAddress = addr; // kept for auto-reconnect
+    m_serverAddress = addr;
     m_serverPeer = m_host.connect(addr);
     m_role = ENetRole::Client;
     Log::info("Network: CLIENT connecting to " + addr.toString()
@@ -339,8 +294,7 @@ void NetworkManager::receive(double deltaSec)
     ProfileScope scope("NetworkManager::receive", EProfileCategory::Network);
     m_netTime += deltaSec;
 
-    // publish this frame's locally-owned body positions for the interaction grace (see the accessor);
-    // rebuilt before the entity pass so the parallel component updates read a stable snapshot
+    // Rebuilt before the entity pass, so the parallel component updates read a stable snapshot.
     m_localOwnedBodyPositions.clear();
     if (m_role == ENetRole::Client && m_localClientId != 0)
     {
@@ -355,10 +309,7 @@ void NetworkManager::receive(double deltaSec)
         }
     }
 
-    // cap the dt fed to the transport: the first frame after a long init (multi-second asset/model
-    // loads) or a debugger pause arrives with SECONDS of deltaSec, and Time::update has no clamp -
-    // uncapped it advances the transport clock past the 5s handshake/receive timeouts in ONE step,
-    // failing the connection before the buffered replies are even drained
+    // Cap the dt fed to the transport: an uncapped long frame would pass the 5 s handshake timeouts in one step.
     m_host.update(glm::min(deltaSec, 0.5));
     for (NetEvent& evt : m_host.takeEvents())
     {
@@ -375,7 +326,7 @@ void NetworkManager::receive(double deltaSec)
             break;
 
         case ENetEventType::Disconnected:
-            // NetPeerIds recycle: drop every bit of per-peer state the moment the peer dies
+            // NetPeerIds recycle: drop all per-peer state on disconnect.
             oc::erase(m_readyPeers, evt.peer);
             if (const auto streamIt = m_peerStreams.find(evt.peer); streamIt != m_peerStreams.end())
             {
@@ -387,12 +338,10 @@ void NetworkManager::receive(double deltaSec)
                 Log::warning(oc::string("Network: disconnected from server (") + disconnectReasonName(evt.reason) + ")");
                 m_serverPeer = InvalidNetPeerId;
                 m_localClientId = 0;
-                m_preWelcomeEvents.clear(); // stale parked events must not replay into a new session
+                m_preWelcomeEvents.clear();
                 if (m_onServerLost)
-                    m_onServerLost(); // the App may shut us down NEXT frame - the reconnect below is then moot
-                // auto-reconnect: heals startup-time handshake failures and server restarts alike;
-                // a failed attempt takes connectTimeoutSec to report, which self-paces the retries.
-                // The re-handshake re-runs Hello->Welcome and the world replay is idempotent.
+                    m_onServerLost();
+                // Auto-reconnect. The world replay after Welcome is idempotent.
                 if (m_serverAddress.isValid())
                 {
                     Log::info("Network: reconnecting to " + m_serverAddress.toString());
@@ -407,17 +356,15 @@ void NetworkManager::receive(double deltaSec)
                     const uint32 clientId = it->second;
                     m_peerClients.erase(it);
                     {
-                        // everything the client held through proximity transfer reverts to the server
-                        // (its primaries are torn down by the app's onClientLeft right after)
                         const std::lock_guard<std::mutex> lock(m_entityMutex);
-                        m_transferredScratch = m_transferredIds; // transferOwnership edits the list
+                        m_transferredScratch = m_transferredIds;
                         for (const uint32 netId : m_transferredScratch)
                             if (const auto eit = m_entities.find(netId); eit != m_entities.end()
                                 && eit->second.comp->ownerClientId == clientId && eit->second.comp->state->transferredOwnership)
                                 transferOwnership(netId, eit->second.comp, 0);
                     }
                     if (m_onClientLeft)
-                        m_onClientLeft(clientId); // main thread: teardown of per-player entities is safe here
+                        m_onClientLeft(clientId);
                 }
             }
             break;
@@ -500,8 +447,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
             m_host.disconnect(peer);
             break;
         }
-        // slot cap: accepting a client costs a full world replay plus whatever the app spawns for it
-        // (a player body), and nothing else bounds how many connections one attacker opens
+        // Slot cap: nothing else bounds how many connections one attacker opens.
         if (!oc::contains(m_peerClients, peer) && m_peerClients.size() >= MaxClients)
         {
             Log::warning("Network: refusing client, server full (" + oc::to_string(MaxClients) + ")");
@@ -515,9 +461,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
         }
         if (oc::find(m_readyPeers.begin(), m_readyPeers.end(), peer) == m_readyPeers.end())
             m_readyPeers.push_back(peer);
-        // duplicate Hello from an already-ready peer (the reliable channel dedups packets, so only a
-        // misbehaving client sends two): resend the Welcome with the EXISTING id and do nothing else -
-        // minting a fresh id would leak the old one and fire onClientJoined again (a second player)
+        // A duplicate Hello resends the Welcome with the EXISTING id. A fresh id would fire onClientJoined again.
         if (const auto existing = m_peerClients.find(peer); existing != m_peerClients.end())
         {
             uint8 dupBuffer[32];
@@ -531,7 +475,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
             break;
         }
         const uint32 clientId = m_nextClientId++;
-        m_peerClients[peer] = clientId; // stable per connection - peer ids recycle, clientIds don't
+        m_peerClients[peer] = clientId;
         uint8 buffer[32];
         NetWriter writer(buffer);
         writer.write<uint8>(uint8(ENetMsg::Welcome));
@@ -541,11 +485,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
         writer.writeVarUInt(clientId);
         assert(!writer.overflowed());
         m_host.send(peer, writer.data(), ENetDelivery::Reliable, ChannelSession);
-        // the networked world arrives HERE: every live spawn record is OWED to the peer, drained
-        // by send() under flow control, ordered after the Welcome on the same channel (overlap with
-        // this frame's pending announces is harmless - the client spawn is idempotent). Ownership
-        // that diverged from a record (proximity transfers) rides as OwnerChange right behind that
-        // record's batch - see drainSpawnStreams.
+        // Every live spawn record is owed to the peer and drained by send() under flow control, after the Welcome.
         {
             PeerStream& stream = m_peerStreams[peer];
             stream = {};
@@ -553,9 +493,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
             for (const auto& [baseId, record] : m_dynamicSpawns)
                 if (!record.path.empty())
                     stream.owedSpawns.push_back(baseId);
-            // snapshot slot: the first free one (MaxClients bounds the ready set, so one exists);
-            // its per-entity sentTick is zeroed so nothing is considered "already sent" to a peer
-            // that reused a departed one's slot
+            // Zeroed sentTick: a reused slot must not treat old entities as already sent.
             uint8 slot = 0;
             while (slot < NetMaxPeerSlots && (m_peerSlotMask & (1u << slot)))
                 ++slot;
@@ -567,8 +505,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
             for (const auto& [netId, replicated] : m_entities)
                 replicated.comp->state->server.sentTick[slot] = 0;
         }
-        // Synced tweak values ride the same ordered channel: the joiner starts with the server's
-        // gameplay configuration instead of its own local defaults.
+        // Synced tweak values ride the same ordered channel.
         {
             oc::vector<oc::vector<uint8>> chunks;
             TweakRegistry::get().packSynced(chunks);
@@ -578,7 +515,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
         Log::info("Network: client " + oc::to_string(clientId) + " ready (" + oc::to_string(m_readyPeers.size())
             + " total, " + oc::to_string(m_dynamicSpawns.size()) + " spawns queued for replay)");
         if (m_onClientJoined)
-            m_onClientJoined(clientId); // after the replay: per-player spawns arrive via this frame's announce
+            m_onClientJoined(clientId);
         break;
     }
     case ENetMsg::Welcome:
@@ -591,11 +528,7 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
         const uint32 clientId = uint32(reader.readVarUInt());
         if (reader.overflowed())
             break;
-        // a (re)connect rebuilds the replicated world from the replay that follows this Welcome:
-        // drop everything left from a previous session - stale ghosts would linger unsynced, and
-        // after a SERVER restart its fresh id counter would collide with our old ids, splattering
-        // snapshots/ownership onto the wrong entities. No-op on the first connect (registry empty).
-        // Roots collected under the lock, destroyed outside it (the destroy cascade unregisters).
+        // Drop the replicated world of any previous session: after a server restart its ids would collide with ours.
         {
             oc::vector<Entity*> staleRoots;
             {
@@ -615,11 +548,11 @@ void NetworkManagerState::handleSessionMessage(NetPeerId peer, NetReader& reader
                 Globals::world.removeRootEntity(root);
             m_claimRings.clear();
         }
-        m_localClientId = clientId; // what makes authority() == LocalOwner resolve for our entities
-        m_serverSnapshotHz = glm::clamp(snapshotHz, 1.0f, 240.0f); // the interp playback clock runs in the server's tick units
+        m_localClientId = clientId;
+        m_serverSnapshotHz = glm::clamp(snapshotHz, 1.0f, 240.0f);
         Log::info("Network: welcomed by server as client " + oc::to_string(clientId) + " (version "
             + oc::to_string(version) + ", " + oc::to_string(snapshotHz) + " Hz, tick " + oc::to_string(serverTick) + ")");
-        // Events that raced ahead of this Welcome on their own channel replay now, in arrival order.
+        // Events that raced ahead of the Welcome (own channel) replay now.
         for (const oc::vector<uint8>& pending : oc::exchange(m_preWelcomeEvents, {}))
             handleEventMessage(m_serverPeer, pending);
         break;
@@ -640,8 +573,7 @@ void NetworkManagerState::handleSpawnMessage(NetReader& reader)
     const uint16 count = reader.read<uint16>();
     if (reader.overflowed())
         return;
-    // a bad record is skipped, not the batch: every field is read before any validation, so the
-    // reader stays aligned on the next record - only exhausting the message ends the loop
+    // A bad record is skipped, not the batch: each record is fully read before validation.
     for (uint16 i = 0; i < count; ++i)
         if (!spawnReplicatedRecord(reader))
             break;
@@ -652,7 +584,7 @@ bool NetworkManagerState::spawnReplicatedRecord(NetReader& reader)
     const uint32 baseId = uint32(reader.readVarUInt());
     const uint32 count = uint32(reader.readVarUInt());
     const uint32 ownerClientId = uint32(reader.readVarUInt());
-    const oc::string path(reader.readString()); // copied: the spawn below outlives the packet buffer
+    const oc::string path(reader.readString());
     const glm::vec3 pos = reader.read<glm::vec3>();
     const glm::quat rot = reader.read<glm::quat>();
     const float scale = reader.read<float>();
@@ -666,14 +598,13 @@ bool NetworkManagerState::spawnReplicatedRecord(NetReader& reader)
         return true;
     if (!isFinite(linVel) || !isFinite(angVel))
         return true;
-    // wire values, so cap them: a hostile server must not launch bodies at absurd speeds
+    // Cap wire velocities: a hostile server must not launch bodies at absurd speeds.
     const float linSpeed = glm::length(linVel), angSpeed = glm::length(angVel);
     if (linSpeed > 200.0f)
         linVel *= 200.0f / linSpeed;
     if (angSpeed > 100.0f)
         angVel *= 100.0f / angSpeed;
-    // the path goes to the asset loader, so keep it inside Assets/: a hostile server must not be
-    // able to aim a client's file reads anywhere on its disk
+    // The path goes to the asset loader: keep it inside Assets/.
     if (path.size() > 256 || path.find("..") != oc::string::npos || path.find(':') != oc::string::npos
         || path.front() == '/' || path.front() == '\\')
     {
@@ -683,10 +614,9 @@ bool NetworkManagerState::spawnReplicatedRecord(NetReader& reader)
     {
         const std::lock_guard<std::mutex> lock(m_entityMutex);
         if (oc::contains(m_entities, baseId))
-            return true; // duplicate (late-joiner replay overlapping the frame's announce) - idempotent by design
+            return true;
     }
-    // spawn the same prefab locally with the server's ids forced onto its NetworkComponents in tree
-    // order; main thread, before the entity pass, same context handleEntityChange spawns from
+    // Spawn with the server's ids forced onto the NetworkComponents in tree order (main thread).
     m_incomingSpawnBase = baseId;
     m_incomingSpawnCount = count;
     m_incomingSpawnCursor = 0;
@@ -694,7 +624,7 @@ bool NetworkManagerState::spawnReplicatedRecord(NetReader& reader)
     const Transform transform(pos, scale, rot);
     EntityPtr spawned = path.find('.') != oc::string::npos
         ? Globals::world.spawnAssetFile(path, transform, true)
-        : Globals::world.spawn(path, transform); // record carried a prefab NAME, not a file path
+        : Globals::world.spawn(path, transform);
     const uint32 registered = m_incomingSpawnCursor;
     m_incomingSpawnBase = m_incomingSpawnCount = m_incomingSpawnCursor = 0;
     m_incomingSpawnOwner = 0;
@@ -706,8 +636,7 @@ bool NetworkManagerState::spawnReplicatedRecord(NetReader& reader)
     if (registered != count)
         Log::warning("Network: replicated '" + path + "' registered " + oc::to_string(registered)
             + " NetworkComponents, server announced " + oc::to_string(count) + " (asset mismatch?)");
-    // The announced launch velocities start the local twin moving like the original (a projectile
-    // flies instead of dropping from rest). Main thread pre-physics - direct setters sanctioned.
+    // Launch velocities start the twin moving like the original (main thread, pre-physics).
     if (PhysicsComponent* pc = getComponent<PhysicsComponent>(spawned.get());
         pc && pc->bodyType == EPhysicsBodyType::Dynamic && pc->body.isValid())
     {
@@ -737,7 +666,7 @@ void NetworkManagerState::handleDespawnMessage(NetReader& reader)
                 entity = it->second.entity;
         }
         if (entity)
-            Globals::world.removeRootEntity(entity); // drops the world's ref; the destroy cascade unregisters the ids
+            Globals::world.removeRootEntity(entity);
     }
 }
 
@@ -745,24 +674,21 @@ void NetworkManager::setOwner(Entity& root, uint32 clientId)
 {
     if (m_role != ENetRole::Server)
         return;
-    // ownership is whole-tree: every NetworkComponent below the root follows the same client
     const oc::function<void(Entity&)> apply = [&](Entity& entity)
     {
         if (NetworkComponent* comp = getComponent<NetworkComponent>(&entity))
         {
             comp->ownerClientId = clientId;
-            comp->state->server.lastAcceptedClaimSeq = 0; // next claim seeds the validation anchor
-            comp->state->server.claimStreamSeq = 0;       // don't pass a previous owner's claims through
-            trackPrimary(comp->netId);                    // a transfer source from now on
+            comp->state->server.lastAcceptedClaimSeq = 0;
+            comp->state->server.claimStreamSeq = 0;
+            trackPrimary(comp->netId);
         }
         if (SceneComponent* scene = getComponent<SceneComponent>(&entity))
             for (const EntityPtr& child : scene->children)
                 apply(*child);
     };
     apply(root);
-    // stamp the spawn record so the Spawn message carries the owner. The root grouping map lives
-    // only until this frame's send() - setOwner must be called in the spawn's own frame (live
-    // ownership TRANSFER after the announce needs its own message, future work)
+    // The root grouping map lives only until send(): call setOwner in the spawn's own frame.
     if (const auto it = m_dynamicRootIds.find(&root); it != m_dynamicRootIds.end())
         m_dynamicSpawns[it->second].ownerClientId = clientId;
     else
@@ -770,11 +696,7 @@ void NetworkManager::setOwner(Entity& root, uint32 clientId)
             + "' after its spawn was announced - clients will not learn the ownership");
 }
 
-// ---- GAME BLOB: GameUnitComponent state riding the entity sync. Snapshot records (server ->
-// clients) and claim packets (owner -> server) append these 5 bytes whenever the entity carries
-// the component, so units AND player capsules (puppets) sync shields/teams/materials through the
-// ONE per-entity stream - no separate game event. Layout: healthFrac u8, energyFrac u8, emitter
-// output u8 (over 0..8), materialsFrac u8, flags u8 (bit0 collapsed, bits 4-6 team).
+// ---- Game blob (GameUnit state on the entity sync; layout in Game/Sync.md) ----
 constexpr float GameBlobOutputRange = 8.0f;
 constexpr size_t GameBlobBytes = 5;
 
@@ -795,12 +717,7 @@ static bool packGameStateBlob(Entity* entity, uint8 out[GameBlobBytes])
     return true;
 }
 
-// Which parts of the blob the receiver adopts, by direction:
-// * applyShield - health/battery/output. Off on the RECEIVING OWNER: it computes its own.
-// * applyMaterials / applyTeam - server-authoritative, so a snapshot (server -> anyone, the owner
-//   INCLUDED) always applies them while a claim (owner -> server) never does: a client must not
-//   be able to mint its own inventory, nor re-team its twin's field into the enemy's bubbles.
-//   Both apply independently of applyShield - an owner still learns the team the server gave it.
+// Materials and team are server-authoritative: a claim never applies them, or a client could mint its own inventory.
 static void applyGameStateBlob(Entity* entity, const uint8 blob[GameBlobBytes],
     bool applyShield, bool applyMaterials, bool applyTeam)
 {
@@ -816,17 +733,15 @@ static void applyGameStateBlob(Entity* entity, const uint8 blob[GameBlobBytes],
         unit->team = (blob[4] >> 4u) & 7u;
         if (hasEmitter)
             fc->emitter.setTeam(unit->team);
-        GameUnitComponent::applyTeamTint(*entity); // idempotent: the client's own side reads green
+        GameUnitComponent::applyTeamTint(*entity);
     }
     if (!applyShield)
         return;
     unit->health = blob[0] / 255.0f * unit->healthMax;
     unit->energy = blob[1] / 255.0f * unit->energyMax;
     unit->collapsed = (blob[4] & 1u) != 0;
-    if (hasEmitter) // the remote bubble renders the true drain/collapse state
+    if (hasEmitter)
     {
-        // A UNIT's collapsed bubble goes to 0 (GameUnitComponent::tickField shrinks an emptied bubble over a short time,
-        // and the output carries that); a player's collapsed shield keeps its 0.01 floor and its own look.
         const float synced = blob[2] / 255.0f * GameBlobOutputRange;
         fc->emitter.setOutput(unit->puppet ? glm::max(synced, 0.01f) : synced);
         if (!unit->puppet)
@@ -836,8 +751,7 @@ static void applyGameStateBlob(Entity* entity, const uint8 blob[GameBlobBytes],
 
 void NetworkManagerState::sendClaims()
 {
-    // every packet carries the ring's full recent history: a claim only vanishes if ClaimRedundancy
-    // consecutive packets drop, without any reliable-channel head-of-line stall
+    // Every packet carries the ring's recent history (redundancy, no reliable-channel stall).
     const std::lock_guard<std::mutex> lock(m_entityMutex);
     for (const auto& [netId, replicated] : m_entities)
     {
@@ -850,10 +764,7 @@ void NetworkManagerState::sendClaims()
         const bool dynamicBody = physics && physics->bodyType == EPhysicsBodyType::Dynamic && physics->body.isValid();
         if (dynamicBody)
         {
-            // claim-side twin of the snapshot sleep policy: every tick while awake, ONE final
-            // rest-pose claim on the awake->asleep edge, then silence - an owned-but-settled object
-            // costs nothing upstream (sleepDirty serves both policies: the server uses it for
-            // snapshots, the owning client here - different processes, never the same entity role)
+            // Every tick while awake, one final rest-pose claim on the awake->asleep edge, then silence.
             if (physics->body.isAwake())
                 comp->state->sleepDirty = true;
             else if (comp->state->sleepDirty)
@@ -868,8 +779,7 @@ void NetworkManagerState::sendClaims()
         record.input = comp->state->input;
         if (dynamicBody)
         {
-            // the raw stepped pose, not the interpolated render pose - that one trails the sim by
-            // up to a step, and smoothing belongs on the observer's playback buffer
+            // The raw stepped pose: the render pose trails the sim by up to a step.
             record.pos = physics->body.getPosition();
             record.rot = physics->body.getRotation();
             record.linVel = physics->body.getLinearVelocity();
@@ -885,13 +795,9 @@ void NetworkManagerState::sendClaims()
         ring.newestSeq = seq;
         ring.validCount = glm::min(ring.validCount + 1, ClaimRedundancy);
 
-        // compact wire form: rot/velocities quantized like snapshots (the live-tweakable ranges ride
-        // in the packet so the server always decodes with what we encoded), and `look` is sent ONCE
-        // per packet (temporally it barely changes across the redundancy window)
         const uint32 count = glm::min(ring.validCount, uint32(glm::clamp(s_claimRedundancy, 1, int(ClaimRedundancy))));
         const float maxVel = glm::max(1.0f, s_maxVel);
         const float maxAngVel = glm::max(1.0f, s_maxAngVel);
-        // owner-computed game state (the player capsule's shield) rides once per packet, like look
         uint8 gameBlob[GameBlobBytes];
         const bool hasGame = packGameStateBlob(entity, gameBlob);
         uint8 buffer[1024];
@@ -906,7 +812,7 @@ void NetworkManagerState::sendClaims()
             writer.write<float>(maxVel);
             writer.write<float>(maxAngVel);
         }
-        for (uint32 i = 0; i < count; ++i) // oldest -> newest
+        for (uint32 i = 0; i < count; ++i)
         {
             const ClaimRecord& rec = ring.records[(seq - count + 1 + i) % ClaimRedundancy];
             writer.write<uint32>(rec.input.buttons);
@@ -925,7 +831,7 @@ void NetworkManagerState::sendClaims()
                 writer.write(rec.angVel);
             }
         }
-        writer.write(record.input.look); // newest look, applied to every record server-side
+        writer.write(record.input.look);
         if (hasGame)
             for (size_t c = 0; c < GameBlobBytes; ++c)
                 writer.write<uint8>(gameBlob[c]);
@@ -938,7 +844,7 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
 {
     const auto peerIt = m_peerClients.find(peer);
     if (peerIt == m_peerClients.end())
-        return; // not past the handshake
+        return;
     const uint32 senderClientId = peerIt->second;
 
     const uint32 netId = uint32(reader.readVarUInt());
@@ -949,9 +855,9 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
         return;
     const bool quantized = (claimFlags & 1) != 0;
     const bool hasGame = (claimFlags & 2) != 0;
-    float maxVel = s_maxVel;       // only read (and only used) when the payload is quantized
+    float maxVel = s_maxVel;
     float maxAngVel = s_maxAngVel;
-    if (quantized) // the owner encoded with ITS live ranges; decode with the same
+    if (quantized)
     {
         maxVel = glm::clamp(reader.read<float>(), MinWireQuantizeRange, MaxWireQuantizeRange);
         maxAngVel = glm::clamp(reader.read<float>(), MinWireQuantizeRange, MaxWireQuantizeRange);
@@ -968,10 +874,8 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
         }
     }
     if (!comp || comp->ownerClientId != senderClientId)
-        return; // unknown entity, or a client claiming something it doesn't own (spoof) - drop
+        return;
 
-    // parse everything first: `look` rides once at the tail (it barely changes over the redundancy
-    // window) and applies to every record
     struct ParsedClaim
     {
         NetInputState input;
@@ -981,7 +885,7 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
         glm::vec3 angVel;
     };
     ParsedClaim claims[ClaimRedundancy];
-    for (uint32 i = 0; i < count; ++i) // oldest -> newest
+    for (uint32 i = 0; i < count; ++i)
     {
         ParsedClaim& claim = claims[i];
         claim.input.buttons = reader.read<uint32>();
@@ -1007,16 +911,13 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
             gameBlob[c] = reader.read<uint8>();
     if (reader.overflowed() || !isFinite(look))
         return;
-    // The owner's self-computed game state (its shield) lands on the twin regardless of how the
-    // pose claims fare - it is display/team state, and this replaces the old GqE report event.
-    // Materials stay server-authoritative: a client cannot claim its own inventory.
+    // The owner's shield lands on the twin regardless of how the pose claims fare.
     if (hasGame)
         applyGameStateBlob(entity, gameBlob, /*applyShield*/ true, /*applyMaterials*/ false,
             /*applyTeam*/ false);
     for (uint32 i = 0; i < count; ++i)
     {
-        // hostile-input gate: non-finite values would pass every plausibility test below (all
-        // comparisons against NaN are false) and reach the solver; a non-unit quat skews the body
+        // Hostile-input gate: NaN passes every comparison below, and a non-unit quat skews the body.
         ParsedClaim& claim = claims[i];
         if (!isFinite(claim.pos) || !isFinite(claim.linVel) || !isFinite(claim.angVel)
             || !isFinite(claim.input.move) || !sanitizeRotation(claim.rot))
@@ -1027,7 +928,7 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
     PhysicsComponent* physics = getComponent<PhysicsComponent>(entity);
     const bool dynamicBody = physics && physics->bodyType == EPhysicsBodyType::Dynamic && physics->body.isValid();
 
-    for (uint32 i = 0; i < count; ++i) // oldest -> newest
+    for (uint32 i = 0; i < count; ++i)
     {
         const uint32 seq = newestSeq - count + 1 + i;
         const NetInputState& input = claims[i].input;
@@ -1036,11 +937,10 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
         const glm::vec3 linVel = claims[i].linVel;
         const glm::vec3 angVel = claims[i].angVel;
         if (seq <= comp->state->server.lastClaimSeq && comp->state->server.lastClaimSeq != 0)
-            continue; // redundant resend of a claim we already processed
+            continue;
 
-        // ---- plausibility gate (Network/Validation tweaks) ----
-        // refill from the WALL CLOCK before validating: seq numbers and packet rate are both
-        // attacker-controlled, so any per-claim budget mints displacement per packet sent
+        // ---- Plausibility gate (Network/Validation tweaks) ----
+        // Refill from the wall clock: seq numbers and packet rate are attacker-controlled.
         {
             NetEntityState::ServerState& sv = comp->state->server;
             const float refill = float(m_netTime - sv.claimBudgetTime) * s_maxClaimSpeed;
@@ -1050,22 +950,16 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
         EClaimResult result = EClaimResult::Accepted;
         const glm::vec3 twinPos = dynamicBody ? physics->body.getPosition() : entity->pos;
         const bool recovering = m_serverTick < comp->state->server.forcedUntilTick;
-        // On EVERY path: the two branches below skip the displacement gate by design, and an
-        // accepted claim hands its velocity to the solver verbatim (ownership transfer resets the
-        // anchor, so the first-claim case would be repeatable on demand).
+        // Every path: an accepted claim hands its velocity to the solver verbatim.
         if (glm::length(linVel) > s_maxClaimVelocity || glm::length(angVel) > s_maxClaimAngVel)
             result = EClaimResult::RejectedVelocity;
         else if (recovering && glm::length(pos - twinPos) < s_claimReanchorRadius)
         {
-            // Anti-deadlock: a stale anchor walled off from the twin would veto forever. Gated on
-            // `recovering` because it BYPASSES validation - ungated, every normal claim lands here
-            // (accepted claims pin the twin) and an attacker walks the radius per packet.
+            // Anti-deadlock: this bypasses validation, so it is reachable only while recovering.
         }
         else if (comp->state->server.lastAcceptedClaimSeq == 0)
         {
-            // first claim seeds the anchor - validated against the twin's CURRENT authoritative state
-            // (the server just spawned/handed it over), or an attacker's opening claim could teleport
-            // anywhere once per entity for free
+            // The first claim seeds the anchor, validated against the twin's current state.
             if (glm::length(pos - twinPos) > s_claimTeleportCap)
                 result = EClaimResult::RejectedTeleport;
         }
@@ -1080,28 +974,20 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
             else if (s_claimPathRaycast && displacement > 0.01f
                 && Globals::physics.castRayClosest(comp->state->server.lastAcceptedClaimPos, delta, PhysicsLayers::All,
                     dynamicBody ? &physics->body : nullptr, true /*staticOnly*/).hit)
-                // trajectory crosses STATIC world geometry (wall teleport). The twin's own body is
-                // excluded (it stands in this very path) and so is every other dynamic body - a
-                // pushed cube sits right in front of the pusher's claims, and validating against it
-                // rejected the pusher's OWN movement (Forced loop = "lost authority of my cube")
+                // Static geometry only: dynamic bodies (including the twin) never veto a claim's path.
                 result = EClaimResult::RejectedPath;
         }
 
         comp->state->server.lastClaimResult = result;
         if (result == EClaimResult::Accepted)
         {
-            // authority is back with the owner: stop forcing corrections IMMEDIATELY. Leaving the
-            // window armed after acceptance drags the owner toward its own RTT-old state for the
-            // remainder - a constant backward pull while moving ("stuck in mud")
+            // Stop forcing corrections at once: a window left armed pulls the owner back to its RTT-old state.
             comp->state->server.forcedUntilTick = 0;
             comp->state->server.lastAcceptedClaimSeq = seq;
-            // spend the bucket on what this claim actually moved (the re-anchor and first-claim
-            // paths spend too - otherwise they would be a free displacement channel)
             comp->state->server.claimBudget = glm::max(0.0f,
                 comp->state->server.claimBudget - glm::length(pos - comp->state->server.lastAcceptedClaimPos));
             comp->state->server.lastAcceptedClaimPos = pos;
-            comp->state->input = input; // server-side gameplay reads the owner's intent from here
-            // claim passthrough source: snapshots re-emit this instead of sampling the twin
+            comp->state->input = input;
             comp->state->server.claimStreamPos = pos;
             comp->state->server.claimStreamRot = rot;
             comp->state->server.claimStreamLinVel = linVel;
@@ -1109,34 +995,27 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
             comp->state->server.claimStreamSeq = seq;
             if (dynamicBody && comp->state->server.arbitratedUntilTick > m_serverTick)
             {
-                // ARBITRATION (player-vs-player contact): the solver owns the pose - the claim
-                // becomes bounded velocity INTENT, so the shoving contest resolves with real
-                // contacts server-side instead of two teleport-pinned bodies interpenetrating
+                // Arbitration: the solver owns the pose, and the claim becomes bounded velocity intent.
                 Globals::physics.queueBodyCommand(physics->body, PhysicsWorld::EBodyCommand::NudgeVelocity,
                     linVel, angVel, glm::vec3(s_maxClaimSpeed * 0.5f, s_maxAngVel * 0.5f, 0.0f));
             }
             else if (dynamicBody)
             {
-                // Follow the claim through the SOLVER rather than teleport-pinning it. Pinning
-                // collapsed the render interpolation and, since claims ride the OWNER's step clock
-                // while the server steps on its own, dragged the twin backwards whenever two server
-                // steps fell between two claims. The twin only has to be approximately right for
-                // server-side collisions - other clients get the owner's stream via passthrough.
+                // Follow the claim through the solver. Never teleport-pin the twin: pinning collapses render interpolation.
                 const glm::quat twinRot = physics->body.getRotation();
                 glm::vec3 desiredLin = linVel + (pos - twinPos) * s_twinFollowGain;
                 if (const float speed = glm::length(desiredLin); speed > s_maxClaimVelocity && speed > 1e-6f)
                     desiredLin *= s_maxClaimVelocity / speed;
                 glm::quat rotError = rot * glm::inverse(twinRot);
                 if (rotError.w < 0.0f)
-                    rotError = -rotError; // shortest arc
+                    rotError = -rotError;
                 glm::vec3 desiredAng = angVel + glm::axis(rotError) * glm::angle(rotError) * s_twinFollowGain;
                 if (const float rate = glm::length(desiredAng); rate > s_maxClaimAngVel && rate > 1e-6f)
                     desiredAng *= s_maxClaimAngVel / rate;
                 Globals::physics.queueBodyCommand(physics->body, PhysicsWorld::EBodyCommand::NudgeVelocity,
                     desiredLin, desiredAng, glm::vec3(s_maxClaimVelocity, s_maxClaimAngVel, 0.0f));
 
-                // hard resync only for divergence the follow can't close (spawn, ownership handover,
-                // a long stall). This one IS a teleport, so it stomps the interpolation state.
+                // Hard resync only for divergence the follow cannot close. This teleports.
                 if (glm::length(pos - twinPos) > s_twinResyncDistance)
                 {
                     Globals::physics.teleportBody(physics->body, pos, rot);
@@ -1147,7 +1026,6 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
             }
             else
             {
-                // main thread before the entity pass - same context the snapshot targets apply in
                 entity->pos = pos;
                 entity->rot = rot;
             }
@@ -1156,8 +1034,7 @@ void NetworkManagerState::handleClaimMessage(NetPeerId peer, NetReader& reader)
         {
             if (comp->state->server.violations < 0xffff)
                 ++comp->state->server.violations;
-            // reassert server authority: the owner's snapshot records carry Forced for a while, and
-            // the owner's correction gate obeys them - dragging it back to the authoritative state
+            // Reassert authority: the owner's records carry Forced for a while.
             comp->state->server.forcedUntilTick = m_serverTick + uint32(glm::max(1, s_forcedTicks));
         }
     }
@@ -1176,15 +1053,14 @@ void NetworkManagerState::transferOwnership(uint32 netId, NetworkComponent* comp
     }
     else
         untrackId(m_transferredIds, netId);
-    // the next claim re-seeds against the twin's live state; without the reset the new owner's low
-    // sequence numbers would be dropped as duplicates of the previous owner's
+    // Reset the claim state: the new owner's low seq numbers would otherwise be dropped as duplicates.
     comp->state->server.lastClaimSeq = 0;
     comp->state->server.lastAcceptedClaimSeq = 0;
     comp->state->server.lastClaimResult = EClaimResult::None;
     comp->state->server.forcedUntilTick = 0;
-    comp->state->server.claimStreamSeq = 0; // don't pass the previous owner's claims through
+    comp->state->server.claimStreamSeq = 0;
     comp->state->server.claimStreamSentSeq = 0;
-    comp->state->server.claimBudget = 0.0f; // fresh movement bucket, refilled from now
+    comp->state->server.claimBudget = 0.0f;
     comp->state->server.claimBudgetTime = m_netTime;
 
     uint8 buffer[16];
@@ -1199,7 +1075,7 @@ void NetworkManagerState::transferOwnership(uint32 netId, NetworkComponent* comp
 void NetworkManager::setServerPrimary(Entity& entity, bool primary)
 {
     if (m_role != ENetRole::Server)
-        return; // single player / client: no session state to mark
+        return;
     NetworkComponent* comp = getComponent<NetworkComponent>(&entity);
     if (comp && comp->netId != 0 && comp->state)
     {
@@ -1228,17 +1104,11 @@ void NetworkManagerState::updateOwnershipTransfers(double deltaSec)
 {
     if (!s_transferEnabled)
         return;
-    // No client = nothing to hand over or reclaim (a disconnect already returned its transferred
-    // objects).
     if (m_host.getConnectedCount() == 0)
         return;
-    // NO WALK OVER m_entities (every unit on a co-op map): the sources are the tracked primaries,
-    // the hand-over candidates come from a sphere query around each client primary, and the
-    // reclaim/release candidates are the tracked transferred objects. Cost ~ players + held objects.
+    // Never walk m_entities: the cost stays proportional to players plus held objects.
     const std::lock_guard<std::mutex> lock(m_entityMutex);
 
-    // transfer sources: every client's PRIMARY (non-transferred) owned dynamic bodies, plus the
-    // SERVER's own primary under clientId 0 (it re-claims, never acquires for a client)
     m_transferSources.clear();
     for (const uint32 netId : m_primaryIds)
     {
@@ -1260,10 +1130,7 @@ void NetworkManagerState::updateOwnershipTransfers(double deltaSec)
     const float transferRadiusSq = s_transferRadius * s_transferRadius;
     const float releaseRadiusSq = s_releaseRadius * s_releaseRadius;
 
-    // HAND-OVER: server-owned, moving bodies around a CLIENT primary - its physics then drives the
-    // object, so pushing it feels local to that player. The SpatialIndex holds every non-global
-    // entity (bounds broadphase; the exact distance is re-tested), and send() runs after the
-    // frame's join, where read-only queries are legal.
+    // Hand-over: awake server-owned bodies near a client primary become client-owned.
     for (const auto& [clientId, sourcePos] : m_transferSources)
     {
         if (clientId == 0)
@@ -1275,28 +1142,24 @@ void NetworkManagerState::updateOwnershipTransfers(double deltaSec)
             Entity* entity = reinterpret_cast<Entity*>(user);
             NetworkComponent* comp = getComponent<NetworkComponent>(entity);
             if (!comp || comp->netId == 0 || !comp->state || comp->ownerClientId != 0)
-                continue; // not replicated, or already client-held
+                continue;
             if (comp->state->server.serverPrimary)
-                continue; // the server's own player is never handed to a client
+                continue;
             if (comp->state->server.contestedUntilTick > m_serverTick)
-                continue; // contested: stays server-owned until the window decays
+                continue;
             const PhysicsComponent* physics = getComponent<PhysicsComponent>(entity);
             if (!physics || physics->bodyType != EPhysicsBodyType::Dynamic || !physics->body.isValid())
                 continue;
             if (!physics->body.isAwake())
-                continue; // sleeping props stay server-owned (near-zero cost) - the contact steal
-                          // takes over the instant a player actually hits one, grace covers the RTT
+                continue;
             const glm::vec3 pos = physics->body.getPosition();
             if (glm::dot(sourcePos - pos, sourcePos - pos) < transferRadiusSq)
                 transferOwnership(comp->netId, comp, clientId);
         }
     }
 
-    // TRANSFERRED objects: the SERVER's primary RE-CLAIMS by proximity, exactly like a client
-    // acquires - the server player pushing a client-held object takes its simulation back; else
-    // release with hysteresis once away from the owner's primaries (an owner's own primary never
-    // releases - it is never in this list).
-    m_transferredScratch = m_transferredIds; // transferOwnership edits the list
+    // Transferred objects: the server's primary re-claims by proximity; otherwise they release with hysteresis.
+    m_transferredScratch = m_transferredIds;
     for (const uint32 netId : m_transferredScratch)
     {
         const auto it = m_entities.find(netId);
@@ -1339,10 +1202,7 @@ void NetworkManager::stealOwnershipOnContact(Entity& object, uint32 byClientId)
         return;
     const auto ticksFromSec = [](float sec) { return uint32(glm::max(1.0f, sec * glm::clamp(s_snapshotHz, 1.0f, 240.0f))); };
 
-    // PLAYER vs PLAYER: never stealable - instead BOTH primaries enter server ARBITRATION for the
-    // window: their twins' poses become solver-owned (claims apply as velocity intent, see
-    // handleClaimMessage) so the shoving contest resolves with real contacts in ONE place, and each
-    // owner softly corrects toward the arbitrated result while still steering
+    // Player vs player: never stolen. Both primaries enter server arbitration for the window.
     if (comp->ownerClientId != 0 && !comp->state->transferredOwnership)
     {
         if (comp->ownerClientId == byClientId)
@@ -1350,14 +1210,14 @@ void NetworkManager::stealOwnershipOnContact(Entity& object, uint32 byClientId)
         const uint32 until = m_serverTick + ticksFromSec(s_arbitrateSec);
         comp->state->server.arbitratedUntilTick = until;
         const std::lock_guard<std::mutex> lock(m_entityMutex);
-        for (const uint32 netId : m_primaryIds) // the toucher's own primary arbitrates too
+        for (const uint32 netId : m_primaryIds)
             if (const auto it = m_entities.find(netId); it != m_entities.end()
                 && it->second.comp->ownerClientId == byClientId && !it->second.comp->state->transferredOwnership)
                 it->second.comp->state->server.arbitratedUntilTick = until;
         return;
     }
 
-    // OBJECT: track the last two DISTINCT clients to touch it, stamped with the net time
+    // Object: track the last two distinct clients to touch it.
     if (comp->state->server.contestClients[0] != byClientId)
     {
         comp->state->server.contestClients[1] = comp->state->server.contestClients[0];
@@ -1366,8 +1226,7 @@ void NetworkManager::stealOwnershipOnContact(Entity& object, uint32 byClientId)
     }
     comp->state->server.contestTimes[0] = m_netTime;
 
-    // both slots fresh with distinct clients = CONTESTED: the server owns it while the contest lasts
-    // (the last-collider ping-pong would re-seed the twin between two clients' versions every hit)
+    // Two fresh distinct clients make it contested: server-owned while the contest lasts.
     if (comp->state->server.contestClients[1] != 0 && comp->state->server.contestClients[1] != comp->state->server.contestClients[0]
         && m_netTime - comp->state->server.contestTimes[1] < double(s_contestSec))
     {
@@ -1377,9 +1236,9 @@ void NetworkManager::stealOwnershipOnContact(Entity& object, uint32 byClientId)
         return;
     }
     if (comp->state->server.contestedUntilTick > m_serverTick)
-        return; // contest cooling down: stays server-owned until the window decays
+        return;
     if (comp->ownerClientId == byClientId)
-        return; // already ours
+        return;
     transferOwnership(comp->netId, comp, byClientId);
 }
 
@@ -1389,21 +1248,18 @@ void NetworkManagerState::handleOwnerChangeMessage(NetReader& reader)
     const uint32 newOwnerClientId = uint32(reader.readVarUInt());
     if (reader.overflowed() || netId == 0)
         return;
-    // fresh ownership episode = fresh redundancy ring: the old one holds the previous episode's
-    // positions, and replaying them through the server's reset dedup would teleport the object back
+    // A new episode needs a fresh redundancy ring, or the old positions would replay.
     m_claimRings.erase(netId);
     const std::lock_guard<std::mutex> lock(m_entityMutex);
     if (const auto it = m_entities.find(netId); it != m_entities.end())
     {
         NetworkComponent* comp = it->second.comp;
         comp->ownerClientId = newOwnerClientId;
-        // "transferred" client-side means "owned, but not one of my primaries": the claim stream
-        // carries it, player control (which drives primaries only) leaves it alone
+        // Client side, transferred means owned but not one of our primaries.
         comp->state->transferredOwnership = newOwnerClientId != 0 && newOwnerClientId == m_localClientId;
         if (newOwnerClientId == m_localClientId)
         {
-            // now OURS: drop the interpolation history recorded while someone else owned it - a
-            // stale ring reaching the playback path would teleport the entity into the past
+            // Drop the interpolation history recorded while another client owned it.
             comp->state->client.remoteBuffer = nullptr;
             m_remoteBuffers.erase(netId);
         }
@@ -1413,10 +1269,7 @@ void NetworkManagerState::handleOwnerChangeMessage(NetReader& reader)
 size_t NetworkManagerState::encodeSpawnRecord(const DynamicSpawn& record, oc::span<uint8> out,
     oc::vector<oc::pair<uint32, uint32>>& transferred)
 {
-    // transform refreshed from the live ROOT when the base id is still registered, so a late joiner
-    // spawns the entity where it IS, not where it was born. The base id's entity is the FIRST
-    // NetworkComponent registered in the tree - which may be a CHILD (a Scene-only root carries no
-    // component), so walk up: reading the child would ship its LOCAL offset as the root transform.
+    // Refresh the transform from the live root, so a late joiner spawns where the entity IS.
     glm::vec3 pos = record.spawnPos;
     glm::quat rot = record.spawnRot;
     float scale = record.spawnScale;
@@ -1428,12 +1281,9 @@ size_t NetworkManagerState::encodeSpawnRecord(const DynamicSpawn& record, oc::sp
             Entity* root = it->second.entity;
             while (root->parent)
                 root = root->parent;
-            pos = root->pos; // root local == world
+            pos = root->pos;
             rot = root->rot;
             scale = root->scale;
-            // The root body's velocities ride along, so the receiver's LOCAL twin starts moving
-            // like the original instead of dropping from rest until corrections catch it - the
-            // announce goes out in send(), AFTER the spawner set any launch velocity (projectiles).
             if (const PhysicsComponent* pc = getComponent<PhysicsComponent>(root);
                 pc && pc->bodyType == EPhysicsBodyType::Dynamic && pc->body.isValid())
             {
@@ -1441,8 +1291,7 @@ size_t NetworkManagerState::encodeSpawnRecord(const DynamicSpawn& record, oc::sp
                 angVel = pc->body.getAngularVelocity();
             }
         }
-        // the tree's ids are contiguous from the base: any of them whose ownership diverged from
-        // the record (proximity transfer) needs an OwnerChange right behind the spawn
+        // Ids are contiguous from the base: diverged ownership needs an OwnerChange behind the spawn.
         for (uint32 netId = record.baseId; netId < record.baseId + record.componentCount; ++netId)
             if (const auto it = m_entities.find(netId); it != m_entities.end() && it->second.comp->state->transferredOwnership)
                 transferred.emplace_back(netId, it->second.comp->ownerClientId);
@@ -1467,8 +1316,7 @@ size_t NetworkManagerState::encodeSpawnRecord(const DynamicSpawn& record, oc::sp
 
 void NetworkManagerState::drainSpawnStreams()
 {
-    // one message = one reliable window slot, so each is packed to the single-packet size: the
-    // queue target then bounds bytes in flight as well as slots
+    // One message = one reliable slot, packed to the single-packet size.
     const NetHostConfig& config = m_host.config();
     const size_t messageCap = size_t(netMaxSinglePacketMessage(config.maxPacketSize, config.encrypt));
     const uint32 queueTarget = uint32(glm::max(s_spawnQueueTarget, 1));
@@ -1483,8 +1331,7 @@ void NetworkManagerState::drainSpawnStreams()
         int budget = glm::max(s_spawnRecordsPerFrame, 1);
         const auto queueOpen = [&] { return m_host.getQueuedReliable(peer, ChannelSession) < queueTarget; };
 
-        // despawns first: one for a spawn still owed is ignored client-side (unknown id), and the
-        // owed spawn then finds its record gone and is skipped - never a spawn AFTER its despawn
+        // Despawns first: a spawn never follows its own despawn.
         while (!stream.owedDespawns.empty() && budget > 0 && queueOpen())
         {
             NetWriter writer(oc::span<uint8>(buffer, messageCap));
@@ -1519,7 +1366,7 @@ void NetworkManagerState::drainSpawnStreams()
                 const auto recordIt = m_dynamicSpawns.find(baseId);
                 if (recordIt == m_dynamicSpawns.end())
                 {
-                    stream.owedSpawns.pop_front(); // despawned before it was ever sent
+                    stream.owedSpawns.pop_front();
                     continue;
                 }
                 const size_t transferredBefore = transferred.size();
@@ -1527,13 +1374,13 @@ void NetworkManagerState::drainSpawnStreams()
                 if (size == 0)
                 {
                     transferred.resize(transferredBefore);
-                    stream.owedSpawns.pop_front(); // unsendable (warned): drop, never wedge the stream
+                    stream.owedSpawns.pop_front();
                     continue;
                 }
                 if (writer.size() + size > writer.capacity())
                 {
                     transferred.resize(transferredBefore);
-                    break; // next message (a lone record always fits: 512 < the single-packet cap)
+                    break;
                 }
                 writer.writeBytes(oc::span<const uint8>(recordBuffer, size));
                 stream.owedSpawns.pop_front();
@@ -1560,45 +1407,36 @@ void NetworkManagerState::drainSpawnStreams()
 
 void NetworkManagerState::handleEventMessage(NetPeerId peer, oc::span<const uint8> bytes)
 {
-    // a transport-connected peer that never completed Hello/Welcome is not a player: ungated, anyone
-    // who can open a connection fires arbitrary script events and gets them relayed to every client
+    // A peer that never completed Hello/Welcome is not a player and may not fire events.
     if (m_role == ENetRole::Server)
     {
         if (!oc::contains(m_peerClients, peer))
             return;
     }
     else if (peer != m_serverPeer)
-        return; // clients accept events only from the server they are welcomed by
+        return;
     else if (m_localClientId == 0)
     {
-        // Events (ch1) share no ordering with the ch2 Welcome, so the server's join-time burst
-        // (game world replay, tweak sync) can arrive BEFORE we process the Welcome. The reliable
-        // transport has already acked these - dropping here loses them forever. Park them and
-        // replay the moment the Welcome lands.
+        // Events share no ordering with the Welcome. The transport already acked them, so park them until it lands.
         if (m_preWelcomeEvents.size() < 256)
             m_preWelcomeEvents.emplace_back(bytes.begin(), bytes.end());
         return;
     }
 
     NetReader reader(bytes.subspan(1));
-    // IDENTITY: the server takes it from the connection the packet arrived on (a client-supplied one
-    // would be a free impersonation), and the wire carries no such field in that direction. A client
-    // reads it, because the origin is a third party its own connection knows nothing about, and only
-    // the server ever writes that copy.
+    // Identity: the server takes it from the connection. Clients read the copy only the server writes.
     const uint32 senderClientId = m_role == ENetRole::Server ? m_peerClients[peer]
                                                              : uint32(reader.readVarUInt());
     const uint32 senderNetId = uint32(reader.readVarUInt());
     const oc::string_view name = reader.readString();
     const size_t dataSize = size_t(reader.readVarUInt());
-    // both are attacker-controlled; the name also reaches the log ring
     if (reader.overflowed() || name.empty() || name.size() > MaxEventNameLength || dataSize > MaxEventDataBytes)
         return;
     const oc::span<const uint8> data = reader.readBytes(dataSize);
     if (reader.overflowed())
         return;
 
-    // AUTHORIZATION (server only): a connected player firing an event it shouldn't is not stopped by
-    // identity, only by this. Dropped events are not relayed either, so nothing observes them.
+    // Server authorization: a refused event is not relayed.
     if (m_role == ENetRole::Server && m_eventFilter
         && !m_eventFilter(senderClientId, name, data, findOwnedEntity(senderNetId, senderClientId)))
     {
@@ -1608,14 +1446,13 @@ void NetworkManagerState::handleEventMessage(NetPeerId peer, oc::span<const uint
     }
 
     fireEventAttributed(name, senderClientId, data);
-    if (m_role == ENetRole::Server) // re-serialized, not forwarded raw: the id must be ours, not theirs
+    if (m_role == ENetRole::Server) // Re-serialized, not forwarded raw.
         for (const NetPeerId other : m_readyPeers)
             if (other != peer)
                 sendEventTo(other, name, senderClientId, senderNetId, data);
 }
 
-// The netId comes off the wire, so it is a CLAIM. Resolving it without the ownership check would let
-// a client pin its events on any entity it likes, including another player's.
+// The netId comes off the wire: resolve it only with the ownership check.
 Entity* NetworkManagerState::findOwnedEntity(uint32 netId, uint32 clientId) const
 {
     if (netId == 0 || clientId == 0)
@@ -1627,15 +1464,12 @@ Entity* NetworkManagerState::findOwnedEntity(uint32 netId, uint32 clientId) cons
     return it->second.entity;
 }
 
-// Fires a named event with `senderClientId` readable for its duration (scripts query it through
-// ctx->networkEventSender). Dispatch is synchronous, so a plain scoped set is enough.
+// The sender stays readable for the duration of the synchronous dispatch.
 void NetworkManagerState::fireEventAttributed(oc::string_view name, uint32 senderClientId, oc::span<const uint8> data)
 {
     if (name == TweakSyncEventName)
     {
-        // Engine-reserved tweak sync. Applied only when WE are the client - a hostile client
-        // cannot push values to a server - and applySyncedBlob itself ignores every key the
-        // receiver did not flag as Synced, clamping to the receiver's own bounds.
+        // Applied on clients only. applySyncedBlob ignores keys not flagged Synced.
         if (m_role == ENetRole::Client)
             TweakRegistry::get().applySyncedBlob(data);
         return;
@@ -1646,7 +1480,7 @@ void NetworkManagerState::fireEventAttributed(oc::string_view name, uint32 sende
     m_currentEventData = data;
     Globals::scriptEvents.fireEvent(oc::string(name));
     if (m_onGameEvent)
-        m_onGameEvent(name); // C++ listener: sender/data stay readable for the call
+        m_onGameEvent(name);
     m_currentEventSender = previousSender;
     m_currentEventData = previousData;
 }
@@ -1657,7 +1491,6 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
     const uint8 flags = reader.read<uint8>();
     if (flags & ~SnapshotFlag_Quantized)
     {
-        // a future format we don't know how to parse - a per-record size is not recoverable, drop the message
         if (!m_warnedUnknownRecFlags)
         {
             m_warnedUnknownRecFlags = true;
@@ -1666,11 +1499,10 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
         return;
     }
     const bool quantized = (flags & SnapshotFlag_Quantized) != 0;
-    float maxVel = s_maxVel;       // only read (and only used) when the payload is quantized
+    float maxVel = s_maxVel;
     float maxAngVel = s_maxAngVel;
-    if (quantized) // the quantization ranges are live tweaks server-side, so they ride in the header
+    if (quantized)
     {
-        // clamped like the claim path: a garbage range decodes every velocity in the message
         maxVel = glm::clamp(reader.read<float>(), MinWireQuantizeRange, MaxWireQuantizeRange);
         maxAngVel = glm::clamp(reader.read<float>(), MinWireQuantizeRange, MaxWireQuantizeRange);
     }
@@ -1688,7 +1520,7 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
                 m_warnedUnknownRecFlags = true;
                 Log::warning("Network: snapshot record with unknown flags " + oc::to_string(recFlags) + ", dropping message (newer server?)");
             }
-            return; // unknown bits = unknown record size, the rest of the message is unparseable
+            return;
         }
         const glm::vec3 pos = reader.read<glm::vec3>();
         const glm::quat rot = quantized ? unpackQuat(reader.read<uint32>()) : reader.read<glm::quat>();
@@ -1708,7 +1540,7 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
             }
         }
         uint8 gameBlob[GameBlobBytes] = {};
-        if (recFlags & NetRecFlag_Game) // parsed even when the entity resolve below misses - record framing
+        if (recFlags & NetRecFlag_Game) // Parsed even when the entity lookup below misses: the framing must stay aligned.
         {
             for (size_t c = 0; c < GameBlobBytes; ++c)
                 gameBlob[c] = reader.read<uint8>();
@@ -1717,17 +1549,15 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
             return;
         glm::quat sanitizedRot = rot;
         if (!isFinite(pos) || !isFinite(linVel) || !isFinite(angVel) || !sanitizeRotation(sanitizedRot))
-            return; // same rule as claims: non-finite state must never reach a body or a transform
+            return; // Non-finite state must never reach a body or a transform.
 
         const auto it = m_entities.find(netId);
         if (it == m_entities.end())
-            continue; // expected transient: the unreliable snapshot outran the reliable Spawn, or the Despawn already landed
+            continue;
         NetworkComponent* comp = it->second.comp;
         if (comp->state->client.hasTarget && tick <= comp->state->client.serverTick)
-            continue; // stale (reordered unreliable packet)
-        // remote-owned entities also record into their interpolation ring (another player's entity:
-        // the observer plays this history back a couple of ticks behind - see NetSnapshotRing).
-        // The SERVER's own player rides the same path (flagged - it is server-owned by id).
+            continue;
+        // Remote-owned and server-player records feed the interpolation ring.
         if ((recFlags & NetRecFlag_Physics)
             && ((recFlags & NetRecFlag_ServerPlayer)
                 || (comp->ownerClientId != 0 && comp->ownerClientId != m_localClientId)))
@@ -1748,21 +1578,13 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
         comp->state->client.serverTick = tick;
         comp->state->client.timeSinceSnapshot = 0.0f;
         comp->state->client.hasTarget = true;
-        // game state applies for everyone; the entity's OWNER keeps its self-computed shield and
-        // takes only the server-authoritative materials
+        // The owner keeps its own shield; materials and team are server-authoritative.
         if (recFlags & NetRecFlag_Game)
             applyGameStateBlob(it->second.entity, gameBlob,
                 /*applyShield*/ comp->ownerClientId != m_localClientId || comp->ownerClientId == 0,
                 /*applyMaterials*/ true, /*applyTeam*/ true);
 
-        // UNSELECTED by the sim LOD (beyond every player's outer radius): the entity pass never
-        // visits it, so NetworkComponent::update never applies this target - and the LOD selects
-        // by the entity's LOCAL position, which would sit at the spawn point forever while the
-        // server's unit walks into range (the client saw a wave only as the few units spawned
-        // near a player). Apply the pose HERE (main thread, pre-pass) under the Game far tick's
-        // teleport contract, so the spatial entry follows and the entity is selected the moment
-        // the server's position crosses a player's radius; the normal correction resumes then.
-        // Roots only (a unit is a root: local == world); never our own claim-driven entities.
+        // Unselected by the sim LOD, the entity pass never visits this entity, so the pose is applied here (roots only).
         Entity* entity = it->second.entity;
         if (comp->ownerClientId != m_localClientId && !entity->parent && !Globals::world.simLodSelected(*entity))
         {
@@ -1777,7 +1599,7 @@ void NetworkManagerState::handleSnapshot(NetReader& reader)
             entity->pos = pos;
             entity->rot = sanitizedRot;
             entity->placeSpatialEntry();
-            comp->state->client.lastAppliedTick = tick; // applied: the asleep path must not re-teleport on selection
+            comp->state->client.lastAppliedTick = tick;
         }
     }
 }
@@ -1788,8 +1610,7 @@ void NetworkManager::send(double deltaSec)
         return;
     ProfileScope scope("NetworkManager::send", EProfileCategory::Network);
 
-    // Synced tweaks: whenever any flagged value changed, re-broadcast the full set (small and
-    // idempotent - no per-var dirty bookkeeping). Queued here, drained with the other events below.
+    // Synced tweaks: any change re-broadcasts the full set.
     if (m_role == ENetRole::Server && TweakRegistry::get().syncGeneration() != m_sentTweakGeneration)
     {
         m_sentTweakGeneration = TweakRegistry::get().syncGeneration();
@@ -1799,7 +1620,7 @@ void NetworkManager::send(double deltaSec)
             fireNetworkEvent(TweakSyncEventName, chunk);
     }
 
-    // outgoing events queued this frame (worker-thread script thunks can't touch NetHost themselves)
+    // Worker-thread script thunks queue events here; only the main thread touches NetHost.
     oc::vector<PendingEvent> pendingEvents;
     {
         const std::lock_guard<std::mutex> lock(m_eventMutex);
@@ -1810,20 +1631,17 @@ void NetworkManager::send(double deltaSec)
         if (m_role == ENetRole::Server)
         {
             for (const NetPeerId peer : m_readyPeers)
-                sendEventTo(peer, event.name, 0, event.senderNetId, event.data); // 0 = from the server
+                sendEventTo(peer, event.name, 0, event.senderNetId, event.data);
         }
         else if (m_serverPeer != InvalidNetPeerId && m_host.isConnected(m_serverPeer))
-            // client id unused here: our identity is the connection we send on
             sendEventTo(m_serverPeer, event.name, 0, event.senderNetId, event.data);
     }
 
     if (m_role == ENetRole::Server)
     {
-        updateOwnershipTransfers(deltaSec); // proximity handover of touched objects
+        updateOwnershipTransfers(deltaSec);
 
-        // this frame's runtime spawns/despawns become OWED to every ready client, delivered by the
-        // flow-controlled drain below (reliable, session channel) - never sent directly: a
-        // 100-per-frame wave trickle or a mass death would overflow the transport's reliable queue
+        // Runtime spawns and despawns are owed to every ready client and drained under flow control.
         for (const NetPeerId peer : m_readyPeers)
         {
             const auto streamIt = m_peerStreams.find(peer);
@@ -1838,12 +1656,11 @@ void NetworkManager::send(double deltaSec)
         m_pendingSpawnAnnounce.clear();
         m_pendingDespawn.clear();
         drainSpawnStreams();
-        // spawn-call grouping keys are raw entity pointers, only meaningful within this frame's
-        // synchronous spawns - purge before the allocator can recycle an address into a false match
+        // Raw entity-pointer keys: purge before the allocator can recycle an address.
         m_dynamicRootIds.clear();
 
         const double interval = 1.0 / double(glm::clamp(s_snapshotHz, 1.0f, 240.0f));
-        m_snapshotAccum = glm::min(m_snapshotAccum + deltaSec, interval * 4.0); // don't spiral after a hitch
+        m_snapshotAccum = glm::min(m_snapshotAccum + deltaSec, interval * 4.0);
         while (m_snapshotAccum >= interval)
         {
             m_snapshotAccum -= interval;
@@ -1854,15 +1671,7 @@ void NetworkManager::send(double deltaSec)
     }
     else if (m_serverPeer != InvalidNetPeerId && m_host.isConnected(m_serverPeer) && m_localClientId != 0)
     {
-        // Claims are PHASE-LOCKED to the physics step: one claim per step, which is exactly the
-        // information the sim produces. A free-running clock at the same nominal Hz beats against
-        // the step clock instead, duplicating one step pose and skipping another. Physics paused =
-        // no steps = no claims.
-        // Thinning counted in STEPS, never wall clock: a step boundary falls partway through a
-        // frame while m_netTime advances in whole ones, so a time comparison at the step rate
-        // measures just-under-interval and drops that step's claim entirely. Achievable rates are
-        // the step rate over a whole number. A frame taking several steps claims only the newest
-        // pose (accepted - it is already running below the physics rate).
+        // Claims are phase-locked to physics steps and thinned in steps, never wall clock.
         const uint32 stepCount = Globals::physics.getStepCount();
         const int stepHz = glm::max(1, Globals::physics.getStepHz());
         const uint32 stepsPerClaim = uint32(glm::max(1.0f,
@@ -1873,12 +1682,10 @@ void NetworkManager::send(double deltaSec)
             sendClaims();
         }
     }
-    m_host.update(0.0); // flush everything queued this frame (send() only queues until the next update)
+    m_host.update(0.0);
 }
 
-// OBSERVE (once per tick, every entity, m_entityMutex held): sample the record as it would go on
-// the wire and stamp changedTick when it differs from the last observation. Also rebuilds the flat
-// entity array the per-peer round robins index, and the players' positions (the relevance foci).
+// Once per tick, m_entityMutex held: samples each record as it would go on the wire.
 void NetworkManagerState::observeSnapshotTick()
 {
     const float posEpsilonSq = s_sendPosEpsilon * s_sendPosEpsilon;
@@ -1896,14 +1703,13 @@ void NetworkManagerState::observeSnapshotTick()
         const bool physicsBody = physics && physics->bodyType == EPhysicsBodyType::Dynamic
             && physics->body.isValid() && !physics->suspended && physics->enabled;
 
-        // owner must accept corrections while its claims are being rejected (non-owners ignore both bits)
+        // The owner must accept corrections while its claims are being rejected.
         uint8 forcedFlag = (comp->ownerClientId != 0 && m_serverTick < comp->state->server.forcedUntilTick)
             ? NetRecFlag_Forced : uint8(0);
         if (comp->ownerClientId != 0 && m_serverTick < comp->state->server.arbitratedUntilTick)
-            forcedFlag |= NetRecFlag_Arbitrated; // owner: soft-correct toward the solver-owned pose while steering
+            forcedFlag |= NetRecFlag_Arbitrated;
 
-        // game state rides the same record; a blob change forces the record out even when the pose
-        // alone would have been skipped (asleep body / unmoved entity)
+        // A blob change forces the record out even when the pose alone would be skipped.
         uint8 gameBlob[GameBlobBytes];
         const bool hasGame = packGameStateBlob(entity, gameBlob);
         const bool gameChanged = hasGame
@@ -1917,9 +1723,7 @@ void NetworkManagerState::observeSnapshotTick()
         bool changed = gameChanged;
         if (physicsBody)
         {
-            // the BODY's world pose is authoritative (and what the client teleports its body to);
-            // an awake body changes every tick, then ONE final record on the awake->asleep edge so
-            // the client hard-syncs and sleeps too - after that only the keyframe rotation refreshes
+            // The body's world pose is authoritative. One final record marks the awake->asleep edge.
             const bool asleep = !physics->body.isAwake();
             if (!asleep)
             {
@@ -1937,17 +1741,13 @@ void NetworkManagerState::observeSnapshotTick()
             rot = physics->body.getRotation();
             linVel = physics->body.getLinearVelocity();
             angVel = physics->body.getAngularVelocity();
-            // the players (client primaries + the server's own): each peer's relevance focus
             if (server.serverPrimary || (comp->ownerClientId != 0 && !comp->state->transferredOwnership))
                 m_playerFocus.emplace_back(comp->ownerClientId, pos);
-            // CLAIM PASSTHROUGH: re-emit the owner's accepted claim rather than sampling the twin,
-            // whose pose age wobbles ±1 tick as the owner/network/server clocks drift (remote
-            // clients replay that wobble as speed pulsing). Ticks with no fresh claim extrapolate by
-            // its velocity. Forced/arbitrated/asleep keep the twin - the authoritative state then.
+            // Claim passthrough: re-emit the owner's accepted claim, extrapolated by its velocity between claims.
+            // Forced, arbitrated and asleep bodies keep the twin.
             if (comp->ownerClientId != 0 && comp->state->server.claimStreamSeq != 0 && !asleep && forcedFlag == 0)
             {
-                // snapshots may outpace claims, so the cap must cover that steady-state gap plus a
-                // lost packet, or routine loss pops the stream back to the twin mid-gap
+                // The cap covers the steady-state gap plus a lost packet.
                 const uint8 extrapCap = uint8(glm::clamp(s_snapshotHz / glm::max(1.0f, s_maxUpdateHz), 1.0f, 8.0f)) + 3;
                 if (comp->state->server.claimStreamSentSeq != comp->state->server.claimStreamSeq)
                 {
@@ -1958,21 +1758,20 @@ void NetworkManagerState::observeSnapshotTick()
                 {
                     ++comp->state->server.claimStreamExtrapTicks;
                     const float dt = 1.0f / glm::clamp(s_snapshotHz, 1.0f, 240.0f);
-                    comp->state->server.claimStreamPos += comp->state->server.claimStreamLinVel * dt; // chains across gap ticks
+                    comp->state->server.claimStreamPos += comp->state->server.claimStreamLinVel * dt;
                     const float angSpeed = glm::length(comp->state->server.claimStreamAngVel);
                     if (angSpeed > 1e-4f)
                         comp->state->server.claimStreamRot = glm::normalize(
                             glm::angleAxis(angSpeed * dt, comp->state->server.claimStreamAngVel / angSpeed) * comp->state->server.claimStreamRot);
                 }
                 else
-                    comp->state->server.claimStreamSeq = 0; // stream went stale: back to twin until claims resume
+                    comp->state->server.claimStreamSeq = 0;
                 if (comp->state->server.claimStreamSeq != 0)
                 {
                     pos = comp->state->server.claimStreamPos;
                     rot = comp->state->server.claimStreamRot;
                     linVel = comp->state->server.claimStreamLinVel;
                     angVel = comp->state->server.claimStreamAngVel;
-                    // at emit only, never accumulated into claimStream state
                     if (s_ownerPredictTicks > 0.0f)
                     {
                         const float lead = s_ownerPredictTicks / glm::clamp(s_snapshotHz, 1.0f, 240.0f);
@@ -1986,14 +1785,13 @@ void NetworkManagerState::observeSnapshotTick()
         }
         else
         {
-            // entity-LOCAL transform: moved since the last observation
             pos = entity->pos;
             rot = entity->rot;
             const glm::vec3 posDelta = pos - server.obsPos;
             if (glm::dot(posDelta, posDelta) > posEpsilonSq || quatAngleDeg(rot, server.obsRot) > s_sendRotEpsilonDeg)
                 changed = true;
         }
-        if (recFlags != server.obsFlags) // Forced/Arbitrated/Asleep edges must reach the peers too
+        if (recFlags != server.obsFlags)
             changed = true;
         if (!changed)
             continue;
@@ -2019,11 +1817,7 @@ void NetworkManagerState::sendSnapshotTick()
             sendSnapshotTo(peer, it->second);
 }
 
-// One peer's records for this tick (m_entityMutex held, after observeSnapshotTick). Every entity
-// is tiered by its distance to THIS peer's own player(s) - near / mid / far - then each tier is
-// walked round-robin from the peer's cursor: an entity is due when it changed since this peer
-// last received it and its tier's cadence tick is up, or on its keyframe rotation (slowest for a
-// sleeping body). Near first under the peer's budget; far additionally capped.
+// One peer's records for this tick (m_entityMutex held). Entities are tiered by distance to that peer's players.
 void NetworkManagerState::sendSnapshotTo(NetPeerId peer, PeerStream& stream)
 {
     uint8 buffer[1400];
@@ -2040,13 +1834,13 @@ void NetworkManagerState::sendSnapshotTo(NetPeerId peer, PeerStream& stream)
         writer.write<uint8>(uint8(ENetMsg::Snapshot));
         writer.writeVarUInt(m_serverTick);
         writer.write<uint8>(s_quantize ? SnapshotFlag_Quantized : 0);
-        if (s_quantize) // decode needs the (live-tweakable) velocity quantization ranges
+        if (s_quantize)
         {
             writer.write<float>(maxVel);
             writer.write<float>(maxAngVel);
         }
         countOffset = writer.size();
-        writer.write<uint16>(0); // patched by flushMessage
+        writer.write<uint16>(0);
         count = 0;
     };
     const auto flushMessage = [&]
@@ -2059,7 +1853,6 @@ void NetworkManagerState::sendSnapshotTo(NetPeerId peer, PeerStream& stream)
     };
     beginMessage();
 
-    // this peer's players; none (still joining) = everything is far
     m_peerFocus.clear();
     for (const auto& [clientId, pos] : m_playerFocus)
         if (clientId == stream.clientId)
@@ -2074,7 +1867,7 @@ void NetworkManagerState::sendSnapshotTo(NetPeerId peer, PeerStream& stream)
         if (!m_peerFocus.empty())
         {
             const Entity* root = m_tickEntities[i].entity;
-            while (root->parent) // the ROOT's local pos is its world pos; children tier with their root
+            while (root->parent)
                 root = root->parent;
             float nearestSq = FLT_MAX;
             for (const glm::vec3& focus : m_peerFocus)
@@ -2095,7 +1888,7 @@ void NetworkManagerState::sendSnapshotTo(NetPeerId peer, PeerStream& stream)
     const auto writeRecord = [&](const TickEntity& te)
     {
         const NetEntityState::ServerState& server = te.comp->state->server;
-        constexpr size_t MaxRecordBytes = 5 + 1 + 12 + 16 + 24 + GameBlobBytes; // varint id + flags + pos + raw quat + raw velocities + game blob
+        constexpr size_t MaxRecordBytes = 5 + 1 + 12 + 16 + 24 + GameBlobBytes;
         if (writer.size() + MaxRecordBytes > writer.capacity())
         {
             flushMessage();
@@ -2168,8 +1961,7 @@ void NetworkManagerState::sendSnapshotTo(NetPeerId peer, PeerStream& stream)
 
 void NetworkManager::fireNetworkEvent(oc::string_view name, oc::span<const uint8> data, Entity* sender)
 {
-    // the same caps the receiver enforces - otherwise an event that is valid to send is rejected on
-    // arrival, which is a far more confusing failure than refusing it here
+    // Refuse here what the receiver would refuse, so an event is never dropped on arrival.
     if (name.empty() || name.size() > MaxEventNameLength || data.size() > MaxEventDataBytes)
     {
         if (!name.empty())
@@ -2178,23 +1970,19 @@ void NetworkManager::fireNetworkEvent(oc::string_view name, oc::span<const uint8
                 + oc::to_string(MaxEventDataBytes) + "B) cap, dropped");
         return;
     }
-    // locally originated: we are the sender (0 on a server, our clientId on a client)
-    fireEventAttributed(name, m_localClientId, data); // same worker-safety contract as thunk_sendEvent
+    fireEventAttributed(name, m_localClientId, data);
     if (m_role == ENetRole::None)
         return;
     uint32 senderNetId = 0;
     if (sender)
         if (const NetworkComponent* comp = getComponent<NetworkComponent>(sender))
-            senderNetId = comp->netId; // assigned at spawn and never changes - safe to read off-thread
-    // NetHost is single-threaded and this is reachable from worker-thread script thunks during the
-    // parallel entity pass - queue, send() drains on the main thread the same frame
+            senderNetId = comp->netId;
+    // Queued: this can run on a worker-thread script thunk. send() drains the queue on the main thread.
     const std::lock_guard<std::mutex> lock(m_eventMutex);
     m_pendingOutgoingEvents.push_back({ oc::string(name), { data.begin(), data.end() }, senderNetId });
 }
 
-// The CLIENT id is server->client only: a client's identity is implied by its connection, and an
-// ignored client-writable identity field is a refactor away from being trusted. The NET id names the
-// firing entity, which no connection implies, so it travels both ways - and is checked for ownership.
+// The client id goes server-to-client only. The net id travels both ways and is checked for ownership.
 void NetworkManagerState::sendEventTo(NetPeerId peer, oc::string_view name, uint32 senderClientId,
     uint32 senderNetId, oc::span<const uint8> data)
 {
@@ -2202,7 +1990,7 @@ void NetworkManagerState::sendEventTo(NetPeerId peer, oc::string_view name, uint
     NetWriter writer(buffer);
     writer.write<uint8>(uint8(ENetMsg::Event));
     if (m_role == ENetRole::Server)
-        writer.writeVarUInt(senderClientId); // who it originated from - the connection can't say
+        writer.writeVarUInt(senderClientId);
     writer.writeVarUInt(senderNetId);
     writer.writeString(name);
     writer.writeVarUInt(data.size());
@@ -2217,31 +2005,23 @@ void NetworkManagerState::sendEventTo(NetPeerId peer, oc::string_view name, uint
 
 uint32 NetworkManagerState::registerEntity(Entity& entity, NetworkComponent* comp)
 {
-    // LOCAL-INERT before the lock (single player, client-local content), or every networked spawn would take it.
-    // m_role changes only at host / connect / disconnect, and m_incomingSpawnCount only on main around a
-    // replicated spawn (receive, before that spawn's jobs are kicked) - never under a running spawn pass, and
-    // the lock never ordered these reads against those writes anyway.
+    // Local-inert before the lock: single player and client-local content take no id.
     if (m_role == ENetRole::None || (m_role == ENetRole::Client && m_incomingSpawnCount == 0))
         return 0;
-    // Recursive: a server tree spawn already holds this via beginTreeRegistration (id contiguity).
     const std::lock_guard registerLock(m_registerMutex);
     uint32 netId = 0;
     if (m_role == ENetRole::Client && m_incomingSpawnCount != 0)
     {
-        // executing a replicated Spawn: take the server's ids in tree spawn order (deterministic DFS)
         if (m_incomingSpawnCursor < m_incomingSpawnCount)
             netId = m_incomingSpawnBase + m_incomingSpawnCursor;
-        ++m_incomingSpawnCursor; // counted past the limit too, so the mismatch warning has the real number
+        ++m_incomingSpawnCursor;
         if (netId == 0)
-            return 0; // prefab has more NetworkComponents than the server announced: extras stay local-inert
-        comp->ownerClientId = m_incomingSpawnOwner; // whole-tree ownership from the Spawn message
+            return 0;
+        comp->ownerClientId = m_incomingSpawnOwner;
     }
     else if (m_role == ENetRole::Server)
     {
-        // the server is the sole id authority - scene load and runtime spawns alike mint an id and
-        // create/extend the ROOT's spawn record, which is how the entity reaches every client
-        // (announced when ready peers exist, replayed to late joiners; registration is synchronous
-        // DFS on the main thread, so a tree's ids stay contiguous from the base)
+        // The server is the sole id authority. Ids stay contiguous from the base within a tree.
         const Entity* root = &entity;
         while (root->parent)
             root = root->parent;
@@ -2271,14 +2051,11 @@ uint32 NetworkManagerState::registerEntity(Entity& entity, NetworkComponent* com
         }
     }
     else
-        return 0; // client-local content or single player: LOCAL-INERT, no id, not in the registry
+        return 0;
 
     const std::lock_guard<std::mutex> lock(m_entityMutex);
     const auto [it, inserted] = m_entities.insert_or_assign(netId, Replicated{ &entity, comp });
     if (!inserted)
-        // the Entity Editor respawning this entity: the new twin spawns (and re-derives the same
-        // name-path hash) while the old one is still registered - replace, pointer-checked unregister
-        // keeps the replacement safe when the old entity dies
         Log::warning("Network: netId " + oc::to_string(netId) + " re-registered by entity '"
             + entity.getName() + "' (editor respawn?)");
     return netId;
@@ -2287,7 +2064,7 @@ uint32 NetworkManagerState::registerEntity(Entity& entity, NetworkComponent* com
 void NetworkManagerState::unregisterEntity(uint32 netId, const NetworkComponent* comp)
 {
     if (netId == 0)
-        return; // local-inert component, was never registered
+        return;
     const std::lock_guard registerLock(m_registerMutex); // parallel spawn/despawn; BEFORE m_entityMutex
     {
         const std::lock_guard<std::mutex> lock(m_entityMutex);
@@ -2298,15 +2075,14 @@ void NetworkManagerState::unregisterEntity(uint32 netId, const NetworkComponent*
         untrackId(m_primaryIds, netId);
         untrackId(m_transferredIds, netId);
     }
-    m_claimRings.erase(netId);    // owner-side redundancy ring, if this was a locally-owned entity
-    m_remoteBuffers.erase(netId); // observer-side interpolation history (component dies with the entity, so no dangling reader)
-    // a BASE id dying on the server despawns the whole replicated tree client-side (child ids of a
-    // partial destruction are deliberately ignored - despawn is all-or-nothing at the root)
+    m_claimRings.erase(netId);
+    m_remoteBuffers.erase(netId);
+    // A base id dying on the server despawns the whole tree client-side. Child ids are ignored.
     if (m_role == ENetRole::Server)
         if (const auto it = m_dynamicSpawns.find(netId); it != m_dynamicSpawns.end())
         {
             m_dynamicSpawns.erase(it);
-            if (oc::erase(m_pendingSpawnAnnounce, netId) == 0) // spawned + destroyed the same frame: announce nothing
+            if (oc::erase(m_pendingSpawnAnnounce, netId) == 0)
                 m_pendingDespawn.push_back(netId);
         }
 }
@@ -2319,14 +2095,12 @@ oc::string NetworkManager::getStatusText() const
     const auto kbs = [](uint32 bytesPerSec) { return oc::to_string((bytesPerSec * 10) / 1024 / 10) + "." + oc::to_string((bytesPerSec * 10 / 1024) % 10); };
     if (m_role == ENetRole::Server)
     {
-        size_t owed = 0; // largest spawn backlog over the peers: nonzero for a while after a join or a big wave
+        size_t owed = 0;
         for (const auto& [peer, stream] : m_peerStreams)
             owed = glm::max(owed, stream.owedSpawns.size() + stream.owedDespawns.size());
         return "SERVER " + oc::to_string(m_host.getConnectedCount()) + " peers | out " + kbs(stats.bytesSentPerSec)
             + " KB/s in " + kbs(stats.bytesReceivedPerSec) + " KB/s"
             + (owed != 0 ? " | spawn backlog " + oc::to_string(owed) : "")
-            // sustained nonzero = someone is flooding us (or the limits are set too tight for the
-            // configured rates) - worth seeing without opening a panel
             + (stats.packetsDroppedPerSec != 0 ? " | DROPPED " + oc::to_string(stats.packetsDroppedPerSec) + "/s" : "");
     }
     if (m_serverPeer == InvalidNetPeerId || !m_host.isConnected(m_serverPeer))

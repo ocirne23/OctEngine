@@ -13,19 +13,7 @@ import :Sampler;
 import :Layout;
 import :GIProbePipeline;
 
-// GPU-driven particle system. The particle pool, dead-index stack and two alive lists are persistent
-// device-local state (single copy - frames in flight are serialized on the graphics queue, with a WAR
-// barrier at the head of each frame's sim pass). Per frame, three compute passes run with a cached
-// secondary command buffer and indirect args, so emitter/spawn-count changes never re-record:
-//   1. begin : (indirect, CPU-sized) pool init/reset OR zero this frame's OUT alive count + size the
-//              sim dispatch to survivors + spawns.
-//   2. emit  : (indirect, CPU-sized) one thread per spawn, popping the dead stack, initializing from
-//              the CPU-written emitter table and appending to the IN alive list.
-//   3. sim   : (indirect, GPU-sized) integrate + optional screen-space depth collision, compacting
-//              survivors into the OUT alive list - whose count IS the draw's instanceCount.
-// The draw pass renders one quad per OUT entry inside the scene-color pass (AFTER the cloud / fog apply, which
-// would otherwise blend the clouds over every drop in front of the sky): billboards/velocity-stretch, flipbooks,
-// per-particle GI+sun lighting and fog, soft depth fade, premultiplied blend covering alpha through additive per emitter.
+// GPU particle system: begin, emit and sim compute passes, then the billboard draw. Passes and rules: Particle/CONTEXT.md.
 export class ParticlePipeline final
 {
 public:
@@ -50,14 +38,9 @@ public:
     void initialize(vk::RenderPass sceneRenderPass, uint32 maxTextures, uint32 numTextureDescriptors, uint32 viewCount);
     void reloadShaders(vk::RenderPass sceneRenderPass);
 
-    // Copies this frame's emitter table + spawn map + params into the frame slot's mapped buffers
-    // (call from present(), after the slot's fence wait). spawnRequests are (emitter slot, count)
-    // pairs, expanded here into the per-spawn map; the total clamps to MAX_PARTICLE_SPAWNS_PER_FRAME.
-    // reset runs the pool initialization this frame INSTEAD of the per-frame prepare; the caller
-    // (Renderer) owns the pending-reset flag and must only clear it once the frame that carried
-    // reset=true was actually SUBMITTED with the sim executing - a reset consumed by a frame that
-    // never runs (acquire failure, empty scene) would leave the pool permanently uninitialized
-    // (dead stack empty -> every emit drops its spawn).
+    // Called from present(), after the slot's fence wait. spawnRequests are (emitter slot, count) pairs, expanded into
+    // the per-spawn map and clamped to MAX_PARTICLE_SPAWNS_PER_FRAME. The caller clears its pending reset only once a
+    // frame carrying reset=true is SUBMITTED with the sim running; otherwise the pool stays uninitialized.
     void update(uint32 frameIdx, oc::span<const RendererVKLayout::ParticleEmitterGpu> emitters,
         oc::span<const oc::pair<uint16, uint16>> spawnRequests, float dt, bool collision, bool reset);
 
@@ -74,12 +57,10 @@ public:
         vk::Sampler   terrainSampler;
         Buffer* riverMistSources = nullptr; // THIS frame slot's RiverMistSourcesGpu (the head producer; nullptr = none)
     };
-    // Records [the river mist producer,] begin/emit/sim into a begun secondary command buffer (outside any render pass).
-    // THE RIVER MIST PRODUCER (river_mist.cs.glsl) runs first: the begin pass latches the GPU spawn count it appends to.
-    // UBO-gated (u_river_mistEmitter), one thread per source slot, so the cached CB records once.
+    // Records the river mist producer, then begin/emit/sim, into a begun secondary CB (outside any render pass). The mist
+    // producer runs first: begin latches the GPU spawn count it appends to.
     void recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, const SimParams& params);
-    // Points the sim's terrain-data binding (UPDATE_AFTER_BIND) at the active ping-pong image; refreshed
-    // per frame by the Renderer so a CPU re-bake swaps images without re-recording the cached CB.
+    // Repoints the sim's terrain binding (UPDATE_AFTER_BIND) at the active image; called per frame, so a re-bake needs no re-record.
     void updateTerrainDescriptor(uint32 frameIdx, vk::ImageView terrainView, vk::Sampler terrainSampler);
 
     struct DrawParams
@@ -110,8 +91,7 @@ public:
     void updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view);
     void resizeTextureDescriptors(uint32 numTextureDescriptors);
 
-    // Snapshot of the GPU counters, copied into a per-frame host buffer at the end of each sim pass
-    // (~NUM_FRAMES_IN_FLIGHT frames stale; safe to read between beginFrame's fence wait and present).
+    // GPU counter snapshot, ~NUM_FRAMES_IN_FLIGHT frames stale. Read between beginFrame's fence wait and present.
     struct DebugCounters
     {
         uint32 simGroups;   // sim dispatch group count the begin pass computed
@@ -124,15 +104,12 @@ public:
     DebugCounters getDebugCounters(uint32 frameIdx) const
     {
         const oc::span<const uint32> counters = m_mappedReadback[frameIdx];
-        // [13] is c_gpuSpawnCount, which the begin pass ZEROED for the next frame's producers before this
-        // readback was taken - always 0 here. The latched count is [14] (c_gpuSpawnConsume).
+        // [13] (c_gpuSpawnCount) is zeroed before this readback, so it is always 0 here. The latched count is [14].
         return DebugCounters{ counters[0], { counters[4 + 1], counters[8 + 1] }, (int32)counters[12],
             counters[14], counters[15], counters[20] };
     }
 
-    // The GPU SPAWN PATH's producer-side buffers (particle_spawn.inc.glsl): a compute pass that runs
-    // before the particle sim binds both as storage buffers and appends spawn requests. Single copy,
-    // like the pool; the request count lives in the counters block.
+    // GPU spawn path buffers (particle_spawn.inc.glsl): producer passes append requests; the count lives in the counters block.
     Buffer& getCountersBuffer() { return m_countersBuffer; }
     Buffer& getSpawnRequestBuffer() { return m_spawnRequestBuffer; }
 
@@ -150,14 +127,13 @@ private:
     ComputePipeline m_simPipeline;
     GraphicsPipeline m_drawPipeline;
 
-    // Persistent GPU state (single copy, see header comment).
+    // Persistent GPU state, single copy: frames in flight are serialized on the graphics queue.
     Buffer m_poolBuffer;
     oc::array<Buffer, 2> m_aliveBuffers; // ping-pong by frame parity
     Buffer m_deadListBuffer;
     Buffer m_countersBuffer; // sim dispatch args + per-parity draw args + dead-stack top + GPU spawn counter/dispatch
     Buffer m_spawnRequestBuffer; // MAX_PARTICLE_GPU_SPAWNS requests, appended by producer passes
 
-    // Per-frame-in-flight CPU-written inputs.
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_emitterBuffers;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_spawnBuffers;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_paramsBuffers;

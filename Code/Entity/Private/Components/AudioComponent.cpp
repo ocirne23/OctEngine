@@ -15,7 +15,7 @@ void AudioComponent::spawn(Entity& entity, const SpawnInfo& spawnInfo, const Tra
 
 void AudioComponent::destroy(Entity& entity, const SpawnInfo&)
 {
-    voices.clear(); // AudioSource RAII stops + releases the playing sounds
+    voices.clear(); // AudioSource RAII stops the playing sounds
 }
 
 int AudioComponent::findSound(oc::string_view alias) const
@@ -50,7 +50,7 @@ EAudioSelect audioSelectFromToken(oc::string_view token)
     return EAudioSelect::Single;
 }
 
-// The entity's world position, composed on demand (updateTree computes world transforms transiently).
+// entity.pos is local: compose up the parents for the world position.
 static glm::vec3 worldPositionOf(const Entity& entity)
 {
     Transform world(entity.pos, entity.scale, entity.rot);
@@ -59,8 +59,7 @@ static glm::vec3 worldPositionOf(const Entity& entity)
     return world.pos;
 }
 
-// Picks the clip to play for this trigger by the sound's Select mode, advancing the voice's selection
-// state. RandomNoRepeat draws uniformly from the clips other than the last one played.
+// Advances the voice's Cycle state; RandomNoRepeat never picks lastClip.
 int AudioComponent::selectClip(const SoundDesc& sound, Voice& voice) const
 {
     const int count = (int)sound.clips.size();
@@ -88,7 +87,7 @@ int AudioComponent::selectClip(const SoundDesc& sound, Voice& voice) const
     {
         if (voice.lastClip < 0)
             return glm::min(int(glm::linearRand(0.0f, float(count))), count - 1);
-        int idx = glm::min(int(glm::linearRand(0.0f, float(count - 1))), count - 2); // pick among the other clips
+        int idx = glm::min(int(glm::linearRand(0.0f, float(count - 1))), count - 2);
         if (idx >= voice.lastClip)
             ++idx;
         return idx;
@@ -121,7 +120,7 @@ bool AudioComponent::trigger(Entity& entity, oc::string_view alias, const Trigge
         if (!voice.source.isValid())
             return false;
     }
-    if (voice.currentClip != clipIdx) // reselect the buffer only when the chosen clip changes
+    if (voice.currentClip != clipIdx)
     {
         voice.source.setBuffer(*clip.buffer);
         voice.currentClip = clipIdx;

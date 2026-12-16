@@ -3,7 +3,7 @@
 How to add and register profile scopes, how GPU passes are timed, how to take a performance measurement unattended (the text report,
 `Tools/profile.ps1`, the game scenario), and what the UI "Profiler" panel shows.
 
-**Code:** [Profiler.ixx](../../../Code/Core/Public/Profiler.ixx) (`Globals::profiler`), `Code/Core/Private/Profiler.cpp`,
+**Code:** `Code/Core/Public/Profiler.ixx` (`Globals::profiler`), `Code/Core/Private/Profiler.cpp`,
 `Code/RendererVK/Private/Objects/GpuProfiler.ixx`, `Code/UI/Private/ProfilerPanel/`, `Tools/profile.ps1`.
 
 **See also:** [App's CommandLine.md](../App/CommandLine.md) (every flag), [App's CONTEXT.md](../App/CONTEXT.md) (the report writer),
@@ -225,7 +225,8 @@ That is why the desktop forward pass records **one render-pass instance per stag
 One query pool per frame slot; a `collect` job kicked in `Renderer::beginFrame` after the slot's fence
 reads the results and pushes them into the named "GPU" track. Alignment uses
 `VK_KHR_calibrated_timestamps` (host domain: QPC on Windows, `CLOCK_MONOTONIC` on Linux - the clock the
-`Core.Windows` QPC shim reads), with fallback submit-tick anchoring.
+`Core.Windows` QPC shim reads), with fallback submit-tick anchoring. The calibrated anchor is sampled after the frame ran, so
+deltas are negative: timestamps with under 64 valid bits are subtracted in the masked domain and sign-extended.
 
 ---
 
@@ -242,3 +243,9 @@ full duration, since the GPU frame straddles the marks. Live is a 0.9/0.1 EMA fe
 frame; paused is exact. Tagged CPU-bound / GPU-bound.
 
 The live view shows `frameCount − 3`, so CPU and GPU data are complete.
+
+**Auto pause** tests only frames up to `frameCount − 3`: pausing freezes the rings, and the spike frame's GPU records land
+when its slot's fence is next waited. Its `prepare()` runs on the widget-pass job, and `selectFrame` there only sets paused.
+
+**Lane count** per track (`m_trackMaxDepth`) is monotonic, so the tracks do not shift vertically frame to frame; folding a
+track resets it.

@@ -12,8 +12,7 @@ export import vulkan_hpp;
 import Core;
 
 #ifndef _MSC_VER
-// clang: the C API is exported from here (MSVC reaches it through the GMF include above): Device / Instance name the
-// Vk* debug-utils types directly.
+// clang: the C API is exported from here (MSVC reaches it through the GMF include above).
 export extern "C++"
 {
 #include "vulkan/vulkan_core.h" // quoted: no "angled include in the module purview" warning
@@ -48,9 +47,7 @@ export extern "C" void vkCmdPushDescriptorSetKHR(VkCommandBuffer commandBuffer, 
     pfVkCmdPushDescriptorSetKHR(commandBuffer, pipelineBindPoint, layout, set, descriptorWriteCount, pDescriptorWrites);
 }
 
-// VK_EXT_device_generated_commands entrypoints.
-// vulkan-1.lib's static loader does not export these, so we forward the global C symbols
-// (used by vulkan.hpp's static dispatcher) to function pointers loaded in Device::initialize.
+// VK_EXT_device_generated_commands entrypoints: vulkan-1.lib does not export them, so the global symbols forward to pointers loaded in Device::initialize.
 export PFN_vkGetGeneratedCommandsMemoryRequirementsEXT pfVkGetGeneratedCommandsMemoryRequirementsEXT = nullptr;
 export extern "C" void vkGetGeneratedCommandsMemoryRequirementsEXT(VkDevice device, const VkGeneratedCommandsMemoryRequirementsInfoEXT* pInfo, VkMemoryRequirements2* pMemoryRequirements)
 {
@@ -99,26 +96,21 @@ export extern "C" void vkUpdateIndirectExecutionSetPipelineEXT(VkDevice device, 
     pfVkUpdateIndirectExecutionSetPipelineEXT(device, indirectExecutionSet, executionSetWriteCount, pExecutionSetWrites);
 }
 
-// VK_KHR_calibrated_timestamps entrypoint (optional extension - GpuProfiler's GPU<->CPU timeline
-// alignment). Loaded in Device::initialize only when the extension is supported; guarded by
-// Device::supportsCalibratedTimestamps() before any call.
+// VK_KHR_calibrated_timestamps (optional): loaded in Device::initialize; guard with supportsCalibratedTimestamps().
 export PFN_vkGetCalibratedTimestampsKHR pfVkGetCalibratedTimestampsKHR = nullptr;
 export extern "C" VkResult vkGetCalibratedTimestampsKHR(VkDevice device, uint32_t timestampCount, const VkCalibratedTimestampInfoKHR* pTimestampInfos, uint64_t* pTimestamps, uint64_t* pMaxDeviation)
 {
     return pfVkGetCalibratedTimestampsKHR(device, timestampCount, pTimestampInfos, pTimestamps, pMaxDeviation);
 }
 
-// VK_KHR_fragment_shading_rate (optional - the voxel march's VRS). Loaded in Device::initialize only when the extension is
-// enabled; guarded by Device::supportsFragmentShadingRate() before any call.
+// VK_KHR_fragment_shading_rate (optional): loaded in Device::initialize; guard with supportsFragmentShadingRate().
 export PFN_vkCmdSetFragmentShadingRateKHR pfVkCmdSetFragmentShadingRateKHR = nullptr;
 export extern "C" void vkCmdSetFragmentShadingRateKHR(VkCommandBuffer commandBuffer, const VkExtent2D* pFragmentSize, const VkFragmentShadingRateCombinerOpKHR combinerOps[2])
 {
     pfVkCmdSetFragmentShadingRateKHR(commandBuffer, pFragmentSize, combinerOps);
 }
 
-// VK_KHR_acceleration_structure entrypoints. Like the DGC functions above, vulkan-1.lib's static
-// loader does not export these, so forward the global C symbols (called by vulkan.hpp's static
-// dispatcher) to function pointers loaded in Device::initialize.
+// VK_KHR_acceleration_structure entrypoints: forwarded like the DGC ones, loaded in Device::initialize.
 export PFN_vkGetAccelerationStructureBuildSizesKHR pfVkGetAccelerationStructureBuildSizesKHR = nullptr;
 export extern "C" void vkGetAccelerationStructureBuildSizesKHR(VkDevice device, VkAccelerationStructureBuildTypeKHR buildType, const VkAccelerationStructureBuildGeometryInfoKHR* pBuildInfo, const uint32_t* pMaxPrimitiveCounts, VkAccelerationStructureBuildSizesInfoKHR* pSizeInfo)
 {

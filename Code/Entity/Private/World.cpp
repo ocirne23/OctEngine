@@ -27,10 +27,7 @@ import Animation;
 import Physics;
 import Audio;
 
-// Globals::scriptEvents (XCU7) must outlive the World (dying ScriptComponents unregister from it),
-// but its undrained EntityChange queue (a Delete requested after the last drain) holds EntityPtrs
-// whose Entity::destroy reads spawnTemplate - owned by m_templates. Release the queue here, while
-// the templates are alive; a handle that is not the last reference dies with m_rootEntities below.
+// Drain the queue here, while m_templates is alive (queued Deletes read spawnTemplate). Teardown order: Docs/Context/Entity/CONTEXT.md.
 World::~World()
 {
     oc::vector<EntityChange> pending = Globals::scriptEvents.takeEntityChanges();
@@ -41,7 +38,7 @@ bool World::initialize()
     ProfileScope scope("World::initialize", EProfileCategory::Entity);
     Globals::assetRegistry.scanDirectory();
     m_updateStaging.initialize(); // main calls this after JobSystem::initialize
-    Globals::spatialIndex.setVisibleCollect(SpatialLayer_Entity); // the cull job hands over the visible entities (see update)
+    Globals::spatialIndex.setVisibleCollect(SpatialLayer_Entity);
     return true;
 }
 
@@ -60,10 +57,6 @@ void World::setSimLodZones(const glm::vec4* spheres, uint32 count)
         m_simLodZone[i] = glm::dvec4(spheres[i]);
 }
 
-// A focus point stamps all three tiers at the config radii; a zone stamps tier 1 out to its
-// radius + margin and tier 2 over the band beyond, never tier 0. Each ball is queried at its
-// outer tier radius + the query margin, so an entity LEAVING the outer tier is still visited
-// once with no tier stamp (= dormant) and takes its dormancy edge.
 void WorldState::buildSelectSpheres(oc::vector<SelectSphere>& out) const
 {
     out.clear();
@@ -86,21 +79,9 @@ bool World::simLodSelected(const Entity& entity) const
     const SpatialHandle handle = entity.spatialEntry.handle();
     if (spatialIndex.getPassMask(handle) & (SpatialPassBits_UpdateTiers | SpatialPassBit_Main))
         return true;
-    // Linked but never tier-stamped (fresh, or never inside a ball): follows a non-Global parent -
-    // its tier then comes from the distance (simLodTiers). A Global root's children need a real
-    // stamp, or every rock under the terrain root would be visited.
     return !spatialIndex.hasStamp(handle, ESpatialPass::UpdateTier2) && entity.parent && !entity.parent->isGlobal();
 }
 
-// The selection job. A new tier stamp generation first (nothing else stamps the tiers, so the
-// stamps hold until the next job), then, sphere by sphere, ONE PARALLEL traversal (the index's
-// frontier fan-out: it stamps the hits' tiers by distance band and hands the hits back as a
-// list per traversal chunk), followed by a parallelFor over those chunks that walks every hit
-// up to its root - owner-sliced scratch (a roots slot per chunk: no per-worker state across the
-// fan-out's waits). The serial tail merges the roots, already deduped by the atomic UpdateRoot
-// stamp (overlapping balls, several hits under one root), into submit-ready nodes, so update()
-// only checks liveness and slices them to the workers. Runs between commits (post-update) - see
-// the kick in update() for what makes the root walk and the stamps safe.
 void WorldState::computeSelection(SelectResult& out)
 {
     ProfileScope scope("Update selection query", EProfileCategory::Entity);
@@ -135,12 +116,6 @@ void WorldState::computeSelection(SelectResult& out)
     out.valid = true;
 }
 
-// A hit at any depth: its ancestors are stamped UpdateTier2 (the job's fresh generation; a pure
-// store, so overlapping balls may stamp the same chain concurrently) so the descent reaches it -
-// a visited parent emits only selected children (submitEntityBatches) - and its root is recorded
-// ONCE: the atomic stampCurrentOnce on `rootPass` makes exactly one caller win a shared root. A
-// Global ancestor is visited from the global list anyway; a Global root is skipped, which is
-// what makes the merge with m_globalRoots dedupe-free.
 void WorldState::selectUpdateRoot(Entity* hit, ESpatialPass rootPass, oc::vector<Entity*>& roots)
 {
     Entity* e = hit;
@@ -153,21 +128,14 @@ void WorldState::selectUpdateRoot(Entity* hit, ESpatialPass rootPass, oc::vector
         e = p;
     }
     if (alwaysVisited(*e))
-        return; // in m_globalRoots already
+        return;
     const SpatialHandle handle = e->spatialEntry.handle();
     if (rootPass == ESpatialPass::VisibleRoot && Globals::spatialIndex.isStampedCurrent(handle, ESpatialPass::UpdateRoot))
-        return; // the periodic result holds it already
+        return;
     if (Globals::spatialIndex.stampCurrentOnce(handle, rootPass))
         roots.push_back(e);
 }
 
-// The tiers from the entity's OWN spatial stamps: the UpdateTier balls around every focus point
-// (cull job) and Main (the camera's main pass). DISTANCE tier = what the bubble gate and the
-// dormant transition go by - the camera sees the whole tier-1/2 area from above, so visibility
-// must never override distance for those; TICK tier = the distance tier floored by "Visible max
-// tier" for an in-view entity (a rate floor for what the player can see), dormant stays dormant.
-// NOT placed: the entry carries no real tier stamp - the spawn-frame visit from the pending list
-// (unlinked, the mask is only the spawn GUARD saying "in every pass"), so the tier is unknown.
 WorldState::SimLodTiers WorldState::simLodTiers(const Entity& entity) const
 {
     const SpatialIndex& spatialIndex = Globals::spatialIndex;
@@ -175,25 +143,19 @@ WorldState::SimLodTiers WorldState::simLodTiers(const Entity& entity) const
     SimLodTiers t{ 3, 3 };
     if (spatialIndex.hasStamp(handle, ESpatialPass::UpdateTier2))
     {
-        // Placed by the periodic job at some point: the EXACT stamps (an old generation = the last
-        // job saw it outside every ball = dormant).
         const uint32 mask = spatialIndex.getPassMaskExact(handle);
         if (mask & SpatialPassBit_UpdateTier0)      t.dist = 0;
         else if (mask & SpatialPassBit_UpdateTier1) t.dist = 1;
         else if (mask & SpatialPassBit_UpdateTier2) t.dist = 2;
     }
     else
-        t.dist = uint8(self().simLodDistanceTier(entity.pos)); // fresh (unlinked, or linked since the last job): the same tier, by distance
+        t.dist = uint8(self().simLodDistanceTier(entity.pos));
     t.tick = t.dist;
     if (t.tick != 3 && t.tick > uint8(m_simLod.visibleMaxTier) && (spatialIndex.getPassMask(handle) & SpatialPassBit_Main))
         t.tick = uint8(glm::clamp(m_simLod.visibleMaxTier, 0, 2));
     return t;
 }
 
-// The dormant / wake transitions on the entity's scheduling state. DORMANT: the body would glide
-// on at its last steering velocity for as long as nothing ticks it - park it (disabled or
-// asleep, per the tweak). WAKE (also the FIRST stamped visit of a fresh entity - schedTier
-// starts at 3): unpark, no catch-up over the stretch.
 void WorldState::simLodTransition(Entity& entity, uint8 tier)
 {
     const uint8 prevTier = entity.schedTier;
@@ -207,21 +169,15 @@ void WorldState::simLodTransition(Entity& entity, uint8 tier)
     }
     else if (prevTier == 3)
     {
-        entity.schedTick = schedTickNow(); // no catch-up over the dormant stretch
+        entity.schedTick = schedTickNow();
         if (PhysicsComponent* physics = getComponent<PhysicsComponent>(&entity))
         {
-            // A marching unit wakes at its walk velocity: its first throttled tick may be a second away.
             GameUnitComponent* unit = getComponent<GameUnitComponent>(&entity);
             physics->unpark(entity, unit ? unit->wakeVelocity(entity) : glm::vec3(0.0f));
         }
     }
 }
 
-// TIME-based cadence with a minimum frame gap. The sim time a tick covers is exact: the ring
-// holds the cumulative time at the end of every recent pass, so now minus the value at the pass
-// of the last tick (schedSkipped + 1 passes back) is the covered stretch. Returns the delta for
-// this visit: the frame delta (tier 0), the covered stretch capped by "Max catch-up" (a tick),
-// 0 (skipped frame) or < 0 (dormant: not visited).
 float WorldState::simLodCadence(Entity& entity, uint8 tier)
 {
     const uint32 now = schedTickNow();
@@ -232,13 +188,8 @@ float WorldState::simLodCadence(Entity& entity, uint8 tier)
     }
     const float intervalSec = m_simLod.intervalSec[tier - 1];
     if (tier == 3 && intervalSec <= 0.0f)
-        return -1.0f; // dormant, never ticks
-    // Wrap-safe on the 14-bit clock; both ends sit on the same grid, so consecutive deltas sum
-    // exactly to the grid time.
+        return -1.0f;
     const float elapsed = float((now - entity.schedTick) & Entity::SchedTickMask) / Entity::SchedTickHz;
-    // Per-entity jitter on the interval (+-intervalJitter): a wave that entered the tier on the
-    // same frame drifts apart within a few ticks instead of ticking in lockstep. The frame-gap
-    // floor is minFrames x this frame's delta.
     const float hashFrac = float(uint32((uintptr_t(&entity) >> 6) * 2654435761u) >> 8) * (1.0f / 16777216.0f);
     const float threshold = glm::max(intervalSec * (1.0f + m_simLod.intervalJitter * (hashFrac * 2.0f - 1.0f)),
         float(glm::max(m_simLod.minFrames[tier - 1], 1)) * m_updateDelta);
@@ -248,9 +199,6 @@ float WorldState::simLodCadence(Entity& entity, uint8 tier)
     return glm::min(elapsed, glm::max(m_simLod.maxCatchUpSec, m_updateDelta));
 }
 
-// The tier by direct distance (XZ per the tweak) to the focus points and zones - what the stamps
-// encode, computed here for an entity that has no stamp yet (a fresh one: the periodic job has not
-// run since it linked). O(focus + zones) per call: the pending list is short.
 int World::simLodDistanceTier(const glm::vec3& pos) const
 {
     const glm::dvec3 p(pos);
@@ -283,18 +231,12 @@ int World::simLodDistanceTier(const glm::vec3& pos) const
     return tier;
 }
 
-// The delta for this visit AND the two distance gates: a bubble spawns DARK and a body spawns
-// with its buoyancy off, and this is the one place that switches either - on for an entity the
-// LOD does not apply to, by distance tier otherwise - so a bubble never holds a GPU slot and a
-// body never runs its probe math before its entity has a tier.
 float WorldState::simLodDelta(Entity& entity)
 {
     ForceComponent* force = getComponent<ForceComponent>(&entity);
     PhysicsComponent* physics = getComponent<PhysicsComponent>(&entity);
     if (physics && physics->bodyType != EPhysicsBodyType::Dynamic)
-        physics = nullptr; // only a dynamic body floats: a static structure must not pay the tier lookup
-    // A unit whose bubble is GONE (its battery collapsed, GameUnitComponent::shieldGone) keeps its emitter off whatever
-    // the tier: no field, no GPU slot.
+        physics = nullptr;
     const auto bubbleGone = [&]
     {
         const GameUnitComponent* unit = getComponent<GameUnitComponent>(&entity);
@@ -308,15 +250,10 @@ float WorldState::simLodDelta(Entity& entity)
             physics->buoyant = true;
         return m_updateDelta;
     }
-    // Only entities carrying a following sim kind and no pinning one are THROTTLED; a bubble and
-    // a body's buoyancy are tier-gated on every selected entity regardless.
     const bool throttled = (entity.typeBits & m_simLodFollowMask) && !(entity.typeBits & m_simLodPinMask);
     if (!throttled && !force && !physics)
         return m_updateDelta;
     const SimLodTiers tiers = simLodTiers(entity);
-    // The gates, by DISTANCE tier, set every visit (a handle resolve + a store) so a tweak change
-    // applies without a tier change; an entity leaving the selection keeps its last state - the
-    // query-margin visit (distance tier 3) switches both off on the way out.
     if (force)
         force->setActive(int(tiers.dist) <= m_simLod.forceMaxTier && !bubbleGone());
     if (physics)
@@ -328,41 +265,27 @@ float WorldState::simLodDelta(Entity& entity)
     return simLodCadence(entity, tiers.tick);
 }
 
-// CONTINUATION BATCHES, no level barrier: the tree used to be walked breadth-first with a
-// parallelFor + merge per depth, which made every level wait for the SLOWEST batch of the previous
-// one ("Level merge" stalls). The only real dependency is parent-before-CHILD - a child reads its
-// parent solely through the parentWorld baked into its node - so a batch job now slices the
-// children it just emitted into new batch jobs and submits them immediately: subtrees descend
-// independently, and a worker's own continuations run LIFO from its local deque (cache-warm,
-// DFS-ish). One JobCounter spans the whole pass; submits happen before the submitting job
-// finishes, so the counter can never transiently hit zero early.
+// One JobCounter spans the whole pass. A job submits its children before it returns, so the counter cannot reach zero early.
 void World::update(Renderer& renderer, float deltaSeconds)
 {
     ProfileScope updateScope("World update", EProfileCategory::Entity);
     ++m_updateFrame;
-    ProfileScope setupScope("Update setup", EProfileCategory::Entity); // arena sizing, budget, LOD masks
+    ProfileScope setupScope("Update setup", EProfileCategory::Entity);
 
-    // Arena sizing happens BETWEEN passes only (jobs hold pointers into it): last frame's use plus
-    // any overflow, doubled for slack.
+    // Resize the arena BETWEEN passes only: jobs hold pointers into it.
     const uint32 lastUse = m_updateArenaCursor.load(oc::memory_order_relaxed)
         + m_updateArenaOverflow.load(oc::memory_order_relaxed);
     if (uint32(m_updateArena.size()) < glm::max(4096u, lastUse * 2))
         m_updateArena.resize(glm::max(4096u, lastUse * 2));
     m_updateArenaCursor.store(0, oc::memory_order_relaxed);
     m_updateArenaOverflow.store(0, oc::memory_order_relaxed);
-    m_updateArenaSpill.clear(); // last pass's spill blocks: the arena above now covers them
+    m_updateArenaSpill.clear();
 
     m_updateRenderer = &renderer;
     m_updateDelta = deltaSeconds;
     m_simTimeAccum += deltaSeconds;
-    // COST-BUDGETED batches instead of a uniform grain: every entity carries a measured updateCost
-    // (unmeasured counts as 1 so it still partitions), and a batch fills until the summed cost
-    // reaches ~m_batchTimeUs of measured time (m_updateCost's EMA is fed COST UNITS as its item count, so
-    // nsPerItem() self-calibrates to "ns per cost unit"). No even-split term anymore: parallelism
-    // now comes from the fan-out itself - children spawn jobs the moment their parent's batch ends.
     m_updateBudget = uint32(glm::clamp<uint64>((m_batchTimeUs * 1000) / glm::max<uint64>(m_updateCost.nsPerItem(), 1), 1, 4096));
 
-    // SIM LOD: resolve the per-pass constants once (the tweaks are live, the pass reads copies).
     m_simLodFollowMask = m_simLodPinMask = 0;
     m_simLodActive = m_simLod.enabled && (m_simLodFocusCount + m_simLodZoneCount) > 0 && m_updateDelta > 0.0f;
     if (m_simLodActive)
@@ -373,19 +296,11 @@ void World::update(Renderer& renderer, float deltaSeconds)
         kind(m_simLod.projectiles, EComponentID_GameProjectile);
         kind(m_simLod.scripts,     EComponentID_Script);
         kind(m_simLod.animators,   EComponentID_Animator);
-        kind(m_simLod.animators,   EComponentID_HumanoidAnimator); // a self-driven one; a driven model child follows its parent's tick
+        kind(m_simLod.animators,   EComponentID_HumanoidAnimator);
     }
     m_updateStaging.forEach([](EntityUpdateStaging& s) { for (uint32& n : s.simLodCount) n = 0; });
     setupScope.stop();
 
-    // SELECTION. LOD inactive (no focus, paused, disabled): every root, every child - the pass
-    // scales with the entity count. LOD active: the pass is DETACHED from the entity count - the
-    // visit set is the global roots, the roots added since the last pass (unlinked until the next
-    // commit, so a query cannot find them yet) and one sphere query per focus point at the outer
-    // tier radius + margin on the Entity layer, at ANY depth: every hit walks up to its root
-    // (stamping the ancestors so the descent passes through them), and a visited parent emits
-    // only its selected children. An organisational root at the origin therefore neither hides
-    // its far-flung children nor drags all of them in.
     m_updateLevel.clear();
     if (!m_simLodActive)
     {
@@ -395,29 +310,16 @@ void World::update(Renderer& renderer, float deltaSeconds)
     else
     {
         ProfileScope selectScope("Update selection", EProfileCategory::Entity);
-        // The QUERY already ran as last frame's post-update job (computeSelection, joined at the
-        // top of this frame) and left submit-ready nodes, so the batches kick without waiting on
-        // it. Left here on main, O(roots) over the CONTIGUOUS handle array only: swap-remove roots
-        // that died in between (the spatial handle proves liveness - a slot reuse fails its
-        // generation), then gather the Global and pending roots. Everything that touches an
-        // Entity (the visible walk, the selection filter, the cost partition) runs on the slice
-        // jobs the submit below kicks. NO dedupe is needed: the job skips Global roots, and a
-        // pending root's entry is unlinked until the commit AFTER the job ran, so the query could
-        // not have found it. The first LOD frame has no result: inline.
-        Globals::jobSystem.wait(m_selectCounter); // main already joined before the spatial kick: a no-op guard
+        Globals::jobSystem.wait(m_selectCounter);
         if (m_selectKickFrame == 0)
         {
-            buildSelectSpheres(m_selectResult.spheres); // the first LOD pass: inline, nothing ran yet
+            buildSelectSpheres(m_selectResult.spheres);
             computeSelection(m_selectResult);
             m_selectKickFrame = m_updateFrame;
             m_selectKickTime = m_simTimeAccum;
         }
         SelectResult& sel = m_selectResult;
         SpatialIndex& spatialIndex = Globals::spatialIndex;
-        // "In the periodic result" = the root's UpdateRoot stamp is current (the job's generation,
-        // held until the next job). A FRESH result retires the pending roots it covers (see
-        // PendingRoot): those added before the kick pass - linked by the time it ran - and any it
-        // contains anyway.
         const auto inResult = [&](const Entity* e) {
             return e->spatialEntry.isValid() && spatialIndex.isStampedCurrent(e->spatialEntry.handle(), ESpatialPass::UpdateRoot); };
         if (sel.valid)
@@ -426,7 +328,6 @@ void World::update(Renderer& renderer, float deltaSeconds)
             const uint64 kickFrame = m_selectKickFrame;
             oc::erase_if(m_pendingRoots, [&](const PendingRoot& p) { return p.frame < kickFrame || inResult(p.entity); });
         }
-        // Dead roots out (order is free). The result itself stays: reused until the next job.
         for (size_t i = 0; i < sel.nodes.size();)
         {
             if (spatialIndex.isAlive(sel.rootHandles[i]))
@@ -439,32 +340,21 @@ void World::update(Renderer& renderer, float deltaSeconds)
             sel.rootHandles[i] = sel.rootHandles.back();
             sel.rootHandles.pop_back();
         }
-        // THE VISIBLE SET, fresh EVERY frame from the cull job's Main pass (no traversal here - the
-        // stamp collected the handles): each visible entity walked to its root (ancestors stamped);
-        // the VisibleRoot stamp (a new generation per pass) dedupes among them and the UpdateRoot
-        // stamp skips those the periodic result holds, so a root is visited once. This is what
-        // keeps what the player sees at full rate no matter how stale the periodic selection is.
-        // The walk itself runs on the visible-slice jobs below; main only opens the generation
-        // and claims the PENDING roots in it FIRST (stampCurrentOnce), so a slice that walks a
-        // visible descendant up to a pending root loses the exchange and skips it.
         spatialIndex.advanceStamp(ESpatialPass::VisibleRoot);
         for (Entity* e : m_globalRoots)
             m_updateLevel.push_back({ e, Transform() });
         for (const PendingRoot& p : m_pendingRoots)
             if (!inResult(p.entity) && (!p.entity->spatialEntry.isValid()
                 || spatialIndex.stampCurrentOnce(p.entity->spatialEntry.handle(), ESpatialPass::VisibleRoot)))
-                m_updateLevel.push_back({ p.entity, Transform() }); // not queued by either source yet: one visit
+                m_updateLevel.push_back({ p.entity, Transform() });
     }
     if (!m_simLodActive)
-        m_pendingRoots.clear(); // every root was visited; nothing is owed a visit
+        m_pendingRoots.clear();
     {
-        // The batch job submits: main hands the root SOURCES to slice jobs (the workers were idle
-        // while main filtered and copied every root serially) and submits only the small
-        // global + pending list itself, so the first batches start within a few microseconds.
         ProfileScope submitScope("Update batch submit", EProfileCategory::Entity);
         {
             ProfileScope scope("Root slices: global + pending", EProfileCategory::Entity);
-            submitRootSlices(m_updateLevel.data(), uint32(m_updateLevel.size())); // LOD: global + pending, inline below one slice
+            submitRootSlices(m_updateLevel.data(), uint32(m_updateLevel.size()));
         }
         if (m_simLodActive)
         {
@@ -478,24 +368,11 @@ void World::update(Renderer& renderer, float deltaSeconds)
     }
 
     {
-        // Helps: main runs batch jobs alongside the workers until the whole tree is done.
         ProfileScope waitScope("Update job wait", EProfileCategory::Wait);
         Globals::jobSystem.wait(m_updateCounter);
     }
 
-    // NEXT frame's selection, FIRE-AND-FORGET the moment the pass is done: it has the whole rest
-    // of the frame (send, procedural updates, UI, present, the fence wait, the next frame's input
-    // and physics) instead of only the present window, and main joins it just before the next
-    // spatial kick (joinSelection - the commit in there would mutate the index under it). Nothing
-    // destroys entities in that stretch (the destroy windows sit after the joins), so the root
-    // walk is safe; registrations take the index's exclusive lock against the query. It sees
-    // positions one commit older than an inline query would; the query margin covers a frame of
-    // motion, and roots spawned meanwhile arrive through m_pendingRoots.
-    // Once "Selection interval (s)" of sim time has passed since the last kick (frame-rate
-    // independent; 0 = every pass): in between the last result is reused (the tier stamps are
-    // the job's own generation, so they stay current too). NOT on a physics-step frame when a
-    // step-free one follows (JobSystem::deferFromPhysicsFrame): the workers carry the solver
-    // tasks OR this job in a frame, never both.
+    // Fire-and-forget: main joins it (joinSelection) before the next spatial kick. Nothing destroys entities in between, so the root walk is safe.
     if (m_simLodActive && m_simTimeAccum - m_selectKickTime >= m_simLod.selectionIntervalSec
         && !Globals::jobSystem.deferFromPhysicsFrame())
     {
@@ -523,12 +400,8 @@ void World::joinSelection()
     Globals::jobSystem.wait(m_selectCounter);
 }
 
-// Copies the nodes into the frame arena in ONE claim, then slices the arena range into
-// cost-budgeted batch jobs. The single up-front copy is load-bearing, not an optimization: `nodes`
-// is the caller's per-worker staging vector, and a submit can execute its job INLINE on queue
-// exhaustion - an inline child batch reuses that same staging slot, so nothing may read `nodes`
-// once the first submit goes out. Called from the main thread for the roots and from batch jobs
-// for their children.
+// Copies the nodes into the frame arena in ONE claim, before any submit. Load-bearing: a submit can run its job INLINE on queue
+// exhaustion, and that inline child batch reuses the caller's `nodes` staging slot.
 bool WorldState::submitEntityBatches(const EntityUpdateNode* nodes, uint32 count, const EntityUpdateNode** inlineNodes, uint32* inlineCount)
 {
     static_assert(std::is_trivially_copyable_v<EntityUpdateNode>);
@@ -540,21 +413,11 @@ bool WorldState::submitEntityBatches(const EntityUpdateNode* nodes, uint32 count
         dst = m_updateArena.data() + slot;
     else
     {
-        // Arena exhausted (the claim is never rolled back): SPILL into a block of this claim's
-        // own, pointer-stable like the arena and freed between passes once the arena has grown
-        // to cover it. The mutex guards the block list only; this is the rare path (the arena is
-        // sized from last pass, so it takes a burst - a wave spawn, a camera swing - to get
-        // here), and it used to run these subtrees SERIALLY on the submitting thread instead,
-        // which on main was a 20 ms "Update batch submit" on a burst frame.
         m_updateArenaOverflow.fetch_add(count, oc::memory_order_relaxed);
-        ProfileScope scope("Update arena spill", EProfileCategory::Entity); // rare by design: visible when it is not
+        ProfileScope scope("Update arena spill", EProfileCategory::Entity);
         std::lock_guard lock(m_updateArenaSpillMutex);
         dst = m_updateArenaSpill.emplace_back(oc::make_unique<EntityUpdateNode[]>(count)).get();
     }
-    // SELECTION filter while copying: only stamped children ride into the arena (see update();
-    // the root list from main is pre-selected, so only emitted children ever drop). The claim
-    // covers all `count` nodes - the few slots a dropped child leaves unused are cheaper than a
-    // second predicate pass, and the arena is sized from last frame's claims anyway.
     uint32 out = 0;
     for (uint32 i = 0; i < count; ++i)
         if (self().simLodSelected(*nodes[i].entity))
@@ -571,10 +434,6 @@ bool WorldState::submitEntityBatches(const EntityUpdateNode* nodes, uint32 count
         const EntityUpdateNode* batch = dst + begin;
         const uint32 n = end - begin;
         begin = end;
-        // THE CONTINUATION: the first batch goes back to the calling batch job to run on the same
-        // fiber instead of becoming a job. A unit's few child parts are then processed by the job
-        // that just updated the unit - one job per SUBTREE budget instead of one per level per
-        // parent, which at 40k units was 40k+ continuation jobs and exhausted the job pool.
         if (inlineNodes && !handedBack)
         {
             *inlineNodes = batch;
@@ -582,25 +441,18 @@ bool WorldState::submitEntityBatches(const EntityUpdateNode* nodes, uint32 count
             handedBack = true;
             continue;
         }
-        // High: the pass is the frame's critical path (main waits on it), every batch is bounded
-        // (~m_batchTimeUs budget), and High is what the window-thread helper serves between pumps.
         Globals::jobSystem.submit([this, batch, n] { updateBatchJob(batch, n); },
             { "Entity Update", EProfileCategory::Entity }, EJobPriority::High, &m_updateCounter);
     }
     return handedBack;
 }
 
-// A root source handed to the workers in slices: each slice job runs submitEntityBatches on its
-// range (the selection filter, the cost partition, the arena copy and the batch submits all
-// happen there), so the per-root cache misses spread over the workers and the first batches
-// start while the rest of the list is still being sliced. `nodes` must stay valid and unchanged
-// for the whole pass: main's m_updateLevel and the selection result both are (the next selection
-// job is kicked only after the pass's wait). Below one slice it is an inline call.
+// Slices a root source over the workers. `nodes` must stay valid and unchanged until the pass's wait returns.
 void WorldState::submitRootSlices(const EntityUpdateNode* nodes, uint32 count)
 {
     if (count <= rootSliceSize)
     {
-        ProfileScope scope("Root batches inline", EProfileCategory::Entity); // the copy, partition and submits on the caller
+        ProfileScope scope("Root batches inline", EProfileCategory::Entity);
         submitEntityBatches(nodes, count);
         return;
     }
@@ -612,12 +464,7 @@ void WorldState::submitRootSlices(const EntityUpdateNode* nodes, uint32 count)
     }
 }
 
-// The visible set's root walk, sliced over the cull job's collected handles: each slice job
-// walks its handles to their roots into ITS OWN scratch slot (owner-sliced: no per-worker state,
-// the job never waits) and submits those roots as batches straight away. Concurrent slices are
-// safe by construction: the ancestor stamps are pure stores of one generation, the root dedupe is
-// stampCurrentOnce's atomic exchange, and nothing links or unlinks entries during the pass. The
-// slots are sized on main BEFORE any job goes out (a resize would move them).
+// Each slice walks its handles into its OWN scratch slot. Slots are sized on main BEFORE any job goes out (a resize would move them).
 void WorldState::submitVisibleRootSlices()
 {
     const oc::vector<SpatialHandle>& handles = Globals::spatialIndex.visibleHandles();
@@ -649,7 +496,7 @@ void WorldState::submitVisibleRootSlices()
         if (numSlices == 1)
         {
             ProfileScope scope("Visible root walk inline", EProfileCategory::Entity);
-            walk(); // one slice: inline, no job round trip
+            walk();
         }
         else
             Globals::jobSystem.submit(walk, { "Update visible slice", EProfileCategory::Entity }, EJobPriority::High, &m_updateCounter);
@@ -658,15 +505,10 @@ void WorldState::submitVisibleRootSlices()
 
 void WorldState::updateBatchJob(const EntityUpdateNode* nodes, uint32 count)
 {
-    // Safe because updateSelf never fiber-waits (and neither does this job - submits don't wait):
-    // everything it touches is the audited thread-safe inline set, and the per-worker staging slot
-    // stays exclusively ours for the job's whole body.
+    // Never fiber-waits (updateSelf neither), so the per-worker staging slot stays ours for the whole job body.
     EntityUpdateStaging& staging = m_updateStaging.local();
     const ThreadLocalScope tlsPin; // asserts should any update path ever park the fiber
-    RenderBatch renderBatch(*m_updateRenderer); // this job's render pushes: one instance claim per flush; flushed when the job returns
-    // Loops over the CONTINUATION: after a batch, the first budget of the children it emitted is
-    // run right here (submitEntityBatches hands it back) and only the rest become jobs - so a
-    // subtree descends on this fiber until it fans out wider than one budget.
+    RenderBatch renderBatch(*m_updateRenderer);
     for (;;)
     {
     staging.children.clear();
@@ -676,24 +518,14 @@ void WorldState::updateBatchJob(const EntityUpdateNode* nodes, uint32 count)
     {
         const EntityUpdateNode& node = nodes[i];
         Entity* entity = node.entity;
-        // SIM LOD: the delta this visit gets (0 = sync/placement only), or no visit at all -
-        // a dormant entity's subtree is dropped from the pass here.
         const float delta = simLodDelta(*entity);
         if (delta < 0.0f)
             continue;
         batchCost += glm::max<uint32>(entity->updateCost, 1);
-        // MEASURED cost: an entity's FIRST update is timed and becomes its updateCost
-        // (250ns units - no guessed initial value), then a ~1/1024-per-frame random
-        // re-measure keeps it honest as behaviour changes (a unit that starts fighting,
-        // a script that goes idle). Two clock reads only on measured updates.
         const uint32 mix = uint32((uintptr_t(entity) >> 4) * 2654435761u)
             ^ uint32(m_updateFrame * 0x9E3779B9u);
         const bool measure = entity->updateCost == 0 || (mix & 1023) == 0;
         const Clock::time_point measureStart = measure ? Clock::now() : Clock::time_point{};
-        // Per-entity scope for OPT-IN entities only (EEntityFlag_Profiled: animators and
-        // machine structures; units, scripts and scenery stay scope-free so thousands of
-        // them cannot flood the rings). NAMED by the registry-owned entity name from
-        // Globals::entityNames; destruction transfers its buffer to the profiler's frame history.
         if (entity->isProfiled())
         {
             ProfileScope entityScope(entity->spawnTemplate->displayName.c_str(), EProfileCategory::Entity);
@@ -707,14 +539,8 @@ void WorldState::updateBatchJob(const EntityUpdateNode* nodes, uint32 count)
             entity->updateCost = uint8(glm::clamp<uint64>(ns / 250, 1, 255));
         }
     }
-    // Calibrate: ns per COST UNIT, so the batch budget tracks real update costs.
     m_updateCost.addSample(uint64(std::chrono::nanoseconds(Clock::now() - batchStart).count()), batchCost);
 
-    // The continuation: this batch's children are partitioned RIGHT NOW - no level barrier. The
-    // first budget of them comes back as (begin, count) for this very fiber; the rest become jobs,
-    // which from a worker land on its local deque (LIFO), so wide fan-outs get stolen while the
-    // warm subtree stays here. The staging vector is copied into the arena BEFORE any submit
-    // (see submitEntityBatches), so an inline child batch reusing this slot cannot hurt us.
     if (staging.children.empty()
         || !submitEntityBatches(staging.children.data(), uint32(staging.children.size()), &nodes, &count))
         return;
@@ -733,10 +559,6 @@ static RendererVKLayout::EPipelineIndex parsePipeline(const oc::string& name)
     return P::LitOpaque;
 }
 
-// Artist-authored collision proxies: "Col_Wall" collides in place of "Wall" and is never rendered
-// (the renderer applies the same prefix rule in ObjectContainer::initializeNodes).
-// Cook options for the scene cache: the renderer's LOD generation params get baked into the cooked
-// file (and its options hash), so changing the LOD tweaks re-cooks affected scenes on the next load.
 static SceneCookOptions makeSceneCookOptions()
 {
     const MeshLodParams& lodParams = Globals::rendererVK.getLodParams();
@@ -803,7 +625,7 @@ ObjectContainer* WorldState::loadContainer(const ObjectContainerDesc& desc, bool
 ObjectContainer* World::getOrLoadContainer(const oc::string& name, bool captureCollisionSource)
 {
     if (auto it = m_containers.find(name); it != m_containers.end())
-        return it->second.get(); // already loaded; a late collision request falls back to ensureCollisionSource
+        return it->second.get();
     if (const ObjectContainerDesc* desc = Globals::assetRegistry.findObjectContainer(name))
         return loadContainer(*desc, captureCollisionSource);
     Log::warning("Scene: unknown ObjectContainer reference '" + name + "'");
@@ -820,7 +642,7 @@ EntityPtr World::spawn(const oc::string& name, const Transform& base)
 {
     if (oc::shared_ptr<const EntitySpawnTemplate> tmpl = getOrBuildPrefabTemplate(name))
     {
-        ProfileScope scope(tmpl->displayName.c_str(), EProfileCategory::Entity); // per prefab, like spawnTemplate
+        ProfileScope scope(tmpl->displayName.c_str(), EProfileCategory::Entity);
         return Entity::create(*tmpl, base);
     }
     return EntityPtr{};
@@ -832,8 +654,7 @@ oc::vector<EntityPtr> World::spawnBatch(oc::span<const SpawnRequest> requests, b
         return {};
     ProfileScope profileScope("Spawn batch", EProfileCategory::Entity);
 
-    // Template resolution stays on main: the cache builds/loads on a miss (file IO, renderer
-    // container imports) and is not job-safe. The jobs below only run Entity::create.
+    // Template resolution stays on main: the cache builds/loads on a miss (file IO, renderer container imports) and is not job-safe.
     oc::vector<oc::shared_ptr<const EntitySpawnTemplate>> templates(requests.size());
     oc::vector<Transform> transforms(requests.size());
     for (size_t i = 0; i < requests.size(); ++i)
@@ -841,14 +662,11 @@ oc::vector<EntityPtr> World::spawnBatch(oc::span<const SpawnRequest> requests, b
         const SpawnRequest& request = requests[i];
         if (FileSystem::extension(request.name).empty())
         {
-            // Plain prefab name: the spawn() route, transform used as-is.
             templates[i] = getOrBuildPrefabTemplate(request.name);
             transforms[i] = request.transform;
         }
         else
         {
-            // Asset FILE: the spawnAssetFile route - resolve, then the same override composition
-            // (caller position, caller rotation composed onto the authored default, authored scale).
             templates[i] = resolveAssetTemplate(request.name);
             if (templates[i])
             {
@@ -866,7 +684,6 @@ oc::vector<EntityPtr> World::spawnBatch(oc::span<const SpawnRequest> requests, b
             for (uint32 i = begin; i < end; ++i)
                 if (templates[i])
                 {
-                    // Per prefab, so the memory panel attributes the spawn allocations to a type.
                     ProfileScope prefabScope(templates[i]->displayName.c_str(), EProfileCategory::Entity);
                     results[i] = Entity::create(*templates[i], transforms[i]);
                 }
@@ -884,9 +701,6 @@ void World::releaseBatch(oc::vector<EntityPtr>&& entities)
     if (entities.empty())
         return;
     ProfileScope profileScope("Destroy batch", EProfileCategory::Entity);
-    // Each release is an atomic decrement; the last one runs Entity::destroy on that worker -
-    // every component teardown seam locks (see the parallel-spawning notes), and a parent and
-    // its child both in the batch compose through the refcounts like any external holder.
     Globals::jobSystem.parallelFor(0, (uint32)entities.size(), m_destroyBatchCost,
         { "Destroy batch", EProfileCategory::Entity },
         [&](uint32 begin, uint32 end)
@@ -909,7 +723,7 @@ void WorldState::invalidatePrefab(const oc::string& name)
 {
     if (auto it = m_templates.find(name); it != m_templates.end())
     {
-        m_retiredTemplates.push_back(oc::move(it->second)); // kept alive for live entities
+        m_retiredTemplates.push_back(oc::move(it->second));
         m_templates.erase(it);
         ++m_templateGeneration;
     }
@@ -958,8 +772,6 @@ oc::shared_ptr<RenderComponent::SpawnInfo> World::buildRenderSpawnInfo(const Ass
     if (!container)
         return nullptr;
 
-    // Type defaults from the container itself (skinned iff its source scene had a skeleton) but can be
-    // overridden explicitly - `Type StaticMesh` / `Type SkinnedMesh`, with an optional nested `Rig` token.
     bool skinned = container->isSkinned();
     oc::string rigType;
     if (const AssetNode* typeNode = renderNode.find("Type"))
@@ -971,7 +783,7 @@ oc::shared_ptr<RenderComponent::SpawnInfo> World::buildRenderSpawnInfo(const Ass
 
     auto info = oc::make_shared<RenderComponent::SpawnInfo>();
     info->container = container;
-    info->containerName = containerName; // kept so an inline entity re-serializes its mesh
+    info->containerName = containerName;
     info->skinned = skinned;
     info->rigType = rigType;
 
@@ -982,9 +794,9 @@ oc::shared_ptr<RenderComponent::SpawnInfo> World::buildRenderSpawnInfo(const Ass
     else
         Log::warning("Scene: entity '" + ownerName + "' references unknown node '" + nodePath + "', using ROOT");
     info->nodePath = nodePath.empty() ? "ROOT" : nodePath;
-    info->localTransform = readNodeTransform(renderNode); // mesh offset within the entity
+    info->localTransform = readNodeTransform(renderNode);
     if (const AssetNode* colorNode = renderNode.find("Color"))
-        info->color = glm::clamp(colorNode->asVec3(), 0.0f, 1.0f); // solid tint (see SpawnInfo)
+        info->color = glm::clamp(colorNode->asVec3(), 0.0f, 1.0f);
     if (const AssetNode* emissiveNode = renderNode.find("Emissive"))
         info->emissive = glm::max(emissiveNode->asFloat(0, 0.0f), 0.0f);
     return info;
@@ -1020,7 +832,6 @@ const AnimationSet* WorldState::getOrBuildClipSet(const Skeleton* skel, const An
     entry.skeleton = skel;
     AnimationSet& clips = *entry.set;
 
-    // Builds the global clip `globalName` (a .clip, or an .anm's FBX) into the set under `localName`, retargeted by bone name to `skel`.
     auto loadClip = [&](const oc::string& globalName, const oc::string& localName)
     {
         if (clips.find(localName))
@@ -1035,13 +846,10 @@ const AnimationSet* WorldState::getOrBuildClipSet(const Skeleton* skel, const An
         return true;
     };
 
-    // Explicit `Clip <local> Anim <anm>` declarations are optional: they alias a clip to a local name (or
-    // force-load one nothing references). Anything not declared is lazy-loaded by name below.
     for (const AnimatorDesc::ClipRef& ref : desc.clips)
         if (!loadClip(ref.anmName, ref.localName))
             Log::warning("Animator '" + desc.name + "': unknown Animation clip '" + ref.anmName + "'");
 
-    // Resolve a clip by name, lazily loading it when it wasn't declared with `Clip`.
     auto ensureClip = [&](const oc::string& name)
     {
         if (!name.empty() && !loadClip(name, name))
@@ -1073,7 +881,7 @@ const ClipAsset* WorldState::getOrLoadClipAsset(const oc::string& name)
     oc::shared_ptr<ClipAsset> asset;
     if (const oc::string* path = Globals::assetRegistry.findClipFile(name))
     {
-        // Template builds are main-thread by design (like the .pre / .anm text they come from).
+        // Template builds run on main, like the .pre / .anm text they come from.
         const FileSystem::AllowMainThreadIO allowIo;
         const oc::string text = FileSystem::readFileStr(*path);
         auto parsed = oc::make_shared<ClipAsset>();
@@ -1085,10 +893,9 @@ const ClipAsset* WorldState::getOrLoadClipAsset(const oc::string& name)
     }
     else if (const AnimationClipDesc* anm = Globals::assetRegistry.findClip(name))
     {
-        // An .anm entry: the FBX through the same importer the Animation Editor uses, then the entry's loop flag and events on top.
         oc::string sourcePath = anm->source;
         if (const ObjectContainerDesc* oc = Globals::assetRegistry.findObjectContainer(anm->source))
-            sourcePath = oc->path; // source named a registered container; use its file
+            sourcePath = oc->path;
         oc::vector<ImportedClip> imported;
         oc::string error;
         const FileSystem::AllowMainThreadIO allowIo;
@@ -1149,15 +956,13 @@ oc::shared_ptr<AnimatorComponent::SpawnInfo> World::buildAnimatorSpawnInfo(const
     auto info = oc::make_shared<AnimatorComponent::SpawnInfo>();
     info->desc = desc;
     info->skeleton = siblingContainer->getSkeleton();
-    info->clipSet = getOrBuildClipSet(info->skeleton, *desc); // shared, imported once per skeleton+animator
+    info->clipSet = getOrBuildClipSet(info->skeleton, *desc);
     info->animatorName = animatorName;
     if (const AssetNode* n = animatorNode.find("Enabled"))
         info->enabled = n->asBool();
     return info;
 }
 
-// `Bone <name>` blocks, DFS so a parent is before its children: Position / Rotation / Scale like an
-// entity, an optional `Component Render`, and nested `Bone`s. Both bone-model animators author them.
 void WorldState::appendSceneAnimBones(const AssetNode& node, int32 parent, BoneModelRig& rig, const oc::string& ownerName)
 {
     for (const AssetNode* boneNode : node.findAll("Bone"))
@@ -1179,14 +984,6 @@ void WorldState::appendSceneAnimBones(const AssetNode& node, int32 parent, BoneM
     }
 }
 
-// Component SceneAnimator: `Bone <name>` blocks (above) + `Layer <name>` blocks that move them by name.
-// Angles in degrees, phases in 0..1 cycles.
-//   Stride <m per cycle> + FullSpeed <m/s>   the phase follows the distance moved, the weight the speed
-//   Duration <sec per cycle> + Weight <0..1>  a timed layer (no Stride)
-//   Fade <sec>, Axis x y z (the layer's default swing axis, part-local)
-//   Walk  (LegAngle / ArmAngle / LeftLeg / RightLeg / LeftArm / RightArm / BobBone / BobHeight)
-//   Swing <bone> <angleDeg> [phase] [harmonic 1|2]  (child Axis)
-//   Bob <bone> <height> [phase] [harmonic 1|2]      (child Direction)
 oc::shared_ptr<SceneAnimatorComponent::SpawnInfo> WorldState::buildSceneAnimatorSpawnInfo(const AssetNode& node, const oc::string& ownerName)
 {
     auto rig = oc::make_shared<SceneAnimRig>();
@@ -1249,9 +1046,6 @@ oc::shared_ptr<SceneAnimatorComponent::SpawnInfo> WorldState::buildSceneAnimator
     return info;
 }
 
-// Component HumanoidAnimator: `Bone <name>` blocks + the four-limb Z walk. Angles in degrees.
-//   Stride / FullSpeed (the entity's local units), Fade <sec>, LegAngle / ArmAngle (at most 90)
-//   LeftLeg / RightLeg / LeftArm / RightArm <bone name>  (default = the key)
 oc::shared_ptr<HumanoidAnimatorComponent::SpawnInfo> WorldState::buildHumanoidAnimatorSpawnInfo(const AssetNode& node, const oc::string& ownerName)
 {
     auto rig = oc::make_shared<HumanoidRig>();
@@ -1268,7 +1062,7 @@ oc::shared_ptr<HumanoidAnimatorComponent::SpawnInfo> WorldState::buildHumanoidAn
         if (const AssetNode* n = node.find(c_limbKeys[limb]))
             desc.limbs[limb] = n->asString();
     if (!rig->configure(desc, ownerName))
-        return nullptr; // warned; the tick has no checks, so a setup that does not fit gets no component
+        return nullptr; // warned: the tick has no checks, so a bad setup gets no component
 
     auto info = oc::make_shared<HumanoidAnimatorComponent::SpawnInfo>();
     info->rig = oc::move(rig);
@@ -1304,9 +1098,6 @@ oc::shared_ptr<SceneComponent::SpawnInfo> WorldState::buildSceneSpawnInfo(const 
     return info;
 }
 
-// The cache normally gets its snapshot for free while the render container loads. This is the fallback
-// for the other order: the container was already loaded (or isn't loaded at all) when a Hull/Mesh shape
-// asked for geometry, so the source file is imported once more and handed to the cache.
 bool WorldState::ensureCollisionSource(const oc::string& containerName)
 {
     if (m_collision.hasSource(containerName))
@@ -1352,7 +1143,6 @@ oc::shared_ptr<PhysicsComponent::SpawnInfo> World::buildPhysicsSpawnInfo(const A
     }
     PhysicsShape& shape = info->shape;
 
-    // Hull/Mesh pull their geometry from the sibling render mesh's container.
     if (shape.type == EPhysicsShapeType::Hull)
     {
         if (!containerName.empty() && ensureCollisionSource(containerName))
@@ -1370,7 +1160,7 @@ oc::shared_ptr<PhysicsComponent::SpawnInfo> World::buildPhysicsSpawnInfo(const A
         if (info->mesh)
         {
             shape.mesh = info->mesh.get();
-            info->occluders = m_collision.getOccluders(containerName, nodePath); // static mesh colliders double as occlusion occluders
+            info->occluders = m_collision.getOccluders(containerName, nodePath);
         }
         else
         {
@@ -1434,7 +1224,6 @@ oc::shared_ptr<AudioComponent::SpawnInfo> World::buildAudioSpawnInfo(const Asset
         if (const AssetNode* n = soundNode.find("Select"))
             sound.select = audioSelectFromToken(n->asString());
 
-        // Each `Path` child is one clip; its own child lines (Volume/Pitch/...) are the clip's settings.
         for (const AssetNode& pathNode : soundNode.children)
         {
             if (!keyIs(pathNode, "Path"))
@@ -1450,7 +1239,7 @@ oc::shared_ptr<AudioComponent::SpawnInfo> World::buildAudioSpawnInfo(const Asset
             if (const AssetNode* n = pathNode.find("ReferenceDistance")) clip.referenceDistance = n->asFloat(0, clip.referenceDistance);
             if (const AssetNode* n = pathNode.find("MaxDistance"))       clip.maxDistance = n->asFloat(0, clip.maxDistance);
             if (const AssetNode* n = pathNode.find("Rolloff"))           clip.rolloff = n->asFloat(0, clip.rolloff);
-            clip.buffer = getOrLoadAudioBuffer(clip.path); // may be invalid (load failure logged); alias stays triggerable as a no-op
+            clip.buffer = getOrLoadAudioBuffer(clip.path);
             sound.clips.push_back(oc::move(clip));
         }
         if (sound.alias.empty() || sound.clips.empty())
@@ -1467,7 +1256,7 @@ oc::shared_ptr<AudioComponent::SpawnInfo> World::buildAudioSpawnInfo(const Asset
 
 void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
 {
-    tmpl.defaultTransform = readNodeTransform(node); // the declaration's authored placement
+    tmpl.defaultTransform = readNodeTransform(node);
     const AssetNode* nameNode = node.find("Name");
     tmpl.displayName = nameNode ? nameNode->asString() : node.asString();
     if (const AssetNode* n = node.find("Enabled")) tmpl.enabled = n->asBool();
@@ -1491,23 +1280,18 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
             tmpl.spawnInfos.emplace_back(oc::move(info));
         }
 
-    // A Hull/Mesh physics shape (parsed below) sources its geometry from the render container, so the
-    // collision snapshot is captured while the container's scene data is loaded - one import, not two.
     const AssetNode* physicsNode = findComponentNode(node, "Physics");
     bool wantsCollisionGeometry = false;
     if (physicsNode)
         if (const AssetNode* n = physicsNode->find("Shape"))
             wantsCollisionGeometry = n->asString() == "Hull" || n->asString() == "Mesh";
 
-    oc::string renderContainerName; // physics hull/mesh shapes (below), and the animator, source from here
+    oc::string renderContainerName;
     oc::string renderNodePath;
     if (const AssetNode* renderNode = findComponentNode(node, "Render"))
     {
         if (m_headless)
         {
-            // no RenderComponent (no ObjectContainer load - that path is all renderer), but a Hull/Mesh
-            // physics shape still needs to know WHERE its geometry lives: the names are enough, the
-            // geometry itself comes from ensureCollisionSource's renderer-free import below
             if (const AssetNode* containerNode = renderNode->find("ObjectContainer"))
             {
                 renderContainerName = containerNode->asString();
@@ -1530,15 +1314,12 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
             tmpl.spawnInfos.emplace_back(oc::move(info));
         }
 
-    if (physicsNode) // found above, before the render container load
+    if (physicsNode)
     {
         typeBits |= uint16(1 << EComponentID_Physics);
         tmpl.spawnInfos.emplace_back(self().buildPhysicsSpawnInfo(*physicsNode, renderContainerName, renderNodePath, tmpl.displayName));
     }
 
-    // Headless drops everything below except Network/Script: Audio would load buffers on an
-    // uninitialized device, Particle/Force/Light create renderer emitter slots / push to mapped
-    // buffers. Scripts reaching an absent component no-op through the null-handle ABI contract.
     if (const AssetNode* audioNode = findComponentNode(node, "Audio"); audioNode && !m_headless)
         if (oc::shared_ptr<AudioComponent::SpawnInfo> info = self().buildAudioSpawnInfo(*audioNode, tmpl.displayName))
         {
@@ -1583,7 +1364,6 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
     {
         auto info = oc::make_shared<LightComponent::SpawnInfo>();
         if (const AssetNode* n = lightNode->find("Debug")) info->debugDraw = n->asBool();
-        // One "Light <Type>" child per light; a component with none is pointless, so it's skipped below.
         for (const AssetNode& entry : lightNode->children)
         {
             if (!keyIs(entry, "Light"))
@@ -1620,8 +1400,6 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
         tmpl.spawnInfos.emplace_back(oc::make_shared<NetworkComponent::SpawnInfo>());
     }
 
-    // GAME components (Components/Game/*.ixx) - !m_headless like Force: they create Force
-    // queries/read readbacks, and --game refuses headless anyway.
     if (const AssetNode* unitNode = findComponentNode(node, "GameUnit"); unitNode && !m_headless)
     {
         auto info = oc::make_shared<GameUnitComponent::SpawnInfo>();
@@ -1684,8 +1462,7 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
         tmpl.spawnInfos.emplace_back(oc::move(info));
     }
 
-    // Render nodes, so not headless. (`Component SceneAnimator` is PARKED: it has no type bit, so a prefab
-    // that authors one gets a warning and no component - buildSceneAnimatorSpawnInfo is kept for its return.)
+    // SceneAnimator is parked: it has no type bit, so a prefab that authors one gets a warning and no component.
     if (findComponentNode(node, "SceneAnimator"))
         Log::warning("Scene: entity '" + tmpl.displayName + "' authors a SceneAnimator, which is parked (no component id) - use HumanoidAnimator");
     if (const AssetNode* humanoidNode = findComponentNode(node, "HumanoidAnimator"); humanoidNode && !m_headless)
@@ -1700,14 +1477,11 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
         auto info = oc::make_shared<ScriptComponent::SpawnInfo>();
         if (const AssetNode* n = scriptNode->find("Path"))    info->scriptPath = n->asString();
         if (const AssetNode* n = scriptNode->find("Enabled")) info->enabled = n->asBool();
-        // Authored INITIAL values for the script's exposed fields, one "<name> <value>" child each. Kept as
-        // TEXT: the script hasn't compiled at this point, so nothing here knows what type any of them are --
-        // ScriptComponent::applyInitialValues resolves them against the module's field table once it has.
+        // Initial values stay TEXT: the script is not compiled yet. ScriptComponent::applyInitialValues resolves the types.
         if (const AssetNode* dataNode = scriptNode->find("Data"))
             for (const AssetNode& fieldNode : dataNode->children)
             {
-                // Re-joined with ", ": the parser splits a vector value into separate entries, and the text form
-                // is what applyInitialValues parses back -- the same spelling the writer produces.
+                // Re-joined with ", " (the spelling the writer produces); the parser splits a vector value into entries.
                 oc::string text;
                 for (const oc::string& value : fieldNode.values)
                     text += (text.empty() ? "" : ", ") + value;
@@ -1745,9 +1519,6 @@ oc::shared_ptr<const EntitySpawnTemplate> WorldState::buildInlineTemplate(const 
 
 oc::shared_ptr<const EntitySpawnTemplate> WorldState::buildFileTemplate(const oc::string& path)
 {
-    // A template build is the one-time cost behind a first spawn: the asset parse plus every
-    // container / clip / audio import it pulls in. Named by the file so the memory panel shows
-    // which asset's import allocated.
     ProfileScope scope(path.c_str(), EProfileCategory::Entity);
     AssetNode doc;
     oc::string error;
@@ -1768,7 +1539,7 @@ oc::shared_ptr<const EntitySpawnTemplate> WorldState::buildFileTemplate(const oc
 oc::shared_ptr<const EntitySpawnTemplate> WorldState::getOrBuildPrefabTemplate(const oc::string& name)
 {
     if (auto it = m_templates.find(name); it != m_templates.end())
-        return it->second; // cache hit: no asset file touched
+        return it->second;
 
     if (oc::contains(m_buildingTemplates, name))
     {
@@ -1779,7 +1550,7 @@ oc::shared_ptr<const EntitySpawnTemplate> WorldState::getOrBuildPrefabTemplate(c
     if (const oc::string* prefabPath = Globals::assetRegistry.findPrefab(name))
     {
         if (oc::shared_ptr<const EntitySpawnTemplate> tmpl = buildFileTemplate(*prefabPath))
-            return tmpl; // its declared root name == `name`
+            return tmpl;
         Log::warning("Scene: prefab '" + name + "' not declared in '" + *prefabPath + "', skipping");
         return nullptr;
     }
@@ -1795,12 +1566,6 @@ oc::shared_ptr<const EntitySpawnTemplate> World::buildDetachedTemplate(const Ass
 
 oc::shared_ptr<const EntitySpawnTemplate> World::resolveAssetTemplate(const oc::string& path)
 {
-    // Runtime callers pass Assets/-relative names ("Entities/Game/x.pre") - pure LEXICAL
-    // normalization, no filesystem hit: this runs PER SPAWN (the co-op wave trickle spawns dozens
-    // of units per frame through NpcSystem::service, and relativePath() resolves both sides
-    // through weakly_canonical - a per-spawn syscall on the main thread). Only an ABSOLUTE path
-    // (editor drag/drop) still resolves against the working directory; the registry lookup below
-    // normalizes its keys, so the lexical form matches it.
     oc::string fileName = FileSystem::isAbsolute(path)
         ? FileSystem::relativePath(path, oc::string(), /*allowMainThread*/ true)
         : FileSystem::normalize(path);
@@ -1814,12 +1579,9 @@ oc::shared_ptr<const EntitySpawnTemplate> World::resolveAssetTemplate(const oc::
 EntityPtr World::spawnTemplate(const EntitySpawnTemplate& tmpl, const Transform& base, bool overrideDefaultTransform)
 {
     const Transform& dt = tmpl.defaultTransform;
-    // Override replaces the POSITION and COMPOSES the caller's rotation onto the authored default
-    // (identity callers keep the authored rotation exactly). The rotation used to be dropped
-    // outright - aimed Lances and replicated spawns silently spawned with the prefab default.
     const glm::vec3 pos = overrideDefaultTransform ? base.pos : dt.pos;
     const glm::quat quat = overrideDefaultTransform ? base.quat * dt.quat : dt.quat;
-    ProfileScope scope(tmpl.displayName.c_str(), EProfileCategory::Entity); // per prefab: which type allocates
+    ProfileScope scope(tmpl.displayName.c_str(), EProfileCategory::Entity);
     return Entity::create(tmpl, Transform(pos, dt.scale, quat));
 }
 
@@ -1834,11 +1596,7 @@ EntityPtr World::spawnAssetFile(const oc::string& path, const Transform& base, b
 EntityPtr World::createEmptyEntity(const oc::string& name)
 {
     ProfileScope scope("World::createEmptyEntity", EProfileCategory::Entity);
-    // A blank template with NO components (archetype 0) and no prefabName: Entity::create leaves
-    // prefabInstance false, so the entity is editable and serializes inline. It has no
-    // SceneComponent, so it cannot hold CHILDREN - a group root must come from a prefab with
-    // `Component Scene` (Entities/Game/terrainroot.pre is the pattern). Cached (and kept across
-    // reloadPrefabs) so its address stays stable for the entities that point at it.
+    // Cached: the entities point at this template, so its address must stay stable (reloadPrefabs does not clear it).
     if (!m_emptyTemplate)
     {
         m_emptyTemplate = oc::make_shared<EntitySpawnTemplate>();
@@ -1862,7 +1620,7 @@ void WorldState::handleEntityChange(EntityChange& change, const Camera& camera, 
     {
         EntityPtr e = self().spawnAssetFile(ch->path, Transform(), false);
         if (ch->parent && hasComponent<SceneComponent>(ch->parent))
-            e->reparentEntity(ch->parent);   // parent's SceneComponent takes ownership
+            e->reparentEntity(ch->parent);
         else
             self().addRootEntity(oc::move(e));
     }
@@ -1926,7 +1684,7 @@ static void collectPrefabInstances(const EntityPtr& entity, const oc::string& pr
 {
     if (entity->isPrefabInstance() && entity->getPrefabName() == prefabName)
     {
-        out.push_back(entity); // its subtree comes from the same template: replaced with it
+        out.push_back(entity);
         return;
     }
     if (SceneComponent* scene = getComponent<SceneComponent>(entity.get()))
@@ -1934,7 +1692,6 @@ static void collectPrefabInstances(const EntityPtr& entity, const oc::string& pr
             collectPrefabInstances(child, prefabName, out);
 }
 
-// Replaces every live instance of a prefab from its rebuilt template, in place: same pose, same parent, same sibling slot.
 void WorldState::respawnPrefabInstances(const oc::string& name)
 {
     const oc::shared_ptr<const EntitySpawnTemplate> tmpl = getOrBuildPrefabTemplate(name);
@@ -1948,7 +1705,7 @@ void WorldState::respawnPrefabInstances(const oc::string& name)
     {
         EntityPtr newEntity = Entity::create(*tmpl, Transform(oldEntity->pos, oldEntity->scale, oldEntity->rot));
         if (oldEntity->getName() != newEntity->getName())
-            newEntity->setName(oldEntity->getName()); // a name given to this instance
+            newEntity->setName(oldEntity->getName());
         if (!oldEntity->isEnabled())
             newEntity->setEnabled(false);
         if (Entity* parent = oldEntity->parent)

@@ -13,27 +13,13 @@ import :TreeSpecies;
 import :TreeGenerator;
 import :RockType;
 
-// WORLD TREE PLACEMENT (Docs/Context/Procedural/Trees.md): EVERY tree in the terrain ring, stored as a 4-byte
-// RECORD per terrain chunk - x, z and the species, nothing else. The height is the terrain's; variant, scale and yaw
-// come from the record's hash (treeRecordSeed), so the same tree comes back wherever and whenever it is asked for.
-// The records are a pure function of (seed, chunk, the species' Placement blocks, the sampler): a chunk that leaves
-// the ring is dropped and generated again when it comes back. Generated FOLLOWING THE TERRAIN NODES (a chunk waits for the node over it, whose pump hands it over while the node's
-// tiles are hot - a LOD0 node places it at once from its own samples; see m_waiting), on Low pump jobs, over
-// the terrain's own ring (chunk size, generated bounds; the radius no farther than the far-tree volume draws). Trees only - the bushes come from the placement
-// function at expansion, not from records.
-// NEAR: TreeSystem expands the near chunks' CPU records into its dynamic tree set (TreeSystem "world mode").
-// GPU: every chunk's records go to the GPU (Renderer::addTreeRecordChunk: one fixed-size device-local pool + a chunk
-// table), within an upload budget per frame. The CPU keeps a chunk's records only inside "CPU keep radius" (the near
-// chunks, which expansion needs); beyond it they are dropped once uploaded and generated again on the way back in.
-//
-// ROCKS (Docs/Context/Procedural/Rocks.md; setRocks): the .rock types' Placement blocks place ROCK records into the same
-// chunks - the same 4 bytes, their types appended to the list after the trees (firstRockType). A rock's lattice is a
-// pure function of its WORLD cell, so a chunk also knows the rocks of its neighbours that reach into it: the trees
-// give way to every rock (placeChunk).
+// World tree placement: every tree in the terrain ring as a 4-byte record per chunk (x, z, species). Records are a pure
+// function of (seed, chunk, Placement blocks, sampler), so a chunk that leaves the ring is regenerated when it returns.
+// Chunks are generated after the terrain node over them (see m_waiting). Trees only: bushes come from the placement.
+// Rock records share the chunks, with types after the trees (firstRockType); trees give way to every rock (placeChunk).
 export namespace Procedural
 {
-	// x, z: 12 bits each, chunk-local on a TREE_RECORD_STEPS lattice (the cell centre); type: 8 bits, the species'
-	// index in TreeWorld's name-sorted .tree list. MIRRORED in Assets/Shaders/Trees/tree_record.inc.glsl - keep in step.
+	// x, z: 12 bits each, chunk-local; type: 8 bits. MIRRORED in Assets/Shaders/Trees/tree_record.inc.glsl - keep in step.
 	struct TreeRecord
 	{
 		uint32 bits = 0;
@@ -52,14 +38,12 @@ export namespace Procedural
 		const float s = chunkSize / (float)TREE_RECORD_STEPS;
 		return glm::vec2(((float)(r.bits & 0xFFFu) + 0.5f) * s, ((float)((r.bits >> 12) & 0xFFFu) + 0.5f) * s);
 	}
-	// The record's random stream (variant, scale, yaw: treeHash(this, salt)). Keyed by the chunk and the QUANTIZED
-	// position, never by the record's index, so a change elsewhere in the chunk leaves this tree as it was.
+	// Random stream of a record, keyed by chunk and quantized position (not the index).
 	constexpr uint32 treeRecordSeed(uint32 worldSeed, glm::ivec2 chunk, TreeRecord r)
 	{
 		return treeHash(treeHash(worldSeed, (uint32)chunk.x), treeHash((uint32)chunk.y, r.bits & 0xFFFFFFu));
 	}
-	// A ROCK record's scale (m, its longest axis) from its seed and its type's Scale range. The placement (the trees'
-	// way around the rock) and the expansion (TreeSystem) both take it from here.
+	// A rock record's scale (m, longest axis), from its seed and its type's Scale range.
 	constexpr float rockRecordScale(uint32 recordSeed, glm::vec2 scaleRange)
 	{
 		return scaleRange.x + (scaleRange.y - scaleRange.x) * treeHash01(treeHash(recordSeed, 103u));
@@ -74,18 +58,13 @@ export namespace Procedural
 		TreeWorld& operator=(const TreeWorld&) = delete;
 
 		void initialize(); // attaches the "Trees/World" listeners
-		// Main thread, every frame (also with "Trees/Enabled" off): joins the last BOOKKEEPING JOB, then the config, the
-		// restart and the renderer side (the record pool's adds / removes the job queued, updateTreeRecords).
+		// Main thread, every frame (also when disabled): joins the bookkeeping job, then applies config and renderer changes.
 		void update(Renderer& renderer, const Camera& camera, const oc::shared_ptr<const ITerrainSampler>& maps);
-		// Kicks the bookkeeping job (the finished chunks, the ring rescan, the next upload batch): main.cpp calls it after
-		// the LAST reader of the records this frame (the clutter), and the next update joins it - so nothing reads the
-		// chunks while it runs.
+		// Kicks the bookkeeping job. main.cpp calls it after the last reader of the records this frame.
 		void kickUpdate();
 		void joinUpdate();
-		// The POOL JOB ("TreeWorld pool": the record pool's removes / adds the bookkeeping job queued, then
-		// updateTreeRecords), kicked by update. The pool is read by Renderer::present (the far volume) and written by
-		// setTreeRecordTypes: main.cpp joins it before present, TreeSystem before setTreeRecordTypes, kickUpdate before
-		// its job.
+		// Pool job, kicked by update: applies the record pool's removes and adds. Joined before Renderer::present,
+		// setTreeRecordTypes and the next kickUpdate.
 		void joinPool();
 
 		bool enabled() const { return m_settings.enabled; }
@@ -95,13 +74,11 @@ export namespace Procedural
 		oc::string_view typeName(uint32 type) const;
 		// The record types from here on are ROCK types (the .rock list, name-sorted); below it, the .tree list.
 		uint32 firstRockType() const { return m_firstRockType; }
-		// Rock records on / off, the world's rules over them (RockSystem's "Rocks/World" tweaks) and RockSystem's
-		// typesRevision (its "Reload types"), handed over by TreeSystem every frame. A change is a new generation.
+		// Rock records on/off, the world rules and RockSystem's typesRevision. A change is a new generation.
 		void setRocks(bool enabled, const RockWorldDesc& rules, uint32 typesRevision)
 		{
 			if (enabled == m_rocksEnabled && rules == m_rockRules && typesRevision == m_rockTypesRevision)
 				return;
-			// The type list changes / the .rock Placement blocks were edited.
 			m_settings.reloadSpecies |= enabled != m_rocksEnabled || typesRevision != m_rockTypesRevision;
 			m_rocksEnabled = enabled;
 			m_rockRules = rules;
@@ -112,8 +89,7 @@ export namespace Procedural
 		uint32 generation() const { return m_generation; }
 		// Main thread: a chunk's records, when the CPU holds them (inside the keep radius); nullptr otherwise.
 		const oc::vector<TreeRecord>* cpuRecords(glm::ivec2 coord) const;
-		// THE FOREST FLOOR (Procedural ClutterSystem, Docs/Context/Procedural/Clutter.md): what each record type means on the
-		// ground around it - indexed by the record's type, read by the clutter's floor map bake.
+		// Forest floor (ClutterSystem): what each record type means on the ground around it, by type.
 		struct FloorType
 		{
 			uint8 kind = 0;           // 0 = nothing (not placed), 1 = a tree (or a bush placed on its own), 2 = a rock, 3 = dead wood (a rock type of `Surface Wood`)
@@ -127,14 +103,9 @@ export namespace Procedural
 			float wood = 1.0f;        // tree: the species' `Wood` (x what a lumberyard counts for one)
 		};
 		const oc::vector<FloorType>& floorTypes() const { return m_floorTypes; }
-		// THE HARVEST SURVEY (the game's lumberyard and quarry): every tree and rock within `radius` of a point, one
-		// visit each - its world position (the same in every survey: the game shares the records of overlapping
-		// circles by it), then wood (a tree's SIZE: its trunk over the world's average tree's, 1 = average; dead wood 0.7
-		// at its mean length; 0 for a rock) and stone (a rock's size in m, its longest axis; 0 for a tree). The game
-		// weights both by its size exponent, then x `weight` (a tree: its species' `Wood`; else 1). Main thread, between
-		// update and kickUpdate (as cpuRecords). false = the CPU does not hold every chunk the circle touches (too far
-		// from the camera, or not generated yet): no answer, and the visits made so far do not count. Disabled = true
-		// with no visit.
+		// Harvest survey (the game's lumberyard and quarry): each tree and rock within `radius`, visited once, with its world
+		// position, wood (a tree's size, 1 = average) and stone (a rock's size, m). Main thread, between update and kickUpdate.
+		// false = a touched chunk is not held by the CPU: no answer.
 		using HarvestVisitor = void (*)(void* user, float x, float z, float wood, float stone, float weight);
 		bool surveyHarvest(glm::vec2 centre, float radius, HarvestVisitor visit, void* user) const;
 		// The keep radius is at least this (the expansion's near radius needs the records).
@@ -220,15 +191,12 @@ export namespace Procedural
 			bool uploaded = false;          // went through the upload queue
 		};
 
-		// The chunk's records, and its GROUND for the far volume (its height grid, TreeRecordPool's encoding). `node`
-		// (optional): a LOD0 terrain node's sample grid over the chunk - its points on the placement grid are read from it,
-		// not sampled again.
+		// The chunk's records and ground. `node` (optional): a LOD0 node's sample grid, read instead of sampled again.
 		static void placeChunk(const GenConfig& config, glm::ivec2 coord, oc::vector<TreeRecord>& out, oc::vector<uint32>& outGround,
 			const TerrainNodeSamples* node = nullptr);
-		// THE NODE HOOK (TerrainStreamer::setNodeHook, on its pump job): the waiting chunks under the node become ready,
-		// in the node's order; a LOD0 node's chunk is placed here and now from its samples.
+		// Node hook (TerrainStreamer::setNodeHook, on a pump job): waiting chunks under the node become ready.
 		void onTerrainNode(const TerrainNodeSamples& node);
-		// The waiting chunks become ready when the terrain pumps are idle (no node is coming for them). The job.
+		// Waiting chunks become ready when the terrain pumps go idle.
 		void promoteWaiting();
 		void loadSpecies();
 		void restart(Renderer& renderer, const oc::shared_ptr<const ITerrainSampler>& maps); // a new generation: drops every chunk
@@ -236,7 +204,7 @@ export namespace Procedural
 		void mergeResults();     // the job
 		void rescanRing();       // the job
 		void pickUploads();      // the job
-		void finishUploads();    // the job: the chunks the pool job added drop their ground (and their CPU records outside the keep radius)
+		void finishUploads();    // the job: added chunks drop their ground (and CPU records outside the keep radius)
 		void applyGpu(Renderer& renderer); // the pool job: the record pool's removes and adds the bookkeeping job queued
 		bool insideKeepRadius(glm::ivec2 coord) const;
 		void dropCpu(Chunk& chunk);
@@ -245,7 +213,7 @@ export namespace Procedural
 		void pumpJob();
 		void logStats(const Renderer& renderer) const;
 
-		// "Trees/World" (the buttons are cleared here). The GPU pool holds the records + ~0.6 KB of ground per chunk.
+		// GPU pool: the records plus ~0.6 KB of ground per chunk.
 		TreeWorldSettings& m_settings = Globals::settings.treeWorld;
 		int m_minKeepRadius = 0;    // requireKeepRadius
 		bool m_configDirty = true;
@@ -277,10 +245,8 @@ export namespace Procedural
 		size_t m_cpuRecords = 0;              // the ones the CPU holds
 		uint32 m_poolRefusedLogged = 0;
 
-		// THE BOOKKEEPING JOB ("TreeWorld update": kickUpdate -> the next update's joinUpdate). It owns every member above
-		// while it runs; main touches them only between the join and the kick. Its inputs, set by update; its outputs, the
-		// record pool calls the POOL JOB makes next frame (kicked by update, joined before present / setTreeRecordTypes /
-		// the next kickUpdate). The pool job writes only Chunk::gpu, so the records stay readable beside it (cpuRecords).
+		// Bookkeeping job: owns every member above while it runs; main touches them only between its join and kick.
+		// The pool job writes only Chunk::gpu, so the records stay readable beside it.
 		JobCounter m_updateCounter;
 		JobCounter m_poolCounter;
 		Renderer* m_renderer = nullptr;       // the pool job's
@@ -294,10 +260,8 @@ export namespace Procedural
 
 		// Shared with the pumps and the node hook (m_mutex).
 		mutable std::mutex m_mutex;
-		// THE TREE CHUNKS FOLLOW THE TERRAIN NODES: a requested chunk WAITS for the terrain node over it (the hook moves it
-		// to m_ready, together with the node's other chunks, while the node's tiles are hot; a LOD0 node places it itself)
-		// - unless that node was generated already (TerrainStreamer::nodeGenerated) or the chunk is a regeneration. The
-		// waiting ones left when the terrain pumps go idle become ready too (promoteWaiting).
+		// A requested chunk waits for the terrain node over it (the hook moves it to m_ready), unless that node is already
+		// generated or the chunk regenerates.
 		oc::unordered_map<uint64, Request> m_waiting;
 		oc::deque<Request> m_ready;             // the pumps take the front
 		oc::vector<Result> m_results;
@@ -306,8 +270,7 @@ export namespace Procedural
 		int m_pumpRingR = 0;
 		oc::atomic<int32> m_numPumps{ 0 };
 		JobCounter m_pumpCounter;
-		// The node hook's guard: the terrain holds the hook (and this token) and may outlive this object (the procedural
-		// globals' order is undefined). The destructor clears `world`, then waits out the calls under way.
+		// The hook's guard: the terrain may outlive this object. The destructor clears `world`, then waits out calls under way.
 		struct HookToken
 		{
 			oc::atomic<TreeWorld*> world{ nullptr };

@@ -17,11 +17,10 @@ public:
     virtual const char* getFileName() const = 0;
     virtual const Pixel* getPixels() const = 0;
 	virtual uint32 getWidth() const = 0;
-    virtual uint32 getHeight() const = 0; // if 0, pixels is a raw data buffer of size width
+    virtual uint32 getHeight() const = 0; // if 0, pixels is a raw buffer of size width
     virtual const char* getFormatInfo() const = 0;
 
-    // Folder of the scene file (.fbx/.glb) this texture belongs to, used to resolve loose texture files
-    // relative to the model first, before falling back to the asset-root-relative path. Empty by default.
+    // Folder of the scene file: loose texture files resolve here first, then from the asset root. Empty by default.
     void setRootFolder(oc::string_view rootFolder) { m_rootFolder = rootFolder; }
     const oc::string& getRootFolder() const { return m_rootFolder; }
 

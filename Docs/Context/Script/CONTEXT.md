@@ -1,12 +1,12 @@
 # Script
 
 Gameplay scripts: `ScriptHost` (compile to a DLL, hot reload with F6, the cooked build that links scripts into App), the
-`ScriptAPI.h` ABI between the engine and a script, the rules of persistent script data, fault containment, and the DSL subsystem
+`Code/Script/Public/ScriptAPI.h` ABI between the engine and a script, the rules of persistent script data, fault containment, and the DSL subsystem
 (loader, transpiler, bindings registry, the `.dsl` file format).
 
-**Code:** `Code/Script/Public/` (`ScriptHost.ixx`, `ScriptAPI.h`, `ScriptCtxMacros.h`), `Code/Script/Private/ScriptHost.cpp`,
+**Code:** `Code/Script/Public/` (`Code/Script/Public/ScriptHost.ixx`, `Code/Script/Public/ScriptAPI.h`, `Code/Script/Public/ScriptCtxMacros.h`), `Code/Script/Private/ScriptHost.cpp`,
 `Code/Script/Private/DSL/`, `Code/Tools/AppScripts/` (the cooked build); the engine side in `Code/Entity/Private/`
-(`ScriptContext.cpp`, `ScriptEventManager.cpp`, `Components/ScriptComponent.cpp`).
+(`Code/Entity/Private/ScriptContext.cpp`, `Code/Entity/Private/ScriptEventManager.cpp`, `Code/Entity/Private/Components/ScriptComponent.cpp`).
 
 **See also:** [DslCompiler](../DslCompiler/CONTEXT.md) (the **DSL language reference** and the tool that authors a `.dsl`),
 [Entity](../Entity/CONTEXT.md) (script glue, thunk thread-safety), [ScriptEditorSim](../ScriptEditorSim/CONTEXT.md) (the editor's
@@ -30,6 +30,8 @@ glue (`ScriptContext`, `ScriptEventManager`, `ScriptComponent`) lives in **Entit
 | Data fields, container mutation, `//@@require` | [The DSL rules](#the-dsl-rules) |
 | A script that crashes | [Fault containment](#fault-containment) |
 | The loader, the transpiler, the bindings registry, the file format | [The DSL subsystem](#the-dsl-subsystem) |
+| The symbol model: ownership, blocks, expression chains, `DSLType` ranges, data fields | [DSLModel.md](DSLModel.md) |
+| Exposing an engine function, component or sequence to scripts: registration, emit templates, `ref` write-back | [Bindings.md](Bindings.md) |
 
 ## The pipeline
 
@@ -39,12 +41,12 @@ glue (`ScriptContext`, `ScriptEventManager`, `ScriptComponent`) lives in **Entit
 ```
 
 `getOrLoad` is **extension-agnostic**: a `.scr` and a `.dsl` are both just a source file whose
-body-only C++ compiles under the same `ScriptAPI.h` ABI. It never inspects the extension, only the
+body-only C++ compiles under the same `Code/Script/Public/ScriptAPI.h` ABI. It never inspects the extension, only the
 file's content.
 
 ## `ScriptHost` (`Globals::scriptHost`)
 
-[ScriptHost.ixx](../../../Code/Script/Public/ScriptHost.ixx) (the module is `Script`).
+`Code/Script/Public/ScriptHost.ixx` (the module is `Script`).
 
 * `getOrLoad(path, forceRecompile = false)` returns the cached module, compiling on first use. **On
   failure it returns null and KEEPS the previous build**, and first-time failures are cached so they
@@ -67,7 +69,7 @@ lookup, with hardcoded VS 18 Insiders / VS 2022 fallbacks.
 
 ```
 cl /nologo /LD /std:c++20 /Zc:preprocessor /MD /Od /Zi /EHsc /arch:AVX2 /wd4100 /DSCRIPT_BUILD
-   /I<Code/Script/Public> /I<Dependencies/Include>
+   /I<Code/Script/Public/> /I<Dependencies/Include>
    /FI ScriptAPI.h  /Tp <source>
    /link /DEBUG /INCREMENTAL:NO /PDB:<ping-pong name>
 ```
@@ -76,25 +78,28 @@ cl /nologo /LD /std:c++20 /Zc:preprocessor /MD /Od /Zi /EHsc /arch:AVX2 /wd4100 
 |---|---|
 | `/FI ScriptAPI.h` | The source is **body-only C++** — no `#include`, no `#define`. |
 | `/Tp` | Compile as C++ **regardless of the extension**. |
-| `/Zc:preprocessor` | The conformant preprocessor that `ScriptCtxMacros.h`'s variadic-arity dispatch needs. The main engine build gets it from the VS project settings; this standalone `cl` invocation does not. |
+| `/Zc:preprocessor` | The conformant preprocessor that `Code/Script/Public/ScriptCtxMacros.h`'s variadic-arity dispatch needs. The main engine build gets it from the VS project settings; this standalone `cl` invocation does not. |
 | `/Od /Zi /link /DEBUG` | A usable PDB: set breakpoints in the script, step, inspect locals. `/Od` is deliberate — scripts are tiny and it keeps line info intact. |
-| `/DSCRIPT_BUILD` | Selects the layout-mirror `Entity` struct in ScriptAPI.h. |
+| `/DSCRIPT_BUILD` | Selects the layout-mirror `Entity` struct in `Code/Script/Public/ScriptAPI.h`. |
 
 Two mechanics worth knowing:
 
 * **It builds to `<stem>.building.dll` and renames.** The live `<stem>.dll` is file-locked while
   loaded, so it cannot be overwritten directly; `getOrLoad` frees the old module, then renames the
   temp over it — leaving exactly one DLL per script.
-* **The PDB name ping-pongs** (`pdbSerial`), with the absolute path embedded in the DLL, **so a
-  rebuild never targets the PDB the debugger is currently holding open** (LNK1201). Superseded PDBs
-  the debugger still holds go into `pendingPdbDeletes` and are retried later by `sweepPendingPdbs`.
+* **The PDB name is a fresh serial** (`<stem>.<N>.pdb`, `N` above every such file on disk, never reused; the
+  absolute path is embedded in the DLL), **so a rebuild never targets a PDB the debugger is still holding open**
+  (LNK1201). Superseded PDBs the debugger still holds go into `pendingPdbDeletes` and are retried later by
+  `sweepPendingPdbs`.
+* **Reuse on startup:** the first load (not forced) takes an existing `<stem>.dll` without running cl when its mtime
+  equals the source's. Each successful compile stamps the DLL with the source's mtime for that check.
 
 Intermediates (`.obj` / `.lib` / `.exp` / the compiler PDB) are cleared; the build log lands in
 `Assets/Local/Scripts/build.log`.
 
 ### The cooked build (`SCRIPTS_STATIC`, on by default)
 
-`Code/Tools/AppScripts` generates ONE aggregate TU that `#include`s **every `Assets/Scripts/*.dsl`** into
+`Code/Tools/AppScripts/` generates ONE aggregate TU that `#include`s **every `Assets/Scripts/*.dsl`** into
 its own namespace and compiles it into the engine, linking every engine library like App.
 
 * **`.scr` is NOT cooked.** Leftover `.scr` assets are inert reference files, and one with stale
@@ -127,13 +132,13 @@ storage and is valid exactly as long as the module.
 
 ## `ScriptAPI.h` — the host↔DLL ABI
 
-[ScriptAPI.h](../../../Code/Script/Public/ScriptAPI.h). **The one plain header in the codebase** (see Style), `#include`d
+`Code/Script/Public/ScriptAPI.h`. **The one plain header in the codebase** (see Style), `#include`d
 on both sides. C linkage; only glm vectors, PODs, floats and raw pointers cross.
 
 ### The function table is APPEND-ONLY
 
 `ScriptContext` is generated from the `SCRIPT_CTX_FUNCS` X-macro list, where each row states its
-parameters ONCE as `(type, name)` pairs and `ScriptCtxMacros.h` expands them into the declaration and
+parameters ONCE as `(type, name)` pairs and `Code/Script/Public/ScriptCtxMacros.h` expands them into the declaration and
 (for the cooked build) the forwarding call. **Capped at 8 parameters** — `audioTrigger`, the widest
 today, uses 7; a 9th needs one more `_PARAMS`/`_ARGS` pair and a wider `SCRIPT_CTX_PICK`.
 
@@ -141,10 +146,16 @@ today, uses 7; a 9th needs one more `_PARAMS`/`_ARGS` pair and a wider `SCRIPT_C
 > which the macro list cannot express, so it is declared by hand **after** the generated pointers for
 > exactly that reason. `log`/`logf` sit outside the list for their variadic signatures.
 
+### String literals go through `internString`
+
+The DSL emits every string literal as a call to `ctx->internString`, never as a bare C++ literal: a literal lives in the DLL's
+`.rdata`, which is unmapped on hot-reload. The engine interns the text permanently (a small, finite set, never freed). Strings
+from elsewhere (`entityGetName` and friends) are not interned and live only as long as their owner.
+
 ### The `Entity` mirror
 
 Scripts see a layout-compatible mirror — `pos`, `scale`, `rot`, `parent` only — selected by
-`SCRIPT_BUILD` / `SCRIPT_STATIC_BUILD`. The offsets are static_asserted in `ScriptContext.cpp` (Entity).
+`SCRIPT_BUILD` / `SCRIPT_STATIC_BUILD`. The offsets are static_asserted in `Code/Entity/Private/ScriptContext.cpp`.
 
 **The ABI spells the entity `OcEntity`, never `Entity`.** Script side: `typedef struct Entity OcEntity`
 (the mirror), so script code keeps writing `Entity*`. Host side: an opaque `struct OcEntity;`.
@@ -153,8 +164,8 @@ Scripts see a layout-compatible mirror — `pos`, `scale`, `rot`, `parent` only 
 > fragment, so a `class Entity;` (or `Camera`, or a component) there is a global-module entity, a
 > DIFFERENT entity from the module-attached engine type: MSVC rejects that (C7756) in every TU that also
 > imports the module. The engine crosses with a `reinterpret_cast` (same pointer): the table init in
-> `ScriptContext.cpp` (`SCRIPT_CTX_INIT`, the thunks keep taking the real `Entity*`) and `toAbi` at the
-> entry-point invokers in `ScriptComponent.cpp`.
+> `Code/Entity/Private/ScriptContext.cpp` (`SCRIPT_CTX_INIT`, the thunks keep taking the real `Entity*`) and `toAbi` at the
+> entry-point invokers in `Code/Entity/Private/Components/ScriptComponent.cpp`.
 >
 > **`ScriptContext` has no member functions** (the per-frame update takes `Camera`). It is an aggregate;
 > `EngineScriptContext` (`Entity:ScriptContext`, the type of `Globals::scriptContext`) derives from it,
@@ -214,7 +225,7 @@ nothing to copy, and **the script never owns heap memory.**
 [`Docs/Context/DslCompiler/CONTEXT.md`](../DslCompiler/CONTEXT.md). Points that belong here:
 
 * **`math.*` — ALL ANGLES IN DEGREES.** The `ocInverseLerp` / `ocRemap` / `ocMoveTowards` / ... helpers
-  in ScriptAPI.h avoid double-evaluation. Randomness is ENGINE-side, so hot-reload does not reset it.
+  in `Code/Script/Public/ScriptAPI.h` avoid double-evaluation. Randomness is ENGINE-side, so hot-reload does not reset it.
 * **Animation is the animator's surface** — `self.animator.setFloat/setBool/setTrigger/...`. Nothing
   names a clip.
 * **A getter-call member MUST register `writable = false`**: a writable member's emit is used verbatim
@@ -243,7 +254,7 @@ indexes it raw, so growth mid-loop would dangle that span.
 
 It runs from BOTH `save()` and `load()`, deliberately at document level rather than as part of the
 parse, **because the editor's save path never parses** — so no authoring route can produce a script
-that breaks it. The editor-side grey-out (`isContainerIterated` in ScriptLang.cpp) is only syntactic, so
+that breaks it. The editor-side grey-out (`isContainerIterated` in `Code/Script/Private/DSL/ScriptLang.cpp`) is only syntactic, so
 transitive mutation through a user function is authorable and gets refused at save/load.
 
 `ref` is refused on handle types and non-writable containers; non-`ref` elements cannot be assigned.
@@ -262,7 +273,7 @@ mutates the module in place.
 ## Fault containment
 
 `OC_SCRIPT_FAULT_CONTAINMENT` at the top of
-[ScriptComponent.cpp](../../../Code/Entity/Private/Components/ScriptComponent.cpp), default 1 (0 on Linux, which has no SEH: a
+`Code/Entity/Private/Components/ScriptComponent.cpp`, default 1 (0 on Linux, which has no SEH: a
 faulting script takes the process down). **Set it to 0 for
 raw calls, so faults crash normally and give clean dumps.**
 
@@ -289,14 +300,16 @@ ScriptEventManager's direct `OnEvent` path checks it itself. A successful (re)lo
 
 ## The DSL subsystem
 
-Under `Private/DSL/`, as partitions re-exported from `Public/ScriptHost.ixx`. **Editor-agnostic**:
+Under `Code/Script/Private/DSL/`, as partitions re-exported from `Code/Script/Public/ScriptHost.ixx`. **Editor-agnostic**:
 nothing here depends on UI or ImGui, and UI's Script Editor panel is simply its only consumer today.
+The document model (symbols, ownership, blocks, types) is in [DSLModel.md](DSLModel.md). The engine-exposure registry
+(`ScriptBindings`) is in [Bindings.md](Bindings.md).
 
 | Partition | Role |
 |---|---|
 | `:DSL` | The document data model — `DSLSymbol` structures, lines, `dataFields`, `eventNames`, `requiredComponents`. |
 | `:ScriptLang` | Syntax (`Syntax::format`), formatting and the autocomplete rules. |
-| `:ScriptBindings` | **The engine-exposure registry.** `registerStruct` / `registerObject` / `registerComponentType` / `registerEntryPoint` are PUBLIC, so any library can expose its own surface (Entity's `ScriptContext.cpp` registers the components). Each member carries an emit template: `$r` = the receiver's emitted expression, `$1..$n` = arguments in the callee's parameter order. |
+| `:ScriptBindings` | **The engine-exposure registry.** `registerStruct` / `registerObject` / `registerComponentType` / `registerEntryPoint` are PUBLIC, so any library can expose its own surface (Entity's `Code/Entity/Private/ScriptContext.cpp` registers the components). Each member carries an emit template: `$r` = the receiver's emitted expression, `$1..$n` = arguments in the callee's parameter order. |
 | `:ScriptLoader` | Native save/load of the `.dsl` format, plus `checkContainerMutations`. |
 | `:Transpiler` | Emits the C++. |
 
@@ -351,7 +364,7 @@ and the next save normalizes it.
 DslCompiler <input> [output.dsl] [--compile]
 ```
 
-`Code/Tools/DslCompiler`, a console exe, and **THE way Claude authors `.dsl` files** — see
+`Code/Tools/DslCompiler/`, a console exe, and **THE way Claude authors `.dsl` files** — see
 [`Docs/Context/DslCompiler/CONTEXT.md`](../DslCompiler/CONTEXT.md) for usage and the full language reference.
 
 Write only the DSL text; the tool validates it with the same loader and binding vocabulary the editor

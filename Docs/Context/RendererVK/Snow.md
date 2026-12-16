@@ -5,7 +5,7 @@
 Rain, snowfall and air temperature (the weather), how deep the snow lies everywhere (the snowpack table), where the ground turns
 white, and how the ground rises by the snow's depth. This is the overview of the snow docs.
 
-**Code:** `SnowPack` (`Private/Data/SnowPack.ixx/.cpp`), `advanceWeather` / `cloudCoverage` (`Private/RendererUbo.cpp`),
+**Code:** `SnowPack` (`Code/RendererVK/Private/Data/SnowPack.ixx`, `Code/RendererVK/Private/Data/SnowPack.cpp`), `advanceWeather` / `cloudCoverage` (`Code/RendererVK/Private/RendererUbo.cpp`),
 `Assets/Shaders/Terrain/snow.inc.glsl`, `terrain_splat.inc.glsl` (`terrainLayers`), `instanced_indirect_terrain.vs.glsl`
 (`snowGroundLift`). Settings `Globals::settings.weather` (`Settings.Weather`, tweaks "Weather" and "Weather/Snow").
 

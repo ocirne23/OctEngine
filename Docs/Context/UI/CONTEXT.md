@@ -3,7 +3,7 @@
 The ImGui editor and game UI as a system: the widget pass that runs as a job behind the frame, what must stay on the main thread, the
 draw-data snapshot, the prepare / render split of the panels, the game layout and the gizmo's interface.
 
-**Code:** `Code/UI/Public/UI.ixx`, [UI.cpp](../../../Code/UI/Private/UI.cpp), `Code/UI/Public/Gizmo.ixx`, one folder per panel in
+**Code:** `Code/UI/Public/UI.ixx`, `Code/UI/Private/UI.cpp`, `Code/UI/Public/Gizmo.ixx`, one folder per panel in
 `Code/UI/Private/`.
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
@@ -13,6 +13,7 @@ draw-data snapshot, the prepare / render split of the panels, the game layout an
 | To change | Read |
 |---|---|
 | A panel: Viewport, Scene, Properties, Content, Script Editor, Log, Tweaks, **Entity Editor**, **Animation Editor**, chat, main menu / lobby page / escape overlay, the game HUD overlay | [Panels.md](Panels.md), after the rules here |
+| The Script Editor's flows: the compose, staged declarations, expressions, calls, in-place edits, moves, undo | [ScriptEditor.md](ScriptEditor.md) |
 | The Profiler panel, the Memory panel | [Core's Profiling.md](../Core/Profiling.md), [Core's Memory.md](../Core/Memory.md) |
 | The main menu and lobby FLOW (what a pick starts) | [App's Menu.md](../App/Menu.md) |
 | The widget pass, `flushMainThreadWork`, the snapshot, prepare jobs, the game layout, "Debug panels", the gizmo split | this file |
@@ -204,6 +205,6 @@ renderer call of its own.
 
 ## The NodeEditor is dead code
 
-`UI/Private/NodeEditor/` and the vendored `UI/Private/lib/imgui-node-editor` **still compile but are
+`Code/UI/Private/NodeEditor/` and the vendored `Code/UI/Private/lib/imgui-node-editor/` **still compile but are
 not reachable from the running editor**: there is no node panel and no `.scr` open or create routes (a
 `.scr` reads as plain text in Content). See [`Docs/Context/Script/CONTEXT.md`](../Script/CONTEXT.md).

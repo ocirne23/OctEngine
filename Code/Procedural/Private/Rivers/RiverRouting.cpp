@@ -36,14 +36,8 @@ namespace
 		float areaIn = 0.0f;
 	};
 
-	// THE SIZE LIMIT / EDGE CAP on one depression (`id` in depOf): the level goes between its lowest `keep` pixels and the
-	// next (never over maxLevel); of the pools under it the LARGEST is the lake (the others stay dry hollows - the one around the lowest pixel
-	// was a thin strip in the outflow's gorge, 2026-10-09). Then the basin's DRAIN TREE is rebuilt: the flood's tree ran from the
-	// spill through the whole basin, so its paths left the smaller lake over a dry stretch and came back into it, or ran
-	// from a pool into the lake - rivers that started and ended in the same lake (2026-10-09). Now ONE path leaves: the
-	// old one from the lowest pixel, from where it last leaves the lake; every other basin pixel drains into the lake or
-	// onto that path (a priority flood from the path, lowest first, so the whole lake fills from its exit before any dry
-	// pixel). The basin keeps its rank slots, reassigned in the new tree's order (a receiver always ranks lower).
+	// Caps one depression to its lowest `keep` pixels (Rivers.md, "Which depressions are lakes"). Rebuilds the basin's drain
+	// tree so ONE path leaves it. The basin keeps its rank slots, reassigned in the new tree's order (a receiver always ranks lower).
 	void capDepression(const DrainageGrid& g, Depression& dep, int32 id, const oc::vector<int32>& depOf, DrainageResult& out,
 	                   size_t keep, float maxLevel)
 	{
@@ -61,8 +55,7 @@ namespace
 		});
 		dep.level = oc::min(0.5f * (g.elev[region[keep - 1]] + g.elev[region[keep]]), maxLevel);
 
-		// 0 = above the level, 1 = under it, 2 = the lake, 3 = placed in the new tree. The pools under the level are
-		// labelled (`pool`, from 4 up); the LARGEST is the lake.
+		// State: 0 above the level, 1 under it, 2 the lake, 3 placed in the new tree.
 		oc::unordered_map<int32, uint8> state;
 		oc::unordered_map<int32, int32> pool;
 		state.reserve(region.size());
@@ -116,7 +109,6 @@ namespace
 				dep.cells.push_back(region[k]);
 			}
 
-		// The way out: the old path from the lake's lowest pixel, from where it last leaves the lake.
 		oc::vector<int32> path;
 		for (int32 c = bestLowest; c >= 0 && depOf[c] == id; c = out.receiver[c])
 			path.push_back(c);
@@ -137,7 +129,7 @@ namespace
 		uint32 seq = 0;
 		for (size_t k = path.size(); k-- > 0;)
 		{
-			newOrder.push_back(path[k]); // the rim end first: down the path the ranks fall
+			newOrder.push_back(path[k]);
 			state[path[k]] = 3;
 			open.push(FloodNode{ g.elev[path[k]], seq++, path[k] });
 		}
@@ -186,7 +178,6 @@ namespace Procedural
 	                       float elev, float tempSea, float precip, float mmToQ,
 	                       float& outRunoff, float& outLakeNet, float& outAridity)
 	{
-		// The generator's own shaping, so the rivers follow the climate the biomes show.
 		const float temp = tempSea + gen.temperatureOffset + oc::min(gen.lapseRate, 0.0f) * oc::max(0.0f, elev);
 		const float p = oc::max(0.0f, precip + gen.humidityOffset * gen.precipForFullHumidity);
 		const float pet = petPerC * oc::max(0.0f, temp + 5.0f);
@@ -237,9 +228,7 @@ namespace Procedural
 		const auto inGrid = [&](int32 i) { return !masked || g.mask[i] != 0; };
 		const oc::vector<uint8>& sea = g.sea;
 
-		// --- Priority-flood (Barnes 2014, with the pit queue). A pixel reached at or below its receiver's filled
-		// height is raised to it (a depression or a flat) and goes through the FIFO pit queue, so flats drain
-		// breadth-first toward their outlet. Seeds: the coast, then the caller's.
+		// --- Priority-flood (Barnes 2014) with a FIFO pit queue: flats drain breadth-first.
 		out.filled.assign(N, 0.0f);
 		out.receiver.assign(N, -1);
 		out.rank.assign(N, -1);
@@ -252,7 +241,7 @@ namespace Procedural
 		oc::vector<int32> pit;
 		size_t pitHead = 0;
 		uint32 seq = 0;
-		// The filled height is the pixel's own (the water spills over the real ground); the priority only orders it.
+		// The filled height is the pixel's own height; the priority only orders the flood.
 		const auto seed = [&](int32 i, float priority)
 		{
 			if (visited[i])
@@ -287,7 +276,6 @@ namespace Procedural
 				seed(s.idx, s.priority);
 			}
 
-		// A region no seed reaches drains to its own lowest pixel: walk the unvisited pixels lowest first.
 		oc::vector<int32> fallback;
 		size_t fallbackHead = 0;
 		bool fallbackBuilt = false;
@@ -348,8 +336,6 @@ namespace Procedural
 			seed(f, g.elev[f]);
 		}
 
-		// --- Depressions: connected raised pixels at one spill level. Deep and big enough = a lake; the rest are cut
-		// through (the water passes, no lake).
 		constexpr float c_raisedEps = 1e-3f;
 		const auto raised = [&](int32 i) { return !sea[i] && out.rank[i] >= 0 && out.filled[i] - g.elev[i] > c_raisedEps; };
 		oc::vector<Depression> deps;
@@ -389,24 +375,14 @@ namespace Procedural
 		out.lakeOf.assign(N, -1);
 		for (Depression& dep : deps)
 		{
-			// A lake: deeper than the breach depth AND big enough - or, whatever its size, deeper than TWICE the breach
-			// depth (a pond). Cut through, a deep small basin left the river a gorge tens of metres under its rim, reaching
-			// a unit edge far below the crossing's level: the neighbour floated, or carried the gorge on as a canyon
-			// (the user, 2026-10-09).
+			// Deeper than the breach depth and big enough, or deeper than twice the breach depth (a pond).
 			const bool deepPond = dep.maxDepth > 2.0f * g.breachDepth;
 			if (!(dep.maxDepth > g.breachDepth && ((int32)dep.cells.size() >= oc::max(g.lakeMinCells, 1) || deepPond)))
 				continue;
 			// Spilling through a soft wall: the grid's edge cut the basin off, so its level is not the ground's.
 			if (softSeed[out.root[dep.cells.front()]])
 				continue;
-			// THE SIZE LIMIT (the user, 2026-10-09: a deep valley basin filled to its spill was a 7 km2 lake): over
-			// lakeMaxCells only the lowest that many pixels are the lake, its level between the last of them and the next
-			// (a terminal lake's hypsometry); the pixels above it are land again - the water runs over them as channels,
-			// and the outflow's profile cuts down through the rim to the lower level (a gorge, at most the basin's depth).
-			// THE EDGE CAP (units): the neighbour unit cannot see this lake, so a lake over or beside a grid-edge pixel
-			// stood in the air where the neighbour's ground fell away (a lake on a clifftop at a unit edge, beside an
-			// inlet where no soft wall holds the border, 2026-10-09). Its level stays 0.1 model m under the lowest such
-			// pixel - only the pixels under that stay lake, as with the size limit.
+			// Size limit and edge cap (Rivers.md): only the pixels under the capped level stay lake.
 			const int32 id = depOf[dep.cells.front()];
 			size_t keep = dep.cells.size();
 			float maxLevel = dep.level;
@@ -479,8 +455,7 @@ namespace Procedural
 			}
 		}
 
-		// --- Accumulation, upstream first. A lake gathers everything that reaches it and releases at its exits once
-		// the last one is in: what its own rain and evaporation leave of the inflow, or nothing (terminal).
+		// --- Accumulation, upstream first. A lake releases at its exits once the last one is in.
 		out.water.assign(N, ERiverWater::Land);
 		out.outflow.assign(N, 0.0f);
 		out.area.assign(N, 0.0f);
@@ -538,8 +513,7 @@ namespace Procedural
 				out.area[r] += dep.areaIn;
 				continue;
 			}
-			// Terminal: the open water shrinks until its evaporation takes the whole inflow. The wet cells are the
-			// lowest ones (the hypsometry of the basin); under one cell of water the floor is a salt pan.
+			// Terminal: the wet cells are the lowest ones. Under one cell of water the floor is a salt pan.
 			out.outflow[c] = 0.0f;
 			sorted = dep.cells;
 			oc::sort(sorted.begin(), sorted.end(), [&g](int32 a, int32 b)

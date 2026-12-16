@@ -19,7 +19,7 @@ authoring key of the three `.pre` blocks, the height limit, and the structures' 
 
 ## Shared rules
 
-ID 9/10/11, one partition each under `Components/Game/`: `GameUnitComponent`,
+ID 9/10/11, one partition each under `Code/Entity/Private/Components/Game/`: `GameUnitComponent`,
 `GameStructureComponent`, `GameProjectileComponent` (`.ixx` + `.cpp`). Each `.cpp` carries its own
 copies of the small helpers (the client early-out, the atomic CAS adds, the spawn-info readback),
 like every other component.
@@ -212,7 +212,7 @@ Team / UnitDamage / StructureDamage / Lifetime / EmitterDrain / EmitterDrainRadi
 ## Structure stores and the transport
 
 The component holds FLOAT stores only. **It moves nothing in the entity pass**: the game's cable
-transport (StructureSystem, `Transport.cpp`) reserves whole cells out of a producer's store at its
+transport (StructureSystem, `Code/Game/Private/Transport.cpp`) reserves whole cells out of a producer's store at its
 tick's inject and adds delivered cells at the join — both main-thread, outside the pass — so there
 are no cross-entity store writes and no atomics on stores at all. `attachedMask` (a network of
 medium m touches this structure) and `flowUtil` (the served fraction of the port's ask) are stamped

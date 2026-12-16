@@ -8,17 +8,18 @@ import File;
 
 export struct GameProjectileParams
 {
-    float pushGain = 20000.0f; // field deflection (the force-ball pattern)
+    float pushGain = 20000.0f; // field deflection
     float voidY = -20.0f;
-    uint32 impactPuff = UINT32_MAX;  // the puff streams of an ImpactPuff shell's burst: its shards and its flash (the game
-    uint32 impactFlash = UINT32_MAX; // makes them; UINT32_MAX = none)
-    uint32 muzzlePuff = UINT32_MAX;  // ... of a MuzzleFlash shell's launch: its burst and its smoke
+    // Puff streams the game fills in (UINT32_MAX = none).
+    uint32 impactPuff = UINT32_MAX;
+    uint32 impactFlash = UINT32_MAX;
+    uint32 muzzlePuff = UINT32_MAX;
     uint32 muzzleSmoke = UINT32_MAX;
-    uint32 fireImpactPuff = UINT32_MAX;  // ... of a FireImpact shot's burst (the mage's fireball): its embers and its flash
+    uint32 fireImpactPuff = UINT32_MAX;
     uint32 fireImpactFlash = UINT32_MAX;
 };
 
-// Authority only (clients early-out of update); onContact is main-thread (physics contact dispatch).
+// Authority only (clients early-out of update); onContact runs on the main thread (physics contact dispatch).
 export struct GameProjectileComponent
 {
     static constexpr EComponentID getId() { return EComponentID_GameProjectile; }
@@ -34,17 +35,15 @@ export struct GameProjectileComponent
         float lifetime = 6.0f;
         float emitterDrain = 0.0f;     // energy/s sapped from the nearest active enemy emitter
         float emitterDrainRadius = 5.0f;
-        float splashRadius = 0.0f;     // > 0: the contact damages EVERY enemy within it (the lobber shell)
-        float splashEdge = 1.0f;       // the splash damage's share at the edge of splashRadius: linear from the full damage at the centre (1 = flat)
-        bool hitsShadows = false;      // its damage hurts a SHADOW too (a unit that is not solid: GameUnitComponent::damage)
-        bool impactPuff = false;       // its impact bursts (params.impactPuff), on every role
-        bool fireImpact = false;       // ... a FIRE burst instead (params.fireImpactPuff, an orange light), on every role
-        bool muzzleFlash = false;      // its launch flashes where it starts: a burst, smoke and a short light, on every role
-        float fieldDeflect = 0.0f;     // m/s^2 at full depth: an ENEMY bubble bends its flight out of it (the baked field;
-                                       // for a shot with no Force emitter of its own - the cannon shell)
-        float deflectDrain = 0.0f;     // battery energy/s it takes, while it is bent, from the enemy unit whose bubble bends it
-        uint8 pierce = 0;              // > 0: it flies THROUGH units (its body must not collide with them) and hurts each enemy
-                                       // it passes, up to this many (the ballista's bolt); without HitsShadows only SOLID ones
+        float splashRadius = 0.0f;     // > 0: the contact damages every enemy within it
+        float splashEdge = 1.0f;       // the splash share at the edge of splashRadius (1 = flat)
+        bool hitsShadows = false;      // its unit damage hurts a shadow too
+        bool impactPuff = false;       // its impact bursts (params.impactPuff)
+        bool fireImpact = false;       // its impact bursts in fire (params.fireImpactPuff)
+        bool muzzleFlash = false;      // its launch flashes where it starts
+        float fieldDeflect = 0.0f;     // m/s^2 at full depth: an enemy bubble bends its flight (no Force emitter of its own)
+        float deflectDrain = 0.0f;     // battery energy/s taken while it is bent
+        uint8 pierce = 0;              // > 0: it flies through units and hurts each one it passes, up to this many
     };
     static constexpr int MaxPierce = 8;
 
@@ -62,16 +61,13 @@ export struct GameProjectileComponent
     float age = 0.0f;
     bool spent = false; // hit something - despawn queued, never damage twice
 
-    // THE IMPACT LIGHT of an ImpactPuff / FireImpact shot: it is gone at its impact, so `destroy` records the place (a small
-    // ring under a mutex: destroy may run off the main thread) and the game draws them every frame with this - a bright
-    // point light that fades out. Main thread, where a light record survives the frame (GameMatch::update). Every impact's
-    // CRATER in the snow goes to the renderer here too (the same window rule).
+    // Main thread, once per frame: draws the impact lights and craters that destroy() recorded.
     static void drawImpactLights();
 
     void spawn(Entity& entity, const SpawnInfo& info, const Transform& base);
     void destroy(Entity& entity, const SpawnInfo& info); // the impact's sound cue
     void update(Entity& entity, float deltaSec);
-    void onContact(Entity& self, Entity* other, bool begin); // other = null: a body with no entity (the terrain, a tree, a rock)
+    void onContact(Entity& self, Entity* other, bool begin); // other = null: a body with no entity (terrain, tree, rock)
 };
 
 export const GameProjectileComponent::SpawnInfo* getGameProjectileSpawnInfo(const Entity* entity);

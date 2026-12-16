@@ -4,8 +4,8 @@ How the forcefield bubbles are drawn and evaluated on the GPU: the emitter uploa
 the sampled shell tier (baked field volume), the union march and its half-res pass, the draw-box shrink, the emitter hash grid, the
 force compute passes, and the shell alpha.
 
-**Code:** `Code/RendererVK/Private/Pipeline/ForceFieldPipeline.ixx` / `.cpp` (`RendererVK:ForceFieldPipeline`),
-`Code/RendererVK/Private/Data/ForceFieldState.ixx` / `.cpp`, `Code/RendererVK/Private/RendererRecord.cpp` (`recordForceCompute`,
+**Code:** `Code/RendererVK/Private/Pipeline/ForceFieldPipeline.ixx` / `Code/RendererVK/Private/Pipeline/ForceFieldPipeline.cpp` (`RendererVK:ForceFieldPipeline`),
+`Code/RendererVK/Private/Data/ForceFieldState.ixx` / `Code/RendererVK/Private/Data/ForceFieldState.cpp`, `Code/RendererVK/Private/RendererRecord.cpp` (`recordForceCompute`,
 `recordForceMarch`); shaders in `Assets/Shaders/Force/`; tweaks `Force`, `Force/Shell`, `Force/Glow`, `Force/Pattern`.
 
 **See also:** [CONTEXT.md](CONTEXT.md) (the field, the shader rule for the phi arrays, the live team count that sizes the
@@ -69,7 +69,7 @@ behind terrain and buildings, and the fog no longer lies over them.
 
 "Visible bounds iso frac", default 1.0; 0 = off.
 
-`packVisibleBounds` (ForceSystem.cpp, inside `buildEmitterGpu`) packs each emitter's closed-form OWN iso
+`packVisibleBounds` (`Code/Force/Private/ForceSystem.cpp`, inside `buildEmitterGpu`) packs each emitter's closed-form OWN iso
 extent — evaluated at iso × the frac, the merge slack for two sub-iso fields summing past iso — into
 `teamFlags.w`. `forceVisibleBounds` then shrinks the proxy VS, interval FS and shell FS march boxes,
 **so a weak bubble in a full-size reach box costs its actual size.**

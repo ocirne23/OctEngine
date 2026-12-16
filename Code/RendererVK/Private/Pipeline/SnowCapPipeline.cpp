@@ -68,8 +68,7 @@ void SnowCapPipeline::initialize()
         const DrawCommand none[SNOW_CAP_LODS] = {};
         m_commands[i].upload(sizeof(none), none);
     }
-    // The quads of a LOD 0 tile, each with 4 vertices of its own (q = 4q .. 4q + 3: (0, 0), (1, 0), (0, 1), (1, 1) in the
-    // quad); a LOD draws the first (32 >> lod)^2 of them.
+    // Each quad has 4 vertices of its own; a LOD draws the first (32 >> lod)^2 quads.
     oc::vector<uint16> indices;
     indices.reserve(SNOW_CAP_TILE * SNOW_CAP_TILE * 6);
     for (uint32 q = 0; q < SNOW_CAP_TILE * SNOW_CAP_TILE; ++q)
@@ -90,8 +89,7 @@ void SnowCapPipeline::reloadShaders()
         printf("SnowCapPipeline: shader reload failed, keeping previous pipeline\n");
 }
 
-// No instances, each LOD's index count and its segment of the draw list (firstInstance). The slot's last draws read these
-// (its fence was waited).
+// No instances: each LOD's segment of the draw list is its firstInstance.
 void SnowCapPipeline::resetCommands(vk::CommandBuffer cmd, uint32 frameIdx)
 {
     using namespace RendererVKLayout;

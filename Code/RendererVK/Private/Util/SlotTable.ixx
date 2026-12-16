@@ -4,19 +4,10 @@ import Core;
 import :Layout;
 import :SlotAlloc;
 
-// The CPU side of a per-frame GPU slot table with DEFERRED recycling - the shape every emitter/query
-// registry the outside creates and destroys needs. `create` hands out a slot index, `retire` only
-// MARKS one dead, and a retired slot comes back for reuse once every frame that could still read it
-// has drained: the GPU readbacks and the kill/active flags are slot-indexed, so a new owner landing on
-// a slot too early would read another owner's in-flight results. The caller clears/sets the payload's
-// own flag around retire() - that part differs per table.
-//
-// Capacity is fixed (create returns INVALID_SLOT when full). The storage is sized to it ONCE, so a slot
-// never moves; `slots()` is the dense prefix up to the high-water mark that the uploader walks.
-//
-// LOCK-FREE (parallel entity spawning): create / retire run on any worker. The free slots are a SlotStack;
-// a retire goes into the bucket of its frame (frame % RETIRE_BUCKETS), and recycle() - main thread, once
-// per frame - moves the oldest bucket, whose frames have drained, onto the free stack.
+// CPU side of a per-frame GPU slot table with DEFERRED recycling (the emitter and query registries). `retire` only marks
+// a slot dead; it is reused once every frame that could still read it has drained (results are slot-indexed).
+// Capacity is fixed and the storage never moves; slots() is the dense prefix up to the high-water mark.
+// Lock-free: create and retire run on any worker. recycle() (main thread, once per frame) moves a drained bucket to the free stack.
 export template<typename T>
 class RecycledSlotTable final
 {

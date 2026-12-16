@@ -64,8 +64,8 @@ bool DebugLinePipeline::upload(uint32 frameIdx, PerWorker<oc::vector<LineVertex>
                 vk::BufferUsageFlagBits2::eIndirectBuffer,
                 vk::MemoryPropertyFlagBits::eHostVisible, false, "DebugLineIndirect", BufferHostAccess::eSequentialWrite);
             m_mappedIndirect[i] = m_indirectBuffers[i].mapMemory<uint32>();
-            m_mappedIndirect[i][0] = 0; // vertexCount
-            m_mappedIndirect[i][1] = 1; // instanceCount
+            m_mappedIndirect[i][0] = 0;
+            m_mappedIndirect[i][1] = 1;
             m_mappedIndirect[i][2] = 0;
             m_mappedIndirect[i][3] = 0;
             m_indirectBuffers[i].flushMappedMemory(sizeof(vk::DrawIndirectCommand));
@@ -80,8 +80,7 @@ bool DebugLinePipeline::upload(uint32 frameIdx, PerWorker<oc::vector<LineVertex>
         printf("DebugLinePipeline: %zu line vertices exceed the %u capacity, excess dropped\n", total, RendererVKLayout::MAX_DEBUG_LINE_VERTICES);
         m_overflowWarned = true;
     }
-    // One memcpy per worker list, straight into the mapped buffer. Every list holds whole lines, so
-    // the running count stays even and a truncated tail still ends on a line boundary.
+    // One memcpy per worker list. Lists hold whole lines, so a truncated tail still ends on a line boundary.
     uint32 count = 0;
     LineVertex* const mapped = m_mappedVerts[frameIdx].data();
     workerVerts.forEach([&count, mapped](oc::vector<LineVertex>& verts)

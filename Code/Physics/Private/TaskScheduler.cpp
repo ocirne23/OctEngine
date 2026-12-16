@@ -9,50 +9,31 @@ import Threading;
 
 import :TaskScheduler;
 
-// ONE literal for every task, deliberately not box3d's `taskName`. ProfileRecord keeps names BY
-// POINTER and the panel reads them back frames later, but box3d builds `taskName` into a TRANSIENT
-// buffer -- so the pointer is dangling by the time the flame graph draws it. Copying the text into
-// the slot does not fix it either: the slot is reused a step later and the copy is overwritten, so
-// names on already-recorded blocks keep changing as you watch them. A literal is the only name that
-// still means what it said; box3d's per-phase detail is not worth a string store on this path.
-//
-// Unconditional, unlike the per-entity component updates: the record volume is bounded by the STEP
-// rate, not the frame rate. box3d caps a step at B3_MAX_TASKS and the "Step Hz" tweak caps at 120,
-// so the worst case is ~15.6K records/sec spread across every worker -- tens of seconds of ring
-// history per thread, against a 512-frame panel window.
+// One literal name for every task, not box3d's taskName: that lives in a transient buffer and ProfileRecord keeps names by pointer.
+// Not gated: the record volume is bounded by the step rate (about 15.6K records/sec at most).
 void PhysicsTaskScheduler::runSlot(TaskSlot& slot)
 {
-    // (The "Physics Job" scope is opened by the JobSystem itself from the submit's JobProfile.)
     slot.task(slot.context);
 }
 
 void* PhysicsTaskScheduler::enqueue(TaskFn task, void* taskContext, void* userContext, const char*)
 {
-    // The interface deliberately cannot see box3d, so pin its assumptions about the ring here (in a
-    // member, where c_maxTasks is accessible).
     static_assert(c_maxTasks == B3_MAX_TASKS, "the task ring must match box3d's per-step enqueue cap");
     static_assert((c_maxTasks & (c_maxTasks - 1)) == 0, "the task ring masks the cursor, so it must be a power of two");
 
-    // The job system is ALWAYS live here: PhysicsWorld::initialize runs after jobSystem.initialize
-    // in main, and Globals::physics sits in init_seg OC_SEG_PHYSICS, which destructs BEFORE
-    // ~JobSystem - so even b3DestroyWorld's tasks land on live workers.
+    // The job system is always live here (see OC_SEG_PHYSICS).
     PhysicsTaskScheduler& scheduler = *static_cast<PhysicsTaskScheduler*>(userContext);
     TaskSlot& slot = scheduler.m_slots[scheduler.m_cursor.fetch_add(1, oc::memory_order_relaxed) & (c_maxTasks - 1)];
     assert(slot.counter.isDone() && "box3d enqueued more than B3_MAX_TASKS in one step - the ring wrapped onto a live task");
     slot.task = task;
     slot.context = taskContext;
-    // High: the step blocks in finish() until these land, so they sit on the frame's critical path.
-    // Same literal as the job name, so JobGraph/stats diagnostics agree with the profiler tracks.
+    // High: the step blocks in finish() until these land.
     Globals::jobSystem.submit([&slot] { runSlot(slot); }, { "Physics Job", EProfileCategory::Physics },
         EJobPriority::High, &slot.counter);
     return &slot;
 }
 
-// One marker per fork/join point, on the thread driving b3World_Step: the row of these under
-// "Physics step" IS the step's parallel structure, each one's width the cost of that phase. Note
-// that wait() HELPS rather than sleeps here, so jobs the main thread picks up to burn the stall nest
-// inside this scope with their own markers -- the same honest-but-broad attribution the engine's
-// other main-thread waits have, e.g. "UI prepare wait".
+// One marker per fork/join point, on the stepping thread. wait() helps, so unrelated jobs run inside this scope.
 void PhysicsTaskScheduler::finish(void* userTask, void*)
 {
     ProfileScope scope("Physics fork/join", EProfileCategory::Physics);

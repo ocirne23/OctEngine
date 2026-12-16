@@ -12,15 +12,9 @@ import Force;
 import RendererVK;
 import :Structures;
 
-// See Structures.ixx: structures are entities; identity and the float stores live on their
-// GameStructureComponent. Resources move between them over the CABLE TRANSPORT networks this
-// system owns (Transport.cpp: integer cells per segment, a fixed-rate job). THIS file is the core:
-// the per-type tables, the hover card, the tweaks, the per-frame tuning re-stamp, the nodes, the
-// request queues and the two tick entry points (authority / mirror) that sequence the topic units
-// (placement, network, economy, sync - see the list at the end of Structures.ixx).
-
-// The PLAYER-FACING names are the setting's (Docs/GDD.md): light, wood and stone for energy, fuel and minerals. The
-// code, the tweaks and the save keys keep the old words.
+// Core of the structure system: per-type tables, tweaks, nodes, request queues and the tick entry points
+// (authority / mirror). The topic units are listed at the end of Structures.ixx.
+// Player-facing names (light, wood, stone) differ from the code, tweak and save names, which keep the old words.
 static constexpr const char* structureNames[] = { "Lantern", "Hearth", "Lumberyard",
     "Crystal store", "Woodshed", "Mirror", "Stoneworks", "Great lantern", "Barracks",
     "Wall", "Light tower", "Storehouse", "Builder's hut", "Beacon",
@@ -30,20 +24,20 @@ static constexpr const char* structureNames[] = { "Lantern", "Hearth", "Lumberya
     "Farm", "Field", "Mine", "Timber" };
 // Spawn height = each prefab's box HALF height, so every shape sits flush (see the prefabs).
 static constexpr float structureSpawnHeights[] = { 1.0f, 2.0f, 2.0f, 2.0f, 2.0f, 0.5f, 2.0f,
-    2.0f, 3.0f, 1.5f, 2.0f, 3.0f, 1.75f, 3.0f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, // (the Builder's hut: a 3.5 m pylon)
-    0.25f, 1.5f, 1.0f, 2.0f, 0.25f, 1.5f, 1.5f, 2.0f, // (the Wall and the Gate: 3 m tall)
-    StructureSystem::WalkwayDeckHeight + 0.1f,          // the Walkway: its origin is 0.1 over the deck, like the Bridge's
-    2.0f,                                               // the Armory
-    2.0f,                                               // the Mage tower
-    0.5f,                                               // the Ship rail (1 m over the deck)
-    1.1f,                                               // the Cannon (on the ground, a road piece, a walkway deck or a ship rail)
-    1.5f,                                               // the Ammo works
-    0.75f,                                              // the Ammo store
-    1.75f, 1.75f, 1.75f,                                // the three wards (the tower block's top at 2 m: a deck's height)
-    3.75f,                                              // the Watch post (a tower block twice a ward's height: its top at 4 m)
-    1.1f,                                               // the Ballista (like the Cannon)
-    2.0f,                                               // the Farm
-    0.05f, 0.05f, 0.05f };                              // the three area tiles (a flat tile just over the ground)
+    2.0f, 3.0f, 1.5f, 2.0f, 3.0f, 1.75f, 3.0f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f,
+    0.25f, 1.5f, 1.0f, 2.0f, 0.25f, 1.5f, 1.5f, 2.0f,
+    StructureSystem::WalkwayDeckHeight + 0.1f,
+    2.0f,
+    2.0f,
+    0.5f,
+    1.1f,
+    1.5f,
+    0.75f,
+    1.75f, 1.75f, 1.75f,
+    3.75f,
+    1.1f,
+    2.0f,
+    0.05f, 0.05f, 0.05f };
 static_assert(oc::size(structureNames) == (size_t)EStructureType::Count);
 static_assert(oc::size(structureSpawnHeights) == (size_t)EStructureType::Count);
 
@@ -54,19 +48,12 @@ const char* structureTypeName(EStructureType type)
 
 float StructureSystem::spawnHeightOf(EStructureType type)
 {
-    return structureSpawnHeights[(int)type]; // = the prefab box's HALF height (it sits flush)
+    return structureSpawnHeights[(int)type];
 }
 
-// The build hotbar's HOVER CARD: one sentence, then this type's exact per-second flows (and what it
-// banks or does), one per line. Every number comes straight off the live tweaks, so a retuned
-// economy retunes the card - nothing here is a hand-written constant.
+// Hover card text (Hotbar.md). Every number comes from the live tweaks.
 oc::string StructureSystem::describeType(EStructureType type) const
 {
-    // Every metric line is "<sign> <value> <unit>[ <note>]", so the card scans as one column:
-    //   -  an input (a per-second draw, or the one-off build cost)
-    //   +  an output (a per-second yield)
-    //   =  a capacity it banks
-    // Anything else (reach, damage, a rule of thumb) is a plain grey line.
     oc::string desc, flows;
     const auto line = [&](oc::string text) { if (!flows.empty()) flows += '\n'; flows += oc::move(text); };
     const auto in = [&](float rate, const char* what, const char* note = "") {
@@ -75,8 +62,6 @@ oc::string StructureSystem::describeType(EStructureType type) const
         if (rate > 0.0f) line(oc::format("+ {:g} {}/s{}", rate, what, note)); };
     const auto banks = [&](float amount, const char* what) {
         line(oc::format("= {:g} {}", amount, what)); };
-    // ONE word for every kind of reach - a bubble's, a beam's, a heal radius, a build range -
-    // so the cards never make a player wonder whether "Reach" and "Radius" mean different things.
     const auto range = [&](float metres) { line(oc::format("Range {:g} m", metres)); };
     const GameStructureParams& p = Globals::settings.game.structureParams;
 
@@ -184,7 +169,7 @@ oc::string StructureSystem::describeType(EStructureType type) const
         line(oc::format("+ {} workers with food, 1 with none", m_settings.houseWorkers));
         line(oc::format("Eats {:g} food a minute, holds {:g} (by road from a storehouse)", m_settings.houseFoodPerMin, m_settings.houseFood));
         line(oc::format("+ {} barracks population", m_settings.housePopulation));
-        range(m_settings.houseLinkRadius); // how far it reaches for that barracks
+        range(m_settings.houseLinkRadius);
         break;
     case EStructureType::Turret:
         desc = "Strikes the nearest SOLID demon with light: only a demon inside a lantern bubble. Never misses.";
@@ -328,8 +313,7 @@ oc::string StructureSystem::describeType(EStructureType type) const
     default:
         break;
     }
-    // Assembled last: the sentence, then the COST right under it (an input like any other), then
-    // the flows.
+    // The sentence, the cost, then the flows.
     oc::string out = oc::move(desc);
     if (const float cost = mineralCost(type); cost > 0.0f && isPlaceableType(type))
     {
@@ -348,7 +332,7 @@ oc::string StructureSystem::describeType(EStructureType type) const
 
 void StructureSystem::collectShieldBubbles(oc::vector<glm::vec4>& out, uint32 maxCount) const
 {
-    oc::small_vector<uint32, 32> seenGroups; // a merge group's sphere is the same for every member
+    oc::small_vector<uint32, 32> seenGroups; // one sphere per merge group
     for (const Ref& ref : m_frame)
     {
         if (out.size() >= maxCount)
@@ -381,23 +365,20 @@ glm::vec3 StructureSystem::structureLabelAnchor(int index) const
 
 glm::vec2 StructureSystem::structureFacing(int index) const
 {
-    // Crossings carry an authored facing (join replay + save); it decides which cells their 1x3 footprint covers,
-    // so it MUST survive the wire or client derivation diverges.
-    // A rotated placement (the Cannon) too: its placed facing, without the gun's turn.
+    // Crossings and rotated placements (the Cannon) send their placed facing: it sets the footprint, so it MUST survive
+    // the wire or client derivation diverges. The Cannon's facing excludes its gun turn.
     if (!isCrossingType(m_frame[index].type) && !isRotatedPlacement(m_frame[index].type))
         return glm::vec2(0.0f);
     const glm::vec3 forward = cannonFacingRot(m_frame[index]) * glm::vec3(0.0f, 0.0f, -1.0f);
     return glm::vec2(forward.x, forward.z);
 }
 
-// (Declared in Structures.ixx - shared by every Game implementation unit.)
 float emitterShellAlpha(float charge, uint32 id, float warnCharge)
 {
     if (warnCharge <= 0.0f || charge >= warnCharge)
         return 1.0f;
-    const float low = 1.0f - glm::clamp(charge / warnCharge, 0.0f, 1.0f); // 0 at the warning level, 1 at empty
+    const float low = 1.0f - glm::clamp(charge / warnCharge, 0.0f, 1.0f);
     const float t = (float)Globals::time.getElapsedSec() * glm::mix(4.0f, 14.0f, low) + (float)(id % 64u);
-    // Two sines of unrelated rates: an uneven lantern flicker, not a regular blink.
     const float flicker = 0.5f + 0.25f * std::sin(t) + 0.25f * std::sin(t * 2.7f + 1.3f);
     return 1.0f - low * 0.75f * flicker;
 }
@@ -422,7 +403,7 @@ void drawCircle(const glm::vec3& center, float radius, uint32 color, int segment
 
 StructureSystem::StructureSystem()
 {
-    // The transport tick: rates/capacities re-stamp at the next network rebuild.
+    // Rate and capacity tweaks re-stamp at the next network rebuild.
     Tweak::onChange(m_settings.transportTickHz, this, [this] { markLinksDirty(); });
     Tweak::onChange(m_settings.transportSubsteps, this, [this] { markLinksDirty(); });
     Tweak::onChange(m_settings.transportSpread, this, [this] { markLinksDirty(); });
@@ -438,9 +419,8 @@ StructureSystem::~StructureSystem()
 void StructureSystem::refresh()
 {
     ProfileScope scope("Structures refresh", EProfileCategory::Game);
-    // The roster is maintained at the spawn/remove seams (no world query - type, yield and id index
-    // were recorded at spawnStructure); only the live tuning re-stamps per frame so tweaks apply.
-    linkHouses(); // house counts feed the barracks' population cap stamped below
+    // The roster is kept at the spawn and remove seams; only the tuning re-stamps per frame.
+    linkHouses();
     for (const Ref& s : m_frame)
         stampTuning(s);
 }
@@ -489,8 +469,7 @@ void StructureSystem::stampTuning(const Ref& s)
     c.capacity[2] = mineralCapacityOf(s.type);
     c.capacity[GoodMunitions] = munitionCapacityOf(s.type);
     c.capacity[GoodFood] = foodCapacityOf(s.type);
-    // A BARRACKS' FOOD capacity is its selected unit's cost (the build bar: the carriers fill it, a full one is a unit) -
-    // resolved HERE, before the store clamp below. It holds no light.
+    // A barracks' food capacity is its selected unit's cost. Resolved before the store clamp below.
     if (isBarracksType(s.type))
     {
         if (!isBarracksUnitType(c.barracks.unitType))
@@ -498,25 +477,15 @@ void StructureSystem::stampTuning(const Ref& s)
         c.barracks.spawnCost = m_settings.spawnEnergy[c.barracks.unitType];
         c.capacity[GoodFood] = glm::max(c.barracks.spawnCost, 1.0f);
     }
-    // A TURRET's energy capacity is ONE SHOT - the same rule, so its store reads as a RELOAD bar
-    // and a full one fires. Resolved here for the same reason: before the store clamp.
+    // A turret's energy capacity is one shot (its store reads as a reload bar).
     else if (s.type == EStructureType::Turret)
         c.capacity[0] = glm::max(Globals::settings.game.structureParams.turretShotEnergy, 0.01f);
     for (int m = 0; m < GameStructureComponent::NumStores; ++m)
         c.store[m] = glm::min(c.store[m], c.capacity[m]);
-    // (Cables hold NO stores - capacity 0 everywhere: they are transport nodes, never endpoints.
-    // Roles - producer / consumer / storage per medium - and the METERED intakes of the barracks
-    // and turret are resolved by the transport's inject, see transportInject.)
-    // The union's machine variant (barracks spawn / turret fire logic runs per-entity in the
-    // component update; the selected unit type's prices + the population cap are stamped here so
-    // the tweaks and the house links stay live). The barracks' FOOD CAPACITY is the selected
-    // unit's cost: the carriers fill the store and it reads as the BUILD BAR, full = spawn.
-    // Switching the type re-clamps the store to the new cost. A TURRET's light store works the
-    // same way, its capacity being one shot (see the block above).
+    // Cables hold no stores (capacity 0): transport nodes only. Their roles and metered intakes are in transportInject.
     if (isBarracksType(s.type))
     {
         c.machineKind = GameStructureComponent::EMachineKind::Barracks;
-        // (unitType/spawnCost/capacity[GoodFood] were resolved above, ahead of the store clamp)
         c.barracks.spawnPop = (uint8)glm::clamp(m_settings.unitPopulation[c.barracks.unitType], 0, 255);
         c.barracks.popCap = m_settings.barracksPopulation + (int)c.barracks.houses * m_settings.housePopulation;
     }
@@ -529,13 +498,12 @@ void StructureSystem::stampTuning(const Ref& s)
 
 void StructureSystem::clear()
 {
-    // Teardown: silent (no GRm hooks). Deregister the whole roster FIRST - removeRootEntity's
-    // onWorldRootRemoved callback then no-ops instead of mutating m_frame under the loop.
+    // Teardown is silent (no GRm hooks). Clear the roster FIRST, so removeRootEntity's onWorldRootRemoved
+    // callback does not mutate m_frame under the loop.
     oc::vector<Ref> roster = oc::move(m_frame);
     m_frame.clear();
     m_byId.clear();
     joinTransport(); // the job holds component pointers: joined before any entity dies
-    // The snow site map: ONE rectangle over every footprint (no cap stays over a removed roof; the texels trace again).
     glm::vec2 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
     for (const Ref& s : roster)
     {
@@ -668,7 +636,7 @@ void StructureSystem::tickAuthority(const glm::vec3&, float deltaSec)
             placeStructure(req.type, req.pos, req.facing, req.team);
     }
     m_requests.clear();
-    for (const AreaOp& op : m_areaRequests) // after the placements of this tick: a structure wins its cells
+    for (const AreaOp& op : m_areaRequests) // after the placements: a structure wins its cells
         applyAreaOp(op, /*validate*/ true);
     m_areaRequests.clear();
     for (const auto& [id, team] : m_demolishRequests)
@@ -679,14 +647,13 @@ void StructureSystem::tickAuthority(const glm::vec3&, float deltaSec)
         const int index = structureIndexById(request.id);
         if (index < 0 || !isBarracksType(m_frame[index].type)
             || m_frame[index].state->team != request.team)
-            continue; // died, not a barracks, or someone else's - refused (the MP seam)
+            continue; // refused: died, not a barracks, or another team's
         GameStructureComponent& s = *m_frame[index].state;
         request.points.resize(glm::min(request.points.size(), (size_t)MaxRouteWaypoints));
         s.route = oc::move(request.points);
         if (onRouteChanged)
             onRouteChanged(request.id);
-        // LIVE ORDERS: units already spawned from this barracks pick the new route up too - a
-        // World root walk via the GameMatch-wired hook (units are World roots, no roster here).
+        // Units already spawned from this barracks follow the new route (wired by GameMatch).
         if (onRouteLiveUnits)
             onRouteLiveUnits(request.id, oc::span<const glm::vec3>(s.route.data(), s.route.size()));
     }
@@ -706,45 +673,38 @@ void StructureSystem::tickAuthority(const glm::vec3&, float deltaSec)
         }
         if (index < 0 || !isBarracksType(m_frame[index].type)
             || m_frame[index].state->team != request.team || !isBarracksUnitType(request.unitType))
-            continue; // died, not a barracks, someone else's, or garbage - refused (the MP seam)
+            continue; // refused: died, not a barracks, another team's, or an invalid type
         GameStructureComponent& s = *m_frame[index].state;
         if (s.barracks.unitType == request.unitType)
             continue;
         s.barracks.unitType = request.unitType;
-        stampTuning(m_frame[index]); // prices follow the type this same tick
+        stampTuning(m_frame[index]);
         if (onUnitTypeChanged)
             onUnitTypeChanged(request.id);
     }
     m_unitTypeRequests.clear();
     requestScope.stop();
 
-    // Same-tick networks for fresh placements (each placeStructure above set the dirty flag); a
-    // death in tickDamage below re-dirties and rebuilds on the NEXT tick. The transport job from
-    // last frame joins first (inside the rebuild, or here) and hands its cells to the stores.
+    // Fresh placements rebuild the networks this tick. The transport job from last frame joins first.
     joinTransport();
     rebuildNetworks();
     tickProduction(deltaSec);
-    // Death sweep BEFORE constructors: last frame's damage lands after this tick (contacts +
-    // entity pass), so the sweep must judge it before a repair trickle can resurrect a 0-hp
-    // structure - repairs-first made buildings unkillable inside any constructor's range (the
-    // heal always ran between the killing blow and the sweep). A structure that ends a frame at
-    // EXACTLY 0 now dies; anything above 0 can still be out-healed legitimately.
+    // Death sweep before the constructors, so a repair cannot resurrect a structure at 0 hp.
     tickDamage(deltaSec);
     refreshRubbleSafety(deltaSec);
     tickConstructors(deltaSec);
     tickCannons(deltaSec);
-    tickAreas(deltaSec);     // the tiles' heights, and how many tiles each harvest building reaches
-    tickGatherers(deltaSec); // the harvest: the workers of the Farms, Quarries and Lumberyards on their tiles
-    tickCarriers(deltaSec); // wood, stone, food and munitions: the walkers on the road
-    tickLight(deltaSec);    // light: the beams between the buildings and their hubs
+    tickAreas(deltaSec);
+    tickGatherers(deltaSec);
+    tickCarriers(deltaSec);
+    tickLight(deltaSec);
     tickWardLinks(deltaSec, true);
-    tickWards(deltaSec);    // the wards pay for what their walls did, and the Absorb shields grow back
+    tickWards(deltaSec);
     drawLightLinks(deltaSec); // HERE, not in drawDebug: a light record added before the begin-frame job is reset by it
-    publishSearchlights();  // the same rule: its spot lights are light records
-    poseAimHeads();         // the searchlights' lamps and the Builder's huts' crystals turn
+    publishSearchlights(); // light records too: same rule
+    poseAimHeads();
     drawBuilderStreams();
-    // The transport: inject the due runs' supply/demand and kick the job - it overlaps present
-    // and the next frame's front, joined at the top of the next tick.
+    // The transport job overlaps the frame; it is joined at the top of the next tick.
     m_transportTime += deltaSec;
     kickTransport();
 }
@@ -752,13 +712,12 @@ void StructureSystem::tickAuthority(const glm::vec3&, float deltaSec)
 void StructureSystem::tickMirror(float deltaSec)
 {
     ProfileScope scope("Structures mirror", EProfileCategory::Game);
-    m_time += deltaSec; // the visuals' clock (the mirror beams' running dashes)
+    m_time += deltaSec;
     refresh();
-    rebuildNetworks(); // clients derive the graph locally from the mirrored structures - same
-                       // code, same inputs; the fills arrive by id (GCf), nothing is simulated
-    updateStaffing();  // the HUD's workers and the "Short of workers" badge, from the mirrored roster
-    tickAreas(deltaSec); // the tiles' heights, and the "no area" badge (the workers are the authority's)
-    if (m_settings.lightBeams) // the light links, for the beams and the badges (the flow is the authority's)
+    rebuildNetworks(); // clients derive the graph locally from the mirrored structures: same code, same inputs
+    updateStaffing();
+    tickAreas(deltaSec);
+    if (m_settings.lightBeams)
     {
         m_lightLinkTimer -= deltaSec;
         if (m_lightLinkTimer <= 0.0f || m_lightLinkCount != m_frame.size())
@@ -766,7 +725,7 @@ void StructureSystem::tickMirror(float deltaSec)
             m_lightLinkTimer = 1.0f;
             rebuildLightLinks();
         }
-        // The mirror moves no light: each link's flow is an ESTIMATE from what the building makes or draws.
+        // The mirror moves no light: each link's flow is an estimate from what the building makes or draws.
         for (Ref& ref : m_frame)
         {
             float flow = 0.0f;
@@ -785,16 +744,15 @@ void StructureSystem::tickMirror(float deltaSec)
         }
         drawLightLinks(deltaSec);
     }
-    publishSearchlights(); // the cones: aimed by the mirrored components themselves (see GameStructureComponent::update)
+    publishSearchlights(); // aimed by the mirrored components (GameStructureComponent::update)
     mirrorConstructors(deltaSec);
     poseAimHeads();
     drawBuilderStreams();
-    tickWardLinks(deltaSec, false); // the wards' pieces on the walls (the work and the pay are the authority's)
-    for (Ref& ref : m_frame) // the guns turn toward the synced aim
+    tickWardLinks(deltaSec, false);
+    for (Ref& ref : m_frame)
         if (isGunType(ref.type))
             turnCannon(ref, deltaSec);
-    // Ease each emitter's fraction toward the synced target at ramp-like speed, then drive the
-    // LOCAL field from it - the bubble animates as smoothly as the server's own.
+    // Ease each emitter's fraction toward the synced target, then drive the local field from it.
     for (const Ref& ref : m_frame)
     {
         if (!hasShieldEmitter(ref.type))
@@ -807,7 +765,7 @@ void StructureSystem::tickMirror(float deltaSec)
         {
             fc->emitter.setOutput(emitterOutputOf(ref.type) * s.emitter.outputFrac);
             fc->emitter.setReach(emitterReachOf(ref.type));
-            // The mirror knows no unit drain: a field is awake at night, or under the pressure its own emitter reads.
+            // No unit drain on the mirror: a field is awake at night, or under pressure from its own emitter.
             const float awake = fc->emitter.getPressure() > 0.01f ? 1.0f : glm::clamp(m_settings.fieldNight, 0.0f, 1.0f);
             fc->emitter.setShellAlpha(emitterShellAlpha(s.capacity[0] > 0.0f ? s.store[0] / s.capacity[0] : 0.0f,
                 s.structureId, m_settings.emitterWarnCharge) * glm::mix(m_settings.fieldDayAlpha, 1.0f, awake));

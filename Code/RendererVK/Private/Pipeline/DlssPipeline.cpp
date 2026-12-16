@@ -10,8 +10,7 @@ namespace
 {
     constexpr vk::Format DLSS_MVEC_FORMAT = vk::Format::eR16G16Sfloat;
     constexpr vk::ImageUsageFlags DLSS_MVEC_USAGE = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled;
-    // Not R8_UNORM: SL's Vulkan format table (sl.chi Vulkan::getFormat) has no entry for it ("Cannot have undefined
-    // format"). R16_SFLOAT is in it.
+    // Not R8_UNORM: SL's Vulkan format table has no entry for it.
     constexpr vk::Format DLSS_BIAS_FORMAT = vk::Format::eR16Sfloat;
     // TaaPipeline's resolved format: the copy needs the same one.
     constexpr vk::Format DLSS_OUTPUT_FORMAT = TaaPipeline::RESOLVED_FORMAT;
@@ -165,8 +164,7 @@ void DlssPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, const R
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
 
-    // Last frame's reads -> this write: the upscale (compute), and the motion blur images' neighbour pass
-    // (compute) and composite gather (fragment).
+    // Last frame's reads -> this write.
     const vk::MemoryBarrier2 before{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader,
         .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
@@ -189,7 +187,7 @@ void DlssPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, const R
     commandBuffer.cmdUpdateDescriptorSets(layout, vk::PipelineBindPoint::eCompute, vkSet, updates);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_pipeline.getPipeline());
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, layout, 0, 1, &vkSet, 0, nullptr);
-    // The motion blur's sub-tile grid starts at pixel 0: with it, the dispatch covers the whole target (as TAA's).
+    // Motion blur: the sub-tile grid starts at pixel 0 and covers the whole target.
     const glm::ivec2 base = params.mbEnabled ? glm::ivec2(0) : params.renderOrigin;
     const glm::ivec2 extent = params.mbEnabled ? glm::ivec2((int)m_motion.width, (int)m_motion.height) : params.renderSize;
     const MvecPC pc{ .base = base, .origin = params.renderOrigin, .size = params.renderSize, .mbEnabled = params.mbEnabled ? 1u : 0u };
@@ -197,7 +195,6 @@ void DlssPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, const R
     constexpr uint32 group = RendererVKLayout::MOTION_BLUR_SUBTILE; // the shader's workgroup
     cmd.dispatch(((uint32)extent.x + group - 1) / group, ((uint32)extent.y + group - 1) / group, 1);
 
-    // The motion vectors -> the upscale's compute read.
     const vk::MemoryBarrier2 after{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -237,7 +234,6 @@ void DlssPipeline::beginOutputWrite(vk::CommandBuffer cmd) const
 
 void DlssPipeline::recordOutputCopy(vk::CommandBuffer cmd, vk::Image dst, glm::ivec2 dstOffset, glm::uvec2 size) const
 {
-    // DLSS's compute write -> the copy read.
     const vk::MemoryBarrier2 bar{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,

@@ -23,8 +23,7 @@ constexpr float SpeedOfSound = 343.0f;
 
 static IPLVector3 toIpl(const glm::vec3& v) { return IPLVector3{ v.x, v.y, v.z }; }
 
-// "Is this a number": by its BITS (the exponent is not all ones). The build is /fp:fast, under which the compiler may
-// take a test like isNumber(x) or x == x as always true and remove it. This one it cannot.
+// Tested by BITS, not std::isfinite: /fp:fast may fold a float test to true.
 static bool isNumber(float value)
 {
     uint32 bits;
@@ -47,7 +46,7 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
     float* out = ppFramesOut[0];
     const uint32 inAvail = (pFrameCountIn && in) ? *pFrameCountIn : 0;
     const uint32 outWanted = *pFrameCountOut;
-    if (node.flush.exchange(false, oc::memory_order_relaxed)) // a new sound on this source: drop what the last one left
+    if (node.flush.exchange(false, oc::memory_order_relaxed))
     {
         node.inCount = 0;
         node.outRead = 0;
@@ -58,7 +57,7 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
     uint32 framesOut = 0;
     while (framesOut < outWanted)
     {
-        if (node.outAvail > 0) // drain the staged output block first
+        if (node.outAvail > 0)
         {
             out[framesOut * 2 + 0] = node.outBlock[node.outRead * 2 + 0];
             out[framesOut * 2 + 1] = node.outBlock[node.outRead * 2 + 1];
@@ -67,15 +66,14 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
             framesOut++;
             continue;
         }
-        while (node.inCount < IplFrameSize && framesIn < inAvail) // stage input (stereo -> mono downmix)
+        while (node.inCount < IplFrameSize && framesIn < inAvail)
         {
             node.inFifo[node.inCount++] = (in[framesIn * 2 + 0] + in[framesIn * 2 + 1]) * 0.5f;
             framesIn++;
         }
         if (node.inCount < IplFrameSize)
-            break; // not enough input for a full block yet
+            break;
 
-        // The distance filter on the dry block (the direct sound and the send both get it), then the send.
         const float lowpass = node.lowpass.load(oc::memory_order_relaxed);
         if (lowpass < 0.999f)
         {
@@ -91,15 +89,13 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
         if (send > 0.0001f)
         {
             SystemState& state = audioState();
-            // This node's blocks follow each other in the ring. Only a node that was silent for a while (far behind),
-            // or one that got far ahead, is put back at the lead: a re-sync on every block would leave gaps, because
-            // a node emits its 256-frame blocks in a rhythm that is not the device's.
+            // Re-sync only when far behind or far ahead, never per block: a per-block re-sync leaves gaps.
             if (node.sendWrite + 1024 < state.sendRead + SendLead || node.sendWrite > state.sendRead + SendRingSize - 2 * IplFrameSize)
                 node.sendWrite = state.sendRead + SendLead;
             for (uint32 i = 0; i < IplFrameSize; ++i)
             {
                 const float sample = node.inFifo[i] * send;
-                if (isNumber(sample)) // never a bad value into the reverb: it would stay there (reverbNodeProcess)
+                if (isNumber(sample)) // a bad value here would stay in the reverb
                     state.sendRing[(node.sendWrite + i) & (SendRingSize - 1)] += sample;
             }
             node.sendWrite += IplFrameSize;
@@ -116,9 +112,7 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
         IPLAudioBuffer outBuffer{ 2, (IPLint32)IplFrameSize, outChannels };
         iplBinauralEffectApply(node.effect, &params, &inBuffer, &outBuffer);
 
-        // THE LAST LINE: no value that is not finite leaves this node. One NaN at the endpoint is silence or a blast
-        // from the device for as long as it lasts. A bad block is dropped whole, and the effect is reset (its own
-        // state holds the NaN too).
+        // No non-finite value leaves this node. A bad block is dropped whole and the effect reset (its state holds the NaN too).
         bool finite = true;
         for (uint32 i = 0; i < IplFrameSize; ++i)
             finite &= isNumber(node.scratchL[i]) && isNumber(node.scratchR[i]);
@@ -136,7 +130,7 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
         node.outAvail = IplFrameSize;
         node.inCount = 0;
     }
-    for (; framesOut < outWanted; ++framesOut) // upstream dry: pad with silence
+    for (; framesOut < outWanted; ++framesOut)
     {
         out[framesOut * 2 + 0] = 0.0f;
         out[framesOut * 2 + 1] = 0.0f;
@@ -146,7 +140,6 @@ void binauralNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pF
         *pFrameCountIn = framesIn;
 }
 
-// The shared reverb: what the sources sent (the ring), through the reverb, to the endpoint.
 void reverbNodeProcess(ma_node*, const float**, ma_uint32*, float** ppFramesOut, ma_uint32* pFrameCountOut)
 {
     SystemState& state = audioState();
@@ -165,9 +158,7 @@ void reverbNodeProcess(ma_node*, const float**, ma_uint32*, float** ppFramesOut,
         out[i * 2 + 1] = right * level;
     }
     state.sendRead += frames;
-    // A REVERB FEEDS ITSELF: one value in it that is not finite is in every sample from then on. If that ever
-    // happens, this block is silence and the reverb starts again from nothing - a gap of a tail, not the end of the
-    // audio.
+    // The reverb feeds itself: a non-finite value in it stays in every later sample, so clear it.
     if (!finite)
     {
         state.reverb.clear();
@@ -193,10 +184,8 @@ void updateSource(SourceState& s)
         {
             const glm::vec3 toSource = s.position - state.listenerPos;
             const float dist = glm::length(toSource);
-            // A SOURCE AT THE LISTENER HAS NO DIRECTION. iplCalculateRelativeDirection divides by the distance: at 0 it
-            // gives NaN, the HRTF then writes NaN samples, and those go to the endpoint AND into the reverb, which
-            // feeds itself - the whole output is gone until the engine restarts. So: inside 5 cm, or with any value
-            // that is not finite, the source is straight ahead and the HRTF is blended out (it plays as it is).
+            // A source at the listener has no direction (iplCalculateRelativeDirection gives NaN at distance 0).
+            // Inside 5 cm, or with a non-finite value, the source is straight ahead with the HRTF blended out.
             IPLVector3 dir{ 0.0f, 0.0f, -1.0f };
             float blend = 0.0f;
             if (dist > 0.05f && isNumber(dist))
@@ -204,7 +193,7 @@ void updateSource(SourceState& s)
                 dir = iplCalculateRelativeDirection(state.iplContext,
                     toIpl(s.position), toIpl(state.listenerPos), toIpl(state.listenerFwd), toIpl(state.listenerUp));
                 if (isNumber(dir.x) && isNumber(dir.y) && isNumber(dir.z))
-                    blend = glm::clamp((dist - 0.05f) / 0.45f, 0.0f, 1.0f); // in over the next 45 cm: no jump at the edge
+                    blend = glm::clamp((dist - 0.05f) / 0.45f, 0.0f, 1.0f);
                 else
                     dir = IPLVector3{ 0.0f, 0.0f, -1.0f };
             }

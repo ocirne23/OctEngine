@@ -30,24 +30,22 @@ namespace Procedural
 
 	void TerrainCollider::update(oc::span<const glm::vec3> focusPoints, oc::shared_ptr<const ITerrainSampler> maps, float minRadius)
 	{
-		joinUpdate(); // normally a no-op: main joins it before the post-update kick every frame
+		joinUpdate();
 		const bool active = m_settings.enabled && maps != nullptr && Globals::physics.isInitialized() && !focusPoints.empty();
 		if (!active)
 		{
-			// Inactive (disabled / terrain off): no profile scope. Clear once on the transition, then
-			// only poll the in-flight build until it lands (stale by generation, dropped) - after that
-			// every frame is two branches and a return.
+			// Inactive: no profile scope. Clears once on the transition, then only polls the in-flight build.
 			if (!m_inactiveIdle)
 			{
 				m_inactiveIdle = true;
 				m_tiles.clear();
-				++m_generation; // in-flight/finished results built against the old world are stale now
+				++m_generation;
 				m_configDirty = false;
 				m_mapsIdentity = nullptr;
 			}
 			if (m_buildInFlight && m_buildCounter.isDone())
 			{
-				m_buildResult = BuildResult{}; // free the stale mesh
+				m_buildResult = BuildResult{};
 				m_buildInFlight = false;
 			}
 			return;
@@ -68,8 +66,7 @@ namespace Procedural
 
 	void TerrainCollider::runUpdate()
 	{
-		// Drain the in-flight build FIRST: even on a reset frame the result must be consumed, and a
-		// completed tile should land the same frame it finishes.
+		// Drain the in-flight build first.
 		BuildResult done;
 		bool haveDone = false;
 		if (m_buildInFlight && m_buildCounter.isDone())
@@ -84,7 +81,7 @@ namespace Procedural
 		{
 			ProfileScope clearScope("Terrain collider clear", EProfileCategory::Procedural);
 			m_tiles.clear();
-			++m_generation; // in-flight/finished results built against the old world are stale now
+			++m_generation;
 			m_configDirty = false;
 			m_mapsIdentity = maps.get();
 		}
@@ -111,8 +108,7 @@ namespace Procedural
 			return reach;
 		};
 
-		// --- Adopt the finished build: create the static body at the tile origin (geometry is
-		// tile-local in XZ with world Y, like render chunks - keeps float precision high).
+		// --- Adopt the finished build: a static body at the tile origin (tile-local XZ, world Y).
 		if (haveDone && done.generation == m_generation && done.mesh.isValid() && !oc::contains(m_tiles, done.key))
 		{
 			ProfileScope createScope("Terrain collider create body", EProfileCategory::Procedural);
@@ -136,8 +132,7 @@ namespace Procedural
 			m_tiles.emplace(done.key, oc::move(tile));
 		}
 
-		// --- Evict tiles that left the radius, with half a tile of hysteresis so the boundary
-		// doesn't thrash builds as the focus wanders. A just-adopted stale tile evicts here too.
+		// --- Evict tiles beyond the radius, with half a tile of hysteresis.
 		for (auto it = m_tiles.begin(); it != m_tiles.end(); )
 		{
 			if (tileReach(it->second.coord) > radius + tileSize * 0.5f)
@@ -149,13 +144,11 @@ namespace Procedural
 				++it;
 		}
 
-		// --- Launch the nearest missing tile (one build in flight at a time; a tile is a few ms of
-		// sampleGrid + BVH warm, but can wait on V3 tile inference - a Low job that parks its fiber).
+		// --- Launch the nearest missing tile (one build in flight at a time).
 		if (m_buildInFlight)
 			return;
 
-		// Every focus's own square; the missing tile nearest to ITS focus wins, so each focus gets the ground under it
-		// before any of them gets its rim.
+		// Each focus's square first: the missing tile nearest its own focus wins.
 		glm::ivec2 bestCoord{ 0, 0 };
 		float bestDist2 = FLT_MAX;
 		for (int f = 0; f < focusCount; ++f)
@@ -173,7 +166,7 @@ namespace Procedural
 					if (oc::contains(m_tiles, tileKey(coord)))
 						continue;
 					const glm::vec2 d = tileDist(coord, focus);
-					if (glm::max(d.x, d.y) > radius) // square scan, disk membership
+					if (glm::max(d.x, d.y) > radius)
 						continue;
 					const glm::vec2 toCenter = glm::vec2(coord) * tileSize + tileSize * 0.5f - focus;
 					const float dist2 = glm::dot(toCenter, toCenter);
@@ -186,7 +179,7 @@ namespace Procedural
 			}
 		}
 		if (bestDist2 == FLT_MAX)
-			return; // every wanted tile is resident
+			return;
 
 		const float spacing = m_jobSpacing;
 		const uint32 res = glm::clamp((uint32)std::lround(tileSize / spacing), 1u, 512u);
@@ -201,8 +194,7 @@ namespace Procedural
 			out.coord = coord;
 			out.generation = generation;
 
-			// Sample on the same world lattice generateChunk uses (tile origins are multiples of the
-			// spacing), one grid call - see ITerrainSampler::sampleGrid.
+			// Same world lattice as generateChunk: tile origins are multiples of the spacing.
 			const uint32 vpr = res + 1;
 			const double step = (double)tileSize / (double)res;
 			const double ox = (double)coord.x * (double)tileSize;

@@ -6,8 +6,8 @@ import :VK;
 import :Buffer;
 import :ComputePipeline;
 
-// Compacts a cull's per-mesh-slot draw sequences in place and writes one draw count per list
-// (draw_compact.cs.glsl). One workgroup, no descriptor set: the buffers go in as device addresses.
+// ---- Draw-list compaction (draw_compact.cs.glsl) ----
+// One workgroup, no descriptor set: the buffers go in as device addresses.
 export class DrawCompactPipeline final
 {
 public:
@@ -15,9 +15,8 @@ public:
 
     void initialize(uint32 numLists);
     void reloadShaders();
-    // slotCount: [0] = the registered mesh count. lists: the cull's sequence buffers (compacted in place).
-    // drawCounts: numLists uint32s, one per list. Record between the cull's dispatch and the draws' barrier;
-    // it syncs with the cull itself.
+    // slotCount[0] = the registered mesh count. lists are compacted in place; drawCounts gets one uint32 per list.
+    // Record between the cull's dispatch and the draws' barrier; syncs with the cull itself.
     void record(vk::CommandBuffer cb, const Buffer& slotCount, oc::span<Buffer* const> lists, const Buffer& drawCounts);
 
 private:

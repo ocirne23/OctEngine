@@ -72,7 +72,7 @@ void MemoryTracker::onAlloc(void* ptr, uint64 size)
         return;
 
     MemScopeNode* node = resolveCurrentNode();
-    if (!mapInsert(ptr, size, node)) // counts the drop (null node or full shard)
+    if (!mapInsert(ptr, size, node))
         return;
     node->selfBytes.fetch_add((int64)size, oc::memory_order_relaxed);
     node->selfCount.fetch_add(1, oc::memory_order_relaxed);
@@ -88,7 +88,7 @@ void MemoryTracker::onFree(void* ptr)
         return;
 
     MapEntry entry;
-    if (mapErase(ptr, entry)) // miss = allocated before tracking (or dropped) - ignore
+    if (mapErase(ptr, entry))
     {
         entry.node->selfBytes.fetch_sub((int64)entry.size, oc::memory_order_relaxed);
         entry.node->selfCount.fetch_sub(1, oc::memory_order_relaxed);
@@ -142,7 +142,7 @@ MemScopeNode* MemoryTracker::findOrAddChild(MemScopeNode* parent, const char* na
     node->category = category;
     node->nextSibling.store(parent->firstChild.load(oc::memory_order_relaxed), oc::memory_order_relaxed);
     m_numNodes.store(idx + 1, oc::memory_order_relaxed);
-    parent->firstChild.store(node, oc::memory_order_release); // publish fully-initialized
+    parent->firstChild.store(node, oc::memory_order_release);
     spinUnlock(m_nodeLock);
     return node;
 }
@@ -155,7 +155,7 @@ bool MemoryTracker::mapInsert(void* ptr, uint64 size, MemScopeNode* node)
     uint32 slot = (uint32)(hash >> 6) & mask;
 
     shard.lockSpins += spinLock(shard.lock);
-    if (node == nullptr || shard.count >= SHARD_CAPACITY - (SHARD_CAPACITY >> 2)) // keep probes short: cap at 75%
+    if (node == nullptr || shard.count >= SHARD_CAPACITY - (SHARD_CAPACITY >> 2)) // cap at 75% load
     {
         shard.droppedAllocs++;
         spinUnlock(shard.lock);
@@ -189,7 +189,7 @@ bool MemoryTracker::mapErase(void* ptr, MapEntry& out)
             return false;
         }
         i = (i + 1) & mask;
-        if (i == home) // full lap (can't happen below the 75% cap, but stay safe)
+        if (i == home)
         {
             spinUnlock(shard.lock);
             return false;
@@ -197,8 +197,7 @@ bool MemoryTracker::mapErase(void* ptr, MapEntry& out)
     }
     out = shard.entries[i];
 
-    // Backward-shift deletion (no tombstones, probe chains stay minimal): pull every later entry
-    // of the chain into the hole when its home slot allows it.
+    // Backward-shift deletion: no tombstones.
     uint32 hole = i;
     uint32 j = i;
     while (true)
@@ -208,7 +207,7 @@ bool MemoryTracker::mapErase(void* ptr, MapEntry& out)
         if (entry.ptr == nullptr)
             break;
         const uint32 entryHome = (uint32)(hashPtr(entry.ptr) >> 6) & mask;
-        if (((j - entryHome) & mask) >= ((j - hole) & mask)) // entry may move back to the hole without passing its home
+        if (((j - entryHome) & mask) >= ((j - hole) & mask))
         {
             shard.entries[hole] = entry;
             hole = j;

@@ -7,23 +7,17 @@ import RendererVK;
 import :TreeGenerator;
 import :RockGenerator;
 
-// THE GENERATED-MESH CACHE: the tree, rock and clutter generators' output, saved under Assets/Local (generated, never
-// in git) and loaded instead of generating again. One file per generated unit (a tree species, a rock variant, a clutter
-// type), keyed INSIDE by a hash of its inputs - the asset file's text plus the settings that feed the generator - so a
-// changed input is a miss that regenerates and overwrites the file (no stale files pile up).
+// THE GENERATED-MESH CACHE: the tree, rock and clutter generators' output under Assets/Local. One file per unit, the key
+// inside (a hash of the asset text and the generator settings). The key does NOT cover the generator CODE: bump the
+// matching *_MESH_CACHE_VERSION (or delete the folder) when a generator's output changes for the same inputs.
 //
-// The key does NOT cover the generator CODE: a change that moves a generator's output for the same inputs must bump
-// its *_MESH_CACHE_VERSION below (or delete Assets/Local/<Trees|Rocks|Clutter>/Meshes).
-//
-// Any thread (the rocks and the clutter load / save from their generation jobs); the trees from main, under the
-// caller's AllowMainThreadIO.
+// Any thread (rocks and clutter from their jobs; trees from main, under AllowMainThreadIO).
 export namespace Procedural
 {
-	constexpr uint32 TREE_MESH_CACHE_VERSION = 28;// generateTreeLibrary, bakeTreeVariant, bakeTreeDensity
-	constexpr uint32 ROCK_MESH_CACHE_VERSION = 3;    // generateRockVariant (and RockShape's layout: the file holds it raw)
-	constexpr uint32 CLUTTER_MESH_CACHE_VERSION = 1; // generateClutterMeshes (its pebbles: generateRockVariant too)
-	// The bark / leaf generators, their mip chains (buildBarkMips, buildLeafClusterMips, buildNormalMips) and the BC
-	// encoders (TextureConvert)
+	constexpr uint32 TREE_MESH_CACHE_VERSION = 28;
+	constexpr uint32 ROCK_MESH_CACHE_VERSION = 3;    // RockShape's layout too: the file holds it raw
+	constexpr uint32 CLUTTER_MESH_CACHE_VERSION = 1; // its pebbles come from generateRockVariant too
+	// The bark / leaf generators, their mip chains and the BC encoders.
 	constexpr uint32 TEXTURE_CACHE_VERSION = 7;
 
 	constexpr const char* TREE_MESH_DIR = "Local/Trees/Meshes";
@@ -37,7 +31,7 @@ export namespace Procedural
 	uint64 meshCacheHash(oc::string_view text);
 	uint64 meshCacheMix(uint64 hash, uint64 value);
 
-	// A baked tree variant's far-volume grid (TreeSystem's PieceMeshes::density + its box).
+	// A baked tree variant's far-volume density grid.
 	struct TreeDensityGrid
 	{
 		oc::vector<float> values;
@@ -45,7 +39,7 @@ export namespace Procedural
 		glm::vec3 max{ 0.0f };
 	};
 
-	// A species: its baked variants and their density grids (the piece library is their input only: not kept). False = a miss.
+	// A species: its baked variants and their density grids. False = a miss.
 	bool loadTreeMeshes(const oc::string& path, uint64 hash, oc::vector<TreePiece>& variants, oc::vector<TreeDensityGrid>& density);
 	void saveTreeMeshes(const oc::string& path, uint64 hash, const oc::vector<TreePiece>& variants, const oc::vector<TreeDensityGrid>& density);
 
@@ -55,9 +49,7 @@ export namespace Procedural
 	bool loadClutterMeshes(const oc::string& path, uint64 hash, oc::vector<Renderer::ClutterMesh>& out);
 	void saveClutterMeshes(const oc::string& path, uint64 hash, const oc::vector<Renderer::ClutterMesh>& meshes);
 
-	// A generated material's textures AS UPLOADED (.tex): the albedo and normal mip chains in their GPU encoding (BC blocks,
-	// or RGBA8), level 0 first, plus the albedo's LINEAR mean (the far volume's colour). A load is one read and one zstd
-	// decompress - no image decode, no mip build, no BC encode.
+	// A generated material's textures as uploaded (.tex): the mip chains in their GPU encoding, plus the albedo's mean.
 	struct CachedTexture
 	{
 		uint32 width = 0;
@@ -67,9 +59,7 @@ export namespace Procedural
 		oc::vector<oc::vector<uint8>> albedo;
 		oc::vector<oc::vector<uint8>> normal; // empty: none
 		glm::vec3 mean{ 0.0f };
-		// A tree LEAF atlas holds no colour (TreeLeafTexture.ixx): its statistics instead (leafClusterSums), from which
-		// every species that draws it gets its own mean.
-		glm::vec4 leafSums{ 0.0f };
+		glm::vec4 leafSums{ 0.0f }; // a tree leaf atlas: its statistics instead of a mean
 	};
 	bool loadCachedTexture(const oc::string& path, uint64 hash, CachedTexture& out);
 	void saveCachedTexture(const oc::string& path, uint64 hash, const CachedTexture& texture);

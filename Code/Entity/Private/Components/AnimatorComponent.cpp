@@ -23,17 +23,17 @@ static AnimCondition toAnimCondition(const AnimatorDesc::Condition& c)
 
 void AnimatorComponent::spawn(Entity& entity, const SpawnInfo& info, const Transform& base)
 {
-    entity.setProfiled(); // animated entities carry a per-entity profile scope
+    entity.setProfiled();
     enabled = info.enabled;
     if (!info.desc || !info.skeleton || !info.clipSet)
         return;
     const AnimatorDesc& desc = *info.desc;
-    clipSet = info.clipSet; // shared, World-cached library (clips already loaded + retargeted)
+    clipSet = info.clipSet;
 
     player.initialize(info.skeleton);
     player.setClipLibrary(clipSet);
 
-    // Blend spaces (reserve so the state machine can hold stable pointers into this vector).
+    // Reserved: the state machine holds pointers into blendSpaces.
     oc::unordered_map<oc::string, size_t> blendIndex;
     blendSpaces.reserve(desc.blendSpaces.size());
     for (const AnimatorDesc::BlendSpace& bs : desc.blendSpaces)
@@ -73,7 +73,7 @@ void AnimatorComponent::spawn(Entity& entity, const SpawnInfo& info, const Trans
                 continue;
             }
             stateIds[st.name] = id;
-            stateSpeeds.push_back(st.speed); // StateIds are sequential in add order, so this aligns by index
+            stateSpeeds.push_back(st.speed); // StateIds are sequential, so this aligns by index
         }
 
         if (auto it = stateIds.find(desc.stateMachine.entry); it != stateIds.end())
@@ -101,9 +101,9 @@ void AnimatorComponent::spawn(Entity& entity, const SpawnInfo& info, const Trans
     }
     else if (clipSet->numClips() > 0)
     {
-        player.play(clipSet->get(0)); // no state machine: just play the first clip
+        player.play(clipSet->get(0));
         if (defaultSpeed.hasConst)
-            player.setSpeed(defaultSpeed.value); // no parameters without a state machine, so const only
+            player.setSpeed(defaultSpeed.value);
     }
 
     built = true;
@@ -127,18 +127,17 @@ void AnimatorComponent::update(Entity& entity, Renderer& renderer, float deltaSe
 {
     if (!enabled || !built)
         return;
-    //ProfileScope profileScope("AnimatorComponent::update", EProfileCategory::Entity);
 
     if (hasStateMachine)
     {
-        stateMachine.update(deltaSeconds); // fires transitions + sets the blend axis (does not tick)
-        player.setSpeed(resolvePlaybackSpeed()); // warp playback rate for the active state
+        stateMachine.update(deltaSeconds);
+        player.setSpeed(resolvePlaybackSpeed());
     }
     player.tick(deltaSeconds);
 
     if (!player.getFiredEvents().empty())
     {
-        for (const oc::string& e : player.getFiredEvents()) // notifies crossed this tick
+        for (const oc::string& e : player.getFiredEvents())
         {
             if (onEvent) onEvent(e);
         }

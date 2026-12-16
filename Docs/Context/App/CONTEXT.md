@@ -3,10 +3,10 @@
 The testbed executable: the ONE frame loop with its ordering rules, the init order, the testbed keys and player control, and the
 profile report writer.
 
-**Code:** `Code/App`: [main.cpp](../../../Code/App/main.cpp) (ONLY `main()`: the init sequence, the timers, the frame loop),
-[Session.ixx](../../../Code/App/Session.ixx) (`App.Session`), [InputControls.ixx](../../../Code/App/InputControls.ixx)
-(`App.InputControls`), [Tools.ixx](../../../Code/App/Tools.ixx) (`App.Tools`),
-[UnattendedRun.ixx](../../../Code/App/UnattendedRun.ixx) (`App.UnattendedRun`).
+**Code:** `Code/App/`: `Code/App/main.cpp` (ONLY `main()`: the init sequence, the timers, the frame loop),
+`Code/App/Session.ixx` (`App.Session`), `Code/App/InputControls.ixx`
+(`App.InputControls`), `Code/App/Tools.ixx` (`App.Tools`),
+`Code/App/UnattendedRun.ixx` (`App.UnattendedRun`).
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
@@ -32,7 +32,7 @@ App links everything, plus Game and AppScripts. What App uses but does not hold:
 ## The frame loop
 
 ONE loop and ONE init sequence for every mode; `headlessServer` branches inside it. In order
-(the `while (g_running)` loop of [main.cpp](../../../Code/App/main.cpp)):
+(the `while (g_running)` loop of `Code/App/main.cpp`):
 
 | # | Step | Notes |
 |---|---|---|

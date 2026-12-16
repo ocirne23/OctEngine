@@ -5,20 +5,14 @@ import :VK;
 import :Allocator;
 import :DescriptorSet;
 
-// VR ONLY: the two per-eye LDR composite targets the tonemap pass writes and present() copies into the
-// OpenXR eye swapchains. They are not part of the frame-slot rotation - one pair for the whole
-// renderer - and they are re-created with the swapchain, so every surface/swapchain recreate calls
-// create() again (a no-op outside VR).
-//
-// The depth image is SHARED between the eyes and never read: the swapchain render pass declares a depth
-// attachment, so the framebuffers must provide one, but the composite draw does not use it.
+// VR only: the two per-eye LDR composite targets (tonemap output, copied into the OpenXR eye swapchains). One pair for the
+// renderer, re-created with the swapchain (create() runs again; a no-op outside VR). The shared depth is never read.
 export class VrEyeTargets final
 {
 public:
-    // Allocates the descriptor sets once, at renderer init. create() may then run many times.
+    // Allocates the descriptor sets once, at renderer init.
     void initialize(vk::DescriptorSetLayout compositeLayout);
-    // Re-creates both eyes' color image/view/framebuffer and the shared depth for `extent`. Destroys
-    // whatever was there first, so it is safe to call on every swapchain change.
+    // Re-creates both eyes' targets and the shared depth for `extent`. Safe on every swapchain change.
     void create(vk::RenderPass swapchainRenderPass, vk::Extent2D extent, vk::Format colorFormat);
     void destroy();
 

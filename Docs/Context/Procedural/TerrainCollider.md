@@ -5,7 +5,7 @@
 The static triangle-mesh collider tiles that bodies stand on: which ground has one (the focus points, "Radius", the SIM LOD radius), how a tile is
 built and evicted, and when its box3d writes may run in the frame.
 
-**Code:** `Code/Procedural/Private/TerrainCollider.ixx` / `.cpp`. Tweaks: "Terrain/Collision" (`Settings.Terrain`, `TerrainColliderSettings`).
+**Code:** `Code/Procedural/Private/TerrainCollider.ixx` / `Code/Procedural/Private/TerrainCollider.cpp`. Tweaks: "Terrain/Collision" (`Settings.Terrain`, `TerrainColliderSettings`).
 
 **See also:** [TreeWorld.md](TreeWorld.md) (the trees' and rocks' static bodies), [Physics](../Physics/CONTEXT.md) (layers, `createCollisionMesh`).
 

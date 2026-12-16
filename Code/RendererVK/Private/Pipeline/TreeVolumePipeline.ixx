@@ -16,31 +16,10 @@ import :TreeRecordPool;
 import :PushBlock;
 import Settings.fwd;
 
-// FAR TREES as a marched volume (Docs/Context/Procedural/Trees.md, prototype P1). Three stages:
-//   bake  : the WORLD TREE RECORDS' trees splatted into ONE camera-centred POLAR volume of extinction (1/m): angle x
-//           log radius from "Far start" to "Far end" (cells grow linearly with the distance - tree_volume.inc.glsl),
-//           z = height above the column's tree FLOOR. Within "Far record detail" each record expands to its exact trees:
-//           tree_volume_splat.cs three times (one workgroup per record) - its TREE_FLOOR_PASS variants (each column's
-//           dominant tree base, R32UI 2D), then the splat (fixed-point atomics, R32UI 3D). Beyond, the records' mass per
-//           column (tree_volume_records.cs, a tent over the crown's columns), then per column the terrain floor where
-//           no tree floor is and the slices from the type's height profile (tree_volume_far.cs). Then
-//           tree_volume_resolve.cs (in place: the extinction's float bits) and, after the hand-over,
-//           tree_volume_copy.cs (-> the R16F density, filterable). Re-baked only when the camera leaves the snap radius
-//           around the bake centre, the records change, or a volume setting changes. A tree set's own pieces are never
-//           splatted: the records expand to the same trees.
-//   march : tree_volume_march.cs, full res, the view ray from the start distance to the scene surface.
-//   temporal: cloud_temporal.cs's TREE_TEMPORAL instance ("Far half res" only): it reconstructs the pixels the march
-//           skipped; no history is blended in. OFF COSTS NOTHING: the plain march variant writes the result directly,
-//           the barriers are the march's own, and the temporal images do not exist (created at the first frame with it
-//           on).
-//   apply : a scene-forward stage (before the cloud / fog apply): colour + scene x transmittance.
-// Desktop only (one view). Every image stays in GENERAL for life.
-//
-// The type layout below is MIRRORED in tree_volume_splat.cs.glsl - keep them in step.
+// Far trees as a marched polar volume: bake, march, temporal, apply. Rules: FarTrees.md and FarTreeShading.md.
+// Desktop only. Every image stays in GENERAL for life. The type layout below is mirrored in tree_volume_splat.cs.glsl.
 
-// A tree TYPE's volume: its box (type space), its float mip chain in the data buffer (res^3 at `offset`, the
-// smaller mips following), its mean albedo. res 0 = the type adds nothing. albedo.w 0 = a SOLID (a rock): the chain is
-// occupancy (x "Far rock extinction", not / the scale), the colour the climate's bedrock (the resolve), not albedo.
+// Type volume: box, mip chain in the data buffer, mean albedo. res 0 = adds nothing. albedo.w 0 = a solid (rock).
 export struct TreeVolumeTypeGpu
 {
     glm::vec3 boxMin{ 0.0f };
@@ -51,9 +30,8 @@ export struct TreeVolumeTypeGpu
 };
 static_assert(sizeof(TreeVolumeTypeGpu) == 48);
 
-// ---- The passes' push blocks (PushBlock: bound in declaration order, each served as its shader's push.generated.glsl).
-// The VOLUME PARAMS in a block (tree_volume.inc.glsl's TV_PUSH_VOL, members pc_vol_*): the centre per dispatch, the rest
-// lockable (TreeVolumePipeline::registerPushFields).
+// ---- The passes' push blocks ----
+// Volume params (TV_PUSH_VOL, pc_vol_*): the centre per dispatch, the rest lockable (registerPushFields).
 struct TvVolPush
 {
     PushGroup g;
@@ -132,8 +110,7 @@ struct FloorSmoothPush
     PushValue<int32> floorSmoothing = g("floorSmoothing"); // lockable: columns each way (> 0)
     PushValue<uint32> radialAxis = g("radialAxis");        // 0 = along the angle (wraps), 1 = along the radius (clamps)
 };
-// tree_volume_march.cs.glsl: the SHOWN bake's geometry, the sizes and this frame's start. The shading tweaks ride the
-// frame UBO (u_foliage_far*); the scale and the pixel skip are baked defines (TREE_MARCH_SCALE / TREE_MARCH_SKIP).
+// tree_volume_march.cs.glsl: the shown bake's geometry and this frame's start. Scale and pixel skip are baked defines.
 struct MarchPush
 {
     PushGroup g;
@@ -170,8 +147,7 @@ public:
     void recreateImages(uint32 width, uint32 height); // the march outputs (render size)
     void reloadShaders(vk::RenderPass sceneRenderPass); // the caller has waited for the GPU
     void markDirty() { m_dirty = true; }               // the records or the set's types changed: re-bake (after a running bake)
-    // What a running bake reads is going away (a tree set, the record types, the pool): drop it, re-bake from scratch.
-    // A bake already handing over (or copying) reads none of that any more: it finishes, the re-bake follows.
+    // A running bake whose inputs are going away is dropped. One already handing over finishes first.
     void invalidate()
     {
         m_dirty = true;
@@ -193,11 +169,7 @@ public:
     // dirty and reloads the passes whose consts changed.
     void prepare(const FarTreeParams& settings);
 
-    // THE LOCKABLE PUSH VALUES (PushBlock), registered before initialize: the BAKE passes' (the splat, the records, the
-    // far columns, the resolve, the floor smoothing) take the live settings - a bake that started with others is dropped
-    // anyway (recordBake: sameBake); the MARCH passes' (the march, the temporal pass, the upsample) take the SHOWN bake's
-    // (marchSettings) - the density scale the live one. `settings` is Globals::settings.farTree (the lambdas keep the
-    // reference). The Renderer marks the blocks dirty; prepare() re-bakes them.
+    // Lockable push values, registered before initialize. Bake passes take the live settings; march passes take the shown bake's.
     void registerPushFields(const FarTreeParams& settings);
     oc::array<PushBlock*, 8> pushBlocks()
     {
@@ -205,11 +177,7 @@ public:
             &m_marchBlock, &m_temporalBlock, &m_upsampleBlock };
     }
 
-    // The WORLD TREE RECORDS (TreeRecordPool; W4): every record's tree. A chunk inside "Far record detail" of the bake
-    // centre EXPANDS each record exactly as Procedural's world expansion (variant, scale, yaw, its bushes; the ground
-    // from the terrain map) into the world set's volume types and splats it in detail (tree_volume_splat.cs); beyond it
-    // each record adds its exact mass to its columns (tree_volume_records.cs), spread over the slices by its type's
-    // height profile (tree_volume_far.cs). numTypes 0 = none.
+    // World tree records (TreeRecordPool): near the bake centre each record is splatted in detail; beyond, it adds its mass per column.
     struct RecordSource
     {
         vk::DeviceAddress records = 0;     // uint32 per record; each chunk's ground right before its records
@@ -253,20 +221,13 @@ public:
         const FarTreeParams& settings;
         uint32 frameNumber = 0;       // monotonic: the history is last frame's only when this follows the last march
     };
-    // Straight into the primary, after the opaque stages: this frame's share of the bake when due (recordBake), then the
-    // march (record, which reads the depth). Two calls so each gets a GPU scope of its own.
-    // updateBake first, every frame (CPU only: drops a stale bake, starts a due one): true when a bake runs, and only
-    // then does the caller open the bake's scope and call recordBake. An EMPTY GPU scope is a zero-length marker range,
-    // which Nsight's GPU Trace times at the NEXT workload - inside the force passes' render pass (SECONDARY contents:
-    // an illegal vkCmdWriteTimestamp).
+    // Into the primary after the opaque stages: this frame's share of the bake, then the march. updateBake runs first (CPU only).
+    // Open a GPU scope only when a bake runs: an empty scope times the next workload in the force passes' secondary CB.
     bool updateBake(const RecordParams& params);
     bool ready(const FarTreeParams& s) const; // prepare() ran for these settings' resolutions: the march records
     void recordBake(vk::CommandBuffer cmd, uint32 frameIdx, const RecordParams& params);
-    // THE MARCH, PHASED (the renderer's post-scene compute group, Renderer::recordPostSceneCompute): marchPrepare records
-    // what must come BEFORE the group's input barrier (the plain pixel skip's restart clear) and returns this frame's
-    // phase count (0 = no march; 1 the plain march; 2 + the temporal pass; 3 + the half-res upsample). recordMarchPhase
-    // records one phase WITHOUT barriers - the caller's order the inputs (fragment / compute / clear -> compute), the
-    // phases among themselves and the result before the apply's fragment reads.
+    // Phased march for the post-scene compute group. marchPrepare records what must precede its input barrier and returns the phase count.
+    // recordMarchPhase records one phase without barriers; the caller orders them.
     uint32 marchPrepare(vk::CommandBuffer cmd, const RecordParams& params);
     void recordMarchPhase(vk::CommandBuffer cmd, uint32 frameIdx, uint32 phase, const RecordParams& params);
     // The fullscreen apply (fog OFF); the caller is inside the scene-colour render pass with the viewport set.
@@ -306,20 +267,13 @@ private:
     void createTemporalImages(uint32 scale);
     void destroyTemporalImages();
     void destroyImage(Image& image);
-    // THE BAKE, SPREAD OVER FRAMES ("Far bake frames"): startBake snapshots everything it reads, stepBake runs this
-    // frame's share - the clears; the floor coverage, the floor and the splat (their workgroups spread evenly); the
-    // smoothing; the records' mass; the far columns; the resolve; the max-floor grid; the hand-over; the
-    // copy + the front / back swap. The march reads the FRONT floor, colour, max floor and the density - during the
-    // hand-over the BACK ones and the accumulation too.
+    // The bake spreads over frames: startBake snapshots its inputs, stepBake runs one share per frame.
     void startBake(const RecordParams& params, uint32 frameNumber, glm::vec2 centre);
-    // BAKE AHEAD ("Far bake ahead"): the camera's horizontal velocity (real time, smoothed) x the last bake's real
-    // duration (start -> swap), capped at the ring's margin - where the camera will be when a bake started now swaps.
+    // Bake ahead: the camera's velocity x the last bake's duration, capped at the ring's margin.
     void trackCamera(glm::vec2 camera);
     glm::vec2 bakeLead(const FarTreeParams& s) const;
     void stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const RecordParams& params);
-    // The settings this frame's march will read, as prepare() sees them: the shown bake's (m_bakedSettings) - or, in the
-    // frame a bake without a cross-fade swaps (its whole copy and the swap run in recordBake, before the march), the new
-    // one's. record() reads m_bakedSettings itself, after that swap.
+    // The settings this frame's march reads: the shown bake's (m_bakedSettings), or the new one's after a swap in recordBake.
     const FarTreeParams& marchSettings() const;
     // The blocks' passes rebuilt after a const changed (prepare; the GPU is idle). No re-bake (reloadShaders' m_dirty).
     void reloadBakePasses();
@@ -382,8 +336,7 @@ private:
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_upsampleSets;
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_applySets;
 
-    // R32UI 3D, FOUR SLICES per texel (m_accumDepth deep): the splat's 8-bit fixed-point saturating sums; after the resolve,
-    // each slice's extinction as an sRGB code.
+    // R32UI 3D, four slices per texel (8-bit fixed-point sums). After the resolve, each slice is an sRGB code.
     Image m_accum;
     vk::ImageView m_accumFloatView; // ... read as RGBA8_SRGB (MUTABLE_FORMAT): the new bake's density during the hand-over
     oc::array<vk::ImageView, 3> m_accumChannelViews{}; // ... the same, channel 1 / 2 / 3 swizzled into R (the march's single-value reads)
@@ -392,12 +345,9 @@ private:
     vk::ImageView m_densitySrgbView; // ... the R8 one's R8_SRGB view (MUTABLE_FORMAT): the march samples it; null for R16F
     // FRONT (m_front: the march's) and BACK (the running bake's) copies, swapped at the bake's last step:
     oc::array<Image, 2> m_colour; // RGBA8 2D: the albedo per column; a = 1 - its ROCK fraction (the march's rock lighting)
-    // ... their R32UI views (MUTABLE_FORMAT): the bake's records stage writes colour + FAR TYPE (in a) by one atomic min
-    // (tree_volume.inc.glsl tvColourType); the resolve sets a back.
+    // Their R32UI views: the records stage writes colour + far type (alpha) by one atomic min; the resolve sets the alpha back.
     oc::array<vk::ImageView, 2> m_colourTypeView{};
-    // NOT a front / back pair: the BAKE's floor (R32UI 2D: the dominant tree's base per column, an atomic max -
-    // tree_volume.inc.glsl's encoding; 0 = none; the hand-over reads it as the new bake's) and the SHOWN one (R16UI 2D,
-    // tvFloorFrontEncode: the march's), which the copy stage converts while nothing reads it (as the density).
+    // Not a front/back pair: the bake's floor (R32UI, atomic max) and the shown floor (R16UI, converted by the copy stage).
     Image m_floorBake;
     Image m_floorShown;
     // RG32F 2D, one texel per FLOOR_MAX_BLOCK^2 columns (the march's skip): x = the highest floor within one block each
@@ -415,9 +365,7 @@ private:
     Image m_rockSum;
     oc::array<Image, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_out;      // RGBA16F, render size: in-scatter + T
     oc::array<Image, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_outDepth; // R16F: the weighted mean distance (m)
-    // The TEMPORAL images (only while the temporal path is on - FarTreeParams::temporalPath; RGBA16F at the march size,
-    // the render size / m_temporalScale): this frame's march and its log2 distances (cloud_temporal's format), per
-    // slot the history distances, and at half res per slot the history colour (at full res: the slot's m_out).
+    // Temporal images, only while the temporal path is on (RGBA16F at the march size).
     Image m_raw;
     Image m_rawDepth;
     oc::array<Image, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_histDepth;
@@ -471,8 +419,7 @@ private:
     {
         bool active = false;
         EBakeStage stage = EBakeStage::Clear;
-        // THE STAGES SPREAD OVER FRAMES ("Far bake frames"): each takes a share of them, so no stage runs whole in one
-        // frame unless it is small (the smoothing, the max-floor grid) - or a copy without a cross-fade (crossFade).
+        // Each stage takes a share of the bake's frames.
         uint32 progress = 0;      // the units done in this stage (slices / records / chunks / rows)
         uint32 perFrame = 1;      // the splat passes' detail records per frame
         uint32 clearPerFrame = 1; // the accumulation's slices per frame
@@ -503,10 +450,7 @@ private:
     glm::vec2 m_cameraVelocity{ 0.0f }; // horizontal, m/s, smoothed
     glm::vec2 m_lastCamera{ 0.0f };
     double m_lastCameraSec = -1.0;
-    // The bake's SNAPSHOTS (host-visible, written at its start): the record table, the chunk map, and the detail chunks -
-    // the records within "Far record detail" of the bake centre, one workgroup per RECORD (a workgroup per chunk ran its
-    // ~3000 plants in sequence - 31 ms per bake), each (coord.x, coord.y, its first record's pool word, its first
-    // workgroup).
+    // Bake snapshots (host-visible, written at start): the record table, the chunk map and the detail chunks.
     Buffer m_bakeTable;
     Buffer m_bakeMap;
     Buffer m_bakeDetail;

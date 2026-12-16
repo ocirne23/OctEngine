@@ -2,17 +2,14 @@ export module UI:TextEditor;
 
 import Core;
 
-// Standalone plain-text (.txt) file editor panel ("Text Editor" window) - a plain file editor with
-// standard text-editing functionality (selection, copy/cut/paste, undo/redo, word/line navigation, all
-// native to ImGui's multiline input). Unrelated to the visual Script (Node Editor) panel.
+// Plain-text (.txt) editor panel. Compiled but not wired into UI yet (see Panels.md).
 export class TextEditor
 {
 public:
 
 	void render();
 
-	// Queues an open/new request, going through the unsaved-changes guard first. Safe to call from the
-	// toolbar, a drag-drop of ASSET_FILE onto the panel, or the asset browser's "Open Text File" action.
+	// Queues an open or new request behind the unsaved-changes guard.
 	void requestOpen(const oc::string& path);
 	void requestNew();
 
@@ -43,5 +40,5 @@ private:
 	bool m_openSaveAsPopup = false;
 	char m_saveAsBuf[256] = "NewText";
 
-	float m_fontScale = 1.0f; // Ctrl+scroll zoom over the text area, applied via ImGui::PushFont(NULL, size)
+	float m_fontScale = 1.0f; // Ctrl+scroll zoom
 };

@@ -31,7 +31,7 @@ namespace Procedural::Diffusion
 			assert(d >= 0);
 			total *= (size_t)d;
 		}
-		data.assign(total, 0.0f); // zero-init is load-bearing: addFrom accumulates into it
+		data.assign(total, 0.0f);
 	}
 
 	void FloatTensor::addFrom(const FloatTensor& src, oc::span<const Range> dstRegion, oc::span<const Range> srcRegion)
@@ -42,7 +42,6 @@ namespace Procedural::Diffusion
 
 		for (int32 d = 0; d < n; d++)
 		{
-			// The reference never checks this and silently reads the wrong memory when it disagrees.
 			assert(dstRegion[d].count() == srcRegion[d].count());
 			if (dstRegion[d].count() <= 0)
 				return;
@@ -56,8 +55,6 @@ namespace Procedural::Diffusion
 			srcBase0 += (size_t)srcRegion[d].start * (size_t)src.strides()[d];
 		}
 
-		// Walk the outer dims with an odometer and run the (contiguous, stride-1) innermost dim as a
-		// tight loop. Elementwise += cannot be reassociated, so this stays exact.
 		const int32 last = n - 1;
 		const int32 innerCount = dstRegion[last].count();
 		const int32 dstInnerStride = m_strides[last];
@@ -116,7 +113,7 @@ namespace Procedural::Diffusion
 	{
 		assert(m_size.size() == m_stride.size() && m_size.size() == m_offset.size());
 		for (int32 s : m_stride)
-			assert(s > 0); // the intersection math assumes it; the reference never checks
+			assert(s > 0);
 	}
 
 	void TensorWindow::getBounds(oc::span<const int32> windowIndex, oc::span<Range> out) const
@@ -135,7 +132,7 @@ namespace Procedural::Diffusion
 		const int32 n = ndim();
 		for (int32 d = 0; d < n; d++)
 		{
-			// Highest w with w*stride + offset <= stop-1. floorDiv, NOT '/': these coordinates go negative.
+			// Highest w with w*stride + offset <= stop-1. floorDiv, not '/': the coordinates go negative.
 			const int32 p = pixelRange[d].stop - 1;
 			out[d] = floorDiv(p - m_offset[d], m_stride[d]);
 		}
@@ -146,9 +143,7 @@ namespace Procedural::Diffusion
 		const int32 n = ndim();
 		for (int32 d = 0; d < n; d++)
 		{
-			// Lowest w with start < w*stride + offset + size, i.e. w >= ceil((start - offset - size + 1)/stride).
-			// Kept as the reference's explicit sign branch: both arms divide non-negative operands, where
-			// Java's and C++'s '/' agree. Do not "simplify" - the signs are the whole point.
+			// Lowest w with start < w*stride + offset + size (ceil division). Keep the explicit sign branch.
 			const int32 numerator = pixelRange[d].start - m_offset[d] - m_size[d] + 1;
 			if (numerator >= 0)
 				out[d] = (numerator + m_stride[d] - 1) / m_stride[d];

@@ -12,12 +12,12 @@ export struct FreeFlyCameraSettings
     float cameraFar = 60000.0f;
 };
 
-// "Editor/Gizmo": the transform gizmo (GizmoController).
+// "Editor/Gizmo": the transform gizmo (GizmoController). Sizes in pixels.
 export struct GizmoSettings
 {
-    float sizePx = 110.0f;        // arm length / ring radius on screen, in pixels
-    float pickRadiusPx = 8.0f;    // how far from a drawn line or point a click still grabs it, in pixels
-    float lineThickness = 3.0f;   // handle line width, in pixels
+    float sizePx = 110.0f;        // arm length / ring radius
+    float pickRadiusPx = 8.0f;
+    float lineThickness = 3.0f;
 };
 
 export namespace Settings

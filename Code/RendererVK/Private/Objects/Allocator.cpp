@@ -28,10 +28,7 @@ bool GpuAllocator::initialize()
     createInfo.physicalDevice = Globals::device.getPhysicalDevice();
     createInfo.device = Globals::device.getDevice();
     createInfo.vulkanApiVersion = VK_API_VERSION_1_3;
-    // BUFFER_DEVICE_ADDRESS: the device enables bufferDeviceAddress and many buffers request it; this lets
-    // VMA add the device-address allocation flag automatically so getDeviceAddress works on those buffers.
-    // KHR_MAINTENANCE5: buffers pass their usage via VkBufferUsageFlags2CreateInfo, which VMA only reads
-    // (needed by VMA_MEMORY_USAGE_AUTO) when maintenance5 is enabled. The device enables it.
+    // Buffers pass their usage in VkBufferUsageFlags2CreateInfo, which VMA reads only with maintenance5.
     createInfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT | VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT;
 
     if (vmaCreateAllocator(&createInfo, &m_allocator) != VK_SUCCESS)
@@ -47,9 +44,7 @@ void GpuAllocator::destroy()
     if (m_allocator)
     {
 #ifndef NDEBUG
-        // Before tearing down, list anything still allocated. vmaBuildStatsString includes each
-        // allocation's debug name, so this names leaks regardless of whether they are block or dedicated
-        // allocations (VMA's own per-block leak log only covers the former).
+        // Lists leaks with their names before teardown.
         VmaTotalStatistics totalStats{};
         vmaCalculateStatistics(m_allocator, &totalStats);
         if (totalStats.total.statistics.allocationCount > 0)
@@ -155,7 +150,7 @@ bool GpuAllocator::createImage(const vk::ImageCreateInfo& info, vk::Image& outIm
     if (debugName)
     {
         vmaSetAllocationName(m_allocator, outAllocation, debugName);
-        // VMA's allocation name is leak-report only; the VkImage itself gets the debug-utils object name.
+        // The VMA name is for leak reports; the image gets its debug-utils name.
         Globals::device.setDebugName(vk::Image(image), debugName);
     }
     GpuAllocationInfo desc;
@@ -191,9 +186,7 @@ bool GpuAllocator::createBuffer(const vk::BufferCreateInfo& info, vk::MemoryProp
     VmaAllocationCreateInfo aci{};
     aci.usage = VMA_MEMORY_USAGE_AUTO;
     aci.requiredFlags = (VkMemoryPropertyFlags)(VkFlags)properties;
-    // Host-visible buffers are kept persistently mapped so uploads/readbacks can hit the pointer directly.
-    // The access pattern picks the memory type: SEQUENTIAL_WRITE allows fast write-combined placement,
-    // RANDOM keeps it cached for CPU reads.
+    // Host-visible buffers stay persistently mapped; the access pattern picks the memory type.
     if (properties & vk::MemoryPropertyFlagBits::eHostVisible)
     {
         aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;

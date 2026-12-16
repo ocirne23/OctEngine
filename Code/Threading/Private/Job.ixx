@@ -8,7 +8,7 @@ import :JobTypes;
 
 export using JobFunc = void(*)(void*);
 
-export constexpr uint8 EJobFlag_Pooled = 1; // owned by the JobSystem's ad-hoc pool, recycled after execution (beside the public EJobFlags)
+export constexpr uint8 EJobFlag_Pooled = 1; // owned by the JobSystem's pool, recycled after execution
 
 // Two cache lines, callable stored inline. Graph jobs carry successor edges; pooled jobs have none.
 export struct alignas(64) Job

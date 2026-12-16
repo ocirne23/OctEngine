@@ -38,7 +38,7 @@ namespace
 
     void formatTime(char* buf, size_t bufSize, double ms)
     {
-        const double absMs = ms < 0.0 ? -ms : ms; // unit from the magnitude: negative offsets (ruler left of the frame start) must not fall through to ns
+        const double absMs = ms < 0.0 ? -ms : ms; // unit from the magnitude, so negative offsets do not fall through to ns
         if (absMs >= 1.0)
             sprintf_s(buf, bufSize, "%.2f ms", ms);
         else if (absMs >= 0.001)
@@ -47,7 +47,6 @@ namespace
             sprintf_s(buf, bufSize, "%.0f ns", ms * 1e6);
     }
 
-    // Dark text on bright bars, light text on dark bars.
     uint32 barTextColor(uint32 barColor)
     {
         const uint32 r = barColor & 0xFF, g = (barColor >> 8) & 0xFF, b = (barColor >> 16) & 0xFF;
@@ -68,9 +67,7 @@ void ProfilerPanel::prepare()
     ProfileScope scope("Profiler panel prepare", EProfileCategory::UI);
     Profiler& profiler = Globals::profiler;
     m_prepared = true;
-    // The escape menu's "Pause profiler" checkbox toggles the profiler without this panel
-    // (its UI is what the user wants out of the frame): adopt the external state, and treat an
-    // external resume like our own (skip the pause-gap frame for the auto pause).
+    // The escape menu's "Pause profiler" can toggle the profiler from outside: adopt that state.
     if (const bool paused = profiler.isPaused(); paused != m_paused)
     {
         m_paused = paused;
@@ -80,11 +77,7 @@ void ProfilerPanel::prepare()
     if (profiler.getFrameCount() < 4)
         return;
 
-    // Auto pause: stop on the first NEW frame exceeding the threshold. Only frames <= frameCount-3
-    // are tested - pausing freezes the rings, so pausing sooner would drop the spike frame's own
-    // GPU records (they land when its frame slot's fence is next waited). The rings comfortably
-    // retain those 2 extra frames, so nothing of the spike is lost. (selectFrame only ever SETS
-    // paused - an atomic exchange - so this is safe off the main thread; resume stays in render.)
+    // Auto pause: frames <= frameCount-3 only (see Profiling.md). selectFrame here only sets paused: safe on a worker.
     if (m_autoPause && !m_paused)
     {
         const uint64 frameCount = profiler.getFrameCount();
@@ -95,7 +88,7 @@ void ProfilerPanel::prepare()
             for (uint64 f = first; f <= newest; ++f)
             {
                 if (profiler.isFrameGap(f))
-                    continue; // pause gap, not a real frame
+                    continue;
                 const double frameMs = (double)(profiler.getFrameMark(f) - profiler.getFrameMark(f - 1)) * profiler.getMsPerTick();
                 if (frameMs > (double)m_autoPauseMs)
                 {
@@ -107,7 +100,7 @@ void ProfilerPanel::prepare()
         }
     }
 
-    refresh(); // every UI frame, paused too: zoom/pan may need a wider snapshot of the (frozen) rings
+    refresh(); // every UI frame, paused too: zoom/pan may need a wider snapshot
     if (m_statsVisible)
         aggregateStats();
 }
@@ -116,7 +109,7 @@ void ProfilerPanel::render()
 {
     Profiler& profiler = Globals::profiler;
     if (!m_prepared)
-        prepare(); // nothing ran ahead of us (first frame after opening, or no UI::prepare) - inline
+        prepare(); // no UI::prepare ran ahead of us
     m_prepared = false;
     if (profiler.getFrameCount() < 4)
     {
@@ -124,13 +117,12 @@ void ProfilerPanel::render()
         return;
     }
 
-    // Space toggles pause while the panel has focus.
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Space, false))
     {
         m_paused = !m_paused;
-        Globals::profiler.setPaused(m_paused); // freezes ring writes + frame marks with it
+        Globals::profiler.setPaused(m_paused);
         if (!m_paused)
-            m_autoPauseChecked = Globals::profiler.getFrameCount(); // skip the pause-gap frame
+            m_autoPauseChecked = Globals::profiler.getFrameCount();
     }
 
     drawToolbar();
@@ -147,7 +139,7 @@ void ProfilerPanel::render()
         if (statsOpen)
         {
             if (!m_statsVisible)
-                aggregateStats(); // tab just opened: prepare skipped it - catch up inline this once
+                aggregateStats(); // tab just opened: prepare skipped it
             drawStatsTable();
             ImGui::EndTabItem();
         }
@@ -161,10 +153,8 @@ void ProfilerPanel::refresh()
     Profiler& profiler = Globals::profiler;
     if (!m_paused)
     {
-        // Show a frame the GPU has fully caught up on: timestamps come back when their frame slot's
-        // fence is next waited (~NUM_FRAMES_IN_FLIGHT frames), so 3 frames back is always complete.
-        // Never a pause-gap pseudo-frame - its window spans the paused stretch and would compress
-        // the timeline for the one frame it passes through the live slot.
+        // Show a frame the GPU has finished: its timestamps arrive when its slot's fence is next waited, 3 frames later.
+        // Never a pause-gap pseudo-frame.
         uint64 frame = profiler.getFrameCount() - 3;
         while (frame > 1 && profiler.isFrameGap(frame))
             --frame;
@@ -173,9 +163,7 @@ void ProfilerPanel::refresh()
     m_windowStart = profiler.getFrameMark(m_displayedFrame - 1);
     m_windowEnd = profiler.getFrameMark(m_displayedFrame);
 
-    // Snapshot the VISIBLE range, not just the frame window: a zoomed-out/panned view shows
-    // neighboring frames' records too (snapshotting only the frame made them flicker in and out
-    // as the live window slid forward each frame).
+    // Snapshot the VISIBLE range: a zoomed-out view shows neighbouring frames too.
     double loMs = 0.0;
     double hiMs = (double)(m_windowEnd - m_windowStart) * profiler.getMsPerTick();
     if (m_userView)
@@ -199,7 +187,7 @@ void ProfilerPanel::selectFrame(uint64 frameIdx)
     m_paused = true;
     profiler.setPaused(true);
     m_displayedFrame = frameIdx;
-    m_userView = false; // refresh() next render re-windows + re-snapshots around the selection
+    m_userView = false;
 }
 
 void ProfilerPanel::snapshotTracks()
@@ -207,11 +195,7 @@ void ProfilerPanel::snapshotTracks()
     ProfileScope scope("Profiler tracks snapshot", EProfileCategory::UI);
     Profiler& profiler = Globals::profiler;
     const uint32 numTracks = profiler.getNumTracks();
-    // One slot per track, filled IN PARALLEL: the copy out of each ring plus its sort is the bulk of
-    // the panel's cost, and the tracks are independent (each ring is single-writer; a reader on any
-    // thread is what snapshotTrack is for). Last frame's record buffers are handed back to their
-    // slots first so the vectors keep their capacity - no per-frame reallocation of tens of
-    // thousands of records.
+    // One slot per track, filled in parallel. Last frame's record buffers go back to their slots first to keep their capacity.
     m_trackScratch.resize(numTracks);
     for (TrackView& shown : m_tracks)
         if (shown.trackIdx < numTracks)
@@ -233,16 +217,13 @@ void ProfilerPanel::snapshotTracks()
         view.busyMs = 0.0;
         profiler.snapshotTrack(i, m_snapshotStart, m_snapshotEnd, view.records);
         const ProfileTrack& track = profiler.getTrack(i);
-        // Keep tracks that have EVER recorded even when this window is empty - an idle worker shows
-        // a stable empty lane instead of flickering in and out of the list frame to frame. Only
-        // tracks that never recorded anything (registered-but-unprofiled service threads) stay hidden.
+        // A track that never recorded stays hidden; one that did keeps its lane while idle.
         if (view.records.empty() && track.getCursor() == 0)
             continue; // name stays null = hidden
         view.name = track.getName();
         view.sortKey = track.getSortKey();
 
-        // Chronological order (children after their parent at equal start) - the stats pass and the
-        // hover hit test rely on it.
+        // Chronological (children after their parent at equal start): the stats pass and the hover test rely on it.
         oc::sort(view.records.begin(), view.records.end(), [](const ProfileRecord& a, const ProfileRecord& b)
             { return a.start != b.start ? a.start < b.start : a.depth < b.depth; });
 
@@ -259,16 +240,12 @@ void ProfilerPanel::snapshotTracks()
         }
     }
     });
-    // Serial merge: the visible list + the per-track lane-count memory (a map - not for workers).
-    // The record buffers MOVE into m_tracks and come back at the top of the next snapshot.
+    // Serial merge (the lane-count map is not for workers). Record buffers move into m_tracks.
     for (uint32 i = 0; i < numTracks; ++i)
     {
         TrackView& view = m_trackScratch[i];
         if (view.name == nullptr)
             continue;
-        // Lane count from the deepest nesting EVER seen on this track, not just this window: the
-        // vertical offsets between tracks stay constant instead of shifting when one frame nests
-        // deeper than its neighbors.
         uint32& cachedMaxDepth = m_trackMaxDepth[view.trackIdx];
         cachedMaxDepth = oc::max(cachedMaxDepth, view.maxDepth);
         view.maxDepth = cachedMaxDepth;
@@ -277,10 +254,7 @@ void ProfilerPanel::snapshotTracks()
     oc::sort(m_tracks.begin(), m_tracks.end(), [](const TrackView& a, const TrackView& b)
         { return a.sortKey != b.sortKey ? a.sortKey < b.sortKey : a.trackIdx < b.trackIdx; });
 
-    // Uncapped fps inputs: the displayed frame's "main loop" (Main track, depth 0 - the fence wait
-    // sits OUTSIDE it, so this is pure CPU work) and "GPU Frame" (GPU track). A scope's record can
-    // straddle the frame marks (the GPU frame lands a slot late), so per track take the matching
-    // depth-0 record with the largest overlap with the frame window and use its FULL duration.
+    // Uncapped fps inputs (see Profiling.md).
     const auto scopeMs = [&](oc::string_view scopeName) -> double
     {
         uint64 bestOverlap = 0;
@@ -304,7 +278,7 @@ void ProfilerPanel::snapshotTracks()
     m_uncappedMainMs = scopeMs("main loop");
     m_uncappedGpuMs = scopeMs("GPU Frame");
     const double uncappedMs = oc::max(m_uncappedMainMs, m_uncappedGpuMs);
-    if (m_uncappedEmaFrame != m_displayedFrame) // feed once per displayed frame, not per UI redraw
+    if (m_uncappedEmaFrame != m_displayedFrame)
     {
         m_uncappedEmaFrame = m_displayedFrame;
         m_uncappedEmaMs = m_uncappedEmaMs > 0.0 ? m_uncappedEmaMs * 0.9 + uncappedMs * 0.1 : uncappedMs;
@@ -321,7 +295,7 @@ void ProfilerPanel::drawToolbar()
         {
             m_paused = false;
             profiler.setPaused(false);
-            m_autoPauseChecked = profiler.getFrameCount(); // skip the pause-gap frame (one huge bar) - it must not re-trigger auto pause
+            m_autoPauseChecked = profiler.getFrameCount(); // the gap frame must not trigger auto pause
         }
     }
     else
@@ -329,13 +303,13 @@ void ProfilerPanel::drawToolbar()
         if (ImGui::Button("Pause "))
         {
             m_paused = true;
-            Globals::profiler.setPaused(true); // freezes ring writes + frame marks: the whole frame history stays inspectable
+            Globals::profiler.setPaused(true);
         }
     }
     ImGui::SameLine();
     if (ImGui::Button("Dump"))
     {
-        // The widget pass is a job (not main), so FileSystem's main-thread IO assert does not apply.
+        // Runs on the widget-pass job, not main: FileSystem's main-thread IO assert does not apply.
         const oc::string path = "Local/profile.txt";
         if (FileSystem::writeFileStr(path, profiler.buildReport()))
             Log::info("Profile report written to " + path);
@@ -344,12 +318,9 @@ void ProfilerPanel::drawToolbar()
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Write a text report of the last 256 frames to Assets/Local/profile.txt (F7: the mean over the next 5 s)");
-    // Layout: the two fps readouts sit right after Pause (the numbers you actually watch), then the
-    // frame identity, then the auto-pause controls last - they are a setting, not a live number.
     const double frameMs = (double)(m_windowEnd - m_windowStart) * profiler.getMsPerTick();
     ImGui::SameLine();
     ImGui::Text("%.2f ms (%.0f fps)", frameMs, frameMs > 0.0 ? 1000.0 / frameMs : 0.0);
-    // Uncapped: exact for the displayed frame when paused, a short EMA live (per-frame values flicker).
     const double uncappedMs = m_paused ? oc::max(m_uncappedMainMs, m_uncappedGpuMs) : m_uncappedEmaMs;
     ImGui::SameLine();
     ImGui::TextColored(m_uncappedMainMs >= m_uncappedGpuMs ? ImVec4(0.75f, 0.85f, 1.0f, 1.0f) : ImVec4(0.6f, 1.0f, 0.6f, 1.0f),
@@ -376,7 +347,7 @@ void ProfilerPanel::drawToolbar()
     ImGui::Text("|");
     ImGui::SameLine();
     if (ImGui::Checkbox("Auto pause >", &m_autoPause) && m_autoPause)
-        m_autoPauseChecked = profiler.getFrameCount(); // only frames completed from now on can trigger, not history
+        m_autoPauseChecked = profiler.getFrameCount(); // only frames from now on may trigger
     ImGui::SameLine();
     ImGui::SetNextItemWidth(64.0f);
     ImGui::DragFloat("##autoPauseMs", &m_autoPauseMs, 0.5f, 1.0f, 1000.0f, "%.1f ms");
@@ -405,14 +376,12 @@ void ProfilerPanel::drawFrameGraph()
     const uint64 historyLimit = Profiler::FRAME_HISTORY - 2;
     const uint64 oldest = latest > oc::min<uint64>(numBars, historyLimit) ? latest - oc::min<uint64>(numBars, historyLimit) : 1;
 
-    // Scale to the worst REAL frame in view (min 20ms so a smooth 60fps doesn't fill the graph).
-    // Pause-gap pseudo-frames span the whole paused stretch and would compress everything else.
+    // Scale to the worst real frame in view (min 20 ms). Pause gaps would compress the rest.
     double maxMs = 20.0;
     for (uint64 f = oldest; f <= latest; ++f)
         if (!profiler.isFrameGap(f))
             maxMs = oc::max(maxMs, (double)(profiler.getFrameMark(f) - profiler.getFrameMark(f - 1)) * msPerTick);
 
-    // 60fps reference line
     const float refY = canvasPos.y + kFrameGraphHeight * (1.0f - (float)(16.667 / maxMs));
     drawList->AddLine(ImVec2(canvasPos.x, refY), ImVec2(canvasPos.x + width, refY), 0x3050FF50);
 
@@ -424,15 +393,14 @@ void ProfilerPanel::drawFrameGraph()
         const float x0 = x1 - barWidth + 1.0f;
         if (profiler.isFrameGap(f))
         {
-            // pause gap: a dim full-height sliver marking the discontinuity, not a data bar
             drawList->AddRectFilled(ImVec2(x0, canvasPos.y), ImVec2(x1, canvasPos.y + kFrameGraphHeight), 0xFF3A3A3E);
             continue;
         }
         const double ms = (double)(profiler.getFrameMark(f) - profiler.getFrameMark(f - 1)) * msPerTick;
         const float h = kFrameGraphHeight * (float)oc::min(ms / maxMs, 1.0);
-        uint32 color = 0xFF50C878;                    // green
-        if (ms > 33.4)      color = 0xFF5060E8;       // red
-        else if (ms > 16.9) color = 0xFF50C8E8;       // yellow
+        uint32 color = 0xFF50C878;
+        if (ms > 33.4)      color = 0xFF5060E8;
+        else if (ms > 16.9) color = 0xFF50C8E8;
         drawList->AddRectFilled(ImVec2(x0, canvasPos.y + kFrameGraphHeight - h), ImVec2(x1, canvasPos.y + kFrameGraphHeight), color);
         if (f == m_displayedFrame)
             drawList->AddRect(ImVec2(x0 - 1.0f, canvasPos.y), ImVec2(x1 + 1.0f, canvasPos.y + kFrameGraphHeight), 0xFFFFFFFF);
@@ -469,7 +437,7 @@ void ProfilerPanel::drawTimeline()
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float width = oc::max(avail.x, 60.0f);
 
-    float totalHeight = 14.0f; // time ruler strip
+    float totalHeight = 14.0f; // time ruler
     for (const TrackView& view : m_tracks)
         totalHeight += kTrackHeaderHeight + kTrackPadding + (m_collapsed[view.trackIdx] ? 0.0f : (float)(view.maxDepth + 1) * kRowHeight);
     const float contentHeight = oc::max(totalHeight, avail.y);
@@ -506,10 +474,9 @@ void ProfilerPanel::drawTimeline()
     }
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         m_userView = false;
-    // clamp: maxSpan equals the full [minView, maxView] range, so the viewMin bounds can never
-    // invert (oc::clamp with hi < lo is UB and made wide zoom-outs snap/oscillate)
+    // Clamp: the bounds must never invert (oc::clamp with hi < lo is UB).
     {
-        const double maxView = windowMs * 30.0; // +-30 frames of context around the displayed one
+        const double maxView = windowMs * 30.0; // +-30 frames of context
         const double span = oc::clamp(m_viewMax - m_viewMin, kMinViewSpanMs, maxView * 2.0);
         m_viewMin = oc::clamp(m_viewMin, -maxView, maxView - span);
         m_viewMax = m_viewMin + span;
@@ -532,7 +499,7 @@ void ProfilerPanel::drawTimeline()
         formatTime(textBuf, sizeof(textBuf), g);
         drawList->AddText(ImVec2(x + 3.0f, canvasPos.y), kColGridText, textBuf);
     }
-    // frame boundary lines (the displayed frame's own boundaries + neighbors when panned out)
+    // frame boundaries: the displayed frame's and its neighbours'
     const uint64 frameCount = profiler.getFrameCount();
     for (uint64 f = m_displayedFrame > 64 ? m_displayedFrame - 64 : 1; f <= m_displayedFrame + 64 && f < frameCount; ++f)
     {
@@ -564,7 +531,7 @@ void ProfilerPanel::drawTimeline()
         {
             collapsed = !collapsed;
             if (collapsed)
-                m_trackMaxDepth[view.trackIdx] = 0; // folding resets the sticky lane count: expanding re-learns from what's actually displayed
+                m_trackMaxDepth[view.trackIdx] = 0; // folding resets the sticky lane count
         }
         y += kTrackHeaderHeight;
 
@@ -576,7 +543,6 @@ void ProfilerPanel::drawTimeline()
 
         const float laneTop = y;
         const float laneBottom = y + (float)(view.maxDepth + 1) * kRowHeight;
-        // subtle alternating depth lanes
         for (uint32 d = 0; d <= view.maxDepth; d += 2)
             drawList->AddRectFilled(ImVec2(canvasPos.x, laneTop + (float)d * kRowHeight), ImVec2(canvasPos.x + width, laneTop + (float)(d + 1) * kRowHeight), kColLaneBg);
 
@@ -657,7 +623,7 @@ void ProfilerPanel::accumulateStats(const oc::vector<ProfileRecord>& records, ui
     {
         const ProfileRecord& record = records[i];
         if (record.end < windowStart || record.start > windowEnd)
-            continue; // the snapshot covers the zoomed VIEW; stats aggregate exactly the frame window
+            continue; // the snapshot covers the view; stats aggregate exactly the frame window
         uint32 rowIdx;
         auto it = rowByName.find(record.name);
         if (it != rowByName.end())
@@ -684,13 +650,7 @@ void ProfilerPanel::accumulateStats(const oc::vector<ProfileRecord>& records, ui
     }
 }
 
-// The Stats tab's data pass (prepare side, no ImGui): per-name totals over the displayed window,
-// the smoothing, and the name filter. The options it reads (track/name filter, Smooth) are what
-// the table drew last frame.
-// SMOOTH over a window of m_smoothSec: live, an exponential moving average with a time constant of
-// half the window, by each frame's own length; paused, the per-frame MEAN of the frames in the window
-// up to the shown one (a snapshot of its own over that longer window - cached, so it is built once
-// per shown frame, track filter and window).
+// Stats data pass (no ImGui): per-name totals over the displayed window, the smoothing, the name filter.
 void ProfilerPanel::aggregateStats()
 {
     ProfileScope scope("Profiler stats aggregate", EProfileCategory::UI);
@@ -701,8 +661,7 @@ void ProfilerPanel::aggregateStats()
     {
         if (m_pausedMeanFrame != m_displayedFrame || m_pausedMeanTrackFilter != m_trackFilter || m_pausedMeanSec != m_smoothSec)
         {
-            // The frames back from the shown one until they span the window: within the frame history,
-            // and never across a pause-gap pseudo-frame (its window spans the paused stretch).
+            // Frames back from the shown one until they span the window: within history, never across a pause gap.
             const uint64 frameCount = profiler.getFrameCount();
             const double windowMs = (double)m_smoothSec * 1000.0;
             uint64 first = m_displayedFrame;
@@ -725,7 +684,6 @@ void ProfilerPanel::aggregateStats()
             {
                 if (m_trackFilter >= 0 && m_trackFilter != t)
                     continue;
-                // Chronological order (children after their parent at equal start), as snapshotTracks sorts.
                 m_statsRecordScratch.clear();
                 complete = profiler.snapshotTrack(m_tracks[t].trackIdx, windowStart, windowEnd, m_statsRecordScratch) && complete;
                 oc::sort(m_statsRecordScratch.begin(), m_statsRecordScratch.end(), [](const ProfileRecord& a, const ProfileRecord& b)
@@ -750,25 +708,25 @@ void ProfilerPanel::aggregateStats()
     }
     else
     {
-        m_pausedMeanFrame = UINT64_MAX; // live: the next pause builds a fresh mean
+        m_pausedMeanFrame = UINT64_MAX;
         m_statsRows.clear();
         oc::unordered_map<const char*, uint32> rowByName;
         for (int t = 0; t < (int)m_tracks.size(); ++t)
             if (m_trackFilter < 0 || m_trackFilter == t)
-                accumulateStats(m_tracks[t].records, m_windowStart, m_windowEnd, rowByName); // sorted by (start, depth)
+                accumulateStats(m_tracks[t].records, m_windowStart, m_windowEnd, rowByName);
     }
 
     // ---- smoothing (live) ----
     if (!m_paused && m_smooth)
     {
         const uint64 frame = m_displayedFrame;
-        // A time constant of half the window (the paused mean's mean age), by this frame's own length.
+        // Time constant: half the window. By this frame's own length.
         const double frameSec = (double)(m_windowEnd - m_windowStart) * msPerTick * 0.001;
         const double frameAlpha = 1.0 - std::exp(-frameSec / (0.5 * (double)m_smoothSec));
         for (StatsRow& row : m_statsRows)
         {
             SmoothedRow& smoothed = m_smoothed[row.name];
-            // reset the average after not being seen for a while (scope disappeared / renamed)
+            // reset after 30 unseen frames (scope gone or renamed)
             const double alpha = (frame - smoothed.lastFrame > 30) ? 1.0 : frameAlpha;
             smoothed.totalMs += (row.totalMs - smoothed.totalMs) * alpha;
             smoothed.selfMs += (row.selfMs - smoothed.selfMs) * alpha;
@@ -785,7 +743,6 @@ void ProfilerPanel::aggregateStats()
     {
         oc::erase_if(m_statsRows, [this](const StatsRow& row)
             {
-                // case-insensitive substring
                 const char* haystack = row.name;
                 for (; *haystack != 0; ++haystack)
                 {
@@ -845,7 +802,6 @@ void ProfilerPanel::drawStatsTable()
         | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
     if (!ImGui::BeginTable("##profilerStats", 7, tableFlags))
         return;
-    // With a name filter, a TOTAL row of every match sits under the header, frozen with it.
     const bool showTotal = m_nameFilter[0] != 0 && !m_statsRows.empty();
     ImGui::TableSetupScrollFreeze(0, showTotal ? 2 : 1);
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 3.0f);
@@ -872,7 +828,7 @@ void ProfilerPanel::drawStatsTable()
                 case 5: { const double avgA = a.calls > 0 ? a.totalMs / a.calls : 0.0, avgB = b.calls > 0 ? b.totalMs / b.calls : 0.0;
                           compare = avgA < avgB ? -1 : (avgA > avgB ? 1 : 0); break; }
                 case 4: compare = a.selfMs < b.selfMs ? -1 : (a.selfMs > b.selfMs ? 1 : 0); break;
-                default: compare = a.totalMs < b.totalMs ? -1 : (a.totalMs > b.totalMs ? 1 : 0); break; // Total + Frame %
+                default: compare = a.totalMs < b.totalMs ? -1 : (a.totalMs > b.totalMs ? 1 : 0); break;
                 }
                 return ascending ? compare < 0 : compare > 0;
             });

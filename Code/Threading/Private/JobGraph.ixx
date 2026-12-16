@@ -83,7 +83,7 @@ public:
         job.rankUs = 0;
         job.priority = priority;
         job.effectivePriority = priority;
-        job.flags = 0; // timed by default: measured cost drives the critical-path ranking in run()
+        job.flags = 0; // timed: the measured cost feeds the ranking in run()
         job.name = name;
         return JobGraphBuilder(*this, m_numJobs - 1);
     }
@@ -98,7 +98,7 @@ public:
             }, priority);
     }
 
-    void compile(); // dedupes edges, builds the successor arrays + dependency counts + root set
+    void compile();
     void run();     // non-blocking; requires compile()d and not already running
     void wait() { Globals::jobSystem.wait(m_counter); }
     void runAndWait()

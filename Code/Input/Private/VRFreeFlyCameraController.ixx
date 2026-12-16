@@ -35,7 +35,7 @@ private:
     glm::vec3 m_position = glm::vec3(0.0f);
     glm::quat m_yaw = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     float m_moveSpeed = 3.0f;                  // metres / second
-    float m_turnSpeed = glm::radians(90.0f);   // radians / second (smooth turn)
+    float m_turnSpeed = glm::radians(90.0f);   // radians / second
     float m_deadzone = 0.15f;
-    float m_verticalDeadzone = 0.6f;           // big: right-stick Y is vertical move, must not trip while turning (X)
+    float m_verticalDeadzone = 0.6f;           // large: right-stick Y is vertical move and must not trip while turning
 };

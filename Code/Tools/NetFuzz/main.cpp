@@ -1,11 +1,5 @@
-// Protocol fuzzer for Code/Network and the game protocol on top of it. Run after ANY wire-format
-// change. A crash is the finding; every mode prints its seed, so a failure reproduces exactly.
-//
-//   NetFuzz reader [iterations] [seed]   NetReader primitives vs random buffers (invariant-checked)
-//   NetFuzz host   [iterations] [seed]   raw hostile packets at an in-process NetHost server
-//   NetFuzz game   <ip[:port]> [iter]    hostile client vs a live `App --server --headless` - the
-//                                        only mode reaching NetworkManager's handlers
-//   NetFuzz all    [iterations] [seed]   reader + host
+// Protocol fuzzer for Code/Network and the game protocol on top of it. Run after ANY wire-format change.
+// A crash is the finding; every mode prints its seed. Modes and usage: Docs/Context/NetFuzz/CONTEXT.md.
 //
 import Core;
 import Network;
@@ -115,7 +109,7 @@ static int fuzzReader(uint32 iterations, uint64 seed)
     return 0;
 }
 
-// ---- transport packet construction (Reliable.cpp's private constants, mirrored on purpose: the sender's helpers only make well-formed packets) ----
+// ---- transport packet construction (mirrors Reliable.cpp's private constants on purpose: the helpers only make well-formed packets) ----
 
 namespace Pkt
 {
@@ -239,9 +233,7 @@ static int fuzzHost(uint32 iterations, uint64 seed)
         return 1;
     }
 
-    // Smoke test for the ENCRYPTED path (the game's default): two real hosts must complete the ECDH
-    // handshake and exchange a sealed payload. The fuzz phases below run plaintext because forging
-    // packets requires the key, so without this the encrypted path would go untested here entirely.
+    // ECDH smoke test: the fuzz phases run plaintext (forging needs the key), so the encrypted path is exercised only here.
     {
         NetHostConfig secureConfig = config;
         secureConfig.encrypt = true;

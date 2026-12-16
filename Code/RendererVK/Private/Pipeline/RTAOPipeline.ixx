@@ -12,15 +12,8 @@ import :Layout;
 import :RenderParams;
 import Settings.fwd;
 
-// Screen-space ray-traced ambient occlusion with a temporal-reprojection + spatial denoise.
-// Three half-resolution compute passes per frame, all R16F (images kept in GENERAL, no layout churn):
-//   1. trace    : ray-query the GI TLAS from the scene depth -> raw (noisy) AO.
-//   2. temporal : reproject last frame's accumulated AO via prevMvp, reject on disocclusion, blend ->
-//                 accumulated AO (this frame's becomes next frame's history; ping-ponged like the GI grid).
-//   3. spatial  : depth/plane-aware bilateral blur of the accumulated AO -> final AO.
+// Ray-traced AO: trace, temporal and spatial passes at half resolution. Passes and rules: Lighting.md ("RTAO and normals").
 // DEPTH IS THE ONLY GEOMETRY INPUT: the normal is derived from it (normalFromDepth, shared.inc.glsl).
-// The forward pass samples the PREVIOUS frame's final AO, reprojected (sampleAOBilateral), so the
-// trace has no ordering constraint against the forward pass. A zero bent normal means "none".
 export class RTAOPipeline final
 {
 public:
@@ -28,9 +21,8 @@ public:
     ~RTAOPipeline();
     RTAOPipeline(const RTAOPipeline&) = delete;
 
-    // viewCount > 1 (VR) keeps a separate AO image set + history per eye (record() takes the eye index).
-    // maxTextures = fixed device-limit cap baked into the trace layout; numTextureDescriptors = live count
-    // for the variable-count texture array (used by the alpha-masked candidate test).
+    // viewCount > 1 (VR): a separate AO image set and history per eye. maxTextures: the fixed layout cap.
+    // numTextureDescriptors: the live count of the variable-count texture array.
     void initialize(const RTAOParams* pParams, uint32 fullWidth, uint32 fullHeight, uint32 maxTextures, uint32 numTextureDescriptors, uint32 viewCount = 1);
     void recreateImages(uint32 fullWidth, uint32 fullHeight);
     void resizeTextureDescriptors(uint32 numTextureDescriptors);
@@ -52,17 +44,13 @@ public:
         Buffer& materialInfos;
     };
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const RecordParams& params);
-    // PHASED (the renderer's post-scene compute group, desktop): one pass at a time - 0 the trace, 1 the temporal pass,
-    // 2 the blur (always: "RTAO/Blur Radius" is >= 1) - WITHOUT barriers: the caller orders them, interleaved with the
-    // other passes of the group. The images stay in GENERAL from creation, so only execution / memory dependencies are
-    // needed (Renderer::recordPostSceneCompute). record() is the phases with barriers of their own (VR).
+    // Phases 0 trace, 1 temporal, 2 blur, with no barriers: the caller orders them (desktop post-scene group). record() adds barriers (VR).
     uint32 numPhases() const { return 3u; }
     void recordPhase(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const RecordParams& params, uint32 phase);
     // Rewrites one slot of the trace sets' texture array (binding 10, all eyes) with a streamed texture's current view.
     void updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view);
 
-    // Final denoised AO (half-res, the spatial pass's output) for an eye; the forward pass samples the PREVIOUS slot's
-    // with getAOSampler().
+    // Final denoised AO (half-res) for an eye. The forward pass samples the PREVIOUS slot's, via getAOSampler().
     vk::ImageView getAOView(uint32 frameIdx, uint32 eye) const { return m_final.view[slot(frameIdx, eye)]; }
     vk::Sampler   getAOSampler() const { return m_aoSampler; }
     uint32 getWidth() const  { return m_width; }
@@ -97,10 +85,10 @@ private:
     oc::array<DescriptorSet, SLOTS> m_spatialSets;
 
     const RTAOParams* m_pParams = nullptr;
-    uint32 m_maxTextures = 0; // fixed device-limit cap baked into the trace layout
-    Sampler m_textureSampler; // repeat + full-mip sampler for the alpha-mask texture array
+    uint32 m_maxTextures = 0;
+    Sampler m_textureSampler;
 
-    uint32 m_width = 0;  // half-res AO dimensions
+    uint32 m_width = 0;
     uint32 m_height = 0;
     ImageSet m_raw;
     ImageSet m_accum;

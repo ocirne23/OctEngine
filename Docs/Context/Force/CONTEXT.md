@@ -3,7 +3,7 @@
 Forcefield bubbles (shields, territory fields): the analytic field, emitter and query handles, the active gate, the live team count,
 the baked pressure field that gameplay reads, and the per-frame update. Links RendererVK and Threading.
 
-**Code:** `Code/Force/Private/ForceSystem.ixx` / `.cpp`, `Emitter.ixx` / `.cpp`; `Assets/Shaders/Force/`; tweaks `Force/*`
+**Code:** `Code/Force/Private/ForceSystem.ixx` / `Code/Force/Private/ForceSystem.cpp`, `Code/Force/Private/Emitter.ixx` / `Code/Force/Private/Emitter.cpp`; `Assets/Shaders/Force/`; tweaks `Force/*`
 (`Code/Settings/Private/Force.cpp`).
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
@@ -43,15 +43,15 @@ Reach still scales the total. `getCenterDensityFactor()` converts a measured den
 units (~1.11 for the default centred sphere).
 
 Gradients are finite-differenced. Field math lives ONCE in `force_field.inc.glsl`; a CPU lobe mirror
-in ForceSystem.cpp drives the debug rings and the "camera inside a bubble" test.
+in `Code/Force/Private/ForceSystem.cpp` drives the debug rings and the "camera inside a bubble" test.
 
 ## Files
 
-`Private/ForceSystem.ixx` / `.cpp` (`Force:ForceSystem`) is the system: instances, queries, the
-upload, the bake, merging. `Private/Emitter.ixx` / `.cpp` (`Force:Emitter`) is the `ForceEmitter`
+`Code/Force/Private/ForceSystem.ixx` / `Code/Force/Private/ForceSystem.cpp` (`Force:ForceSystem`) is the system: instances, queries, the
+upload, the bake, merging. `Code/Force/Private/Emitter.ixx` / `Code/Force/Private/Emitter.cpp` (`Force:Emitter`) is the `ForceEmitter`
 handle class alone — its bodies resolve the instance through `Globals::forceSystem`; the two CPU
 field mirrors it needs (`forceDistributionGain`, `forceReferenceBudget`) are declared unexported in
-ForceSystem.ixx. `ForceQuery` stays in ForceSystem.ixx.
+`Code/Force/Private/ForceSystem.ixx`. `ForceQuery` stays in `Code/Force/Private/ForceSystem.ixx`.
 
 > ### SHADER RULE: never a dynamic-index STORE into the per-team phi arrays
 >
@@ -71,7 +71,7 @@ ForceSystem.ixx. `ForceQuery` stays in ForceSystem.ixx.
 
 ## `Globals::forceSystem`
 
-[ForceSystem.ixx](../../../Code/Force/Private/ForceSystem.ixx).
+`Code/Force/Private/ForceSystem.ixx`.
 
 * `initialize()` from main before world spawns. The "Force" tweak VALUES live in
   `Globals::settings.force` (`ForceFieldParams`, pushed to the renderer every update) and
@@ -79,12 +79,12 @@ ForceSystem.ixx. `ForceQuery` stays in ForceSystem.ixx.
   stats); `Settings::registerForce` (Settings library, `Settings.Force`) registers them. ForceSystem
   reads them through reference members (`m_params`, `m_settings`, `m_merge`) and writes only the stats
   and `numTeams`.
-* **`update(renderer, dt)` runs main-thread after `world.update`** ([main.cpp](../../../Code/App/main.cpp))
+* **`update(renderer, dt)` runs main-thread after `world.update`** (`Code/App/main.cpp`)
   and is the ONLY place renderer force state is written.
 * The GPU slots are RendererVK's RAII handles: `RenderForceEmitter` (an active emitter, a merge group) and `RenderForceQuery`
   (a query). `destroyEmitter` / `destroyQuery` move the handle out under `m_createMutex` and let it retire the slot after the
   unlock. So the global sits in `OC_SEG_GPU_EFFECTS` (InitSeg.h): it destructs after `~World` and before the renderer.
-* `joinMerge()` at the main-loop top ([main.cpp](../../../Code/App/main.cpp)) — see "The merge job" in
+* `joinMerge()` at the main-loop top (`Code/App/main.cpp`) — see "The merge job" in
   [ForceMerging.md](ForceMerging.md).
 
 ### `update()` — the main-thread pass order
@@ -113,7 +113,7 @@ initialize, so growth never reallocates under a concurrent handle resolve.
 
 > ### An INSTANCE is not a GPU SLOT
 >
-> `MAX_FORCE_INSTANCES` (**32768**, ForceSystem.ixx) caps the CPU instances; `MAX_FORCE_EMITTERS`
+> `MAX_FORCE_INSTANCES` (**32768**, `Code/Force/Private/ForceSystem.ixx`) caps the CPU instances; `MAX_FORCE_EMITTERS`
 > (**8192**) caps the renderer slots. **`createEmitter` claims only an instance** — a renderer slot
 > is minted by the first `update()` that sees the emitter ACTIVE and handed back once it is gated
 > off and its ramp reaches 0. Every unit on a 25k-unit co-op map can therefore carry a bubble while
@@ -279,6 +279,7 @@ In the `"Force bake"` scope of `update()`:
 * `Centered` (default true) pulls the emitter back `Reach/2` so the bubble centres on the entity.
 * **Reach is in world units, unscaled by the entity.**
 * No authored on/off — scripts use `setOutput(0)`.
+* Spawns DARK: the World's SIM LOD gate owns `setActive` from the first visit, so a bubble never holds a GPU slot before its entity has a tier.
 * Script access is the `entityGetForceComponent` / `forceGet*` / `forceSet*` handle ABI, exposed in
   the DSL as `self.force.*`.
 

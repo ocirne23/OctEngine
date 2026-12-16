@@ -49,8 +49,7 @@ RendererState::~RendererState()
     {
         assert(false && "Failed to wait for device idle in RendererVK::~RendererVK");
     }
-    // The pending texture frees are NOT processed here: ~TextureManager (init_seg XCU4, destroyed before this XCU3 global) destroys every texture wholesale,
-    // pending ones included. The retired ones (BindlessTextures) die with this object's members, after the drain above, while the device still lives.
+    // Pending texture frees are not processed here: ~TextureManager destroys every texture wholesale (init_seg XCU4).
     Globals::textureStreamer.shutdown(); // stop the disk worker + retire swapped-out images while the device is idle
     Globals::meshStreamer.shutdown();
     m_vrEyes.destroy();
@@ -74,10 +73,9 @@ bool Renderer::initialize(Window& window, EValidation validation, EVr vr)
     m_particles.initialize();
     m_force.initialize([this]() { waitForGpuAndFlushStaging(); }, [this]() { setHaveToRecordCommandBuffers(); });
 
-    // The settings are registered (main, Settings::register*) before this: a Saved/override value is live when the
-    // swapchain is made and the pipelines compile.
+    // Settings are registered (main) before this: a Saved value is live when the swapchain and pipelines are made.
     attachSettingsListeners();
-    registerUboLocks(); // the sections whose UBO struct a lock bakes (applyUboLocks)
+    registerUboLocks();
     // Aftermath's GPU crash dumps BEFORE the Vulkan device exists: enabled after it, a device lost writes no dump.
     m_gpuCrashTracker.Initialize(false);
     if (!initDeviceAndSwapchain(window, validation, vr))
@@ -100,7 +98,6 @@ bool RendererState::initDeviceAndSwapchain(Window& window, EValidation validatio
     {
         _putenv("VK_LAYER_PRINTF_ENABLE=1");
         _putenv("VK_LAYER_PRINTF_TO_STDOUT=0");
-        //_putenv("VK_LAYER_PRINTF_BUFFER_SIZE=16777216");
     }
     if (vr == EVr::ENABLED)
     {
@@ -108,9 +105,7 @@ bool RendererState::initDeviceAndSwapchain(Window& window, EValidation validatio
         Globals::openXR.initInstanceAndSystem();
     }
 
-    // Streamline (DLSS) BEFORE the instance: slInit, then the instance and device take its requirements. Desktop
-    // only - DLSS does not run in VR, and without SL nothing changes (no DLLs, no NVIDIA GPU).
-    // No log file (no sl.log): its messages go to the engine log through the log callback only.
+    // Streamline (desktop only) loads before the instance and device, which take its requirements. No sl.log: messages go to the engine log.
     if (vr != EVr::ENABLED)
         Streamline::load(oc::string(), m_dlssParams.verboseLog);
 
@@ -134,11 +129,11 @@ bool RendererState::initDeviceAndSwapchain(Window& window, EValidation validatio
 
     m_swapChain.initialize(m_surface, RendererVKLayout::NUM_FRAMES_IN_FLIGHT, Globals::settings.renderer.vsync);
     m_viewportRect.max = glm::ivec2(m_swapChain.getLayout().extent.width, m_swapChain.getLayout().extent.height);
-    updateRenderExtent(); // initPipelines sizes the render-size targets from it
+    updateRenderExtent();
     updateRenderRect();
-    m_staticMeshGraphicsPipeline.setMipLodBias(dlssMipBias()); // its initialize creates the sampler
+    m_staticMeshGraphicsPipeline.setMipLodBias(dlssMipBias());
 
-    m_gpuProfiler.initialize(); // needs the device; Globals::profiler was initialized in main before us
+    m_gpuProfiler.initialize();
 
     Globals::stagingManager.initialize();
     Globals::textureStreamer.initialize();
@@ -160,14 +155,14 @@ void RendererState::initPipelines()
     setUboDeclaration();
     initBindlessTextures(); // the layout cap the pipelines below bake in comes from here
 
-    // The per-frame instance stream and the three append-only scene tables, FIRST: every pipeline below is sized from their capacities.
+    // Instance stream and scene tables first: every pipeline below is sized from their capacities.
     m_instances.initialize(RendererVKLayout::INITIAL_UNIQUE_MESHES,
         [this]() { waitForGpuAndFlushStaging(); }, [this]() { setHaveToRecordCommandBuffers(); },
         [this](uint32 maxInstances) { m_indirectCullComputePipeline.resizeInstanceBuffers(maxInstances); }); // the shadow cull's too
 
     m_submission.initialize([this]() { waitForGpuAndFlushStaging(); }, [this]() { setHaveToRecordCommandBuffers(); });
 
-    // The three append-only scene tables. A growth is: GPU idle -> the table re-creates and re-uploads its own buffer -> onGrown resizes everything else that capacity feeds, and re-records.
+    // Growth: GPU idle, the table re-creates its buffer, then onGrown resizes what depends on the capacity.
     const auto onGpuIdle = [this]() { waitForGpuAndFlushStaging(); };
     constexpr vk::BufferUsageFlags2 tableUsage = vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eTransferDst;
     m_meshInfos.initialize("MeshInfos", RendererVKLayout::INITIAL_UNIQUE_MESHES, RendererVKLayout::MESH_MATERIAL_INDEX_LIMIT,
@@ -234,16 +229,14 @@ void RendererState::initPipelines()
     m_forceFieldPipeline.resizeIntervalTarget(renderExt.width, renderExt.height); // the union march's target
 
     m_shadowCullComputePipeline.initialize(); // writes the main cull's out buffers (it runs first)
-    // + the NEAR GRASS CASCADE's own one-layer map (GrassPipeline, ClutterPipeline; the lit set's binding 23). One copy each,
-    // shared by the frame slots (RendererState m_shadowMap).
+    // The near grass cascade's own one-layer map (the lit set's binding 23).
     m_shadowMap.initialize("ShadowMap", RendererVKLayout::SHADOW_MAP_RESOLUTION, RendererVKLayout::NUM_SHADOW_CASCADES);
     m_grassNearShadowMap.initialize("GrassNearShadowMap", RendererVKLayout::GRASS_NEAR_SHADOW_RESOLUTION, 1);
     m_shadowMapGraphicsPipeline.initialize(m_shadowMap, m_meshInfos.capacity(), m_textures.getLayoutCap());
     m_staticMeshGraphicsPipeline.reserveOpaquePreprocess(m_shadowMapGraphicsPipeline.getPreprocessRequirement());
     m_grassPipeline.initializeNearShadow(m_grassNearShadowMap.getRenderPass());
     m_clutterPipeline.initializeNearShadow(m_grassNearShadowMap.getRenderPass());
-    // The weather volume's top-down rain occlusion map: a ray-query pass over the TLAS (no cull, no instance buffers),
-    // allocated only while a rain / snow volume asks for it (present). Here: the sampler + 1x1 placeholders.
+    // Rain occlusion: allocated while a rain or snow volume asks for it (present); here the sampler and 1x1 placeholders.
     m_rainOcclusionPipeline.initialize();
 }
 
@@ -348,8 +341,7 @@ void RendererState::initSharedBuffers()
 		m_mappedTerrainRayFrames[i]->tableDim = 0; // every march misses
 		m_terrainRayFrames[i].flushMappedMemory(sizeof(RendererVKLayout::TerrainRayFrameGpu));
 
-		// The snowpack table + the states (uploadSnowTable in present), read by device address: starts empty (no snow, fresh
-		// surfaces).
+		// The snowpack table starts empty (no snow).
 		constexpr uint32 snowBytes = RendererVKLayout::SNOW_TABLE_BYTES;
 		m_snowTables[i].initialize(snowBytes, vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eShaderDeviceAddress,
 			vk::MemoryPropertyFlagBits::eHostVisible, false, "SnowTable", BufferHostAccess::eSequentialWrite);
@@ -360,7 +352,7 @@ void RendererState::initSharedBuffers()
 		m_snowTables[i].flushMappedMemory(snowBytes);
 	}
 
-    // The inland water map per frame slot (the fog binds it): host-visible, written in present when it changes.
+    // Inland water map per slot (written in present when it changes).
     for (uint32 i = 0; i < RendererVKLayout::NUM_FRAMES_IN_FLIGHT; ++i)
     {
         m_riverWaterMaps[i].initialize(sizeof(RendererVKLayout::RiverWaterMapGpu), vk::BufferUsageFlagBits2::eStorageBuffer,
@@ -370,7 +362,7 @@ void RendererState::initSharedBuffers()
         m_mappedRiverWaterMaps[i]->invTexel = 1.0f / RendererVKLayout::RIVER_WATER_MAP_TEXEL; // valid even without a map
         m_riverWaterMaps[i].flushMappedMemory(offsetof(RendererVKLayout::RiverWaterMapGpu, height));
 
-        // The river mist sources, the same way (the particle sim's mist producer binds them).
+        // River mist sources, the same way.
         m_riverMistBuffers[i].initialize(sizeof(RendererVKLayout::RiverMistSourcesGpu), vk::BufferUsageFlagBits2::eStorageBuffer,
             vk::MemoryPropertyFlagBits::eHostVisible, false, "RiverMistSources", BufferHostAccess::eSequentialWrite);
         m_mappedRiverMist[i] = (RendererVKLayout::RiverMistSourcesGpu*)m_riverMistBuffers[i].mapMemory().data();
@@ -412,7 +404,7 @@ void Renderer::recreateWindowSurface(Window& window)
     updateRenderRect();
     recreateVrEyeTargets(); // VR: resize the per-eye LDR composite targets
 
-    // The cached scene command buffers embed the (now-recreated) scene-colour render pass in their inheritance info, so force them to re-record against the new handle.
+    // Cached secondaries embed the scene-colour render pass: re-record.
     setHaveToRecordCommandBuffers();
     auto waitResult2 = Globals::device.graphicsQueueWaitIdle();
     if (waitResult2 != vk::Result::eSuccess)
@@ -443,7 +435,6 @@ void RendererState::recreateSwapchain()
     updateRenderRect();
     recreateVrEyeTargets(); // VR: resize the per-eye LDR composite targets
 
-    // Cached scene command buffers reference the recreated scene-colour render pass; re-record them.
     setHaveToRecordCommandBuffers();
 }
 
@@ -549,28 +540,18 @@ void Renderer::setTerrainSplatMaterials(oc::span<const TerrainSplatMaterial> mat
 
 bool Renderer::waitFrameSlot(uint64 timeoutNs)
 {
-    // This frame slot's fence must be waited BEFORE anything writes its host-visible per-frame buffers
-    // (renderNode instance memcpys, LOD meshIdx redirects, firstInstance prefix sums, sparse transform
-    // uploads) - the wait inside acquireNextImage happens at the END of the CPU frame, after all those
-    // writes. Without this, the CPU scribbles over the slot while frame N-2 still reads it on the GPU;
-    // invisible while per-frame data is byte-identical, but LOD switches change instance meshIdx en
-    // masse and the torn instance/prefix data made the cull's buckets overflow into neighbouring
-    // meshes' draw ranges (one-frame flashes with foreign materials).
-    // It runs at the TOP of the main loop (not inside beginFrame) so the vsync/GPU stall lands
-    // before input sampling rather than between input and the sim; the slot index only advances in
-    // present(), so it is the same fence either way.
+    // Waits this slot's fence before anything writes its host-visible per-frame buffers: the CPU must not overwrite
+    // a slot that frame N-2 still reads. Runs at the loop top; the slot index advances only in present().
     if (m_frameSlotWaited)
         return true; // idempotent within a frame
     if (timeoutNs == 0)
     {
-        // Status poll (Time::beginFrame polls every ~ms while timing the pump kick): no marker,
-        // it would flood the ring; a signaled poll still claims the slot like a real wait.
+        // Status poll: no marker (it would flood the ring); a signaled poll still claims the slot.
         if (m_swapChain.waitForFrame(m_swapChain.getCurrentFrameIndex(), 0) != SwapChain::EFenceWait::Signaled)
             return false;
         m_frameSlotWaited = true;
         return true;
     }
-    // GPU-bound (or vsync-throttled) frames show up here: the CPU waiting for the frame slot's fence.
     ProfileScope profileScope("Frame wait", EProfileCategory::Wait);
     const SwapChain::EFenceWait result = m_swapChain.waitForFrame(m_swapChain.getCurrentFrameIndex(), timeoutNs);
     if (result == SwapChain::EFenceWait::Timeout)
@@ -587,9 +568,7 @@ bool Renderer::waitFrameSlot(uint64 timeoutNs)
 glm::mat4 RendererState::computeCenterProjection(const Camera& camera) const
 {
     const glm::ivec2 viewportSize = m_viewportRect.getSize();
-    // In VR the "centre view" (used for culling, GI region, shadow cascade fit, and the shared screen-space
-    // froxel fog volume) uses a head-centred projection spanning the union of both eyes' FOV, so it covers
-    // everything either eye renders. Desktop uses the plain camera perspective.
+    // In VR the centre view is a head-centred projection over the union of both eyes' FOV.
     return reverseZProjection(Globals::openXR.isEnabled()
         ? Globals::openXR.getCombinedProjection(camera.near, camera.far)
         : glm::perspective(glm::radians(camera.fovDeg), (float)viewportSize.x / (float)viewportSize.y, camera.near, camera.far),
@@ -603,8 +582,7 @@ glm::mat4 RendererState::computeCenterViewProj(const Camera& camera) const
     return computeCenterProjection(camera) * camera.viewMatrix;
 }
 
-// Slot 0 owns the colour, motion and voxel hit targets; every other slot borrows them (one copy) and has its own depth.
-// Slot 0 first: a re-initialize frees its old targets, which the others then stop naming.
+// Slot 0 owns the colour, motion and voxel hit targets; the other slots borrow them and have their own depth. Slot 0 initializes first.
 void RendererState::initSceneColors(const vk::Extent2D& renderExt)
 {
     for (uint32 f = 0; f < RendererVKLayout::NUM_FRAMES_IN_FLIGHT; ++f)
@@ -614,12 +592,11 @@ void RendererState::initSceneColors(const vk::Extent2D& renderExt)
 
 void RendererState::updateRenderExtent()
 {
-    m_dlssMode = (Streamline::DlssMode)m_dlssParams.mode; // see m_dlssMode: applied here, with the sizes
+    m_dlssMode = (Streamline::DlssMode)m_dlssParams.mode;
     const vk::Extent2D ext = m_swapChain.getLayout().extent;
     const glm::uvec2 display(oc::max(ext.width, 1u), oc::max(ext.height, 1u));
     glm::uvec2 render = display;
-    // The DLSS ratio for the whole swapchain; the viewport rect then scales by the same ratio (DLSS takes any
-    // render size in its min..max range, so the editor's viewport panel needs no re-query).
+    // The DLSS ratio applies to the whole swapchain; the viewport rect scales by the same ratio.
     if (dlssActive())
         render = glm::clamp(Streamline::getDlssRenderSize(m_dlssMode, display), glm::uvec2(1u), display);
     m_renderExtent = render;
@@ -631,8 +608,7 @@ void RendererState::updateRenderRect()
     const glm::ivec2 extent(m_renderExtent);
     Rect rect;
     rect.min = glm::clamp(glm::ivec2(glm::vec2(m_viewportRect.min) * m_renderScale + 0.5f), glm::ivec2(0), extent - 1);
-    // DLSS: the size is its optimal render size for THIS viewport - SL creates the NGX feature at exactly that
-    // size, and a render subrect larger than the feature (the swapchain ratio, rounded up) fails the evaluate.
+    // DLSS: the optimal render size for this viewport. A subrect larger than the NGX feature fails the evaluate.
     const glm::ivec2 size = dlssActive()
         ? glm::ivec2(Streamline::getDlssRenderSize(m_dlssMode, glm::uvec2(m_viewportRect.getSize())))
         : glm::ivec2(glm::vec2(m_viewportRect.max) * m_renderScale + 0.5f) - rect.min;
@@ -695,11 +671,7 @@ void RendererState::beginFrame()
     assert(m_frameSlotWaited && "Renderer::waitFrameSlot() must run at the top of the frame, before any per-slot writes");
     self().waitFrameSlot();
 
-    // This slot's fence is waited, so its previous submission's GPU timestamps have landed. The
-    // readback (two driver calls + the track pushes) needs nothing from this frame, so it runs as a
-    // job across the sim; recordCommandBuffers joins it before beginRecord resets the slot's scope
-    // list + query pool. One job in flight at a time keeps the GPU track single-writer - the wait
-    // here only ever spins if the last present() bailed before recording (acquire failure).
+    // Collect the slot's previous GPU timestamps as a job; recordCommandBuffers joins it. One in flight keeps the GPU track single-writer.
     Globals::jobSystem.wait(m_gpuCollectCounter);
     Globals::jobSystem.submit([this, collectFrameIdx = m_swapChain.getCurrentFrameIndex()] { m_gpuProfiler.collect(collectFrameIdx); },
         { "GPU timestamps collect", EProfileCategory::Renderer }, EJobPriority::Normal, &m_gpuCollectCounter);
@@ -739,8 +711,7 @@ void RendererState::beginFrame()
     m_beamLightCount = 0;
     m_beamCardCount = 0;
     m_smokePipeline.beginFrame(); // this frame's smoke disturbers
-    // The light grid's per-light phase runs inline in addLightInfo from here on: snapshot its inputs.
-    // (Grid jobs left in flight by a present() that returned early must finish first - normally done.)
+    // The light grid's per-light phase runs inline in addLightInfo from here on. Grid jobs left by an early-returning present() finish first.
     Globals::jobSystem.wait(m_gridJobCounter);
     m_gridBuildsKicked = false;
     m_lightGridComputePipeline.beginFrame(m_swapChain.getCurrentFrameIndex(), m_lightGridParams, m_cameraPos);
@@ -776,11 +747,8 @@ void Renderer::kickBeginFrameJob()
         EJobFlag_ForeignWait); // the body waits on m_gpuCollectCounter
 }
 
-// After the frame's last light add AND the force update (the App loop, right after it; present()
-// kicks as a fallback). Two jobs on one counter: the light grid merge (O(grids + touches) - the
-// per-light work already ran inline in addLightInfo) and the force emitter compaction + CPU grid
-// build. Both overlap the UI kick, the nav update and present()'s upload phases; the main thread
-// only joins (joinGridBuilds), plus the rare exact-fit growth.
+// After the frame's last light and force add (present() kicks as a fallback). Two jobs: the light grid merge and the force
+// compaction + grid build. The main thread only joins (joinGridBuilds).
 void Renderer::kickGridBuilds()
 {
     if (m_gridBuildsKicked)
@@ -791,8 +759,7 @@ void Renderer::kickGridBuilds()
     Globals::jobSystem.submit([this, frameIdx] { m_submission.buildLightGrid(m_lightGridComputePipeline, frameIdx); },
         { "Light grid job", EProfileCategory::Renderer }, EJobPriority::High, &m_gridJobCounter); // no waits inside: no ForeignWait
 
-    // The force compaction's size-cull inputs (cheap, main): the CENTRE view, whose TAA jitter never
-    // bakes in. VR is excluded - one centre frustum cannot serve both eyes.
+    // The force size-cull uses the centre view (no TAA jitter). VR is excluded: one frustum cannot serve both eyes.
     m_force.buildShellCull(!isVrEnabled(), Frustum(getCenterViewProj()), m_cameraPos,
         m_mipPixelScale * 0.5f); // pixelScale: viewportH/2 / tan(fov/2)
     Globals::jobSystem.submit([this, frameIdx] { m_force.buildGrid(m_forceFieldPipeline, frameIdx); },
@@ -806,8 +773,7 @@ void RendererState::joinGridBuilds(uint32 frameIdx, PerFrameData& frameData)
         ProfileScope profileScope("Grid builds join", EProfileCategory::Wait);
         Globals::jobSystem.wait(m_gridJobCounter);
     }
-    // The rare main-thread part: an exact-fit growth (GPU idle + re-record), then the upload the
-    // job skipped. Both are no-ops on the frames that fit, which is nearly all of them.
+    // Main-thread part: an exact-fit growth (GPU idle + re-record), then the upload the job skipped.
     m_submission.applyLightGridGrowth(m_lightGridComputePipeline, frameIdx);
     m_force.applyGridGrowth(m_forceFieldPipeline, frameIdx);
 }
@@ -853,9 +819,7 @@ CullView Renderer::setFrameView(const Camera& camera, const Rect& viewportRect)
     return view;
 }
 
-// VR: poll OpenXR + begin the XR frame, then swap the camera's view for the tracked head pose.
-// vrBaseOrientation (play-space anchor derived from the incoming camera) also feeds the per-eye
-// views in buildUboViews. No-op on desktop.
+// VR: poll OpenXR, begin the XR frame, and swap the camera for the tracked head pose. vrBaseOrientation feeds buildUboViews.
 void RendererState::applyVrHeadPose(const Camera& cameraIn, Camera& camera, glm::quat& vrBaseOrientation)
 {
     if (!Globals::openXR.isEnabled())
@@ -874,8 +838,7 @@ void RendererState::applyVrHeadPose(const Camera& cameraIn, Camera& camera, glm:
     }
 }
 
-// Reacts to LAST frame's overflows/generation bumps before this frame writes anything: capacity
-// grows, descriptor sizing, and re-record triggers.
+// Reacts to last frame's overflows and generation bumps before this frame writes anything.
 void RendererState::checkFrameCapacities()
 {
     ProfileScope capacityScope("Capacity checks", EProfileCategory::Renderer);
@@ -896,8 +859,7 @@ void RendererState::checkFrameCapacities()
     // The light and force grids grow synchronously in present() (joinGridBuilds): their builds are CPU-side.
 }
 
-// This slot's fence was waited at the loop top, so its last submitted cull's LOD stats have landed:
-// snapshot them for getStats (the mapped buffer is zeroed here for the frame about to record).
+// Snapshots the slot's last cull LOD stats for getStats, then zeroes the mapped buffer.
 void RendererState::snapshotLodStats(PerFrameData& frameData)
 {
     for (uint32 i = 0; i < RendererVKLayout::MAX_MESH_LODS; ++i)
@@ -906,8 +868,6 @@ void RendererState::snapshotLodStats(PerFrameData& frameData)
     frameData.lodStatsBuffer.flushMappedMemory(vk::WholeSize);
 }
 
-// Assembles the frame UBO (matrices, sky/fog/ocean/force/terrain params) into m_ubo and hands it to
-// staging - pure CPU math, live-tweak driven, split by subject into the buildUbo* helpers below.
 void Renderer::setSunLight(const glm::vec3& direction, const glm::vec3& color, float intensity)
 {
     m_skyParams.sunDirection = glm::normalize(direction);
@@ -915,18 +875,9 @@ void Renderer::setSunLight(const glm::vec3& direction, const glm::vec3& color, f
     m_skyParams.sunIntensity = intensity;
 }
 
-// ImGui 1.92 bakes glyphs ON DEMAND: NewFrame/Render queue create/update/destroy requests on the
-// shared ImTextureData objects of ImGui::GetPlatformIO().Textures, and the backend normally services
-// them from inside ImGui_ImplVulkan_RenderDrawData. That would run on MAIN inside present() while
-// the widget pass - a post-update job kicked just before present - is inside NewFrame mutating those
-// same objects and growing that same vector: a torn upload at best, a freed atlas read at worst. So
-// the UI points its snapshot's ImDrawData::Textures at null (the documented "control the timing of
-// texture updates yourself" path) and the uploads happen HERE instead, on the main thread in the
-// window between the widget pass's join and the next UI::update, when the context is quiescent. A
-// glyph baked by pass N uploads at the top of frame N+1, before the present that draws it - and
-// THIS is also where pass N's snapshot becomes the one present records (the job only parks it as
-// pending): a pass that finished before present N recorded must not be drawn a frame early, with
-// its new textures still unuploaded.
+// ImGui texture uploads run here, on main, while the context is quiescent: the widget pass mutates the same texture
+// objects, so the snapshot's Textures are null and the backend is not left to upload them. This is also where the
+// snapshot the widget pass parked becomes the one present draws.
 void Renderer::updateImGuiTextures()
 {
     if (!ImGui::GetCurrentContext())
@@ -937,15 +888,12 @@ void Renderer::updateImGuiTextures()
         if (texture->Status != ImTextureStatus_OK)
         {
             ProfileScope scope("ImGui texture update", EProfileCategory::Renderer);
-            // The backend submits on the RAW graphics queue (vkQueueSubmit): under the queue mutex like every other
-            // queue call. Assumed safe without it (no worker submit in this window), it raced a staging submit from
-            // another thread during window resizes (validation: "VkQueue is simultaneously used") - a raced submit
-            // can be lost, and its fence then never signals.
+            // The backend submits on the raw graphics queue: it needs the queue mutex (a raced submit can lose its fence).
             std::lock_guard<std::mutex> queueLock(Globals::device.getGraphicsQueueMutex());
             ImGui_ImplVulkan_UpdateTexture(texture);
         }
 
-    // The editor previews, on the same terms as the snapshot above: pass N's submit is what frame N+1 draws. No submit = the panel is hidden.
+    // Editor previews: pass N's submit is what frame N+1 draws. No submit = the panel is hidden.
     for (uint32 targetIdx = 0; targetIdx < PREVIEW_TARGET_COUNT; ++targetIdx)
     {
         PreviewSlot& slot = m_previews[targetIdx];
@@ -1015,10 +963,7 @@ void Renderer::present()
         Globals::openXR.endFrame(nullptr, nullptr, {}, vk::ImageLayout::eUndefined); // balance the begun XR frame
         return;
     }
-    // The swapchain went out of date during a resize drag: while the hold lasts every frame is skipped BEFORE the
-    // acquire (as when minimized - acquiring on an out-of-date swapchain each frame only fails again); when it ends,
-    // the one rebuild at the final size (GPU idle, fresh sync objects). That frame was built for the old size, so it
-    // is skipped too - as the acquire failure path does.
+    // Swapchain out of date (resize drag): skip every frame before the acquire until the hold ends, then rebuild once at the final size.
     if (m_swapchainStale)
     {
         if (!m_resizeHold)
@@ -1034,9 +979,7 @@ void Renderer::present()
         return;
     }
 
-    // Single-threaded again: settle the lock-free frame counters. Instance claims past capacity
-    // never wrote (renderNode's monotonic-cursor overflow path), so the valid prefix ends at the
-    // smallest failed claim; light/fog claims past their fixed maxima were dropped the same way.
+    // Settle the lock-free counters: claims past capacity never wrote, so the valid prefix ends at the smallest failed claim.
     m_instances.clampInstanceCountToOverflow();
     m_submission.settleCounts();
 
@@ -1050,13 +993,8 @@ void Renderer::present()
     assert(m_instances.getNumTransforms() == 0 || Globals::textureManager.getNumTextures() > 0 && "Attempting to render object without any textures loaded!");
 
     ProfileScope uploadScope("Per-frame uploads", EProfileCategory::Renderer);
-    // The UBO was uploaded in beginFrame, where the instance counter had just been reset: the claims made since
-    // are known only here, so u_present is uploaded again on its own. (Left at the beginFrame value the TLAS count
-    // read 0 every frame - every TLAS slot inactive, an EMPTY TLAS, no ray hit anywhere.)
-    // The TLAS slots (tree_cull.inc.glsl treeCullTlasInstance): the stream outside the tree range, and ONE per tree of
-    // the list's RT section only - not its TREE_RECORDS_PER_PIECE record slots, nor the trees no ray can see (the
-    // bushes, without a BLAS; the chunks out of RT range), which were inactive slots the build still walked. Plus ONE
-    // more per tree of the section's RTAO part: its bark.
+    // The UBO was uploaded in beginFrame, before this frame's claims: u_present is uploaded again here.
+    // TLAS slots: the stream outside the tree range, one per tree of the RT section, and one more per RTAO-part tree (its bark).
     m_giTlasDemand = m_instances.getInstanceCount() - (m_treeCullCount - m_treeCullRtPieces - m_treeCullAoPieces);
     m_ubo.evaluatePresent(); // + the tree range: RenderTreeSet::render claims it after beginFrame
     Globals::stagingManager.upload(frameData.ubo.getBuffer(), m_ubo.presentSize(), m_ubo.data() + m_ubo.presentBegin(), m_ubo.presentBegin());
@@ -1068,17 +1006,12 @@ void Renderer::present()
     uploadRiverWaterMap(frameIdx); // the inland water map, when it changed
     uploadRiverMist(frameIdx);     // the river mist sources, when they changed
     updateSmokeFrame(frameIdx);    // the smoke volumes' table, the debug volume, the boxes as debug lines; its share of the disturbers
-    // THE WAKE FIELD's frame: the disturbers in the water as this slot's stamps and bins (the ocean simulation's wake step).
+    // Wake field: this slot's disturber stamps and bins.
     m_oceanSimPipeline.prepareWakeFrame(frameIdx, m_submission.getDisturbers(), (float)Globals::time.getSimDeltaSec());
     m_submission.clearDisturbers(); // both readers are done: the next add belongs to the next present
     ProfileScope bucketScope("Instance buckets + flushes", EProfileCategory::Renderer);
-    // Bucket layout for the GPU culls: instances are pushed referencing LOD0, and the cull redirects
-    // each one to its selected level - so every member of a LOD chain gets a bucket sized to the
-    // CHAIN's instance count (any split of the instances across levels fits). Non-chain meshes keep
-    // exact buckets. Only the meshes this frame pushed get one, in no order: a cull reads a mesh's first
-    // instance only for an instance it places there, so the other slots keep stale values. The expansion
-    // can exceed the pushed instance count; the instance-index buffers are sized to
-    // m_instances.getMaxInstances(), so grow when the expanded total outruns it.
+    // Buckets: every member of a LOD chain gets a bucket sized to the chain's instance count (instances reference LOD0);
+    // other meshes get exact buckets. Grow the instance buffers when the expanded total outruns them.
     uint32 instanceCounter = 0;
     for (const uint16 meshIdx : m_instances.getTouchedMeshes())
     {
@@ -1092,7 +1025,7 @@ void Renderer::present()
         }
         const auto& group = m_meshLods.getGroup(groupIdx);
         if (group.meshIdx[0] != meshIdx)
-            continue; // not a chain's LOD0: pushed instances reference LOD0, so the chain's buckets come from there
+            continue;
         for (uint8 k = 0; k < group.numLods; ++k)
         {
             instances.mappedFirstInstances[group.meshIdx[k]] = instanceCounter;
@@ -1114,8 +1047,7 @@ void Renderer::present()
 
 
     bucketScope.stop();
-    // Debug overlay lines accumulated since the last present (safe here: this slot's fence was waited
-    // in beginFrame). First use lazily creates the GPU buffers -> re-record to pick up the new pass.
+    // First use creates the GPU buffers: re-record.
     ProfileScope debugLineScope("Debug lines upload", EProfileCategory::Renderer);
     if (m_debugLinePipeline.upload(frameIdx, m_debugLineVerts)) // drains + clears the per-worker lists
         setHaveToRecordCommandBuffers();
@@ -1123,8 +1055,7 @@ void Renderer::present()
     // The beam cards added since beginFrame (the claims past MAX_CARDS were dropped); the count gates their scene stage.
     m_beamCardPipeline.upload(frameIdx, oc::span<const RendererVKLayout::LightInfo>(m_beamCards, oc::min(m_beamCardCount, BeamCardPipeline::MAX_CARDS)));
 
-    // Only spend the pool reset on a frame that will actually execute the sim (see
-    // ParticleState); the flag is cleared after this frame's successful submit below.
+    // Reset the pool only on a frame that runs the sim (ParticleState); the flag clears after a successful submit.
     const bool particleResetCarried = m_particles.isResetPending() && m_particles.isEnabled() && m_instances.getInstanceCount() > 0;
     { // Particle emitter table + spawn map + decals into this slot's mapped buffers (fence waited).
         ProfileScope effectsScope("Effects upload", EProfileCategory::Renderer);
@@ -1138,7 +1069,6 @@ void Renderer::present()
             dt * m_particles.getParams().timeScale, m_particles.getParams().collision, particleResetCarried);
         m_particles.clearSpawnRequests();
         m_decalPipeline.upload(frameIdx, m_submission.getDecalCount());
-        // The force emitter compaction + grid build ride the grid jobs (kickGridBuilds / joinGridBuilds).
 
         if (m_particles.isEnabled())
         {
@@ -1148,9 +1078,7 @@ void Renderer::present()
                     counters.alive[0], counters.alive[1], counters.deadCount, counters.simGroups,
                     m_particles.getNumEmitters(), spawnRequestTotal, counters.gpuSpawns,
                     counters.dropSpawns, counters.dropBroken, m_submission.getDecalCount());
-            // Pool exhaustion warning, ALWAYS on: a full pool makes every emit drop its spawn without a
-            // trace, so the whole system looks switched off. Logged on the first frame it happens and
-            // then at most once a second, with a recovery line, so a burst cannot flood the console.
+            // Pool exhaustion is always logged (a full pool drops spawns silently), at most once a second.
             if (counters.dropSpawns > 0)
             {
                 if (m_particles.shouldLogDrop(m_frameCounter))
@@ -1166,8 +1094,7 @@ void Renderer::present()
                 printf("Particles: pool recovered (dead %d of %u)\n", counters.deadCount, RendererVKLayout::MAX_PARTICLES);
                 m_particles.clearDropping();
             }
-            // A non-finite particle used to be an immortal invisible pool slot; the sim now retires it.
-            // A steady count means a live NaN source upstream, so say so once a second.
+            // Non-finite particles are retired by the sim; a steady count means a NaN source upstream.
             if (counters.dropBroken > 0 && m_frameCounter % 300 == 0)
                 printf("Particles: retired %u non-finite particles this frame (NaN/Inf source upstream)\n", counters.dropBroken);
         }
@@ -1176,8 +1103,7 @@ void Renderer::present()
     {
         ProfileScope computeScope("Cull/skin update", EProfileCategory::Renderer);
         m_indirectCullComputePipeline.update(frameIdx, treeCullThreads()); // the cull threads (u_present_treeThreads)
-        // Only the skinned nodes pushed this frame: their palettes, their jobs packed, their BLAS rebuilds. The spawn mutex: the registry's tables
-        // grow under it, and a worker may spawn during present.
+        // Only the skinned nodes pushed this frame. The spawn mutex covers the tables, which grow under it.
         const std::lock_guard lock(m_spawnMutex);
         const auto skinning = m_skinned.writeFrame(m_frameCounter,
             m_skinningComputePipeline.getMappedPalettes(frameIdx), m_skinningComputePipeline.getMappedJobs(frameIdx));
@@ -1186,24 +1112,19 @@ void Renderer::present()
     uploadScope.stop();
 
     {
-        // Texture streaming step: folds this frame's priority pass, issues/completes mip streaming ops.
-        // Must run before the staging update so stream-in uploads join this frame's staging batch.
+        // Must run before the staging update, so stream-in uploads join this frame's batch.
         ProfileScope profileScope("Streamers", EProfileCategory::Renderer);
         Globals::textureStreamer.update();
         Globals::meshStreamer.update();
     }
 
-    // Catch texture-array growth from containers loaded AFTER beginFrame (terrain streaming, mid-frame
-    // spawns): without this, this frame's record writes past the descriptor capacity beginFrame sized.
+    // Catch texture-array growth from containers loaded after beginFrame.
     m_textures.syncCapacity([this]() { waitForGpuAndFlushStaging(); });
 
-    // Textures freed this frame (a destroyed container, material, splat set): their bindless slots rewrite to the fallback in
-    // recordCommandBuffers below, before anything is submitted; the images live until no frame in flight can sample them.
+    // Textures freed this frame: their slots rewrite to the fallback in recordCommandBuffers; the images live until no frame can sample them.
     m_textures.processPendingFrees(m_frameCounter);
 
-    // The rain occlusion map exists only while this frame's UBO asks for it (a rain / snow volume with
-    // `Occlude true`, the tweak on, RT on): switching allocates or frees its images (and builds its pipeline
-    // once) with the GPU idle, and re-records the particle sim's set that names the image.
+    // The rain occlusion map exists only while the UBO asks for it: switching waits the GPU idle, allocates or frees, and re-records.
     const bool rainOcclusion = m_particles.isEnabled() && m_rainOcclusion.present;
     if (rainOcclusion != m_rainOcclusionPipeline.isActive())
     {
@@ -1221,18 +1142,11 @@ void Renderer::present()
     }
 
     joinGridBuilds(frameIdx, frameData); // before the staging update: a growth waits the GPU and flushes staging
-    // The GPU-profiler collect job (kicked in beginFrame) is joined HERE, before the mesh-buffer hold below:
-    // recordCommandBuffers' own join of it is then a no-op and never helps another job inside the hold.
+    // Join the GPU-profiler collect here, before the mesh-buffer hold: recordCommandBuffers' join is then a no-op.
     Globals::jobSystem.wait(m_gpuCollectCounter);
 
-    // Same catch-up for the mesh vertex/index mega-buffers (beginFrame only samples the generation once,
-    // early): a mid-frame container load (terrain streaming spawning a new chunk) can grow them here, via
-    // MeshDataManager::growBuffer destroying the old buffer. Without this, recordCommandBuffers below would
-    // reuse this frame's already-recorded secondary command buffers, which still reference (e.g. via a
-    // baked vkCmdBindIndexBuffer) the now-destroyed old buffer - "invalidated because ... was destroyed".
-    // HELD from here through the submit: a grow on a worker (job-side createMesh) between this check and the
-    // record / submit replaced the buffers under them. NO HELPING WAIT (JobSystem::wait) and no mesh data
-    // allocation or free from here to the release (MeshDataManager::BufferHold).
+    // Catch mesh buffer growth after beginFrame. HELD from here through the submit: no helping wait (JobSystem::wait)
+    // and no mesh data allocation or free until the release (MeshDataManager::BufferHold).
     MeshDataManager::BufferHold meshBuffersHeld(Globals::meshDataManager);
     if (Globals::meshDataManager.getGeneration() != m_meshDataGeneration)
     {
@@ -1245,10 +1159,8 @@ void Renderer::present()
         ProfileScope profileScope("Staging", EProfileCategory::Renderer);
         waitSemaphore = Globals::stagingManager.update();
     }
-    // TWO BATCHES (2026-10-11; recordPresentCommandBuffer): the frame's work goes to the GPU BEFORE the acquire, with no
-    // wait on the image, so it starts the moment the queue frees - one primary waited for the image's release (the
-    // previous frame's present) before any of it ran. Only the swapchain pass, recorded after the acquire, waits for it.
-    // No fence on the work batch: the present batch's fence signal covers every batch submitted before it on the queue.
+    // Two batches: the work goes to the GPU before the acquire, with no wait on the image. Only the swapchain pass
+    // (recordPresentCommandBuffer) waits for it. No fence on the work batch: the present fence covers it.
     if (waitSemaphore != VK_NULL_HANDLE)
         frameData.primaryCommandBuffer.addWaitSemaphore(waitSemaphore, vk::PipelineStageFlagBits::eAllCommands); // eAllCommands (not just transfer) for GI BLAS
     waitFrameSlot(UINT64_MAX); // the slot's command buffers are re-recorded below, before the acquire (a no-op: the loop top waited it)
@@ -1265,12 +1177,10 @@ void Renderer::present()
         ProfileScope profileScope("Acquire image", EProfileCategory::Wait);
         if (!m_swapChain.acquireNextImage())
         {
-            // The work batch is on the GPU with no fence, and the slot does not advance: the next frame's slot writes
-            // must not land under it. A rare path (a resize, a lost surface): drain.
+            // The work batch is on the GPU with no fence and the slot does not advance: drain before the next slot writes.
             (void)Globals::device.graphicsQueueWaitIdle();
             Globals::openXR.endFrame(nullptr, nullptr, {}, vk::ImageLayout::eUndefined); // balance the begun XR frame
-            // Held (a resize drag in progress, setResizeHold): no rebuild per frame of the drag - this frame is
-            // skipped (the OS stretches the last image) and the swapchain rebuilds once the hold ends.
+            // A resize drag holds the swapchain: skip this frame and rebuild once the hold ends.
             if (m_resizeHold)
                 m_swapchainStale = true;
             else
@@ -1321,9 +1231,7 @@ void Renderer::present()
     m_frameSlotWaited = false; // the slot advanced: next frame must wait its own fence first
 }
 
-// THE SCREENSHOT: the frame is submitted but not yet presented, so the swapchain image is still ours. A one-shot copy on
-// the graphics queue (after the frame's submission: the barrier's first scope covers it) into a host buffer, a queue
-// idle, then a PNG. Alpha is forced opaque (the scene writes TAA flags there).
+// Screenshot: copies the swapchain image after the frame's submit, before present. Alpha is forced opaque (the scene writes TAA flags there).
 void RendererState::captureScreenshot(const oc::string& path)
 {
     ProfileScope profileScope("Screenshot", EProfileCategory::Renderer);
@@ -1404,10 +1312,8 @@ void RendererState::captureScreenshot(const oc::string& path)
 }
 
 // ---- Clipboard relay ----
-// Taking over the Windows clipboard sends a message to its previous owner, and from the second copy on that owner is
-// our own window, whose messages only the window thread reads. That thread pumps when main asks it to, so a write from
-// main waited on itself until Windows gave up, 5 s later. Writes therefore run on the window thread, at the next pump,
-// and no caller waits. A read that arrives before the pump gets the text that is on its way.
+// Clipboard writes run on the window thread: from the second copy the previous owner is our own window, and a write from
+// main would wait on itself until Windows gives up (5 s). A read before the pump gets the text on its way.
 namespace
 {
     Window* g_clipboardWindow = nullptr;
@@ -1464,8 +1370,7 @@ void RendererState::initImgui(Window& window)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
-    // No imgui.ini: the dock layout is rebuilt in code every run (UI.cpp), and ImGui would fopen() the file
-    // itself, past FileSystem (and past any mounted pack).
+    // No imgui.ini: ImGui would fopen() it past FileSystem.
     io.IniFilename = nullptr;
 
     // Creates the SDL system cursors among other window-affine work: on the window thread.

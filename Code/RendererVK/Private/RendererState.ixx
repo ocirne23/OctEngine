@@ -110,8 +110,7 @@ export class RenderForceQuery;
 export enum class EValidation; // Renderer.ixx (opaque: a scoped enum's underlying type is int)
 export enum class EVr;         // Renderer.ixx
 
-// Everything of the Renderer but its public API (Renderer.ixx): the state and the private helpers. A helper reaches
-// the API through self().
+// The Renderer's state and private helpers. A helper reaches the API through self().
 export OC_FWD_ATTACH class RendererState : public RendererTypes
 {
 protected:
@@ -128,7 +127,7 @@ protected:
 
     uint32 getCurrentFrameIndex() const { return m_swapChain.getCurrentFrameIndex(); }
 
-	void beginFrame(); // through kickBeginFrameJob() and joinBeginFrameJob(): sets up the frame's per-frame data, cull, and UBOs.
+	void beginFrame(); // Through kickBeginFrameJob() and joinBeginFrameJob().
 
     void recordCommandBuffers();       // the frame's work batch (everything but the swapchain pass); before the acquire
     void recordPresentCommandBuffer(); // the swapchain pass (composite + ImGui): the batch that waits for the image
@@ -147,7 +146,7 @@ protected:
     void recordTerrainWetness(uint32 frameIdx);
     void recordGrassCull(uint32 frameIdx);
     void recordClutterCull(uint32 frameIdx);
-    void recordGrassNearShadow(uint32 frameIdx); // the near grass cascade's casters (the blades + the clutter; the shadow map's extra-layer pass)
+    void recordGrassNearShadow(uint32 frameIdx);
     void recordIndirectCull(uint32 frameIdx);
     void recordLightGrid(uint32 frameIdx);
     void recordShadowCull(uint32 frameIdx);
@@ -161,11 +160,7 @@ protected:
     void recordStaticMeshInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex);
     void recordStaticMeshLate(uint32 frameIdx);
     void recordStaticMeshLateInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex);
-    // THE VOXEL MARCH PASS (SceneColor's: the scene depth + the voxel hit target), between the "Static meshes" and the
-    // "Static meshes late" stages: the trees' voxel tier marches there, and the late stage's first draw lights its hits.
-    // recordTreeVoxelMarch fills the cached secondary (desktop); recordTreeVoxelMarchPass begins and ends the pass in the
-    // primary around it (desktop) or around the inline draws (VR, per eye). ALWAYS RUN, like the late stage's lighting
-    // draw (a cached secondary): with no voxel tree in view the pass clears the hit target and the lighting discards.
+    // The voxel march pass sits between "Static meshes" and "Static meshes late". Always run: with no voxel tree in view it clears the hit target.
     void recordTreeVoxelMarch(uint32 frameIdx);
     void recordTreeVoxelMarchPass(vk::CommandBuffer primary, uint32 frameIdx, uint32 eyeIndex, CommandBuffer* inlineCb);
     void recordStaticMeshPhase(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex, int phase);
@@ -204,16 +199,13 @@ protected:
     uint32 taaFrameSlots() const { return dlssActive() ? 1u : RendererVKLayout::NUM_FRAMES_IN_FLIGHT; }
     // The scene renders below the output resolution (a DLSS mode other than DLAA).
     bool upscaling() const { return m_renderScale != glm::vec2(1.0f); }
-    // Desktop only (a blur the head did not make is uncomfortable in VR); off = the pass is not recorded at all.
-    // Not while upscaling: its velocity and gather assume one resolution for the depth and the resolved colour.
+    // Desktop only; not while upscaling (its velocity and gather assume one resolution).
     bool motionBlurEnabled() const;
-    // Desktop only (level 0 comes from the left eye's histogram in VR); off = no chain, no level-0 writes.
+    // Desktop only; off = no chain.
     bool bloomEnabled() const;
-    // The bloom's share in the composite mix (u_post_bloomKeep / bloomScale): 0 while bloom is off. Floored at the
-    // tweak min (0.005).
+    // The bloom share in the composite mix: 0 while bloom is off.
     float bloomMixIntensity() const;
-    // CloudParams toggles -> the baked shader defines (buildLayoutPreamble). Returns whether they changed, so a
-    // strength slider that only crosses 0 at the ends (Powder) reloads the shaders only when its define flips.
+    // Syncs the baked cloud shader defines. Returns whether one changed, so only a flip reloads the shaders.
     bool syncCloudDefines();
     void recordTaa(uint32 frameIdx);
     void recordDlss(uint32 frameIdx);                                  // cached: the motion vector pass
@@ -228,10 +220,8 @@ protected:
     void initBindlessTextures();
 
     // ---- Render resolution (DLSS) ----
-    // The scene renders into RENDER-SIZE targets (SceneColor, RTAO, clouds, the force interval target, the DLSS
-    // motion vectors) through m_renderRect = m_viewportRect x m_renderScale; everything after the resolve (TAA /
-    // DLSS output, motion blur, eye adaptation, bloom, composite) stays at the swapchain size and m_viewportRect.
-    // Without upscaling the two are identical.
+    // The scene renders into RENDER-SIZE targets (m_renderRect = m_viewportRect x m_renderScale); everything after the resolve
+    // stays at the swapchain size and m_viewportRect.
     void updateRenderExtent();     // m_renderExtent + m_renderScale from the DLSS mode and the swapchain extent
     void updateRenderRect();       // m_renderRect from m_viewportRect; a change resets the DLSS history
     void recreateRenderTargets();  // GPU idle: every render-size image at m_renderExtent
@@ -251,9 +241,8 @@ protected:
     void checkFrameCapacities();
     void snapshotLodStats(PerFrameData& frameData);
     void buildFrameUbo(const Camera& cameraIn, const Camera& camera, const glm::quat& vrBaseOrientation, PerFrameData& frameData);
-    void advanceSunCycle(); // the sun cycle ("Sky"): the time of day on the sim clock -> the sun direction (main, kickBeginFrameJob)
-    // The FRAME STATE the live UBO values read (buildFrameUbo runs these, then evaluates the block): what has a side
-    // effect, carries over from the last frame, or comes out of one calculation with several results.
+    void advanceSunCycle();
+    // The frame state the UBO values read (buildFrameUbo runs these first): side effects, carry-over, shared results.
     void buildUboViews(const Camera& cameraIn, const Camera& camera, const glm::quat& vrBaseOrientation);
     void buildUboWeather(const Camera& camera);
     void buildUboRayTracing();
@@ -290,9 +279,8 @@ protected:
     glm::vec4 m_cascadeSunSizeTexels{ 0.0f };
     glm::vec4 m_cascadePlanes[RendererVKLayout::NUM_SHADOW_CASCADES * 6] = {}; // normalized, cascade c at [c * 6]
     glm::dvec2 m_cloudWindStep{ 0.0 };      // this frame's cloud field displacement
-    // The cloud shadow lookup of each cascade's FRONT snapshot (buildUboClouds; cloud_shadow.inc.glsl): planes over a
-    // camera-relative point (xyz . p + w) for the map's u and v and for the along-light coordinate, and the window:
-    // x = the snapshot's layer, y = the half size of the lookup's window around the camera (uv), z = 1 / its fade band.
+    // Cloud shadow lookup per cascade's front snapshot (buildUboClouds, cloud_shadow.inc.glsl): planes over a camera-relative point,
+    // and the window: x = layer, y = half size around the camera (uv), z = 1 / fade band.
     oc::array<glm::vec4, CloudPipeline::SHADOW_CASCADES> m_cloudShadowU{};
     oc::array<glm::vec4, CloudPipeline::SHADOW_CASCADES> m_cloudShadowV{};
     oc::array<glm::vec4, CloudPipeline::SHADOW_CASCADES> m_cloudShadowA{};
@@ -310,9 +298,7 @@ protected:
         glm::vec2 centre{ 0.0f };
         float range = 0.0f;                 // its half size (m; 0 = off)
     } m_grassNear;
-    // The far grass stripes' ANCHOR (buildUboGrass; grass.inc.glsl): the point the pattern is built around - a stand-in
-    // EYE, height included (the stripes' length comes from its view angle too) - in steps behind the camera, the old one
-    // crossfading to the new.
+    // The far grass stripes' anchor (buildUboGrass): a stand-in eye, height included, a few steps behind the camera; the old one crossfades to the new.
     struct GrassStripeAnchor
     {
         glm::vec3 now{ 0.0f };
@@ -346,7 +332,7 @@ protected:
     float m_terrainCragScale = 1.0f; // setTerrainCragScale
     void registerUboLocks();   // + the bake every pipeline is first built with
     void registerUboValues(UboBlock& block); // every UBO value (live and lockable) by subject, RendererUbo.cpp
-    // The "Ocean" settings the UBO's ocean values read (RendererSettings.cpp; Renderer::getOceanWorldScale is the API's).
+    // Ocean settings read by the UBO's ocean values (RendererSettings.cpp).
     float getOceanSwashAmp() const;
     float getOceanBubbleDepth() const;
     float getOceanBubbleBrightness() const;
@@ -355,9 +341,7 @@ protected:
     void applyUboLocks();      // main, before the begin-frame build: only after a lock click or a bakeable change
     void setUboDeclaration();  // from m_uboBakedValues + m_uboBaked
 
-    // The push blocks with LOCKABLE values (PushBlock), owned by their pipelines. onRebake (main, in applyUboLocks)
-    // reloads the block's pipelines after a change; empty = the owner updates the block itself, at the moment its values
-    // belong to (the far-tree volume, TreeVolumePipeline::prepare).
+    // Push blocks with LOCKABLE values, owned by their pipelines. An empty onRebake: the owner updates the block itself.
     struct PushBlockOwner
     {
         PushBlock* block;
@@ -367,7 +351,7 @@ protected:
     void registerPushFields(); // the blocks' lockable values, RendererUboBake.cpp
 
     // ---- THE scene stage table ----
-    // recordSceneSecondaries, recordPrimaryDesktop and recordPrimaryVR all read it, so a stage is added, re-ordered or re-gated in exactly ONE place. Table order IS draw order.
+    // All scene recorders read this table: add, re-order or re-gate a stage here only. Table order is draw order.
     struct SceneStage
     {
         const char* name;
@@ -387,9 +371,7 @@ protected:
     void setHaveToRecordCommandBuffers();
     void recreateSwapchain();
     void initImgui(Window& window);
-    // The renderer's reactions to its settings (shader reloads, re-records, resizes) as Tweak::onChange listeners,
-    // plus the hand-over of the baked state the pipelines are built with (RendererSettings.cpp). The settings
-    // must be registered first (Settings::register*, from main).
+    // The renderer's Tweak::onChange listeners (RendererSettings.cpp). Settings must be registered first.
     void attachSettingsListeners();
     bool initDeviceAndSwapchain(Window& window, EValidation validation, EVr vr);
     void initPipelines();
@@ -429,8 +411,7 @@ protected:
     inline Transform& getRenderNodeTransform(uint32 idx) { return m_instances.getTransform(idx); }
     void freeRenderNode(RenderNode& node);
 
-    // MESH STREAMING (MeshStreamer): a streamed-out mesh keeps its bounds but draws zero indices, so the cull's DGC draws, the shadow pass and the
-    // TLAS-instance writer all no-op for it.
+    // MESH STREAMING (MeshStreamer): a streamed-out mesh keeps its bounds and draws zero indices.
     friend class MeshStreamer;
     void setMeshStreamedOut(uint16 meshInfoIdx);
     void setMeshStreamedIn(uint16 meshInfoIdx, int32 vertexOffset, uint32 firstIndex, uint32 indexCount);
@@ -447,8 +428,7 @@ protected:
     // ---- The push (Renderer::renderNode, RenderBatch; lock-free from any job) ----
     friend class RenderBatch;
     bool canPushNode(const RenderNode& node, uint32 numInstances) const; // false = past a capacity: skipped until the next beginFrame
-    // The per-node half of every push: the streaming notes, the skinned bundle's push stamp, the sparse transform upload, and the pass mask of a
-    // node without a LOD chain (a chain node writes its whole NodeState with the bias once its instances are placed). worldBounds may be null.
+    // The per-node half of every push. worldBounds may be null.
     void writeNodePush(const RenderNode& node, uint32 passMask, const Sphere* worldBounds, InstanceStream::FrameSlot& slot);
     void noteInstanceUse(const RenderNode& node, uint32 passMask, const Sphere* worldBounds);
     void batchPush(RenderBatch& batch, const RenderNode& node, uint32 passMask, const Sphere* worldBounds);
@@ -476,8 +456,7 @@ protected:
     }
 
 #ifdef _MSC_VER
-    // Unused; their dtors still run with the renderer's (~Instance destroys Globals::device). Linux leaves them out: there
-    // the data managers outlive the renderer (see Docs/Context/Linux, Global teardown) and still need the device.
+    // Dtors run with the renderer's (~Instance destroys Globals::device). Linux leaves these out (Docs/Context/Linux).
     Instance m_instance;
     Device m_device;
 #endif
@@ -529,11 +508,8 @@ protected:
     BeamCardPipeline m_beamCardPipeline;
     EntityPreviewPipeline m_entityPreviewPipeline;
     ParticlePipeline m_particlePipeline;
-    // BAKED TREE RECORDS (RendererTrees.cpp, tree_cull.inc.glsl): the live sets (dead ones recycled by id). The culls
-    // bind ONE set's static buffers (m_treeCullSet, bindTreeSet; a change re-records them) and build the
-    // records of this frame's LISTED pieces (the drawn chunks' pieces, each with its pass bits) from the camera
-    // distance in the range renderTreeSet claims (m_treeCullBase / Count, reset per frame in beginFrame,
-    // into the UBO's u_present_tree*).
+    // BAKED TREE RECORDS (RendererTrees.cpp, TreeRecords.md): the live sets. The culls bind ONE set (m_treeCullSet) and build
+    // records for this frame's listed pieces in the range renderTreeSet claims (m_treeCullBase / Count).
     friend class RenderTreeSet;
     using TreeInstanceRep = RenderTreeSet::Rep;
     using TreeInstanceType = RenderTreeSet::Type;
@@ -543,9 +519,7 @@ protected:
     {
         Buffer pieces;  // TreeCullPieceGpu per piece slot (device-local)
         Buffer types;   // TreeCullTypeGpu per type (device-local)
-        // One CHUNK: its piece range (count 0 = a dead or empty chunk), with its RT-capable pieces (an RT representation
-        // with a BLAS - tree_cull.inc.glsl treeCullRtPiece) FIRST, rtCount of them inside the sphere rtCentre / rtRadius,
-        // and its bucket sizes (level-0 mesh, instances).
+        // One chunk: its piece range (count 0 = dead), RT-capable pieces first (rtCount, inside the sphere rtCentre / rtRadius).
         struct Chunk
         {
             uint32 first = 0;
@@ -556,12 +530,10 @@ protected:
             oc::vector<oc::pair<uint16, uint32>> meshCounts;
         };
         oc::vector<Chunk> chunks;
-        // Per type: whether its RT representation has a BLAS, and the meshes a piece of it draws (one per representation
-        // pair - a piece draws the normal OR the fade material of a mesh) for the bucket sizes.
+        // Per type: the RT BLAS flag, and the meshes a piece draws (for the bucket sizes).
         oc::vector<uint8> typeRtCapable;
         oc::vector<oc::small_vector<uint16, 5>> typeMeshes;
-        // The piece slots (createTreeSet): a fixed capacity in blocks of TREE_SET_BLOCK (topBlock: the highest one ever
-        // used), a removed chunk's blocks reused NUM_FRAMES_IN_FLIGHT frames later, its index the frame after.
+        // Piece slots in blocks of TREE_SET_BLOCK. A removed chunk's blocks are reused NUM_FRAMES_IN_FLIGHT frames later.
         uint32 numBlocks = 0;
         uint32 topBlock = 0;
         IndexRangeFreeList freeBlocks;
@@ -575,8 +547,7 @@ protected:
         // The far-tree volume's view of the TYPES (the record bake expands the world's records into them).
         Buffer volumeTypes;  // TreeVolumeTypeGpu per type
         Buffer volumeData;   // the types' extinction mip chains (floats)
-        // The FAR VOXEL TREES' view of the types (initTreeSetTypes): per type its voxel bucket, material and box; the
-        // buckets (one per distinct voxel mesh) with their draw ranges.
+        // The far voxel trees' view of the types (initTreeSetTypes).
         oc::vector<TreeVoxelFarPipeline::FarTypeGpu> farTypes;
         oc::vector<TreeVoxelFarPipeline::BucketGpu> farBuckets;
         oc::vector<TreeVoxelFarPipeline::BucketGpu> farShadowBuckets; // the far shadow casters' (billboard meshes)
@@ -625,8 +596,7 @@ protected:
     float m_treeRecordChunkSize = 256.0f;
     uint32 m_treeRecordSeed = 1;
     uint32 m_treeRecordSet = UINT32_MAX; // the set whose volume types the record types' variants name
-    // THE FAR VOXEL TREES ("Trees/Voxel far trees"; RendererTrees.cpp): every resident record chunk but the near set's,
-    // expanded on the GPU and drawn as voxel boxes, out to treeVoxelFarEnd.
+    // The far voxel trees (RendererTrees.cpp): resident record chunks outside the near set, drawn as voxel boxes out to treeVoxelFarEnd.
     TreeVoxelFarPipeline m_treeVoxelFar;
     oc::unordered_map<uint64, uint8> m_treeNearChunks; // the world set's own chunks (setTreeNearChunks): never far
     bool m_treeVoxelFarListed = false;                 // this frame listed chunks (present): the passes run
@@ -637,16 +607,12 @@ protected:
     FarTreeParams& m_farTreeParams;
     bool farTreesActive() const; // enabled, desktop, and a tree set with volume data
     float farTreesStart() const; // "Far start" scaled with the camera's height (the hand-over + the march's start)
-    // The far-tree volume's bake when due, then `march` with this frame's record params (the march's phases run in the
-    // post-scene compute group). Straight into the primary.
+    // The far-tree volume's bake when due, then `march` with this frame's record params.
     void recordFarTrees(uint32 frameIdx, vk::CommandBuffer primary, const oc::function<void(const TreeVolumePipeline::RecordParams*)>& march);
-    // THE POST-SCENE COMPUTE GROUP (desktop): RTAO, the cloud march and the far-tree march - each reads this frame's
-    // depth, none another's output - phase by phase, interleaved, with ONE barrier between phases instead of each pass's
-    // own ("Renderer/Overlap compute"; off: one pass after the other, each with its own GPU scope).
+    // The post-scene compute group (desktop): RTAO, cloud march and far-tree march, phase by phase with one barrier per phase.
     void recordPostSceneCompute(uint32 frameIdx, vk::CommandBuffer primary);
     void recordFarTreesApply(uint32 frameIdx);                        // the scene stage's cached secondary
-    // PROCEDURAL GRASS: the patch cull + buffers (the blades draw in m_staticMeshGraphicsPipeline). The ground chunks
-    // arrive per frame (setGrassGround) and go into the slot's ground table in present (uploadGrassFrame).
+    // Procedural grass: the patch cull and buffers. Ground chunks arrive per frame (setGrassGround).
     GrassPipeline m_grassPipeline;
     GrassParams& m_grassParams;
     RockParams& m_rockParams; // the rock material (EPipelineIndex::LitRock): UBO-driven, "Rocks/Material"
@@ -658,10 +624,7 @@ protected:
     float grassRange() const; // m; 0 = no grass
     float grassPatchSize() const; // the base cell (a power of two: the ring cells stay inside one terrain chunk): u_grass_patchSize
     float grassGridRange() const; // capped at what GRASS_RING_LEVELS levels reach: the rings and u_grass_range
-    // THE GRASS RINGS (uploadGrassFrame -> grass_cull.cs.glsl): the levels the range needs, and per level its LOD (ONE per
-    // ring: the LOD distances at the ring's inner border) and the most blades one of its cells draws - the ring's WORST
-    // CASE, at its nearest point (the thinning and the range fade there). lodBlades: per LOD the largest of them, the
-    // blade mesh's sections (GrassPipeline::setMesh).
+    // Grass rings (grass_cull.cs.glsl): per ring its LOD and its worst-case blade count. lodBlades: the per-LOD maxima for the blade mesh.
     struct GrassRingLayout
     {
         uint32 numLevels = 0;
@@ -671,11 +634,10 @@ protected:
         GrassPipeline::LodBlades lodBlades{};
     };
     GrassRingLayout grassRingLayout() const;
-    // The near grass cascade is drawn (and read): grass, its toggle, and the PCSS sun (RT sun shadows skip the shadow
-    // map - the cascades' pass that this layer must follow).
+    // The near grass cascade is drawn (and read) only with grass, its toggle, and the PCSS sun on.
     bool grassNearShadowActive() const;
     void uploadGrassFrame(uint32 frameIdx);
-    // THE TERRAIN RAY MARCH's per-frame table (setTerrainRayNodes -> present, uploadTerrainRayFrame), read by device address (u_present_terrainRay).
+    // Terrain ray march per-frame table (setTerrainRayNodes -> uploadTerrainRayFrame), read by device address.
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_terrainRayFrames;
     oc::array<RendererVKLayout::TerrainRayFrameGpu*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedTerrainRayFrames{};
     oc::vector<TerrainRayNode> m_terrainRayNodes;
@@ -683,9 +645,7 @@ protected:
     float m_terrainRayChunkSize = 0.0f;
     uint32 m_terrainRayLod0Res = 1;
     void uploadTerrainRayFrame(uint32 frameIdx);
-    // THE WEATHER AND THE SNOWPACK ("Weather"; Snow.md): advanceWeather (main, kickBeginFrameJob) steps the pack in game
-    // time and works out the weather at the camera; present copies the pack's depths into this slot's table
-    // (uploadSnowTable), read by device address (u_snow_table, snow.inc.glsl).
+    // Weather and snowpack (Snow.md): advanceWeather steps the pack; uploadSnowTable copies its depths into this slot's table.
     SnowPack m_snowPack;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_snowTables;
     oc::array<float*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedSnowTables{};
@@ -697,17 +657,15 @@ protected:
     bool snowActive() const;           // the pack holds snow and "Weather/Snow/Enabled"
     bool snowSiteWanted() const;       // + "Weather/Snow/Shelter" and RT: the site map ticks
     SnowSitePipeline::Tick m_snowSiteTick{}; // this frame's site window (buildUboTerrain): the UBO and the record read it
-    // THE TRACKS: this frame's deformation windows (buildUboTerrain), the snow that has fallen since the start in m (water
-    // equivalent x the snow share: the stamps' lo16 refill clock, advanceWeather), and whether addSnowTrack / addSnowCrater
-    // take stamps (the maps are live: main thread, set with the tick).
+    // Tracks: this frame's deformation windows, the snow fallen since the start (m, water equivalent x snow share), and whether
+    // addSnowTrack / addSnowCrater stamp (main thread, set with the tick).
     SnowDeformPipeline::Tick m_snowDeformTick{};
     double m_snowfallTotal = 0.0;
     float m_snowSeedDepth = -1.0f;     // the "Start depth" the pack was seeded with (advanceWeather; -1: not yet)
     bool m_snowDeformLive = false;
     bool m_snowClearRequested = false; // "Clear snow" was pressed: the next tick empties the maps
-    // THE SITE MAP's INVALIDATIONS (Renderer::invalidateSnowSite, any thread): world rectangles due at a wall-clock time
-    // (each request is queued again as a retrace at +0.5 s and +2 s: a new structure is pushed and gets its BLAS a little
-    // later). recordSnowSite takes the due ones.
+    // Site map invalidations (Renderer::invalidateSnowSite, any thread): rectangles due at a wall-clock time, each queued
+    // again as a retrace at +0.5 s and +2 s. recordSnowSite takes the due ones.
     struct SnowSiteInvalidation
     {
         glm::vec2 minXZ{ 0.0f };
@@ -719,8 +677,7 @@ protected:
     oc::vector<SnowSiteInvalidation> m_snowSitePending;
     oc::vector<SnowSitePipeline::Invalidation> m_snowSiteDue; // recordSnowSite's scratch (main)
     bool m_groundTableValid = false; // this frame's ground table holds chunks (uploadGrassFrame): the clutter's ground
-    // GROUND CLUTTER: the cull + buffers (the objects draw in m_staticMeshGraphicsPipeline). The patch grid and the
-    // floor map go into the slot's clutter frame in present (uploadClutterFrame).
+    // Ground clutter: the cull and buffers; uploadClutterFrame runs in present.
     ClutterPipeline m_clutterPipeline;
     ClutterSettings& m_clutterParams;
     float m_clutterMaxRange = 0.0f;                    // the types' largest `Range` (setClutterAssets)
@@ -738,50 +695,43 @@ protected:
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_riverWaterMaps;
     oc::array<RendererVKLayout::RiverWaterMapGpu*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedRiverWaterMaps{};
     void uploadRiverWaterMap(uint32 frameIdx);
-    // The river mist sources (setRiverMistSources): the CPU copy, and per frame slot its host-visible buffer (the
-    // particle sim pass's mist producer).
+    // River mist sources (setRiverMistSources): the CPU copy and a host-visible buffer per slot.
     oc::vector<RendererVKLayout::RiverMistSourceGpu> m_riverMist;
     oc::array<bool, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_riverMistDirty{};
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_riverMistBuffers;
     oc::array<RendererVKLayout::RiverMistSourcesGpu*, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_mappedRiverMist{};
     uint32 m_riverMistEmitter = UINT32_MAX;
     void uploadRiverMist(uint32 frameIdx);
-    // The smoke's step in present: the clipmap follows its rows ("Smoke/Clipmap") and the camera, the frame's sources and
-    // disturbers and the simulation's constants go to the pipeline (prepareFrame), the boxes go out as debug lines.
+    // Smoke step in present: the clipmap follows the camera; sources, disturbers and sim constants go to the pipeline.
     void updateSmokeFrame(uint32 frameIdx);
-    // The smoke march + apply run this frame: desktop, "Smoke/Enabled", the clipmap or the ground fog exists (and so the
-    // half-res images).
+    // The smoke march and apply run this frame: desktop, Smoke/Enabled, and a clipmap or the ground fog exists.
     bool smokeActive() const;
     void recordSmokeSim(uint32 frameIdx);    // into the primary: the clipmap's scroll and step (SmokePipeline::hasSimWork)
     // One phase of the march (SmokePipeline::recordMarchPhase) into the primary: a pass of the post-scene compute group,
     // recorded every frame (the volume set changes without a re-record).
     void recordSmokeMarch(uint32 frameIdx, uint32 phase);
     void recordSmokeApply(uint32 frameIdx);  // the cached scene stage; empty while the pipeline has no images
-    // THE SMOKE'S SUN SHADOW this frame (buildUboSmoke): whether the volume is built and read, the cascades' boxes (the
-    // build's push block) and their lookup planes over a camera-relative point (u_smoke_shadowU / V / W).
+    // The smoke's sun shadow this frame (buildUboSmoke): cascade boxes and lookup planes.
     bool m_smokeShadowActive = false;
     oc::array<SmokePipeline::ShadowCascade, SmokePipeline::SHADOW_CASCADES> m_smokeShadowCascades{};
     oc::array<glm::vec4, SmokePipeline::SHADOW_CASCADES> m_smokeShadowU{};
     oc::array<glm::vec4, SmokePipeline::SHADOW_CASCADES> m_smokeShadowV{};
     oc::array<glm::vec4, SmokePipeline::SHADOW_CASCADES> m_smokeShadowW{};
-    // THE GROUND FOG this frame (buildUboSmoke): whether its map steps and the march draws it, each cascade's first texel
-    // on its world grid (the step's push block) and its lookup over a camera-relative point (u_groundFog_uv).
+    // The ground fog this frame (buildUboSmoke): whether it is drawn, and each cascade's grid origin and lookup.
     bool m_groundFogActive = false;
     oc::array<glm::ivec2, SmokePipeline::GROUND_FOG_CASCADES> m_groundFogOrigins{};
     oc::array<glm::vec4, SmokePipeline::GROUND_FOG_CASCADES> m_groundFogUv{};
     float m_groundFogMapTexel = 0.0f; // the texel the map holds now; 0 = no map (the next step starts one)
     void recordSmokeGroundFog(uint32 frameIdx); // into the primary: the map's step
-    // THE FOG FILLS THE CLIPMAP WHILE ITS MAP SETTLES (updateSmokeFrame -> FrameParams::fogFill): the fog's clock still to
-    // run (s) before the clipmap's cells keep their own fog. Set again when the fog comes into the clipmap, when its map
-    // starts and when new terrain data arrives (m_smokeFogRefill: setTerrainDataMap, recordSmokeGroundFog).
+    // The fog fills the clipmap while its map settles: the fog's remaining clock (s). Set again when the fog enters the
+    // clipmap, when its map starts, and on new terrain data (m_smokeFogRefill).
     float m_smokeFogFillLeft = 0.0f;
     bool m_smokeFogWasIn = false;
     bool m_smokeFogRefill = false;
     // "Smoke/Debug/Debug source": its world position, set on the frame the row turns on.
     glm::vec3 m_smokeDebugSourcePos{ 0.0f };
     bool m_smokeDebugSourceOn = false;
-    // THE BLASTS that are going on (Renderer::addSmokeBlast, any thread): updateSmokeFrame gives each one's share of the
-    // frame's step to the pipeline and drops it when its time is over.
+    // Blasts in progress (addSmokeBlast, any thread): updateSmokeFrame shares each one's step and drops it when over.
     struct SmokeBlastState
     {
         glm::vec3 pos{ 0.0f };
@@ -801,8 +751,7 @@ protected:
     ForceFieldPipeline m_forceFieldPipeline;
     ParticleState m_particles;
     ForceFieldState m_force;
-    // The emitter and query handles' calls (RenderParticleEmitter / RenderForceEmitter / RenderForceQuery: their API). The slot tables are lock-free
-    // (parallel entity spawning); the slot contracts (the KILL flag drain, retirement) live in ParticleState and ForceFieldState.
+    // Emitter and query handles' calls (their API). Slot tables are lock-free; slot contracts live in ParticleState and ForceFieldState.
     friend class RenderParticleEmitter;
     friend class RenderForceEmitter;
     friend class RenderForceQuery;
@@ -811,9 +760,7 @@ protected:
     BindlessTextures m_textures;
     PerWorker<oc::vector<DebugLinePipeline::LineVertex>> m_debugLineVerts; // per-worker CPU staging, drained into the mapped buffer in present()
 
-    // The settings the renderer reads (Globals::settings: registered by Settings, written by the TweakPanel and the
-    // setters of the API). References, so the many reads stay short; nothing here holds a copy. Bound in the
-    // constructor (RendererSettings.cpp): this interface sees only Settings.fwd.
+    // The settings the renderer reads, as references bound in the constructor (RendererSettings.cpp).
     SkyParams& m_skyParams;
     WindParams& m_windParams;
     ShadowParams& m_shadowParams;
@@ -824,19 +771,15 @@ protected:
     glm::dvec2 m_cloudWindOffset = glm::dvec2(0.0); // accumulated wind (m), wrapped by the weather period
     double m_cloudEvolveOffset = 0.0;              // accumulated detail drift (m), wrapped by the detail period
     double m_cloudVortexAngle = 0.0;               // the vortex bands' accumulated rotation (rad), wrapped by 2 pi
-    // THE FRAME'S BEAM LIGHTS (addLightInfo: lock-free claims, the first MAX_BEAM_COLUMNS; reset in beginFrame): the fog
-    // apply draws each one's glow in the air from u_present_beam* (vol_apply.fs.glsl keeps the same count).
+    // The frame's beam lights (addLightInfo, lock-free, reset in beginFrame), drawn by the fog apply; the count matches vol_apply.fs.glsl.
     static constexpr uint32 MAX_BEAM_COLUMNS = 32;
     RendererVKLayout::LightInfo m_beamLights[MAX_BEAM_COLUMNS]{};
     uint32 m_beamLightCount = 0;
-    // THE FRAME'S BEAM CARDS (addBeamCard: lock-free claims, the first BeamCardPipeline::MAX_CARDS; reset in beginFrame):
-    // the same glow, drawn per beam by the "Beam cards" scene stage (uploaded in present).
+    // The frame's beam cards (addBeamCard, reset in beginFrame), drawn by the "Beam cards" scene stage.
     RendererVKLayout::LightInfo m_beamCards[BeamCardPipeline::MAX_CARDS]{};
     uint32 m_beamCardCount = 0;
-    // THE CLOUD SHADOW MAP's cascades (buildUboClouds). A SNAPSHOT is one complete map: the clouds along one sun
-    // direction, on a horizontal grid that is fixed to the CLOUDS (noise space: world - the wind). The consumers read
-    // the FRONT one; the BACK one is rendered a tile per frame in the cascade's other layer and becomes the front when
-    // its last tile is in.
+    // Cloud shadow cascades (buildUboClouds). Consumers read the FRONT snapshot; the BACK one renders a tile per frame and
+    // becomes the front when its last tile is in.
     struct CloudShadowSnapshot
     {
         glm::dvec2 centre{ 0.0 };           // the map's middle in noise space (x, z), on a whole texel
@@ -884,8 +827,7 @@ protected:
     glm::vec3 m_cameraPos = glm::vec3(0.0f);
     glm::vec3 m_prevCameraPos = glm::vec3(0.0f);
     bool m_havePrevCameraPos = false;
-    // The focus of the last frame whose probe trace RAN (present() sets it). GI_NO_FOCUS = none yet: a window that far
-    // away holds no probe of the real one, so every probe is fresh (giProbeFresh).
+    // Focus of the last frame whose probe trace ran. GI_NO_FOCUS = none yet (every probe is fresh).
     static constexpr float GI_NO_FOCUS = -1.0e7f;
     glm::vec3 m_giTracedFocus = glm::vec3(GI_NO_FOCUS);
     float m_mipPixelScale = 0.0f; // viewportHeight / tan(fovY/2): projected diameter px = radius * scale / dist
@@ -897,8 +839,7 @@ protected:
     glm::ivec2 m_windowSize;
     const void* m_imguiDrawData = nullptr;
     oc::atomic<const void*> m_imguiPendingDrawData = nullptr;
-    // The editor previews, one per EPreviewTarget. Parked like the ImGui snapshot: the widget pass submits, updateImGuiTextures promotes on main, present
-    // records.
+    // Editor previews, one per EPreviewTarget: submitted from the widget pass, promoted on main, recorded in present.
     struct PreviewSlot
     {
         EntityPreviewFrame pending;
@@ -911,15 +852,12 @@ protected:
     std::mutex m_entityPreviewMutex;
     oc::array<PreviewSlot, PREVIEW_TARGET_COUNT> m_previews;
     Rect m_viewportRect = Rect();
-    // Render resolution (see updateRenderExtent): the render-size targets, their scale from the swapchain, and
-    // the scene's rect in them.
+    // Render resolution (updateRenderExtent): the render-size targets' scale and the scene's rect in them.
     glm::uvec2 m_renderExtent{ 0 };
     glm::vec2 m_renderScale{ 1.0f };
     Rect m_renderRect = Rect();
-    // The APPLIED "Post/DLSS" Mode: set only by updateRenderExtent, together with the sizes it implies. The tweak
-    // itself changes the moment the UI writes it, a frame or more before its onChange re-creates the targets and
-    // re-records - reading it live renders a frame with the new mode and the old sizes (NGX InvalidParameter), or
-    // executes the never-recorded DLSS secondary (device lost).
+    // The APPLIED DLSS mode, set only by updateRenderExtent with the sizes it implies. Reading the tweak live renders a frame
+    // with the new mode and the old sizes (NGX InvalidParameter).
     Streamline::DlssMode m_dlssMode = Streamline::DlssMode::Off;
     bool m_dlssReset = true; // the next DLSS evaluate starts without history
     bool m_dlssFailed = false; // logged once
@@ -937,14 +875,12 @@ protected:
     uint32 m_frameCounter = 0; // monotonic; rotates the GI probe ray/taa samples set each frame
 
     oc::vector<ObjectContainer*> m_objectContainers;
-    // The Renderer keeps the parallel CPU side tables (m_rt, m_instances) and reacts to a growth.
     SharedTable<RendererVKLayout::MeshInfo> m_meshInfos;
     SharedTable<RendererVKLayout::MaterialInfo> m_materials;
     SharedTable<RendererVKLayout::MeshInstanceOffset> m_instanceOffsets;
     oc::unordered_map<uint32, uint16> m_solidColorMaterials; // packed RGB8 -> material idx (tint cache; m_solidColorMutex)
     std::mutex m_solidColorMutex;                            // a NEW colour only (getOrCreateSolidColorMaterial)
-    // Its LOCK-FREE read side: an open-addressed mirror, (key + 1) << 16 | material idx per entry, 0 = empty.
-    // Written only under m_solidColorMutex after the map; a lookup that misses it takes the locked path.
+    // Lock-free read side: open-addressed, (key + 1) << 16 | material idx per entry, 0 = empty. Written under m_solidColorMutex.
     static constexpr uint32 SOLID_COLOR_TABLE_SIZE = 1024;
     oc::array<oc::atomic<uint64>, SOLID_COLOR_TABLE_SIZE> m_solidColorTable;
 
@@ -953,17 +889,12 @@ protected:
     FrameSubmission m_submission;   // lights / fog volumes / decals, and the light grid's GPU scratch
     MeshLodRegistry m_meshLods;     // the chains, the per-mesh mapping and the GPU selection buffers
     oc::array<uint32, RendererVKLayout::MAX_MESH_LODS> m_lodInstanceCounts{}; // stats snapshot of the GPU cull's per-level picks
-    // PARALLEL ENTITY SPAWNING: one coarse mutex over the registries the spawn/despawn path reaches that are
-    // not lock-free (the shared tables, LOD groups, skinned bundles, the solid-colour cache's miss). The hot
-    // per-entity allocators are lock-free instead: transform slots, LOD state ranges, emitter / query slots
-    // (SlotAlloc). RECURSIVE because spawnSkinnedNode / the rebased-offset fill hold it while calling the
-    // locked leaves. The parallel entity PASS never takes it.
+    // Parallel spawning: one coarse recursive mutex over the non-lock-free registries (spawnSkinnedNode holds it while
+    // calling the locked leaves). The hot per-entity allocators are lock-free; the entity pass never takes it.
     std::recursive_mutex m_spawnMutex;
 
-    // THE SUN'S CASCADES and the near grass cascade: ONE copy each, not one per frame slot. The GPU draws and reads them
-    // inside one frame (the lit passes, the fog and the GI trace: fragment and compute), the frames run in order on one
-    // queue, and the shadow pass's own dependency (ShadowMap's render pass) waits for every earlier fragment / compute read
-    // before it writes - the previous frame's included. A reader in ANOTHER stage must join that dependency.
+    // The sun's cascades and the near grass cascade: ONE copy each, not one per frame slot. A reader in ANOTHER stage must
+    // join the shadow pass's dependency.
     ShadowMap m_shadowMap;
     ShadowMap m_grassNearShadowMap; // the near grass cascade (one layer; GrassPipeline + ClutterPipeline cast into it)
 
@@ -981,13 +912,11 @@ protected:
 
         CommandBuffer primaryCommandBuffer; // the frame's work: its own batch, submitted before the acquire
         CommandBuffer presentCommandBuffer; // the swapchain pass alone: the batch that waits for the acquired image
-        // The static meshes' three phases (StaticMeshGraphicsPipeline::RecordPhase): the opaque draws, the voxel march
-        // pass's, and the late draws (the voxel lighting, the film, the sky, the transparent set).
+        // The static meshes' three phases (StaticMeshGraphicsPipeline::RecordPhase).
         CommandBuffer staticMeshCommandBuffer;
         CommandBuffer treeVoxelMarchCommandBuffer;
         CommandBuffer staticMeshLateCommandBuffer;
-        // One cached secondary per PHASE (desktop): the post-scene compute group interleaves them with the other passes'
-        // (recordPostSceneCompute). RTAO: the trace, the temporal pass, the blur; the clouds: the march, the temporal pass.
+        // One cached secondary per phase (desktop), interleaved by recordPostSceneCompute.
         oc::array<CommandBuffer, 3> aoCommandBuffers;
         CommandBuffer indirectCullCommandBuffer;
         CommandBuffer skinningCommandBuffer;

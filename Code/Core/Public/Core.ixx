@@ -7,17 +7,9 @@ module;
 export module Core;
 
 export import Core.Profiler;
-// Core.OcSTL is the ONE std seam: it owns every std header unit the engine imports, hands out the
-// oc:: vocabulary (containers, strings, views, smart pointers, atomics, algorithms) and re-exports
-// only the std facilities that have NO oc:: spelling -- mutex/thread/chrono/iostreams and friends.
-// The container headers are imported there PRIVATELY, but that is tidiness, not a wall: a header
-// unit re-exports its whole include closure, so <iostream> alone still drags std::vector into view.
-// oc:: is a convention the compiler cannot enforce -- code review is what keeps std:: containers out.
+// Core.OcSTL is the one std seam (see OcSTL.md). oc:: is a convention, not enforced by the compiler; review keeps std:: containers out.
 export import Core.OcSTL;
-export import Core.SmallVector; // oc::small_vector / oc::fixed_vector
-// The bit vocabulary, in place of <bit> (which OcSTL does not export): oc::popcnt / tzcnt / lzcnt /
-// bitWidth / bitCeil / bitCast / pdep / ... straight onto the /arch:AVX2 baseline instructions,
-// with none of the runtime CPU-support dispatch the std spellings carry.
+export import Core.SmallVector;
 export import Core.OcBit;
 
 export typedef signed char        int8;

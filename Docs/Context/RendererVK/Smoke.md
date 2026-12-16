@@ -7,7 +7,7 @@ SIMULATION that moves the smoke in it (sources, disturbers, explosions), THE SUN
 GROUND FOG (a fog layer on the terrain that the same march draws; its own doc). The settings are `Globals::settings.smoke` (`SmokeParams`,
 "Smoke").
 
-**Code:** `Pipeline/SmokePipeline.ixx` / `.cpp` (under `Code/RendererVK/Private/`), `RendererState::updateSmokeFrame` / `buildUboSmoke`;
+**Code:** `Code/RendererVK/Private/Pipeline/SmokePipeline.ixx` / `Code/RendererVK/Private/Pipeline/SmokePipeline.cpp` (under `Code/RendererVK/Private/`), `RendererState::updateSmokeFrame` / `buildUboSmoke`;
 `Assets/Shaders/Sky/`: `smoke_clipmap.inc.glsl`, `smoke_sim.cs.glsl`, `smoke_ground.cs.glsl`, `smoke_march.cs.glsl`, `smoke_apply.fs.glsl`,
 `smoke_shadow.cs.glsl` / `.inc.glsl`. Tweaks: "Smoke" (the march's rows), "Smoke/Clipmap", "Smoke/Simulation", "Smoke/Shadows",
 "Smoke/Debug".

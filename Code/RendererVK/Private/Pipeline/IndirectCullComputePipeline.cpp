@@ -34,8 +34,7 @@ void IndirectCullComputePipeline::initialize(uint32 maxMeshInstances, uint32 max
 
 void IndirectCullComputePipeline::resizeInstanceBuffers(uint32 maxMeshInstances)
 {
-    // One entry per DRAW SLOT (a bucket's firstInstance + its index): the LOD-expanded bucket total, which present() keeps
-    // within the instance capacity. The shadow cull writes its smaller records here first (it runs before).
+    // One entry per draw slot. present() keeps the LOD-expanded bucket total within the instance capacity.
     m_outMeshInstancesBuffer.initialize(maxMeshInstances * sizeof(RendererVKLayout::OutMeshInstance), // 6
         vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eTransferDst,
         vk::MemoryPropertyFlagBits::eDeviceLocal, false, "CullOutInstances");
@@ -51,16 +50,13 @@ void IndirectCullComputePipeline::resizeCommandBuffers(uint32 maxUniqueMeshes)
             usage, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "CullOutDraws");
         perFrame.outTransparentIndirectCommandBuffer.initialize(maxUniqueMeshes * sizeof(RendererVKLayout::IndirectDrawSequence), // 9
             usage, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "CullOutDrawsTransparent");
-        // The tessellated terrain's ground: same per-mesh-slot layout, drawn by plain indexed indirect draws (a
-        // tess pipeline cannot join the DGC execution set - its stages differ).
+        // Plain indexed indirect draws: a tess pipeline cannot join the DGC execution set.
         perFrame.outTerrainTessCommandBuffer.initialize(maxUniqueMeshes * sizeof(RendererVKLayout::IndirectDrawSequence), // 16
             usage, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "CullOutDrawsTerrainTess");
-        // The terrain film: its own list, drawn with plain indexed indirect draws BEFORE the transparent execute,
-        // so the ocean always blends over it (in the transparent sequence their order was undefined).
+        // Plain indirect draws, before the transparent execute, so the ocean blends over the film.
         perFrame.outTerrainFilmCommandBuffer.initialize(maxUniqueMeshes * sizeof(RendererVKLayout::IndirectDrawSequence), // 17
             usage, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "CullOutDrawsTerrainFilm");
-        // The trees' VOXEL tier (LitTreeVoxel): its fragment shader writes FragDepth, and every pipeline of a DGC execution
-        // set must match the set's first one in that - so its own list, drawn with plain indexed indirect draws.
+        // Plain indirect draws: LitTreeVoxel writes FragDepth, which every DGC execution set pipeline must match.
         perFrame.outTreeVoxelCommandBuffer.initialize(maxUniqueMeshes * sizeof(RendererVKLayout::IndirectDrawSequence), // 23
             usage, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "CullOutDrawsTreeVoxel");
     }
@@ -142,10 +138,6 @@ void IndirectCullComputePipeline::buildComputeLayout(ComputePipelineLayout& comp
         .descriptorCount = 1,
         .stageFlags = vk::ShaderStageFlagBits::eCompute
     });
-    // 11..13, 15 LOD selection: group idx / groups / state / stats (14 is free: the node bias is in the node states);
-    // 16 the tessellated terrain's ground sequences, 17 the terrain film's; 18, 19 last frame's node transforms + node
-    // states (the motion vectors); 20, 21, 22 the baked tree records' static pieces + types + this frame's visible-tree
-    // list (tree_cull.inc.glsl); 23 the trees' voxel-tier sequences.
     for (uint32 binding = 11; binding <= 23; ++binding)
     {
         if (binding == 14)
@@ -379,15 +371,13 @@ void IndirectCullComputePipeline::record(CommandBuffer& commandBuffer, uint32 fr
         },
     };
 
-    // Compute shader frustum cull and indirect command buffer generation
     vk::CommandBuffer vkCommandBuffer = commandBuffer.getCommandBuffer();
     {
         vk::DescriptorSet descriptorSet = recordParams.descriptorSet.getDescriptorSet();
         vkCommandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, m_computePipeline.getPipeline());
         commandBuffer.cmdUpdateDescriptorSets(m_computePipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, descriptorSet, computeDescriptorSetUpdateInfos);
         vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_computePipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
-        // Clear the full capacity (not just the live mesh count) so the recorded size never depends on
-        // how many meshes are registered - new meshes spawn without a re-record.
+        // Clear the full capacity, so the recorded size does not depend on the mesh count.
         vkCommandBuffer.fillBuffer(frameData.outIndirectCommandBuffer.getBuffer(), 0, vk::WholeSize, 0); // opaque
         vkCommandBuffer.fillBuffer(frameData.outTransparentIndirectCommandBuffer.getBuffer(), 0, vk::WholeSize, 0); // transparent
         vkCommandBuffer.fillBuffer(frameData.outTerrainTessCommandBuffer.getBuffer(), 0, vk::WholeSize, 0);

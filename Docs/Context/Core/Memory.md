@@ -3,8 +3,8 @@
 How every CPU allocation is attributed to a profile-scope path (`Core.MemoryTracker`), and the UI "Memory" panel that draws it as a
 treemap: live bytes, churn, and the VRAM view of every GPU allocation.
 
-**Code:** [MemoryTracker.ixx](../../../Code/Core/Public/MemoryTracker.ixx), `Code/Core/Private/MemoryTracker.cpp`,
-[Allocator.ixx](../../../Code/Core/Public/Allocator.ixx) (the hooks), `Code/UI/Private/MemoryPanel/`.
+**Code:** `Code/Core/Public/MemoryTracker.ixx`, `Code/Core/Private/MemoryTracker.cpp`,
+`Code/Core/Public/Allocator.ixx` (the hooks), `Code/UI/Private/MemoryPanel/`.
 
 **See also:** [CONTEXT.md](CONTEXT.md) (`Core.Allocator`: the hook contract), [OcSTL.md](OcSTL.md) (blocks have no header, over-aligned
 frees), [App's CommandLine.md](../App/CommandLine.md) (`--vram-dump`: the VRAM view as a text file, unattended).
@@ -61,7 +61,7 @@ live / self / churn / rate.
 ### Zoom and navigation
 
 Every node has a zoom `id` (the `MemScopeNode` pointer, or the VRAM path hash) and a `parent` index;
-the breadcrumb and tooltip path walk the parent indices. **`sortChildren` re-points the grandchildren's
+the breadcrumb and tooltip path walk the parent indices. Left-click zooms in, right-click zooms out one level. **`sortChildren` re-points the grandchildren's
 parent after each sibling sort.** The drawing reads `m_snapshotMetric`, not `m_metric`, because the
 header can switch the metric after this frame's snapshot was built.
 

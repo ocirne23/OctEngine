@@ -10,21 +10,14 @@ import Core.Transform;
 import File;
 import RendererVK;
 
-// The authored model: the bones (BoneModelRig) and the closed-form motion that moves them. Shared by
-// every instance of the template, immutable after finalize().
-// No keys, no sampled pose, no blend of poses: a LAYER is one phase + one weight (both per instance), a
-// TRACK is
-//   value = layerWeight * amplitude * sin(2 pi * (harmonic * layerPhase + trackPhase))
-// turned into a rotation about a fixed bone-local axis around the bind rotation, or a translation along
-// a fixed offset. A blend IS the weight.
-// The fixed four-limb walk is NOT here: HumanoidAnimatorComponent.
+// The bones and the closed-form motion that moves them (Components.md, SceneAnimator). Shared per template, immutable after finalize().
+// The fixed four-limb walk is HumanoidAnimatorComponent, not this.
 export struct SceneAnimRig : BoneModelRig
 {
     struct Layer
     {
         oc::string name;
-        // Stride layer (cyclesPerMetre > 0): the phase follows the DISTANCE moved - feet do not slide - and
-        // the weight follows the speed, 1 at fullSpeed. Else a timed layer: cyclesPerSecond at `weight`.
+        // Stride layer (cyclesPerMetre > 0): phase follows distance, weight follows speed. Else timed.
         float cyclesPerMetre = 0.0f;
         float fullSpeed = 1.0f;
         float cyclesPerSecond = 1.0f;
@@ -53,8 +46,7 @@ export struct SceneAnimRig : BoneModelRig
         bool bindRotIdentity = true;
     };
 
-    // The usual limb - ONE rotation track, no translation, identity bind rotation - does not become a
-    // Part: up to four of them are one SoA batch, evaluated in one SSE pass (the limb walk is one batch).
+    // Up to four single-rotation limbs (identity bind), evaluated in one SSE pass. Not a Part.
     struct SwingBatch
     {
         float halfAmplitude[4] = {};
@@ -70,8 +62,7 @@ export struct SceneAnimRig : BoneModelRig
         bool uniformLayer = true; // every lane reads the same layer + harmonic: broadcast, no gather
     };
 
-    // A limb walk: legs in opposite phase, each arm opposite to the leg on its side. An empty bone name
-    // leaves that limb out. bobBone (optional) moves up twice per cycle.
+    // An empty bone name leaves that limb out.
     struct WalkCycle
     {
         glm::vec3 axis = glm::vec3(0.0f, 0.0f, 1.0f);
@@ -90,13 +81,12 @@ export struct SceneAnimRig : BoneModelRig
     oc::vector<Part> parts; // what the batches do not cover
     oc::vector<Track> tracks;
 
-    // AUTHORING (World's parse): tracks name their bone; trackPhase in 0..1 cycles, harmonic 1 or 2.
+    // Authoring (World's parse): trackPhase in 0..1 cycles, harmonic 1 or 2.
     uint32 addLayer(const Layer& layer);
     void swing(uint32 layer, const oc::string& bone, const glm::vec3& axis, float angleRadians, float trackPhase = 0.0f, uint32 harmonic = 1);
     void bob(uint32 layer, const oc::string& bone, const glm::vec3& offset, float trackPhase = 0.0f, uint32 harmonic = 2);
     void walkCycle(uint32 layer, const WalkCycle& walk);
-    // After the bones and every track: resolves the bone names (an unknown one is a warning) and groups
-    // the tracks into `swingBatches` + `parts`.
+    // After the bones and every track: resolves bone names, groups tracks into swingBatches + parts.
     void finalize(const oc::string& ownerName);
 
     int32 findLayer(oc::string_view name) const;
@@ -107,28 +97,13 @@ private:
     oc::vector<Pending> m_pending;
 };
 
-// A rigid-part model inside ONE entity (see :BoneModel for what a bone is), moved by the GENERAL layer /
-// track motion above. The walk follows the distance this entity moves (or the distance a parent feeds
-// it). A tick that does not change the pose writes no bone, and a frame where neither the pose nor the
-// entity's world transform changed composes nothing: the bones are only submitted.
-// Culling is the ENTITY's: the bones ride its pass mask, and CullMode RootOnly measures them into the
-// tree bounds (addRestBounds). A bone model on a PerEntity entity with no Render of its own has a point
-// entry and is never culled - author RootOnly, or put it under a RootOnly root.
-//
-// PARKED. Nothing uses it now (the game units carry a HumanoidAnimatorComponent), so it holds NO component
-// id and NO type bit, and the Entity class does not know it: no create / destroy case, no update or place
-// call, no bounds, no prefab branch. The code is kept compiling so it does not rot. To bring it back:
-// an EComponentID + getId(), the Component.ixx table entries, the Entity.cpp create / destroy cases +
-// the update / place / addRestBounds calls, World::buildTemplate's `SceneAnimator` branch (the builder,
-// World::buildSceneAnimatorSpawnInfo, is still there), Prefab.cpp, the Entity Editor pass-through, the
-// natvis entry, GameUnitComponent's tintSubtree + tickModel, and the SIM LOD kind.
+// PARKED: no component id, no type bit, unknown to the Entity class. What it takes to restore: Components.md.
 export struct SceneAnimatorComponent
 {
     struct Bone
     {
         Transform local;     // the animated pose; starts at the rig's bind
-        Transform nodeLocal; // local x the render recipe's local transform: refreshed only when `local` changes,
-                             // so a flat rig places a bone with ONE compose
+        Transform nodeLocal; // local x the render's local transform; refreshed only when `local` changes
         RenderNode node;     // invalid = a pure joint
     };
 
@@ -137,34 +112,29 @@ export struct SceneAnimatorComponent
         float phase = 0.0f;         // 0..1
         float weight = 0.0f;
         float manualWeight = -1.0f; // >= 0 replaces the layer's own weight rule
-        float s[2] = {};            // sin / cos of harmonic 1 / 2 at `phase`: ONE trig pair per active layer
-        float c[2] = {};            // per tick, written by advance(), read by every track of the layer
+        float s[2] = {};            // sin / cos of harmonic 1 / 2 at `phase`, written by advance()
+        float c[2] = {};
     };
 
     const SceneAnimRig* rig = nullptr;
-    // Per rig bone / layer, sized at spawn. Inline for the usual rig: they sit in the entity's own
-    // allocation - no allocation per spawn, and the visit stays in the entity's memory.
+    // Inline in the entity's allocation for the usual rig.
     oc::small_vector<Bone, 6> bones;
     oc::small_vector<LayerState, 2> layers;
-    // >= 0: the PARENT drives (feed(), before this entity's visit): it gives the distance (metres, parent
-    // space) - a model child does not move in its parent - AND the delta of its own tick. A covered model
-    // child has no spatial entry, so the World hands it the full frame delta every frame; the animator
-    // must follow its parent's SIM LOD cadence instead, and does nothing on a frame with no feed.
+    // >= 0: the PARENT drives (feed()); a covered model child follows its parent's SIM LOD cadence.
     float drivenDistance = -1.0f;
     float drivenDelta = 0.0f;
-    glm::vec3 lastPos = glm::vec3(0.0f); // self-driven: the own movement is measured
+    glm::vec3 lastPos = glm::vec3(0.0f); // self-driven: last position
     Transform placedWorld;               // the entity world transform of the last place()
     bool hasLastPos = false;
     bool placeDirty = true; // a bone's local changed since the last place()
     bool enabled = true;
-    // A timed layer moves a standing model, so the general animator never reports a rest pose: a parent
-    // feeds it every tick. (The HumanoidAnimator's is a real flag.)
+    // A timed layer moves a standing model, so there is no rest pose: a parent feeds it every tick.
     static constexpr bool atRest = false;
 
     struct SpawnInfo
     {
         oc::shared_ptr<const SceneAnimRig> rig;
-        AssetNode source; // the authored "Component SceneAnimator" node: the recipe IS the serialization
+        AssetNode source;
         bool enabled = true;
     };
 
@@ -179,7 +149,7 @@ export struct SceneAnimatorComponent
     void setLayerWeight(uint32 layer, float weight) { if (layer < layers.size()) layers[layer].manualWeight = weight; }
     int32 findLayer(oc::string_view name) const { return rig ? rig->findLayer(name) : -1; }
 
-    // Once per parent tick, also with 0 metres: a standing unit's swing still has to fade out.
+    // Once per parent tick, also with 0 metres (the swing fades out).
     void feed(float metres, float deltaSeconds)
     {
         drivenDistance = glm::max(drivenDistance, 0.0f) + metres;
@@ -187,15 +157,13 @@ export struct SceneAnimatorComponent
     }
 
 private:
-    // FALSE = no tick this frame. Else deltaSeconds is the tick's delta and outDistance the planar distance
-    // moved, in the entity's LOCAL units (so a scaled model keeps its gait).
+    // FALSE = no tick this frame. outDistance is in the entity's LOCAL units.
     bool beginTick(const Entity& entity, float& deltaSeconds, float& outDistance);
-    // Phases + weights, one tick (distance in the entity's local units). FALSE = the pose is the same as
-    // after the last tick: no evaluation, no write.
+    // Phases and weights for one tick. FALSE = pose unchanged: no evaluation, no write.
     bool advance(float deltaSeconds, float distance);
-    // In place, and only the channels the part's tracks move.
+    // In place, only the channels the part's tracks move.
     void evaluate(const SceneAnimRig::Part& part, Transform& local) const;
-    void evaluateSwings(const SceneAnimRig::SwingBatch& batch); // four limb quaternions in one SSE pass
+    void evaluateSwings(const SceneAnimRig::SwingBatch& batch);
     void refreshNodeLocal(uint32 boneIdx);
 };
 

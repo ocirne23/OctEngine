@@ -6,8 +6,8 @@ Water on the ground: the wetness clipmap, the water film (rain puddles, the swas
 ground's darkening, gloss, drying islands and glints. Plus the rain occlusion map, the ray-traced shelter that stops rain and snow
 particles under roofs and trees.
 
-**Code:** `Pipeline/TerrainWetnessPipeline.ixx` / `.cpp`, `Pipeline/RainOcclusionPipeline.ixx` / `.cpp`, `Data/TerrainResources.cpp`
-(`advanceWetness`), `Pipeline/StaticMeshGraphicsPipeline.cpp` (the overlay draw), under `Code/RendererVK/Private/`;
+**Code:** `Code/RendererVK/Private/Pipeline/TerrainWetnessPipeline.ixx` / `Code/RendererVK/Private/Pipeline/TerrainWetnessPipeline.cpp`, `Code/RendererVK/Private/Pipeline/RainOcclusionPipeline.ixx` / `Code/RendererVK/Private/Pipeline/RainOcclusionPipeline.cpp`, `Code/RendererVK/Private/Data/TerrainResources.cpp`
+(`advanceWetness`), `Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.cpp` (the overlay draw), under `Code/RendererVK/Private/`;
 `Assets/Shaders/Terrain/`: `terrain_wetness.cs.glsl` / `.inc.glsl`, `terrain_film.fs.glsl`, `terrain_common.inc.glsl`,
 `instanced_indirect_terrain.vs.glsl` / `.fs.glsl`; `Assets/Shaders/Sky/rain_occlusion.cs.glsl`. Tweaks: "Terrain/Water", "Particles/Rain
 occlusion".

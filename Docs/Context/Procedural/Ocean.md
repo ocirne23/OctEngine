@@ -5,7 +5,7 @@
 The sea: its scale, the water mesh around the camera (the clipmap and its culled sectors), the shore, the height that bodies float on
 (buoyancy) and the wind that drives the waves. `OceanGenerator` is the CPU side of the FFT/Tessendorf water; "Ocean*" tweaks.
 
-**Code:** `Code/Procedural/Private/OceanGenerator.ixx/.cpp`, `Settings.Ocean` (`Code/Settings/Public/Ocean.ixx`),
+**Code:** `Code/Procedural/Private/OceanGenerator.ixx` / `Code/Procedural/Private/OceanGenerator.cpp`, `Settings.Ocean` (`Code/Settings/Public/Ocean.ixx`),
 `Assets/Shaders/Ocean/` (`instanced_indirect_ocean.vs.glsl`, `ocean_wave.inc.glsl`, `ocean_spectrum.cs.glsl`, `ocean_fft.cs.glsl`,
 `ocean_spray.cs.glsl`), `OceanSimulationPipeline` (RendererVK). Tweaks "Ocean", "Ocean/Waves", "Ocean/Shore".
 
@@ -152,6 +152,9 @@ shore's surface weight, plus the swash backflow. ~2 frames latent — invisible 
 > **The shader is what you see, the mirror is what floats on it. Changing either without the other is a silent bug** — bodies sink through
 > drawn waves, or float on dry sand. (The one part of the drawn surface that is not in the mirror, on purpose: the wake field,
 > [OceanWake.md](OceanWake.md).)
+
+Known omissions in the mirror: the ring-matched vertex mip (the readback has one fixed band limit, so the physics surface lacks the finest
+detail) and the flow rotation (disabled in the shader; if `OCEAN_FLOW_SAMPLE_ROTATION` returns, it must return here too).
 
 It returns `-FLT_MAX` where there is no water: ocean disabled, readback not primed, or land beyond the swash run-up band. **Inside that
 band it returns the live tongue surface, which SINKS BELOW the terrain as the wave recedes — so bodies beach themselves**, and callers

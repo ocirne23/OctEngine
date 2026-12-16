@@ -13,8 +13,7 @@ import :PackFile;
 
 namespace
 {
-    // Copies at least this big go through ReadFile instead of memcpy from the mapping: one IO request for the
-    // whole range instead of a page fault per mapped page.
+    // Copies at least this big go through ReadFile: one IO request instead of a page fault per mapped page.
     constexpr uint64 LARGE_COPY_BYTES = 64 * 1024;
 
     template<typename T>

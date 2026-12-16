@@ -30,14 +30,11 @@ import :ShaderDatabase;
 //*********************************************************
 
 
-//*********************************************************
-// Implements GPU crash dump tracking using the Nsight
-// Aftermath API.
-//
+// GPU crash dump tracking through the Nsight Aftermath API (see CONTEXT.md, GPU crash dumps).
 export class GpuCrashTracker
 {
 public:
-    // keep four frames worth of marker history
+    // Four frames of app-managed marker history.
     const static unsigned int c_markerFrameHistory = 4;
     typedef oc::array<oc::map<uint64_t, oc::string>, c_markerFrameHistory> MarkerMap;
 
@@ -45,133 +42,82 @@ public:
     GpuCrashTracker(const MarkerMap& markerMap);
     ~GpuCrashTracker();
 
-    // Initialize the GPU crash dump tracker.
     void Initialize(bool applicationUsesStrippedShaders);
 
-    // Set the process command line for inclusion in crash dump descriptions.
-    // May be called before Initialize(); value is cached and used in OnDescription.
+    // Command line for the crash dump description; may be set before Initialize().
     void SetCommandLine(const oc::string& commandLine) { m_commandLine = commandLine; }
 
 private:
 
-    //*********************************************************
-    // Callback handlers for GPU crash dumps and related data.
-    //
-
-    // Handler for GPU crash dump callbacks.
     void OnCrashDump(const void* pGpuCrashDump, const uint32_t gpuCrashDumpSize);
-
-    // Handler for shader debug information callbacks.
     void OnShaderDebugInfo(const void* pShaderDebugInfo, const uint32_t shaderDebugInfoSize);
-
-    // Handler for GPU crash dump description callbacks.
     void OnDescription(PFN_GFSDK_Aftermath_AddGpuCrashDumpDescription addDescription);
-
-    // Handler for app-managed marker resolve callback
     void OnResolveMarker(const void* pMarkerData, const uint32_t markerDataSize, PFN_GFSDK_Aftermath_ResolveMarker resolveMarker);
 
-    //*********************************************************
-    // Helpers for writing a GPU crash dump and debug information
-    // data to files.
-    //
-
-    // Helper for writing a GPU crash dump to a file.
     void WriteGpuCrashDumpToFile(const void* pGpuCrashDump, const uint32_t gpuCrashDumpSize);
-    // ONE archive per crash, Local/GpuCrash-<base>.zip (Linux: .tar.gz): the dump, its .json, the log so far, the driver's
-    // shader-*.nvdbg and Local/CrashShaders - all a look at the crash on another PC needs. Through the system's tar; once it
-    // is written, those loose files are removed (a failed tar keeps them).
     void writeCrashArchive(const oc::string& baseFileName);
-
-    // Helper for writing shader debug information to a file
     void WriteShaderDebugInformationToFile(
         GFSDK_Aftermath_ShaderDebugInfoIdentifier identifier,
         const void* pShaderDebugInfo,
         const uint32_t shaderDebugInfoSize);
 
-    //*********************************************************
-    // Helpers for decoding GPU crash dump to JSON.
-    //
-
-    // Handler for shader debug info lookup callbacks.
     void OnShaderDebugInfoLookup(
         const GFSDK_Aftermath_ShaderDebugInfoIdentifier& identifier,
         PFN_GFSDK_Aftermath_SetData setShaderDebugInfo) const;
 
-    // Handler for shader lookup callbacks.
     void OnShaderLookup(
         const GFSDK_Aftermath_ShaderBinaryHash& shaderHash,
         PFN_GFSDK_Aftermath_SetData setShaderBinary) const;
 
-    // Handler for shader source debug info lookup callbacks.
     void OnShaderSourceDebugInfoLookup(
         const GFSDK_Aftermath_ShaderDebugName& shaderDebugName,
         PFN_GFSDK_Aftermath_SetData setShaderBinary) const;
 
-    //*********************************************************
-    // Static callback wrappers.
-    //
-
-    // GPU crash dump callback.
+    // Static Aftermath callback wrappers (pUserData is this).
     static void GpuCrashDumpCallback(
         const void* pGpuCrashDump,
         const uint32_t gpuCrashDumpSize,
         void* pUserData);
 
-    // Shader debug information callback.
     static void ShaderDebugInfoCallback(
         const void* pShaderDebugInfo,
         const uint32_t shaderDebugInfoSize,
         void* pUserData);
 
-    // GPU crash dump description callback.
     static void CrashDumpDescriptionCallback(
         PFN_GFSDK_Aftermath_AddGpuCrashDumpDescription addDescription,
         void* pUserData);
 
-    // App-managed marker resolve callback
     static void ResolveMarkerCallback(
         const void* pMarkerData,
         const uint32_t markerDataSize,
         void* pUserData,
         PFN_GFSDK_Aftermath_ResolveMarker resolveMarker);
 
-    // Shader debug information lookup callback.
     static void ShaderDebugInfoLookupCallback(
         const GFSDK_Aftermath_ShaderDebugInfoIdentifier* pIdentifier,
         PFN_GFSDK_Aftermath_SetData setShaderDebugInfo,
         void* pUserData);
 
-    // Shader lookup callback.
     static void ShaderLookupCallback(
         const GFSDK_Aftermath_ShaderBinaryHash* pShaderHash,
         PFN_GFSDK_Aftermath_SetData setShaderBinary,
         void* pUserData);
 
-    // Shader source debug info lookup callback.
     static void ShaderSourceDebugInfoLookupCallback(
         const GFSDK_Aftermath_ShaderDebugName* pShaderDebugName,
         PFN_GFSDK_Aftermath_SetData setShaderBinary,
         void* pUserData);
 
-    //*********************************************************
-    // GPU crash tracker state.
-    //
-
-    // Is the GPU crash dump tracker initialized?
     bool m_initialized;
 
-    // For thread-safe access of GPU crash tracker state.
-    mutable std::mutex m_mutex;
+    mutable std::mutex m_mutex; // guards m_shaderDebugInfo
 
-    // List of Shader Debug Information by ShaderDebugInfoIdentifier.
     oc::map<GFSDK_Aftermath_ShaderDebugInfoIdentifier, oc::vector<uint8_t>> m_shaderDebugInfo;
 
-    // The mock shader database.
     ShaderDatabase m_shaderDatabase;
 
-    // App-managed marker tracking
     const MarkerMap& m_markerMap;
 
-    // Optional: command line string for crash dump description
     oc::string m_commandLine;
 };

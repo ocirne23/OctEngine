@@ -4,7 +4,7 @@ The sandbox world's land ownership map (whose land each cell is, and its tint), 
 lightning, and the fog at a wave's spawn site. All of it is sandbox world only. Read [CONTEXT.md](CONTEXT.md) and
 [Modes.md](Modes.md) first.
 
-**Code:** `Code/Game/Private/Faction.ixx`, `Faction.cpp`, `MatchCoop.cpp` (`tickFaction`, `tickOutposts`, `tickLightning`,
+**Code:** `Code/Game/Private/Faction.ixx`, `Code/Game/Private/Faction.cpp`, `Code/Game/Private/MatchCoop.cpp` (`tickFaction`, `tickOutposts`, `tickLightning`,
 `tickFogEffects`); tweaks "Game/Faction", "Game/Enemy outposts", "Game/Lightning", "Game/Fog".
 
 **See also:** [CoopWaves.md](CoopWaves.md) (a wave spawns on enemy land; the weather), [CoopLight.md](CoopLight.md) (the night, the beacon),

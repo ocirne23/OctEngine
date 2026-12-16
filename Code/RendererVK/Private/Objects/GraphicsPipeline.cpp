@@ -6,8 +6,7 @@ import :Device;
 import :Shader;
 import :RenderPass;
 
-// Width of every rasterized line: the debug-line pass (line topology) and the wireframe variants
-// (eLine polygon mode). Needs the wideLines device feature, enabled in Device.cpp.
+// Width of every rasterized line (debug lines, wireframe). Needs the wideLines feature.
 static constexpr float LINE_WIDTH = 3.0f;
 
 static bool rasterizesLines(vk::PrimitiveTopology topology, vk::PolygonMode polygonMode)
@@ -19,15 +18,13 @@ static bool rasterizesLines(vk::PrimitiveTopology topology, vk::PolygonMode poly
         || topology == vk::PrimitiveTopology::eLineStripWithAdjacency;
 }
 
-// The fragment shader's file name (it names the pass - the vertex shader is often a shared one like
-// composite.vs.glsl); a depth-only pass without a fragment shader takes its vertex shader.
+// The fragment shader's file name names the pass; a depth-only pass takes its vertex shader.
 static oc::string pipelineDebugName(const ShaderSource& vs, const ShaderSource& fs)
 {
     return Shader::debugName(fs.text.empty() ? vs.debugFilePath : fs.debugFilePath);
 }
 
-// The stages createPipelines compiles, in its order, and whether it hands each its push block (the variant overrides
-// get none).
+// The stages createPipelines compiles, in order, and which get the push block (variant overrides get none).
 template<typename F>
 static void forEachStage(const GraphicsPipelineLayout& layout, F&& fn)
 {
@@ -291,10 +288,6 @@ bool GraphicsPipeline::createPipelines(vk::RenderPass renderPass, GraphicsPipeli
         .depthCompareOp = layout.depthCompareOp,
         .depthBoundsTestEnable = vk::False,
         .stencilTestEnable = vk::False,
-        //	.front = stencilOpState,
-        //	.back = stencilOpState,
-        //	.minDepthBounds = 0.0f,
-        //	.maxDepthBounds = 0.0f,
     };
 
     vk::ColorComponentFlags colorComponentFlags = vk::FlagTraits<vk::ColorComponentFlagBits>::allFlags;
@@ -355,8 +348,7 @@ bool GraphicsPipeline::createPipelines(vk::RenderPass renderPass, GraphicsPipeli
     {
         .pNext = &pipelineFlags2,
         .flags = {},
-        // Depth-only passes may still carry a fragment shader (e.g. alpha-masked shadow discard); they
-        // simply write no color attachments.
+        // A depth-only pass may still carry a fragment shader (alpha-masked shadow discard) and writes no colour.
         .stageCount = fsSlot + (hasFS ? 1u : 0u),
         .pStages = pipelineShaderStageCreateInfos.data(),
         .pVertexInputState = &pipelineVertexInputStateCreateInfo,
@@ -456,9 +448,7 @@ bool GraphicsPipeline::createPipelines(vk::RenderPass renderPass, GraphicsPipeli
         pipelineDepthStencilStateCreateInfo.depthCompareOp = variant.depthGreaterOrEqual ? vk::CompareOp::eGreaterOrEqual : layout.depthCompareOp;
         vk::PipelineColorBlendAttachmentState& colorBlend = blendAttachments[0];
         colorBlend.blendEnable = variant.blendEnable ? vk::True : vk::False;
-        // A blended variant KEEPS the dst alpha (the opaque surface behind it owns the scene colour's
-        // alpha = TAA's ocean flag; a near-zero material alpha must not read as ocean), unless it composites
-        // the alpha itself (dualSourceAlpha: the ocean's edge).
+        // A blended variant keeps the dst alpha (TAA's ocean flag), unless it composites the alpha (dualSourceAlpha).
         const bool blendsAlpha = variant.dualSourceBlend && variant.dualSourceAlpha;
         colorBlend.colorWriteMask = variant.blendEnable && !blendsAlpha
             ? colorComponentFlags & ~vk::ColorComponentFlags(vk::ColorComponentFlagBits::eA) : colorComponentFlags;
@@ -468,8 +458,7 @@ bool GraphicsPipeline::createPipelines(vk::RenderPass renderPass, GraphicsPipeli
         pipelineRasterizationStateCreateInfo.cullMode = variant.cullMode;
         if (variant.blendEnable)
         {
-            // Standard "over" alpha blending: src.rgb*src.a + dst.rgb*(1-src.a), keep dst alpha. Dual-source:
-            // src0.rgb + dst.rgb*src1.rgb (see PipelineVariant::dualSourceBlend).
+            // Over: src.rgb*src.a + dst.rgb*(1-src.a). Dual-source: src0 + dst * src1 (PipelineVariant::dualSourceBlend).
             colorBlend.srcColorBlendFactor = variant.dualSourceBlend ? vk::BlendFactor::eOne : vk::BlendFactor::eSrcAlpha;
             colorBlend.dstColorBlendFactor = variant.dualSourceBlend ? vk::BlendFactor::eSrc1Color : vk::BlendFactor::eOneMinusSrcAlpha;
             colorBlend.colorBlendOp = vk::BlendOp::eAdd;

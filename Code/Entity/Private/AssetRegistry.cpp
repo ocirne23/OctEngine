@@ -58,7 +58,7 @@ void AssetRegistryState::scanDirectory(const oc::string& rootDir)
     ProfileScope scope("AssetRegistry::scanDirectory", EProfileCategory::Entity);
     clear();
 
-    // Startup asset scan: main thread by design (nothing can spawn before it finishes).
+    // Main thread only: nothing spawns before the scan ends.
     const FileSystem::AllowMainThreadIO allowIo;
     oc::vector<FileSystem::DirEntry> entries;
     if (!FileSystem::listDirectoryRecursive(rootDir, entries))
@@ -73,7 +73,7 @@ void AssetRegistryState::scanDirectory(const oc::string& rootDir)
             continue;
         if (iequals(entry.extension, ".clip"))
         {
-            // Named by the file, read only when a clip set needs it: a clip of keys is too big to parse at startup for its name.
+            // Named by its stem, not parsed here.
             const oc::string relativePath = FileSystem::relativePath(entry.path);
             const oc::string path = relativePath.empty() ? entry.path : relativePath;
             if (!m_clipFiles.try_emplace(FileSystem::stem(path), path).second)

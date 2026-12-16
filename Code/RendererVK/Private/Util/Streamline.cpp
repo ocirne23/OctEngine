@@ -30,11 +30,7 @@ import :Streamline;
 #ifndef _MSC_VER
 import :Device;
 
-// Linux: NVIDIA ships Streamline for Windows only. DLSS goes through the NGX SDK itself, in libocngx.so next to the
-// executable (Linux/Include/ocngx.h: a GCC-built C shim, because the SDK needs libstdc++). NGX needs no swapchain
-// proxies and no queues of its own: the swapchain calls go straight to the device, and the upscale is recorded into the
-// frame's command buffer. Without the library, on another GPU or an old driver, every call behaves as the Windows build
-// does without sl.interposer.dll.
+// Linux: DLSS goes through the NGX SDK in libocngx.so (Linux/Include/ocngx.h). No swapchain proxies or queues of its own.
 namespace
 {
     struct Ngx
@@ -101,7 +97,7 @@ namespace
             .aspectMask = (uint32_t)static_cast<VkImageAspectFlags>(image.aspect) };
     }
 
-    // The previous frames may still be reading the feature's resources: it is only replaced or freed on an idle queue.
+    // Earlier frames may still read the feature's resources: replace or free it only on an idle queue.
     void releaseFeature()
     {
         if (g_applied.mode < 0)
@@ -313,8 +309,7 @@ void Streamline::freeDlss()
 
 namespace
 {
-    // Every entry point is a pointer, resolved from sl.interposer.dll (core API) or through
-    // slGetFeatureFunction (the DLSS plugin) - nothing links the interposer.
+    // Every entry point is a pointer: from sl.interposer.dll, or through slGetFeatureFunction (the DLSS plugin).
     struct Api
     {
         HMODULE module = nullptr;
@@ -358,8 +353,7 @@ namespace
 
     constexpr const char* PROJECT_ID = "5c0b6e1a-8f42-4d7e-9a31-b7d2e4c8f615";
 
-    // SL's ERRORS go to the engine log in every configuration (there is no sl.log: Streamline::load passes no log dir);
-    // its warnings in Debug only (it repeats some every frame).
+    // SL errors always reach the engine log; its warnings in Debug only (it repeats some every frame).
     void logMessage(sl::LogType type, const char* msg)
     {
         if (type == sl::LogType::eInfo)
@@ -394,8 +388,7 @@ namespace
         return evaluateFailed(oc::format("Streamline: {} failed (sl::Result {})", call, (int)result));
     }
 
-    // The inputs a FAILED evaluate had (SL re-creates the NGX feature on every evaluate while it fails): not tried again
-    // until one of them changes.
+    // After a failed evaluate, its inputs are not retried until one changes (SL re-creates the NGX feature on each try).
     struct EvaluateKey
     {
         int mode = -1;
@@ -536,9 +529,7 @@ bool Streamline::load(const oc::string& logDir, bool verbose)
     pref.pathsToPlugins = pluginPaths;
     pref.numPathsToPlugins = 1;
     pref.logMessageCallback = &logMessage;
-    // Manual hooking: SL sees only the five swapchain calls (Streamline::createSwapchain ...), never the rest
-    // of the API. No OTA: the DLSS model is the nvngx_dlss.dll shipped next to the exe, never a download.
-    // Frame-based tagging: evaluateDlss tags with slSetTagForFrame (per frame token), which SL rejects without it.
+    // SL sees only the five swapchain calls. The DLSS model is the nvngx_dlss.dll next to the exe, never a download.
     pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseManualHooking
         | sl::PreferenceFlags::eUseFrameBasedResourceTagging;
     pref.featuresToLoad = features;

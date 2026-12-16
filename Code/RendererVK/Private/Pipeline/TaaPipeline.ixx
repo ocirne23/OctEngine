@@ -9,12 +9,7 @@ import :ComputePipeline;
 import :DescriptorSet;
 import :Layout;
 
-// Temporal anti-aliasing resolve. A single full-resolution compute pass per frame reprojects last frame's
-// resolved colour (history) into the current frame via the depth buffer + u_prevMvp, clamps it to the local
-// neighbourhood, and blends. The output doubles as the displayed image and next frame's history, so the
-// resolved images are ping-ponged per frame-in-flight (like the RTAO accumulation / GI grid); DLSS writes
-// one image instead (frameSlots 1: no history here). Images stay in
-// GENERAL (storage written, then sampled by the composite pass), matching the RTAO convention.
+// TAA resolve: one full-resolution compute pass. Ping-ponged images per frame slot; DLSS writes one image instead. Rules: PostProcess.md.
 export class TaaPipeline final
 {
 public:
@@ -22,9 +17,7 @@ public:
     ~TaaPipeline();
     TaaPipeline(const TaaPipeline&) = delete;
 
-    // viewCount > 1 (VR) keeps a separate resolved image + history per eye (record() takes the eye index).
-    // frameSlots: NUM_FRAMES_IN_FLIGHT for TAA (last frame's image is the history), 1 for DLSS (it keeps its own history,
-    // and the external-write barrier orders the next frame's write after this frame's reads).
+    // viewCount > 1 (VR): a resolved image and history per eye. frameSlots: NUM_FRAMES_IN_FLIGHT for TAA, 1 for DLSS.
     void initialize(uint32 width, uint32 height, uint32 viewCount, uint32 frameSlots);
     void recreateImages(uint32 width, uint32 height, uint32 frameSlots);
     uint32 getFrameSlots() const { return m_frameSlots; }
@@ -39,8 +32,7 @@ public:
         vk::ImageView prevSceneDepthView;    // last frame's scene depth (SCENE_DEPTH_SAMPLED_LAYOUT)
         vk::Sampler   sceneDepthSampler;
         vk::ImageView motionView;            // this frame's motion target (SHADER_READ_ONLY), read with the depth sampler
-        // The fused motion blur (MotionBlurPipeline): this pass writes its velocity + sub-tiles. Always bound. The
-        // feedbacks and the blur's tweaks ride the frame UBO (u_post).
+        // Fused motion blur: this pass writes its velocity and sub-tiles. Always bound.
         vk::ImageView mbVelocityView;
         vk::ImageView mbSubTileView;
         bool  mbEnabled = false;
@@ -53,9 +45,7 @@ public:
     uint32 getWidth() const  { return m_width; }
     uint32 getHeight() const { return m_height; }
 
-    // DLSS (desktop) writes the resolved image instead of record(), so everything downstream stays the same.
-    // begin: last frame's reads -> the external write (GENERAL; a compute store or a copy); end: the write ->
-    // the post reads. TRANSFER_DST: DLSS's copy when the viewport does not start at (0, 0).
+    // DLSS writes the resolved image instead of record(); the barriers around it are in the DLSS path.
     static constexpr vk::Format RESOLVED_FORMAT = vk::Format::eR16G16B16A16Sfloat;
     static constexpr vk::ImageUsageFlags RESOLVED_USAGE = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst;
     vk::Image getResolvedImage(uint32 frameIdx) const { return m_resolved.image[slot(frameIdx, 0)]; }

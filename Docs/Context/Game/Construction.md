@@ -4,7 +4,7 @@ How a structure comes to stand: blueprints and build progress, rubble, where the
 health per type, the 2 m placement grid with its ground / slope / water / overlap tests, the ghost, and the buildings' models.
 
 **Code:** `Code/Game/Private/StructuresPlacement.cpp` (`placeStructure`, `cellsFree`, `groundFit`, `actorInFootprint`),
-`StructuresEconomy.cpp` (`investMaterials`, `setRubble`, `tickConstructors`, `applyStructureTint`), `MatchInput.cpp` (`computeAim`, the
+`Code/Game/Private/StructuresEconomy.cpp` (`investMaterials`, `setRubble`, `tickConstructors`, `applyStructureTint`), `Code/Game/Private/MatchInput.cpp` (`computeAim`, the
 ghost). Tweaks: "Game/Construction", "Game/Structures" ("Constructor ...", "Rubble ..."), "Game/Health", "Game/Economy" (costs, "Place
 range").
 
@@ -162,6 +162,8 @@ corners, edge midpoints, center — and refuses:
 
 * `outY` — set on refusals too, so a red ghost stands on the ground — is the LOWEST sample for a building (the box sinks into the high
   side, it never floats over the low one) and the center for a cable piece. The structure spawns at `outY + spawnHeightOf`.
+* `groundHeightAt(x, z, fallback, coarse)`: with no collider under it, a SPAWN height may fall back to the coarse terrain
+  height (`setGroundSource`); a building's ground never does.
 * **The MP seam:** `GqP` carries the client's ground height; when the SERVER has no collider there (`NoGround` — the client builds far from
   the server's camera), that height stands.
 * On the flat maps the ground is the y = 0 plane and every test passes. Debug rings and routes draw at `structureGroundPos` / the terrain

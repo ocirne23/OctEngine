@@ -6,7 +6,7 @@ The streaming of the terrain mesh around the camera: the quadtree of nodes and i
 and the render push, the vegetation and grass that stand on the nodes, crack-free edges between LODs, and THE world datum (sea level, the climate
 maps).
 
-**Code:** `Code/Procedural/Private/TerrainStreamer.ixx` / `.cpp`, `TerrainGenerator.ixx` / `.cpp` (`generateChunk`), `TerrainChunk.ixx`. Shader
+**Code:** `Code/Procedural/Private/TerrainStreamer.ixx` / `Code/Procedural/Private/TerrainStreamer.cpp`, `Code/Procedural/Private/TerrainGenerator.ixx` / `Code/Procedural/Private/TerrainGenerator.cpp` (`generateChunk`), `Code/Procedural/Private/TerrainChunk.ixx`. Shader
 side: `Assets/Shaders/Terrain/instanced_indirect_terrain.vs.glsl`. Tweaks: "Terrain" (`Settings.Terrain`).
 
 **See also:**

@@ -6,7 +6,7 @@ shaft haze).
 
 **Code:** `Assets/Shaders/Sky/cloud_march.cs.glsl`, `cloud_raymarch.inc.glsl`, `cloud_temporal.cs.glsl`,
 `cloud_upsample.inc.glsl`, `cloud_apply.fs.glsl`, `vol_apply.fs.glsl`, `vol_scatter.cs.glsl`, `vol_fog.inc.glsl`;
-`Code/RendererVK/Private/Pipeline/CloudPipeline.cpp`, `VolumetricFogPipeline.cpp`. Tweaks: "Sky/Clouds/Quality",
+`Code/RendererVK/Private/Pipeline/CloudPipeline.cpp`, `Code/RendererVK/Private/Pipeline/VolumetricFogPipeline.cpp`. Tweaks: "Sky/Clouds/Quality",
 "Sky/Clouds/Lighting", "Fog/Sun scatter", "Fog/Shaft haze".
 
 **See also:** [Clouds.md](Clouds.md) (the density model, the defines, **the register rules**, the debug mode; read it

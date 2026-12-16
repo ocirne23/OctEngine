@@ -4,19 +4,9 @@ import Core;
 import Core.glm;
 import :VK;
 
-// NVIDIA Streamline (DLSS Super Resolution), MANUAL HOOKING. sl.interposer.dll is resolved at runtime,
-// never linked (the Aftermath pattern): without the DLLs, on a non-NVIDIA GPU or when the signature check
-// fails, every call below is a no-op or the plain Vulkan path and App.exe runs as before.
-//
-// Order (Renderer::initDeviceAndSwapchain):
-//   load()              BEFORE the Vulkan instance: verify + load the interposer, slInit, read the DLSS
-//                       requirements (extensions, 1.2/1.3 features, extra queues)
-//   append*/merge*      the instance / device creation add what DLSS asks for
-//   onDeviceCreated()   slSetVulkanInfo, the swapchain proxies, the DLSS support check
-//   shutdown()          Device::destroy, BEFORE the device goes (slShutdown)
-//
-// The five swapchain calls go through the SL proxies whenever SL is loaded (the manual hooking contract:
-// SL's presentCommon must run every frame), see the swapchain wrappers below.
+// NVIDIA Streamline (DLSS), MANUAL HOOKING. sl.interposer.dll is resolved at runtime, never linked. Without it every call is a
+// no-op or the plain Vulkan path. Call order: Dlss.md.
+// The five swapchain calls go through the SL proxies whenever SL is loaded (its presentCommon runs every frame).
 export namespace Streamline
 {
     // "Post/DLSS/Mode" order.

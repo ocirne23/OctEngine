@@ -6,7 +6,7 @@
 Why there is no snow (and no rain wetness) under a roof and less under a tree: a ray-traced top-down map of what stands over the
 ground, the CATCH it gives a surface point, its window, refresh, class image and invalidation.
 
-**Code:** `SnowSitePipeline` (`Private/Pipeline/SnowSitePipeline.ixx/.cpp`), `Assets/Shaders/Sky/snow_site.cs.glsl`,
+**Code:** `SnowSitePipeline` (`Code/RendererVK/Private/Pipeline/SnowSitePipeline.ixx`, `Code/RendererVK/Private/Pipeline/SnowSitePipeline.cpp`), `Assets/Shaders/Sky/snow_site.cs.glsl`,
 `Assets/Shaders/Sky/snow_site_invalidate.cs.glsl`, `snowSiteCatch` in `Assets/Shaders/Terrain/snow.inc.glsl`, `canopyTreeCover` in
 `Assets/Shaders/Trees/canopy_occlusion.inc.glsl`, `Renderer::invalidateSnowSite`. Tweaks "Weather/Snow": "Shelter", "Foliage block",
 "Canopy snow blend".

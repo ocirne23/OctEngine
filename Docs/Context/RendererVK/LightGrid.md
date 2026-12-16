@@ -5,8 +5,8 @@
 How the local lights (point, spot, area, beam) are culled into a world-space hash grid: the CPU claim on the adding thread, the
 merge job, the GPU gather, the per-cell and large-light caps, the distance LOD, the debug heat view.
 
-**Code:** `Code/RendererVK/Private/Pipeline/LightGridComputePipeline.ixx/.cpp`, `Private/Util/GridClaim.ixx`,
-`Private/Data/FrameSubmission.ixx/.cpp`; `Assets/Shaders/Lighting/light_grid.cs.glsl`, `light_grid.inc.glsl`,
+**Code:** `Code/RendererVK/Private/Pipeline/LightGridComputePipeline.ixx` / `Code/RendererVK/Private/Pipeline/LightGridComputePipeline.cpp`, `Code/RendererVK/Private/Util/GridClaim.ixx`,
+`Code/RendererVK/Private/Data/FrameSubmission.ixx` / `Code/RendererVK/Private/Data/FrameSubmission.cpp`; `Assets/Shaders/Lighting/light_grid.cs.glsl`, `light_grid.inc.glsl`,
 `local_lights.inc.glsl`; "LOD/Light grid" tweaks.
 
 **See also:** [Lighting.md](Lighting.md) (beam lights), [HalfFloats.md](HalfFloats.md) (the light loop's fp16 BRDF),
@@ -19,6 +19,8 @@ The CPU part is NOT on the main thread (`LightGridComputePipeline`).
 ### 1. Inline in `addLightInfo`, on the adding thread (`addLight`)
 
 * The light's per-type bounds (point/spot sphere, spot cone sector, area front-half box, beam capsule) → its cull record.
+* Input guard (`Renderer::addLightInfo`): a zero or non-finite radius lights nothing (dropped). A tube's or area's size is
+  floored at 0.1 mm, because the shaders have no degenerate-size guards.
 * Every 64^3 grid the box covers is claimed in a lock-free CPU hash table (the same `getPositionHash` as the shaders, bit
   for bit; bump-allocated slots, CAS on the table entry, a slot that loses the race for a grid stays DEAD with
   `cellSize 0`), the grid's distance-LOD cell size is picked at the claim, the grid's cell/large count is bumped

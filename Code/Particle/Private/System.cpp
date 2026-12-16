@@ -9,7 +9,7 @@ import :System;
 
 using namespace RendererVKLayout;
 
-// ---- small math helpers (no gtx dependency) ----
+// ---- small math helpers ----
 
 static glm::quat rotationBetween(const glm::vec3& from, const glm::vec3& to)
 {
@@ -22,7 +22,7 @@ static glm::quat rotationBetween(const glm::vec3& from, const glm::vec3& to)
         if (glm::dot(axis, axis) < 1e-6f)
             axis = glm::cross(from, glm::vec3(0, 1, 0));
         axis = glm::normalize(axis);
-        return glm::quat(0.0f, axis.x, axis.y, axis.z); // 180 degrees
+        return glm::quat(0.0f, axis.x, axis.y, axis.z);
     }
     const glm::vec3 axis = glm::cross(from, to);
     return glm::normalize(glm::quat(1.0f + d, axis.x, axis.y, axis.z));
@@ -76,8 +76,7 @@ void ParticleEffect::setVelocity(const glm::vec3& velocity)
 
 void ParticleEffect::setEmitting(bool emitting)
 {
-    // Locked: called at component spawn, which may run on a spawn job while another job's
-    // createEffect grows m_effects under findEffect (parallel entity spawning).
+    // Locked: may run on a spawn job while another job's createEffect grows m_effects.
     const std::lock_guard lock(Globals::particleSystem.m_effectMutex);
     if (ParticleSystem::EffectInstance* inst = Globals::particleSystem.findEffect(m_id))
         inst->emitting = emitting;
@@ -101,10 +100,8 @@ uint16 ParticleSystem::getTexture(const oc::string& path, bool sRGB)
 {
     if (path.empty())
         return (uint16)PARTICLE_TEX_NONE;
-    // Whole-body lock ON PURPOSE (unlike getEffectDesc's double-check): a racing double-load would
-    // mint an orphan texture slot that cannot be freed without the GPU-idle contract of
-    // TextureManager::free. Texture loads are once per path; concurrent DIFFERENT paths serialize
-    // here, which is acceptable for that rarity.
+    // Whole-body lock on purpose: a racing double-load would mint an orphan texture slot, which only TextureManager::free
+    // (GPU-idle contract) can release.
     const std::lock_guard lock(m_effectMutex);
     if (auto it = m_textureCache.find(path); it != m_textureCache.end())
         return it->second;
@@ -116,12 +113,11 @@ uint16 ParticleSystem::getTexture(const oc::string& path, bool sRGB)
 const ParticleEffectDesc* ParticleSystem::getEffectDesc(const oc::string& path)
 {
     {
-        const std::lock_guard lock(m_effectMutex); // parallel entity spawning
+        const std::lock_guard lock(m_effectMutex);
         if (auto it = m_effectCache.find(path); it != m_effectCache.end())
             return it->second.get();
     }
-    // The .pfx file load runs OUTSIDE the lock; a rare same-path race loads twice and the second
-    // emplace yields to the first (returns the cached one), which only costs the extra IO.
+    // The .pfx load runs outside the lock. A same-path race loads twice; the second emplace yields.
     auto desc = oc::make_shared<ParticleEffectDesc>();
     oc::string error;
     if (!loadParticleEffect(path, *desc, error))
@@ -135,16 +131,16 @@ const ParticleEffectDesc* ParticleSystem::getEffectDesc(const oc::string& path)
 
 void ParticleSystem::invalidateEffect(const oc::string& path)
 {
-    const std::lock_guard lock(m_effectMutex); // parallel entity spawning
+    const std::lock_guard lock(m_effectMutex);
     m_effectCache.erase(path); // live instances keep their shared_ptr desc
 }
 
 ParticleEffect ParticleSystem::createEffect(const oc::string& pfxPath, const glm::vec3& pos, const glm::quat& rot)
 {
-    getEffectDesc(pfxPath); // populate the cache (locks internally)
+    getEffectDesc(pfxPath);
     oc::shared_ptr<const ParticleEffectDesc> desc;
     {
-        const std::lock_guard lock(m_effectMutex); // parallel entity spawning
+        const std::lock_guard lock(m_effectMutex);
         if (auto it = m_effectCache.find(pfxPath); it != m_effectCache.end())
             desc = it->second;
     }
@@ -158,8 +154,7 @@ ParticleEffect ParticleSystem::createEffect(const ParticleEffectDesc& desc, cons
 
 ParticleEffect ParticleSystem::createEffectInstance(oc::shared_ptr<const ParticleEffectDesc> desc, const glm::vec3& pos, const glm::quat& rot)
 {
-    // The whole instance is BUILT unlocked (getTexture and the renderer slot API lock internally);
-    // only the id mint + m_effects push takes the effect mutex (parallel entity spawning).
+    // Built unlocked (getTexture and the slot API lock internally); only the id mint and push lock.
     EffectInstance inst;
     inst.pos = pos;
     inst.rot = rot;
@@ -195,8 +190,7 @@ ParticleSystem::EffectInstance* ParticleSystem::findEffect(uint64 id)
 
 void ParticleSystem::destroyEffect(uint64 id)
 {
-    // Take the instance OUT under the lock; its renderer slots retire and its desc/emitter storage
-    // frees when `removed` goes out of scope, after the unlock (parallel entity destruction).
+    // Taken out under the lock; its storage frees after the unlock.
     EffectInstance removed;
     {
         const std::lock_guard lock(m_effectMutex);
@@ -237,7 +231,7 @@ void ParticleSystem::updateStreams(float deltaSec)
         const uint32 numLines = (uint32)stream.lines.size();
         if (numLines == 0)
         {
-            // No call for ~10 s: the slots go back (their particles retire), the entry stays for the next call.
+            // No call for 600 frames: the slots go back, the entry stays.
             if (++stream.idleFrames > 600 && !stream.slots.empty())
             {
                 stream.slots.clear();
@@ -248,7 +242,7 @@ void ParticleSystem::updateStreams(float deltaSec)
         stream.idleFrames = 0;
         if (!stream.desc)
         {
-            getEffectDesc(stream.path); // populate the cache (locks internally)
+            getEffectDesc(stream.path);
             const std::lock_guard lock(m_effectMutex);
             if (auto it = m_effectCache.find(stream.path); it != m_effectCache.end())
                 stream.desc = it->second;
@@ -280,8 +274,7 @@ void ParticleSystem::updateStreams(float deltaSec)
             stream.lines.clear();
             continue;
         }
-        // Each served line gets what it is due since its last turn: its rate x the frame x (lines / served). The
-        // fraction is dithered, so a slow rate still averages right.
+        // Each served line: its rate x the frame x (lines / served), dithered.
         const float turn = deltaSec * (float)numLines / (float)serve;
         const float speed = oc::max((desc.speedMin + desc.speedMax) * 0.5f, 0.1f);
         stream.cursor %= numLines;
@@ -297,8 +290,7 @@ void ParticleSystem::updateStreams(float deltaSec)
             const float rollA = (float)(m_rngState >> 8) * (1.0f / 16777216.0f);
             m_rngState = m_rngState * 747796405u + 2891336453u;
             const float rollB = (float)(m_rngState >> 8) * (1.0f / 16777216.0f);
-            // The packet starts a random way into the gap the line's last turn left (the particles of one turn
-            // would otherwise all start at `from`, as a clump every turn), at most half the line.
+            // Random start in the gap the last turn left, so one turn's particles do not clump at `from`.
             const float start = oc::min(rollA * speed * turn, length * 0.5f);
             const float life = (length - start) / speed;
             ParticleEmitterGpu gpu = desc.toGpu(stream.slots[j].textureIdx);
@@ -354,7 +346,6 @@ void ParticleSystem::updatePuffs(Renderer& renderer)
         const uint32 stored = oc::min(stream.count.exchange(0, oc::memory_order_relaxed), MaxPuffRequests);
         if (stored == 0)
             continue;
-        // Keep the ones near the camera (in place, at the front of the list).
         uint32 kept = 0;
         for (uint32 i = 0; i < stored; ++i)
         {
@@ -366,7 +357,7 @@ void ParticleSystem::updatePuffs(Renderer& renderer)
             continue;
         if (!stream.desc)
         {
-            getEffectDesc(stream.path); // populate the cache (locks internally)
+            getEffectDesc(stream.path);
             const std::lock_guard lock(m_effectMutex);
             if (auto it = m_effectCache.find(stream.path); it != m_effectCache.end())
                 stream.desc = it->second;
@@ -391,7 +382,7 @@ void ParticleSystem::updatePuffs(Renderer& renderer)
         const glm::vec3 dir = glm::dot(desc.localDirection, desc.localDirection) > 1e-6f ? glm::normalize(desc.localDirection) : glm::vec3(0, 1, 0);
         for (uint32 j = 0; j < serve; ++j)
         {
-            const glm::vec3 pos = stream.requests[(uint32)((uint64)j * kept / serve)]; // spread evenly over the kept list
+            const glm::vec3 pos = stream.requests[(uint32)((uint64)j * kept / serve)];
             ParticleEmitterGpu gpu = desc.toGpu(stream.slots[j].textureIdx);
             gpu.posSpawnRadius = glm::vec4(pos + desc.localOffset, gpu.posSpawnRadius.w);
             gpu.rotation = quatToVec4(rotationBetween(glm::vec3(0, 1, 0), dir));
@@ -407,8 +398,7 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
 {
     ProfileScope profileScope("Particles", EProfileCategory::Particle);
 
-    // The built-in volumes: one camera-following effect each, on by its toggle (full count) or, for rain and snow, while
-    // the weather lets it fall at the camera (x how hard). Below 1 % the volume goes.
+    // Built-in volumes: on by their toggle, or (rain, snow) while the weather at the camera lets them fall.
     const auto syncWeather = [this](bool wanted, ParticleEffect& effect, const char* path)
     {
         if (wanted && !effect.isValid())
@@ -426,8 +416,7 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
     // Ocean spray: the renderer's producer pass spawns into this instance's emitter slot (GPU spawn path).
     syncWeather(Globals::settings.particleSystem.oceanSpray, m_oceanSprayEffect, "Effects/ocean_spray.pfx");
     {
-        // The producer spawns every request into the .pfx's FIRST emitter; further emitters would never
-        // be reached, so the asset authors exactly one.
+        // The producer uses the first emitter only; further emitters would never be reached.
         uint32 slot = UINT32_MAX;
         if (const EffectInstance* inst = findEffect(m_oceanSprayEffect.m_id))
             if (!inst->emitters.empty())
@@ -444,16 +433,13 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
         renderer.setRiverMistEmitter(slot);
     }
 
-    // Weather volumes fill over frames: MAX_PARTICLE_SPAWNS_PER_FRAME caps the whole frame's spawn
-    // map, so one volume takes at most half of it and leaves room for everything else.
+    // Volumes fill over frames: one volume takes at most half the frame's spawn cap.
     constexpr uint32 VOLUME_FILL_PER_FRAME = MAX_PARTICLE_SPAWNS_PER_FRAME / 2;
-    // The union of every occluding volume this frame, handed to the renderer for the NEXT frame's
-    // top-down rain occlusion map.
+    // Union of the occluding volumes, for the NEXT frame's rain occlusion map.
     glm::vec3 occlusionMin(FLT_MAX), occlusionMax(-FLT_MAX);
     bool occlusionRequested = false;
 
-    // Precipitation: the frame the GPU sim steps (its own clamp and time scale) and the camera's vertical speed - the
-    // box top rides the camera, so a rising camera meets more rain and a falling one less.
+    // Precipitation inputs: the sim's frame dt and the camera's vertical speed (the box top rides the camera).
     const float simDt = oc::min(deltaSec, 0.25f);
     const float simTimeScale = Globals::settings.particles.timeScale;
     const glm::vec3 cameraPos = renderer.cameraPos();
@@ -462,11 +448,10 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
     m_prevCameraPos = cameraPos;
     m_hasPrevCamera = true;
 
-    // Effects: refresh every emitter slot's GPU config from its desc + instance transform (so live
-    // .pfx edits and moving emitters both just work) and turn rates/bursts into spawn requests.
+    // Refresh every emitter slot's GPU config from its desc and transform; turn rates and bursts into spawn requests.
     for (EffectInstance& inst : m_effects)
     {
-        // A built-in effect's live multiplier tweaks (count / size / alpha); 1 for everything else.
+        // Built-in multipliers (count / size / alpha); 1 for other effects.
         float countScale = 1.0f, sizeScale = 1.0f, alphaScale = 1.0f, sizeVarScale = 1.0f;
         for (const BuiltinEffect& b : m_builtins)
         {
@@ -490,9 +475,7 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
             gpu.sizeParams.z = oc::clamp(gpu.sizeParams.z * sizeVarScale, 0.0f, 1.0f); // outside [0, 1] would flip sizes negative
             gpu.colorStart.w *= alphaScale;
             gpu.colorEnd.w *= alphaScale;
-            // The ocean spray is authored at the model sea's scale: the sea is drawn shrunk by "Ocean/World
-            // scale" at the model's periods, so lengths, speeds and accelerations ride s (drag, life and the
-            // velocity stretch are times and stay).
+            // Ocean spray is authored at the model sea's scale: lengths, speeds and accelerations ride s; times stay.
             if (inst.id == m_oceanSprayEffect.m_id)
             {
                 const float s = renderer.getOceanWorldScale();
@@ -503,8 +486,7 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
                 gpu.noiseParams.y /= s; // turbulence frequency (1/m)
                 gpu.noiseParams.z *= s; // turbulence scroll
             }
-            // A camera-following weather volume ignores the instance transform: it rides the camera
-            // with an identity rotation so the box axes stay world-aligned (the wrap is per axis).
+            // A camera-following volume ignores the instance transform; identity rotation keeps the box world-aligned.
             const bool follow = desc.followCamera && desc.isVolume();
             const glm::vec3 worldPos = follow ? renderer.cameraPos() + desc.localOffset : inst.pos + inst.rot * desc.localOffset;
             const glm::quat rot = follow ? glm::quat(1, 0, 0, 0) : inst.rot;
@@ -513,10 +495,7 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
                 ? glm::normalize(desc.localDirection) : glm::vec3(0, 1, 0);
             gpu.rotation = quatToVec4(rot * rotationBetween(glm::vec3(0, 1, 0), dir));
             gpu.velocityInherit = glm::vec4(follow ? glm::vec3(0.0f) : inst.velocity, desc.inheritVelocity);
-            // A LOWERED count tweak on a wrapping volume: it never ages out, so the surplus is retired by the
-            // sim - a random fraction of this emitter's live particles in ONE frame (volumeFrame.x, cleared
-            // by the next frame's rebuilt config). The live count is what the CPU spawned, so the
-            // fraction is exact up to the binomial spread of the GPU's per-particle draw (~0.2 % at 60 k).
+            // A lowered count on a wrapping volume: the sim retires a random fraction of live particles in one frame (volumeFrame.x).
             const uint32 fillCount = desc.isVolume() ? (uint32)((float)desc.count * countScale) : 0;
             const bool precipitation = desc.isPrecipitation();
             if (desc.isVolume() && !precipitation && emitter.volumeFillSpawned > fillCount)
@@ -524,16 +503,13 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
                 gpu.volumeFrame.x = 1.0f - (float)fillCount / (float)emitter.volumeFillSpawned;
                 emitter.volumeFillSpawned = fillCount;
             }
-            // Precipitation: a one-time prefill of the whole box, then a STEADY stream in at the top - the rate that
-            // keeps fillCount drops in a free box (fillCount x inflow speed / box height). Drops that land die on the
-            // GPU, so a lowered count simply thins the stream and the box drains within one fall.
+            // Precipitation: one prefill, then a steady stream at the top (WeatherVolumes.md).
             uint32 precipitationSpawns = 0;
             if (precipitation)
             {
                 if (follow && glm::any(glm::greaterThan(glm::abs(cameraMove), desc.volume * 0.5f)))
                 {
-                    // A camera jump: the old drops are half a box or more off. Retire them all this frame (this frame's
-                    // spawns would be retired with them, so none) and prefill the new box from the next frame.
+                    // Camera jump of half a box or more: retire all drops this frame, prefill from the next.
                     gpu.volumeFrame.x = 1.0f;
                     emitter.volumeFillSpawned = 0;
                     emitter.volumePrefilled = false;
@@ -575,8 +551,7 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
             }
             if (inst.pendingBurst)
                 spawnCount += desc.burst;
-            // The fill count follows the tweak both ways: up by spawning the deficit over the next frames,
-            // down through the retire fraction set above.
+            // Count follows the tweak both ways: up by spawning the deficit, down via volumeFrame.x above.
             if (desc.isVolume() && !precipitation && emitter.volumeFillSpawned < fillCount)
             {
                 const uint32 fill = oc::min(fillCount - emitter.volumeFillSpawned, VOLUME_FILL_PER_FRAME);
@@ -595,7 +570,6 @@ void ParticleSystem::update(Renderer& renderer, float deltaSec)
     updateStreams(deltaSec);
     updatePuffs(renderer);
 
-    // Decals: age, fade, submit the live set (per-frame push, like lights).
     for (size_t i = 0; i < m_decals.size();)
     {
         DecalInstance& decal = m_decals[i];
@@ -651,7 +625,7 @@ uint32 ParticleSystem::spawnDecal(const DecalDesc& desc, const glm::vec3& pos, c
     decal.info.angleFadeCos = std::cos(glm::radians(desc.angleFadeDeg));
     decal.info.tint = desc.tint;
     decal.info.emissive = desc.emissive;
-    decal.info.normalFadeWidth = oc::max(desc.angleFadeWidth, 1e-3f); // the FS's smoothstep band: edge0 < edge1
+    decal.info.normalFadeWidth = oc::max(desc.angleFadeWidth, 1e-3f); // FS smoothstep needs edge0 < edge1
     decal.info.params = glm::uvec4(getTexture(desc.texturePath, desc.textureSRGB),
         desc.lit ? DECAL_FLAG_LIT : 0u, 0u, 0u);
     m_decals.push_back(decal);
@@ -664,7 +638,6 @@ void ParticleSystem::removeDecal(uint32 id)
     {
         if (decal.id == id)
         {
-            // Turn it finite so it fades out from here.
             decal.lifetime = decal.age + oc::max(decal.fadeOutTime, 1e-3f);
             return;
         }

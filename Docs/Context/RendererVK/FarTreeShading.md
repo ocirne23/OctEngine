@@ -7,7 +7,7 @@ skip, "Far pixel skip", "Far half res", the composite with fog and clouds, and t
 
 **Code:** `Assets/Shaders/Trees/tree_volume_march.cs.glsl`, `tree_volume_floor_max.cs.glsl`, `tree_volume_upsample.cs.glsl`,
 `tree_volume_apply.fs.glsl`, `Sky/cloud_temporal.cs.glsl` (`TREE_TEMPORAL`), `vol_apply.fs`, `cloud_apply.fs`; `TreeVolumePipeline`,
-`Renderer::farTreesStart` (`RendererTrees.cpp`); tweaks "Trees/Far ..." (`FarTreeParams`).
+`Renderer::farTreesStart` (`Code/RendererVK/Private/RendererTrees.cpp`); tweaks "Trees/Far ..." (`FarTreeParams`).
 
 **See also:** [FarTrees.md](FarTrees.md) - the volume itself: polar layout, tree floors, storage, records, rocks, the bake and its hand-over
 cross-fade. [CloudPasses.md](CloudPasses.md) - the cloud passes it shares. [TreeShading.md](TreeShading.md) - the voxel trees before it.

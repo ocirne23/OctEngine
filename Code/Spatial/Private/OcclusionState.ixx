@@ -8,7 +8,7 @@ import :Types;
 export class SpatialOccluder; // declared before their friend lines
 export class SpatialIndexState;
 
-// Everything of OcclusionBuffer but its public API (Occlusion.ixx): the occluder set, the depth raster and the IOcclusionTester answer the cull job uses.
+// The state of OcclusionBuffer, below its public API (Occlusion.ixx).
 export class OcclusionBufferState : public IOcclusionTester
 {
 protected:
@@ -18,7 +18,7 @@ protected:
 
     void removeOccluder(SpatialHandle handle);
     bool isEnabled() const { return m_settings.enabled; }
-    // isVisible() answers against the result until the next render(). viewProjRelCamera: camera-relative.
+    // isVisible() answers against the last render().
     void render(const glm::mat4& viewProjRelCamera, const glm::dvec3& cameraPos);
     bool isVisible(const glm::vec3& centerRelCamera, const glm::vec3& halfExtent) override;
 

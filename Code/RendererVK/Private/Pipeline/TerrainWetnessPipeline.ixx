@@ -10,14 +10,8 @@ import :DescriptorSet;
 import :Sampler;
 import :Layout;
 
-// Terrain wetness clipmap: ONE persistent R16F image (two layers = ping/pong), TERRAIN_WET_RES^2 texels,
-// stored toroidally around the scene focus (terrain_wetness.inc.glsl has the addressing; the same scheme
-// as the GI probe clipmap). Per frame, terrain_wetness.cs.glsl reads last frame's layer (optionally
-// through a 3x3 diffusion tent - a shader define), decays it and wets the ground the live ocean surface
-// covers (the swash tongue, permanently submerged seabed) at a rate-limited wet-in, plus a uniform rain
-// term, into the other layer; the TERRAIN fragment shader samples the written layer to darken albedo and
-// drop roughness. GENERAL layout for its whole life, cleared once at init. Entirely UBO-driven
-// (u_terrainWetParams*): records once, every parameter is live.
+// Terrain wetness clipmap: a persistent R16F image, two ping-pong layers, toroidal around the focus. GENERAL for its
+// whole life. Parameters are UBO-driven, so the recording never changes. Rules: TerrainWetness.md.
 export class TerrainWetnessPipeline final
 {
 public:
@@ -25,10 +19,7 @@ public:
     ~TerrainWetnessPipeline();
     TerrainWetnessPipeline(const TerrainWetnessPipeline&) = delete;
 
-    // "Terrain/Water" Diffusion (Globals::settings.renderer.terrainWetDiffusion) is BAKED as the WET_DIFFUSION
-    // define (the tent reads per texel are not worth a uniform branch): the Renderer's listener idles the GPU, calls
-    // reloadShaders and re-records. The spread RATE is UBO-driven ("Terrain/Water" diffusion rate, packed per frame
-    // with dt), so it is live and framerate independent - a define could not carry the frame delta.
+    // Diffusion on/off is a baked WET_DIFFUSION define (reloadShaders). The spread rate is UBO-driven.
     void initialize();
     void reloadShaders();
 
@@ -44,12 +35,10 @@ public:
         vk::ImageView snowSitePassView;
         vk::Sampler snowSiteSampler;
     };
-    // Records the per-frame decay + injection dispatch. Runs after the ocean sim (this frame's maps) and
-    // before the scene forward pass (which samples the result).
+    // Records the per-frame decay and injection. Runs after the ocean sim and before the scene forward pass.
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, const RecordParams& params);
 
-    // Points the terrain-data binding (UPDATE_AFTER_BIND) at the active ping-pong image; refreshed per
-    // frame by the Renderer so a CPU re-bake swaps images without re-recording the cached CB.
+    // Points the terrain-data binding (UPDATE_AFTER_BIND) at the active image; called per frame, so a re-bake needs no re-record.
     void updateTerrainDescriptor(uint32 frameIdx, vk::ImageView terrainView, vk::Sampler terrainSampler);
 
     // The wetness image (GENERAL layout) for the terrain fragment shader's binding.
@@ -64,12 +53,11 @@ private:
     void destroyImage();
 
     ComputePipeline m_pipeline;
-    // Per frame slot: the set binds that frame's UBO, and cmdUpdateDescriptorSets is immediate, so the
-    // other slot's cached CB must keep its own set.
+    // Per frame slot: cmdUpdateDescriptorSets is immediate, so the other slot's cached CB must keep its own set.
     oc::array<DescriptorSet, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_sets;
 
     vk::Image m_image{};
     VmaAllocation m_memory{};
     vk::ImageView m_view{};
-    Sampler m_sampler; // the reader uses texelFetch; the sampler only satisfies the combined binding
+    Sampler m_sampler; // the reader uses texelFetch
 };

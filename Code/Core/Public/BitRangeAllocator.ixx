@@ -2,9 +2,8 @@ export module Core.BitRangeAllocator;
 
 import Core;
 
-// ThreadSafe: acquire* / release* may run concurrently (atomic bit words, lock-free). resize() and isBitSet()
-// are NOT concurrent-safe: resize() replaces the bit array, so the owner must exclude every other call around it
-// (MeshDataManager: its grow lock).
+// acquire* / release* are lock-free when ThreadSafe. resize() and isBitSet() are NOT concurrent-safe: the owner must
+// exclude every other call around resize() (MeshDataManager's grow lock).
 export OC_FWD_ATTACH template<bool ThreadSafe = false>
 class BitRangeAllocator final
 {
@@ -108,11 +107,8 @@ public:
 
         if constexpr (ThreadSafe)
         {
-            // WHERE TO START: a SMALL range (under a word) goes into a word that is already PARTLY used and holds a free run of
-            // its length - empty words stay whole for the ranges that span words. Only without one: the first empty word, else
-            // the emptiest. The search begins past the last acquired word, so threads still spread out. (Any word with
-            // "comfortable" room, empty ones included, sprinkled the small ranges over every word: MeshDataManager's vertex
-            // pool grew at 244 of 384 MB used, its longest free run one word.)
+            // Start word: a small range (under a word) prefers a partly used word with a free run of its length, so empty
+            // words stay whole for the ranges that span words. Otherwise the first empty word, else the emptiest.
             const int lastUsed = (int)lastAcquired();
             int partlyUsed = -1, firstEmpty = -1, emptiest = 0, emptiestBits = 65;
             for (int i = 0; i < numInts; ++i)
@@ -139,8 +135,7 @@ public:
                     emptiest = intIdx;
                 }
             }
-            // A large range starts one word BEFORE the first empty one: a free tail there joins the run (from the empty word,
-            // a run that began in the word before was cut short - a 65-bucket range failed in a free run of 127).
+            // A large range starts one word before the first empty word, so a free tail there joins the run.
             startSlot = partlyUsed >= 0 ? partlyUsed : firstEmpty > 0 && numBucketsWanted >= 64 ? firstEmpty - 1 : firstEmpty >= 0 ? firstEmpty : emptiest;
             setLastAcquired(startSlot);
         }
@@ -149,8 +144,7 @@ public:
             startSlot = m_lastAcquiredIdx; // In a single threaded environment we try to make allocations as linear as possible
         }
 
-        // Past one full lap by the words a range spans: a free run that holds the start word, but began before it, is then
-        // seen whole when the search comes round again.
+        // The search runs past one lap, so a free run that starts before the start word is seen whole.
         const int numSteps = numInts + (numBucketsWanted + 63) / 64 + 1;
         for (int i = 0; i < numSteps; ++i)
         {
@@ -227,17 +221,14 @@ public:
 
 private:
 
-    // The bits past m_size in the last word stay SET, so the word-granular searches never hand them out: the owner's
-    // storage ends at exactly m_size slots (rounding the size up to whole words gave MeshDataManager ranges past the
-    // end of its buffer).
+    // Bits past m_size in the last word stay SET, so word-granular searches never hand them out.
     void reserveTail()
     {
         if (m_size % 64 != 0)
             m_pBits[m_size / 64] |= ~0ull << (m_size % 64);
     }
 
-    // Whether a word's FREE bits hold a run of n (1..63) consecutive ones: the free mask ANDed with itself shifted, the
-    // run lengths doubling (log2(n) steps).
+    // Whether a word's free bits hold a run of n (1..63) consecutive ones.
     static bool hasFreeRun(uint64 usedBits, int n)
     {
         uint64 m = ~usedBits;
@@ -274,8 +265,7 @@ private:
             m_lastAcquiredIdx = intIdx;
     }
 
-    // The masks of words [intStart, intEnd), indexed from intStart: sized by the RANGE, not the whole bitmap (a
-    // large mesh buffer's bitmap is tens of KB - on a 64 KB-commit fiber stack, per allocation).
+    // Masks of words [intStart, intEnd), indexed from intStart. Sized by the range, not the bitmap (it runs on fiber stacks).
     static void buildMasks(int start, int end, int intStart, int intEnd, uint64* bitMasks)
     {
         int remaining = end - start;
@@ -302,7 +292,7 @@ private:
             for (int i = intStart; i < intEnd; ++i)
             {
                 const uint64 mask = bitMasks[i - intStart];
-                // With extremely high contention a compare_exchange_weak loop can be slightly faster than fetch_or
+                // compare_exchange_weak can beat fetch_or under extreme contention
                 const uint64 old = oc::atomic_ref<uint64>(m_pBits[i]).fetch_or(mask, oc::memory_order_relaxed);
                 const uint64 oldBitMask = old & mask;
                 if (oldBitMask != 0)

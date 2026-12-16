@@ -7,7 +7,7 @@ How snow is shaded: the generated relief texture, the colour from grain size / m
 sheen, soft terminator), the sparkle glints, the shading inside the tracks, and wet snow melting into wet ground.
 
 **Code:** `Assets/Shaders/Lighting/snow_brdf.inc.glsl`, the material in `Assets/Shaders/Terrain/snow.inc.glsl`, `SnowRelief`
-(`Code/Procedural/Private/SnowRelief.ixx/.cpp`), `SnowPack::surfaceAlbedo` / `grimeAbsorption`. Tweaks "Weather/Snow": "Grain
+(`Code/Procedural/Private/SnowRelief.ixx`, `Code/Procedural/Private/SnowRelief.cpp`), `SnowPack::surfaceAlbedo` / `grimeAbsorption`. Tweaks "Weather/Snow": "Grain
 roughness", "Wet snow roughness", "Grime *", "Soft terminator", "Forward scattering", "Sparkle *", "Cavity bounces (per 10 cm)", "Track
 sun shadow", "Wall glow", "Wet snow reflection", "Melt wetting (1/s)".
 

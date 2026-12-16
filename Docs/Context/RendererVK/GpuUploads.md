@@ -5,8 +5,8 @@
 How data gets from the CPU to the GPU and who may use the graphics queue: ReBAR per-frame buffers, `StagingManager`, the
 queue mutex, the shared mesh mega-buffers (`MeshDataManager`: allocation, growth, memory tags, `BufferHold`).
 
-**Code:** `Code/RendererVK/Private/Data/StagingManager.ixx/.cpp`, `Data/MeshDataManager.ixx/.cpp`, `Data/SharedTable.ixx`,
-`Private/Objects/` (Device, CommandBuffer, SwapChain, Buffer, `Allocator.ixx`).
+**Code:** `Code/RendererVK/Private/Data/StagingManager.ixx` / `Code/RendererVK/Private/Data/StagingManager.cpp`, `Code/RendererVK/Private/Data/MeshDataManager.ixx` / `Code/RendererVK/Private/Data/MeshDataManager.cpp`, `Code/RendererVK/Private/Data/SharedTable.ixx`,
+`Code/RendererVK/Private/Objects/` (Device, CommandBuffer, SwapChain, Buffer, `Code/RendererVK/Private/Objects/Allocator.ixx`).
 
 **See also:** [Frame.md](Frame.md) (frame order, recording, barriers), [Streaming.md](Streaming.md) (what streams through
 here), [SourceLayout.md](SourceLayout.md) (`GpuAllocator` names, the `Data/` registries).
@@ -63,6 +63,20 @@ that holds one (`m_sharedWrite`) therefore opens with a barrier from `eAllComman
 every command earlier in submission order on the queue, earlier submissions included, so the GPU orders the copies after
 those frames and **the CPU never waits** (a CPU queue drain here cost 11 ms on main through a terrain upload's join). A
 batch without one keeps its overlap.
+
+### `BakedWorldMap`: CPU-baked region maps
+
+A snapshot of a world region, sampled by the shading stages (VS, FS, CS and the terrain's TCS / TES). Two forms:
+
+* **A PAIR** (the terrain-data map, centred on the camera): the region moves, so `upload*` writes the INACTIVE image and the
+  region goes live at the flip. One frame of new texels under the old centre flickered, so the pair keeps both coherent.
+* **A SINGLE image** (the faction map, fixed in the world): `upload*` writes THE image and the new texels show one frame before
+  the region changes. Right when the region never moves, and half the memory.
+* **The flip** (`flipIfPending`, the next frame's UBO build in the begin-frame job) makes the staged region live. A pair's flip
+  bumps `getGeneration()`, so consumers rewrite their UPDATE_AFTER_BIND descriptors and no command buffer re-records.
+* **`uploadBytesRect`** (R8 only) copies a changed rectangle. A pair's other image misses those texels, so they wait in `m_missed`
+  and join the next rectangle for that image. The first upload of each image, or after `requestFullCopies`, copies the whole image.
+* Uploads run on the main thread; the flip runs in the begin-frame job (ordered by its kick and join).
 
 ## `MeshDataManager`: the mesh mega-buffers
 

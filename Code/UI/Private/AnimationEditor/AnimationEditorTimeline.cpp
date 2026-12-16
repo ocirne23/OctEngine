@@ -256,7 +256,7 @@ void AnimationEditor::renderTimelineArea()
 	if (avail.x < 60.0f || avail.y < 40.0f)
 		return;
 	const float rowHeight = ImGui::GetFrameHeight();
-	const float headerHeight = c_rulerHeight + rowHeight * 2.0f; // the ruler, the summary lane, the events lane
+	const float headerHeight = c_rulerHeight + rowHeight * 2.0f;
 	const float splitter = 5.0f;
 	const float listWidth = glm::clamp(m_listWidth, 150.0f, glm::max(avail.x - 220.0f, 150.0f));
 	const float timelineWidth = glm::max(avail.x - listWidth - splitter, 40.0f);
@@ -310,7 +310,6 @@ void AnimationEditor::renderTimelineArea()
 		else
 			renderDopesheet(ImVec2(origin.x, contentTop), width, contentHeight);
 
-		// The playhead, over everything in the pane.
 		ImDrawList* list = ImGui::GetWindowDrawList();
 		const float x = timeToX(m_time);
 		if (x >= origin.x && x <= origin.x + width)
@@ -445,7 +444,7 @@ void AnimationEditor::renderTrackList(float width, float height)
 					{
 						label = row.track >= 0 ? aeShortName(m_clip.tracks[row.track].bone) : oc::string("?");
 						if (m_skeleton)
-							textColor = aeCol(255, 175, 90); // not in the rig
+							textColor = aeCol(255, 175, 90);
 					}
 					if (m_overrides.count(row.bone))
 						textColor = aeCol(255, 190, 90);
@@ -461,7 +460,6 @@ void AnimationEditor::renderTrackList(float width, float height)
 				{
 					const uint32 c = (uint32)row.channel;
 					list->AddText(ImVec2(rowMin.x + indent + 13.0f, textY), aeCol(200, 200, 210), c_channelNames[c]);
-					// The value at the playhead.
 					char buf[64] = {};
 					const ClipTrack& track = m_clip.tracks[row.track];
 					if (row.channel == ClipChannel::Rotation)
@@ -668,7 +666,7 @@ void AnimationEditor::renderTimelineHeader(const ImVec2& origin, float width)
 	{
 		m_selectedEvent = hoverEvent;
 		m_contextTime = xToTime(io.MousePos.x);
-		m_contextRow = -3; // the events lane
+		m_contextRow = -3;
 		ImGui::OpenPopup("##ae_tl_ctx");
 	}
 
@@ -777,7 +775,6 @@ void AnimationEditor::handleKeyDrag(bool released)
 		}
 		else if (!io.KeyShift && !io.KeyCtrl)
 		{
-			// A click on empty space: the playhead goes there.
 			const float t = xToTime(io.MousePos.x);
 			setTime(m_snap ? snapTime(t) : t);
 			m_playing = false;
@@ -808,7 +805,6 @@ void AnimationEditor::renderDopesheet(const ImVec2& origin, float width, float h
 
 	list->PushClipRect(origin, ImVec2(x1, y1), true);
 	list->AddRectFilled(origin, ImVec2(x1, y1), aeCol(30, 31, 36));
-	// Beyond the clip's end.
 	const float endX = timeToX(m_clip.duration);
 	if (endX < x1)
 		list->AddRectFilled(ImVec2(glm::max(endX, origin.x), origin.y), ImVec2(x1, y1), aeCol(0, 0, 0, 70));
@@ -890,7 +886,6 @@ void AnimationEditor::renderDopesheet(const ImVec2& origin, float width, float h
 		}
 	}
 
-	// The box.
 	if (m_drag == DragMode::BoxSelect && active && m_dragMoved)
 	{
 		const ImVec2 a(glm::min(m_dragStart.x, io.MousePos.x), glm::min(m_dragStart.y, io.MousePos.y));
@@ -1078,7 +1073,7 @@ void AnimationEditor::renderCurves(const ImVec2& origin, float width, float heig
 	const float tEnd = glm::min(xToTime(x1), duration);
 	struct CurveSamples
 	{
-		oc::vector<glm::vec3> values; // per sample
+		oc::vector<glm::vec3> values;
 		oc::vector<glm::vec3> keyValues;
 		oc::vector<float> keyTimes;
 	};
@@ -1219,7 +1214,6 @@ void AnimationEditor::renderCurves(const ImVec2& origin, float width, float heig
 			}
 		}
 	}
-	// The legend.
 	float legendY = origin.y + 4.0f;
 	for (const Curve& curve : curves)
 	{

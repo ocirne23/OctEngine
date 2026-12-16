@@ -3,12 +3,10 @@ export module RendererVK:RenderParticleEmitter;
 import Core;
 
 import :Layout;
-import :RenderParticleEmitterState; // the state
+import :RenderParticleEmitterState;
 
-// RAII owner of a GPU particle emitter slot (move-only, like RenderMesh). Destroying it retires the slot: its live particles die over the next frames, and
-// the slot is reused once the GPU has drained them. create and destroy run from ANY THREAD (parallel entity spawning; the slot table is lock-free), but the
-// renderer must be alive: the owner destructs before it (InitSeg.h). update and emit: between beginFrame and present, one writer per emitter. The state is in
-// RenderParticleEmitterState.ixx; the multi-line bodies are below  the class.
+// RAII owner of a GPU particle emitter slot (move-only). Destroying it lets the live particles die out, then reuses the slot. create and
+// destroy run from ANY THREAD, but the renderer must outlive the owner (InitSeg.h). update and emit: between beginFrame and present.
 export class RenderParticleEmitter final : public RenderParticleEmitterState
 {
 public:

@@ -55,16 +55,13 @@ public:
     Buffer& getTerrainTessCommandBuffer(uint32 idx) { return m_perFrameData[idx].outTerrainTessCommandBuffer; }
     Buffer& getTerrainFilmCommandBuffer(uint32 idx) { return m_perFrameData[idx].outTerrainFilmCommandBuffer; }
     Buffer& getTreeVoxelCommandBuffer(uint32 idx) { return m_perFrameData[idx].outTreeVoxelCommandBuffer; }
-    // The compacted lists' draw counts: [0] opaque, [1] transparent, [2] terrain tess ground, [3] terrain film,
-    // [4] the trees' voxel tier.
+    // Draw counts of the compacted lists: opaque, transparent, terrain tess ground, terrain film, trees' voxel tier.
     static constexpr uint32 NUM_DRAW_LISTS = 5;
     Buffer& getDrawCountBuffer(uint32 idx) { return m_perFrameData[idx].drawCountBuffer; }
-    // Per draw slot (gl_InstanceIndex). ONE copy, not one per frame slot: the GPU writes it (the shadow cull, then the main cull)
-    // and reads it (the draws' vertex, tessellation and fragment stages) inside one frame, and the frames run in order on one
-    // queue. RendererState::recordPrimaryPreScene's barrier holds the next frame's writes back until those reads are done.
+    // Per draw slot (gl_InstanceIndex). ONE copy, shared by all frame slots: the frames run in order on one queue, and
+    // RendererState::recordPrimaryPreScene's barrier holds the next frame's writes until these reads are done.
     Buffer& getOutMeshInstancesBuffer() { return m_outMeshInstancesBuffer; }
-    // Dispatch-size buffer { numInstances, 1, 1 }; reused by the shadow cull which dispatches the
-    // same instance set against each cascade's frustum.
+    // Dispatch-size buffer { numInstances, 1, 1 }, also used by the shadow cull.
     Buffer& getDispatchIndirectBuffer(uint32 idx) { return m_perFrameData[idx].inIndirectCommandBuffer; }
 
     vk::DescriptorSetLayout getDescriptorSetLayout() const { return m_computePipeline.getDescriptorSetLayout(); }

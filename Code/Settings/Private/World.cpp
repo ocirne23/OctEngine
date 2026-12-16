@@ -7,8 +7,7 @@ void Settings::registerWorld(WorldSettings& s)
 {
     Tweak::boolean("Editor", "Light debug geometry", &s.lightDebugGeometry);
 
-    // Neither Saved nor Synced: the code defaults rule every run (a stale tweaks.cfg must not override
-    // a tuning change), and the LOD is a per-process performance setting.
+    // Neither Saved nor Synced: a stale tweaks.cfg must not override a tuning change.
     SimLodConfig& c = s.simLod;
     Tweak::boolean("Game/Sim LOD", "Enabled", &c.enabled);
     Tweak::boolean("Game/Sim LOD", "Horizontal distance", &c.horizontal);
@@ -37,7 +36,7 @@ void Settings::registerWorld(WorldSettings& s)
     Tweak::boolean("Game/Sim LOD/Follows", "Scripts", &c.scripts);
     Tweak::boolean("Game/Sim LOD/Follows", "Animators", &c.animators);
 
-    // Live readouts (overwritten every pass; edits are meaningless) - deliberately not Saved.
+    // Readouts, overwritten every pass; not Saved.
     Tweak::intVar("Game/Sim LOD/Stats", "Full rate", &s.simLodStats[0], 0, 1 << 20, 0.0f);
     Tweak::intVar("Game/Sim LOD/Stats", "Tier 1", &s.simLodStats[1], 0, 1 << 20, 0.0f);
     Tweak::intVar("Game/Sim LOD/Stats", "Tier 2", &s.simLodStats[2], 0, 1 << 20, 0.0f);

@@ -1,7 +1,6 @@
 module;
 
-// dml_provider_factory.h drags in d3d12.h/DirectML.h and therefore Windows.h, so the usual guards apply:
-// NOMINMAX in particular, or the min/max macros collide with the standard library.
+// dml_provider_factory.h pulls in Windows.h: NOMINMAX is required, or the min/max macros collide with the standard library.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <onnxruntime/onnxruntime_cxx_api.h>
@@ -27,15 +26,10 @@ namespace Procedural::Diffusion
 
 	namespace
 	{
-		// The ORT environment is a process-wide singleton and is never destroyed (matching the reference,
-		// where OrtEnvironment is likewise never closed). Constructed on first use.
+		// Process-wide singleton, constructed on first use; never destroyed on Windows.
 		//
-		// ERROR, not WARNING: ORT logs straight to stdout, bypassing Core.Log, and at WARNING every session
-		// emits VerifyEachNodeIsAssignedToAnEp ("some nodes were not assigned to the preferred execution
-		// providers"). That one is unactionable by construction - ORT deliberately keeps shape/reshape ops
-		// on the CPU because they compute tensor metadata, and a GPU round-trip per op to produce a few
-		// integers would be slower. Nothing here reads ORT's warning stream: a DirectML EP that genuinely
-		// fails to attach THROWS, and is reported below as an explicit error plus "inference provider: CPU".
+		// ERROR, not WARNING: ORT logs to stdout, bypassing Core.Log, and WARNING prints an unactionable per-session message.
+		// A DirectML attach that fails throws and is reported in load().
 #ifdef _MSC_VER
 		Ort::Env& ortEnv()
 		{
@@ -67,7 +61,6 @@ namespace Procedural::Diffusion
 
 		// ORT's Windows API takes a wide path; the engine speaks UTF-8 strings everywhere.
 #ifndef _MSC_VER
-		// Linux: ORTCHAR_T is char, so the session takes the UTF-8 path as it is.
 		oc::string widenPath(const oc::string& path)
 		{
 			return FileSystem::resolve(path);
@@ -152,14 +145,11 @@ namespace Procedural::Diffusion
 			if (device != EInferenceDevice::Cpu)
 			{
 #ifdef _MSC_VER
-				// DirectML REQUIRES both of these. The Java addDirectML sets them for you; the C++ API does
-				// not, and session creation fails without them.
+				// DirectML requires both: the C++ API does not set them, and session creation fails without.
 				opts.DisableMemPattern();
-				//opts.SetExecutionMode(ORT_SEQUENTIAL);
 				opts.SetExecutionMode(ORT_PARALLEL);
 #else
-				// CUDA: sequential. The CUDA provider runs its kernels on one stream, so the parallel executor buys nothing
-				// and only runs nodes on ORT's own threads.
+				// CUDA: sequential. The provider runs on one stream; the parallel executor would only add threads.
 				opts.SetExecutionMode(ORT_SEQUENTIAL);
 #endif
 				try
@@ -168,14 +158,11 @@ namespace Procedural::Diffusion
 					Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(opts, 0));
 					dml = true;
 #else
-					// Linux: the CUDA provider stands in for DirectML (`dml` means "the GPU provider" from here on). It logs
-					// through ORT's default logger while it is appended, which the Env registers: create that first.
+					// Linux: CUDA stands in for DirectML (`dml` = the GPU provider). The Env must exist first: it registers the logger.
 					(void)ortEnv();
-					// The renderer shares this VRAM. The defaults grow the arena by powers of two, run cuDNN's
-					// exhaustive convolution search and let it take the largest workspace: all of that ran out of
-					// memory on an 8 GB laptop GPU. The arena is also shrunk after every run (see run()).
+					// Keep these: the defaults exhausted the renderer's shared VRAM on an 8 GB GPU.
 					Ort::CUDAProviderOptions cuda;
-					cuda.Update({ // the ORT C++ API takes std:: types
+					cuda.Update({
 						{ "device_id", "0" },
 						{ "arena_extend_strategy", "kSameAsRequested" },
 						{ "cudnn_conv_algo_search", "HEURISTIC" },
@@ -248,22 +235,20 @@ namespace Procedural::Diffusion
 #ifdef _MSC_VER
 			Ort::RunOptions runOptions{ nullptr };
 #else
-			// Each session's arena otherwise keeps its high-water mark: the base stage's peak would stay allocated
-			// while the decoder (and the renderer) need the memory.
+			// Shrink the arena after each run, or the base stage's peak stays allocated for the decoder and renderer.
 			Ort::RunOptions runOptions;
 			runOptions.AddConfigEntry("memory.enable_memory_arena_shrinkage", "gpu:0");
 #endif
-			std::vector<Ort::Value> results = m_impl->session->Run( // Ort::Value is move-only; keep the ONNX container
+			std::vector<Ort::Value> results = m_impl->session->Run( // ORT's Run returns this type.
 				runOptions, names.data(), values.data(), values.size(), &outName, 1);
 
 			const Ort::Value& r = results[0];
 			const size_t count = r.GetTensorTypeAndShapeInfo().GetElementCount();
 			const float* src = r.GetTensorData<float>();
-			// Copy out before `results` dies: the buffer belongs to the Ort::Value.
+			// Copy before `results` dies: the buffer belongs to the Ort::Value.
 			out.assign(src, src + count);
 
 			m_impl->calls.fetch_add(1, oc::memory_order_relaxed);
-			// Leading dim of "x" == the batch, so calls vs batchItems shows how well a stage batches.
 			if (!inputs.empty() && !inputs[0].shape.empty())
 				m_impl->batchItems.fetch_add((uint64)inputs[0].shape[0], oc::memory_order_relaxed);
 			m_impl->totalNs.fetch_add(

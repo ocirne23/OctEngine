@@ -6,8 +6,7 @@ import :ScriptLang;
 
 const char* dslTypeName(DSLType type)
 {
-	// An array renders as its element type plus "[]". Composed on demand into a per-element cache so the
-	// return stays a stable `const char*` like every other branch here (callers hold it as one).
+	// The cache keeps the returned pointer stable (callers hold it).
 	if (dslIsArrayType(type))
 	{
 		static oc::unordered_map<uint16, oc::string> names;
@@ -16,25 +15,18 @@ const char* dslTypeName(DSLType type)
 			it = names.emplace(static_cast<uint16>(type), oc::string(dslTypeName(dslArrayElementType(type))) + "[]").first;
 		return it->second.c_str();
 	}
-	// Struct types are dynamic -- their spelling lives in the registry (see DSLType::FirstStruct).
 	if (const BindingStruct* structDef = Globals::scriptBindings.structFor(type); structDef != nullptr)
 		return structDef->name;
-	// So are registered component types (e.g. PhysicsComponent/AudioComponent/ForceComponent, none hardcoded
-	// here -- see DSLType::FirstComponentType).
 	if (const char* componentName = Globals::scriptBindings.componentTypeName(type); componentName != nullptr)
 		return componentName;
-	// A registered SEQUENCE renders exactly like an array of its element type ("Entity[]"), because that's what
-	// it is to the author: an indexable, iterable collection. Whether the storage is a script-owned handle or a
-	// live engine collection is an implementation detail of the emits, not something the DSL spells differently.
+	// A sequence spells as an array would ("Entity[]").
 	if (dslIsSequenceType(type))
 	{
 		static oc::unordered_map<uint16, oc::string> names;
 		auto it = names.find(static_cast<uint16>(type));
 		if (it == names.end())
 		{
-			// Which half the registration filled in decides how it reads: a collection ("Entity[]"), a value
-			// that may not be there ("Entity?"), or -- neither -- a plain NAMESPACE, which reads as its own
-			// registered name ("math"). See registerSequenceType / registerOptionalType / registerNamespace.
+			// The filled half decides the spelling: "T[]", "T?", or a namespace's own name.
 			const BindingObject* object = Globals::scriptBindings.objectFor(type);
 			const char* registered = Globals::scriptBindings.sequenceTypeName(type);
 			oc::string name = (registered != nullptr) ? registered : "?";
@@ -115,14 +107,7 @@ namespace
 		outSpans.push_back(SyntaxSpan{ symbol, static_cast<int>(startPos), static_cast<int>(text.size()), slot, operatorIndex });
 	}
 
-	// Recursive per-symbol renderer -- used both for a line's head symbol and for every nested sub-expression
-	// (conditions, call arguments, operands, receivers). `isFunctionParamContext` is true only while rendering
-	// a VariableDeclaration that is one of a FunctionDeclaration's own parameters (or a call's matching
-	// argument type annotation), which is the one place `compact` hides a type. `slot` describes how to
-	// replace THIS symbol wholesale (see SlotRef) -- it's attached only to the symbol's own top-level
-	// identifying span; when recursing into a child, either a fresh slot is built (the three tracked
-	// positions: FlowControl::condition, CallArgument::value, VariableDeclaration::initialValue) or `{}` is
-	// passed (everywhere else -- not independently replaceable).
+	// Renders one symbol and its children. `slot` is attached only to the symbol's own identifying span.
 	void renderSymbol(DSLSymbol* symbol, bool compact, bool isFunctionParamContext, const SlotRef& slot, oc::string& outText, oc::vector<SyntaxSpan>& outSpans)
 	{
 		if (symbol == nullptr)
@@ -192,10 +177,7 @@ namespace
 			outText += ")";
 			if (!compact)
 			{
-				// Always a selectable span (Kind::FunctionReturnType), even when Void -- rendered blank in that
-				// case, exactly like a blank statement placeholder, so a return type can be added (or changed)
-				// at any time, on a brand-new function or a pre-existing one alike (there's no dedicated
-				// return-type symbol; this always resolves back to the SAME FunctionDeclaration).
+				// Always selectable (Kind::FunctionReturnType), even when Void (rendered blank).
 				const SlotRef returnSlot{ SlotRef::Kind::FunctionReturnType, symbol, symbol->line };
 				if (f.returnType != DSLType::Void)
 					outText += " -> ";
@@ -233,10 +215,7 @@ namespace
 						renderSymbol(param.typeSymbol, compact, false, {}, outText, outSpans);
 						outText += " ";
 					}
-					// The parameter NAME is a real span onto the callee's own parameter declaration -- so
-					// occurrence highlighting connects call sites with the declaration and every body usage,
-					// and renaming here renames the parameter itself (same symbol; user-declared callees only,
-					// see ScriptEditor::beginCompose's builtin guard). The " = " stays glue.
+					// The parameter name is a span onto the callee's own declaration (renaming it here renames the parameter).
 					const size_t nameStart = outText.size();
 					outText += param.name;
 					appendSpan(arg.parameter, outText, nameStart, outSpans);
@@ -253,9 +232,7 @@ namespace
 			const DSLSymbol::FlowControl& fc = oc::get<DSLSymbol::FlowControl>(symbol->data);
 			if (fc.control == DSLFlowControl::For)
 			{
-				// Unlike every other FlowControl kind, "for" previously had no span of its own at all (only its
-				// three clauses were selectable) -- now spanned like the rest, so it's a legitimate cursor stop
-				// (needed so Backspace can target the for's own keyword, see ScriptEditor::handleKeyEvent).
+				// The "for" keyword has its own span (Backspace can target it).
 				const size_t start = outText.size();
 				outText += "for";
 				appendSpan(symbol, outText, start, outSpans, slot);
@@ -269,10 +246,7 @@ namespace
 			}
 			if (fc.control == DSLFlowControl::ForEach || fc.control == DSLFlowControl::IfExist)
 			{
-				// "foreach <type> <name> in <sequence>" / "ifexist <type> <name> in <source> [at <key>]" --
-				// one shape: the bound declaration renders
-				// like a function parameter ([ref] type + name, never an initial value -- the construct supplies
-				// it), and the source is a plain value slot so it can be re-edited/replaced like any other.
+				// foreach / ifexist: the bound declaration renders like a parameter; the source is a plain value slot.
 				const size_t start = outText.size();
 				outText += flowControlKeyword(fc.control);
 				appendSpan(symbol, outText, start, outSpans, slot);
@@ -281,8 +255,7 @@ namespace
 				outText += " in ";
 				renderSymbol(fc.condition, compact, false,
 					SlotRef{ SlotRef::Kind::FlowControlCondition, symbol, symbol->line }, outText, outSpans);
-				// The key rides in forCondition, in its own slot so it re-edits independently of the container
-				// (absent for a container whose lookup takes none).
+				// The key (forCondition) has its own slot, so it re-edits independently.
 				if (fc.forCondition != nullptr)
 				{
 					outText += " at ";
@@ -306,8 +279,7 @@ namespace
 		{
 			const DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(symbol->data);
 
-			// "ref" prefixes an assignment into a ref-parameter's reference (e.g. `ref appliedForce = toApply`
-			// inside the function that owns it) -- distinct from a `ref` argument at a CALL site, handled above.
+			// "ref" on an assignment into a ref parameter (distinct from a ref argument at a call site).
 			if (!e.operators.empty() && dslIsAssignOperator(e.operators[0])
 				&& !e.operands.empty() && e.operands[0]->type == ST::VariableReference)
 			{
@@ -317,7 +289,7 @@ namespace
 			}
 
 			if (e.grouped)
-				outText += "("; // unspanned glue -- grouping edits happen by deleting terms, never on the parens themselves
+				outText += "(";
 			for (size_t i = 0; i < e.operands.size(); ++i)
 			{
 				if (i > 0)
@@ -325,16 +297,11 @@ namespace
 					outText += " ";
 					const size_t start = outText.size();
 					outText += operatorText(e.operators[i - 1]);
-					// The INCOMING slot (how this whole chain is replaced/deleted as a unit -- LineHead for an
-					// assignment statement, FlowControlCondition for an if/while condition, ...) rides on the
-					// FIRST operator span only, preserving the statement-level select/delete behaviors keyed on
-					// it; operatorIndex additionally marks every operator span as an in-place replace target.
+					// The incoming slot rides on the first operator span only.
 					appendSpan(symbol, outText, start, outSpans, (i == 1) ? slot : SlotRef{}, static_cast<int>(i - 1));
 					outText += " ";
 				}
-				// The assignment TARGET (operand 0 under an assign-class operator) is not a value slot -- it
-				// can't be swapped for a literal/call; changing what an assignment targets means deleting the
-				// statement and re-authoring it (the staged Reassign flow).
+				// An assignment target is not a value slot: re-author the statement to change it.
 				const bool assignTarget = (i == 0 && !e.operators.empty() && dslIsAssignOperator(e.operators[0]));
 				renderSymbol(e.operands[i], compact, false,
 					assignTarget ? SlotRef{} : SlotRef{ SlotRef::Kind::ExpressionOperand, symbol, symbol->line, static_cast<int>(i) },
@@ -342,9 +309,7 @@ namespace
 			}
 			if (e.grouped)
 			{
-				// The closing paren is its own cursor stop, selecting the GROUP as one unit (see
-				// SyntaxSpan::groupClose) -- typing ')' on the group's last operand steps the selection out
-				// here, ready to continue the chain past the parens (ScriptEditor::handleKeyEvent).
+				// The closing paren is a cursor stop that selects the whole group (SyntaxSpan::groupClose).
 				const size_t start = outText.size();
 				outText += ")";
 				outSpans.push_back(SyntaxSpan{ symbol, static_cast<int>(start), static_cast<int>(outText.size()), slot, -1, true });
@@ -372,9 +337,7 @@ namespace
 		{
 			const DSLSymbol::Placeholder& p = oc::get<DSLSymbol::Placeholder>(symbol->data);
 			const size_t start = outText.size();
-			// A statement placeholder renders as an empty span -- a blank line, like an empty line in any text
-			// editor (Enter, not an ever-visible marker, is what creates one -- see ScriptEditor). A VALUE
-			// placeholder still needs a visible marker since it sits inside an otherwise-real line of code.
+			// A statement placeholder renders empty; a value placeholder needs a visible marker.
 			if (p.expectedType != DSLType::Void)
 				outText += "<" + oc::string(dslTypeName(p.expectedType)) + ">";
 			appendSpan(symbol, outText, start, outSpans, slot);
@@ -435,10 +398,7 @@ namespace
 		return true;
 	}
 
-	// Moves a candidate whose label matches `typedPrefix` EXACTLY (not just as a prefix) to the front of the
-	// list, preserving every other candidate's relative order -- so finishing a name to an exact match (e.g.
-	// typing "test" when both "test" and "test2" are in scope) always surfaces it first, ready to confirm,
-	// instead of wherever it happened to fall out of the underlying scan order.
+	// An exact label match moves to the front of the list.
 	void sortExactMatchFirst(oc::vector<Candidate>& candidates, const oc::string& typedPrefix)
 	{
 		if (typedPrefix.empty())
@@ -449,9 +409,7 @@ namespace
 			oc::rotate(candidates.begin(), it, it + 1);
 	}
 
-	// Whether `text` reads as a real Int/Float literal -- so "bla" is never offered (or accepted) as a numeric
-	// value just because a variable/function of that name doesn't happen to exist either. An optional leading
-	// sign, digits, and (Float only) at most one '.' with at least one digit somewhere.
+	// Int / Float literal shape: optional sign, digits, and at most one '.' for Float.
 	bool looksLikeIntLiteral(const oc::string& text)
 	{
 		if (text.empty())
@@ -482,8 +440,7 @@ namespace
 
 	bool isValidLiteralTextImpl(DSLType type, const oc::string& text)
 	{
-		// A string literal is QUOTED, exactly once: `"..."` -- an unquoted word in a string slot names a
-		// variable/function, never a literal (the quotes are what disambiguate `s2 = s1` from `s2 = "s1"`).
+		// A string literal is quoted: an unquoted word names a variable or function.
 		if (type == DSLType::String)
 			return text.size() >= 2 && text.front() == '"' && text.back() == '"'
 				&& text.find('"', 1) == text.size() - 1;
@@ -494,15 +451,8 @@ namespace
 		return false;
 	}
 
-	// Every VariableDeclaration reachable from `atLine`: sidebar bindings, this function's own parameters, and
-	// locals declared earlier in the SAME function (walking file.lines backward to the enclosing
-	// FunctionDeclaration header, whose own parameters are picked up there too) -- but only through blocks
-	// atLine is CURRENTLY nested inside: a line deeper than atLine's own scopeLevel is a closed/sibling block
-	// (a finished loop, an inactive if-branch) once atLine isn't inside it too, so its locals are skipped
-	// entirely (jumping straight to just before that block's own header). A for-loop's own counter gets the
-	// SAME treatment one level up: it's declared ON the header line itself (at the header's own, shallower
-	// scopeLevel -- see commitForStatement), but scoped to just its body, so it's excluded once atLine sits at
-	// or past the loop's matching `end`.
+	// Variables visible from atLine: sidebar, the function's parameters, and locals of blocks atLine is nested in.
+	// Closed or sibling blocks are skipped. A loop or ifexist binding is scoped to its body.
 	oc::vector<DSLSymbol*> inScopeVariables(const DSLCodeLine& atLine, const DSLScriptFile& file, const oc::vector<oc::unique_ptr<DSLSymbol>>& sidebar)
 	{
 		oc::vector<DSLSymbol*> result;
@@ -526,11 +476,7 @@ namespace
 				}
 				// atLine is genuinely nested inside this same block -- its declarations count, fall through.
 			}
-			// A block header that declares its OWN variable (a for counter, a foreach element, an ifexist
-			// binding) declares it on the header line -- at the header's own, shallower scopeLevel -- but scopes
-			// it to just the body, so it goes out of scope at the block's end like anything inside it. For
-			// ifexist that end is where an `else` begins, which is exactly what keeps the bound value
-			// unreachable there (C++ would leave it in scope across both branches; the DSL must not).
+			// An ifexist binding ends where its `else` begins (C++ would keep it in scope across both branches).
 			const DSLSymbol* head = line.head();
 			if (head != nullptr && head->type == ST::FlowControl && atIndex >= dslBlockEnd(file, i))
 			{
@@ -548,11 +494,7 @@ namespace
 		return result;
 	}
 
-	// Free-callable functions only: receiver-based builtins (physics.getVelocity(), world.rayCast(...) --
-	// FunctionDeclaration::requiresReceiver) are excluded, since a plain Function candidate always inserts a
-	// receiver-less call (see ScriptEditor::applyCandidate) -- offering one here would silently produce a
-	// wrong, receiver-less call to a method that needs one. Dot-calls are only reachable by dotting into their
-	// receiver's BindingObject (receiverCandidates, below).
+	// Free functions only: a receiver-based builtin here would produce a receiver-less call.
 	oc::vector<DSLSymbol*> knownFunctions(const DSLScriptFile& file, const oc::vector<oc::unique_ptr<DSLSymbol>>& builtins)
 	{
 		oc::vector<DSLSymbol*> result;
@@ -565,12 +507,7 @@ namespace
 		return result;
 	}
 
-	// The two candidate-list builders every "offer values here" branch shares -- one construction point for
-	// Variable/Reassign/Function candidates instead of a copy of these loops per calling context. `accept`
-	// filters by the variable's declared type / the function's return type (always-true lambda = "any").
-	// Whether a foreach/ifexist in a block ENCLOSING atLine is reading the storage named by (root, path) --
-	// what makes a container-mutating call (push/clear) refuse to be offered/authored there. See
-	// FunctionDeclaration::mutatesContainer: a diagnostic for a logic mistake, not a safety mechanism.
+	// True if a foreach / ifexist around atLine reads the storage (root, path). Container-mutating calls are refused there.
 	bool isContainerIterated(const DSLSymbol* root, const oc::string& path, const DSLCodeLine& atLine,
 		const DSLScriptFile& file)
 	{
@@ -608,26 +545,12 @@ namespace
 				continue;
 			const DSLSymbol::VariableDeclaration& v = oc::get<DSLSymbol::VariableDeclaration>(var->data);
 			const DSLType varType = oc::get<DSLSymbol::TypeDeclaration>(v.typeSymbol->data).type;
-			// SIDEBAR bindings (self/physics/...) are never plain values or assignment targets -- they're
-			// offered as Kind::BindingObject dot-into candidates instead (ScriptEditor appends those, gated on
-			// the script's required-components set). Told apart from a local by having no owning line: a
-			// sidebar symbol belongs to the registry, not to any statement.
-			//
-			// ONE exception, in the VALUE pass only: `self` is a genuine Entity, and Entity is a real value type
-			// -- it's what `ifexist ... in self` takes, what an Entity parameter accepts, and what an
-			// identity comparison names. It stays un-assignable (never offered for Kind::Reassign), and the
-			// component bindings stay dot-into-only since a component isn't a value at all.
-			//
-			// A LOCAL of an engine-object type is a different thing entirely and IS offered -- a foreach
-			// element ("foreach Entity e in ...") is an ordinary variable that happens to be Entity-typed, and
-			// excluding it would leave it unusable: unnameable as a value, and undottable for its members.
+			// Sidebar bindings are dot-into only, except `self` as an Entity value (never assignable).
+			// Locals of engine-object type are ordinary values.
 			if (dslIsEngineObjectType(varType) && var->line == nullptr
 				&& !(varType == DSLType::Entity && kind == Candidate::Kind::Variable))
 				continue;
-			// A foreach/ifexist element binds a COPY unless declared `ref` (see the Transpiler's write-back), so
-			// assigning to a non-ref one would compile and then be silently discarded at the end of the block --
-			// the exact footgun `ref` exists to make visible. Refuse it as an assignment target; the fix the
-			// author wants is to add `ref`. Entity elements are handles, not copies, so they stay writable.
+			// A non-ref foreach / ifexist element is a copy: assigning to it would be lost, so it is refused (Entity elements are handles).
 			if (kind == Candidate::Kind::Reassign && !v.isRef && !dslIsEngineObjectType(varType)
 				&& dslIsElementBinding(var))
 				continue;
@@ -641,10 +564,7 @@ namespace
 		}
 	}
 
-	// `includeParameterized` is false only where a call's arguments can't be staged before it lands -- the
-	// editor stages arguments for call STATEMENTS and for call VALUES inside chain composes (ScriptEditor's
-	// CallArgValue flow), but not, e.g., for another call's own argument slot (no nested staging), and
-	// placeholder arguments never land in the document.
+	// includeParameterized: false where a call's arguments cannot be staged (no nested staging).
 	void addFunctionCandidates(oc::vector<Candidate>& out, const DSLScriptFile& file,
 		const oc::vector<oc::unique_ptr<DSLSymbol>>& builtins, const oc::string& typedPrefix,
 		bool includeParameterized, auto&& accept)
@@ -702,8 +622,7 @@ oc::vector<SyntaxLine> Syntax::format(DSLScriptFile& file, bool compact)
 		DSLSymbol* head = line.head();
 		const bool continuation = isElseContinuation(head);
 
-		// Close every open block at least as deep as this line, EXCEPT the one this line continues (an
-		// ElseIf/Else continues the innermost open If at the SAME scopeLevel rather than closing it).
+		// Closes open blocks at this depth, except the If that an ElseIf / Else continues.
 		while (!stack.empty() && stack.back().scopeLevel >= line.scopeLevel)
 		{
 			if (continuation && stack.back().scopeLevel == line.scopeLevel)
@@ -739,8 +658,6 @@ oc::vector<Candidate> AutoCompleteRules::candidatesFor(DSLType expectedType, con
 
 	if (expectedType == DSLType::Void)
 	{
-		// Statement slot: control-flow keywords, "declare a new variable of type X" per known type, and
-		// in-scope function names (a free call statement).
 		addIfMatches(out, Candidate{ "if", Candidate::Kind::KeywordIf }, typedPrefix);
 		addIfMatches(out, Candidate{ "while", Candidate::Kind::KeywordWhile }, typedPrefix);
 		addIfMatches(out, Candidate{ "for", Candidate::Kind::KeywordFor }, typedPrefix);
@@ -750,21 +667,17 @@ oc::vector<Candidate> AutoCompleteRules::candidatesFor(DSLType expectedType, con
 		if (dslIsInsideLoop(file, dslLineIndex(file, &atLine)))
 			addIfMatches(out, Candidate{ "break", Candidate::Kind::KeywordBreak }, typedPrefix);
 
-		// else/elseif: only meaningful on a statement INSIDE an if/elseif branch, and only when it's the LAST
-		// line of that branch -- statements below would silently stay in the current branch while the new one
-		// opens after them, which never reads as intended. Confirming grows the chain with a new branch (see
-		// ScriptEditor's KeywordElse/ElseIf handling); `else` additionally needs the chain to not already end
-		// in one (a second else has no place to go).
+		// else / elseif only on the LAST statement of an if branch: lines below it would stay in the old branch.
+		// `else` also needs a chain without an else yet.
 		const int lineIndex = dslLineIndex(file, &atLine);
 		int headerIndex = (lineIndex >= 0 && atLine.scopeLevel > 0) ? dslEnclosingBlockHeader(file, lineIndex) : -1;
 		if (headerIndex >= 0 && lineIndex != dslBlockEnd(file, headerIndex) - 1)
-			headerIndex = -1; // not the branch's last line -- something below would be stranded
+			headerIndex = -1;
 		const DSLSymbol* branchHead = (headerIndex >= 0) ? file.lines[headerIndex]->head() : nullptr;
 		if (branchHead != nullptr && branchHead->type == ST::FlowControl)
 		{
 			const DSLFlowControl branchControl = oc::get<DSLSymbol::FlowControl>(branchHead->data).control;
-			// `ifexist` takes an `else` (the thing wasn't there) but no `elseif`: an elseif carries a bool
-			// condition, which has nothing to continue from a lookup that either found something or didn't.
+			// ifexist takes an else but no elseif (there is no bool condition to continue from).
 			const bool chainable = branchControl == DSLFlowControl::If || branchControl == DSLFlowControl::ElseIf
 				|| branchControl == DSLFlowControl::IfExist;
 			if (chainable)
@@ -794,12 +707,10 @@ oc::vector<Candidate> AutoCompleteRules::candidatesFor(DSLType expectedType, con
 			}
 		}
 
-		// Declaring a new function is only well-formed at the top level (this DSL has no nested functions) --
-		// atLine.scopeLevel == 0 is exactly "not inside any function body" (every scope-1+ line lives inside
-		// some function's body, per the grammar; see DSL.ixx).
+		// Functions only at the top level (scopeLevel 0).
 		if (atLine.scopeLevel == 0)
 		{
-			// ...and nothing else is: every other statement would transpile to C++ at file scope, which does not compile.
+			// Top level holds only declarations: any other statement would not compile at file scope.
 			out.clear();
 			addIfMatches(out, Candidate{ "function", Candidate::Kind::DeclareFunction }, typedPrefix);
 			return out;
@@ -808,9 +719,7 @@ oc::vector<Candidate> AutoCompleteRules::candidatesFor(DSLType expectedType, con
 		for (const Candidate& typeCandidate : typeKeywordCandidates(typedPrefix))
 			out.push_back(typeCandidate);
 
-		// Reassigning an EXISTING in-scope variable is also a statement candidate -- typing its name offers
-		// "assign into it", the same way typing a function's name offers "call it" (any return type: a call
-		// statement is free to ignore the result).
+		// Reassign: an existing in-scope variable, offered as an assignment statement.
 		const auto anyType = [](DSLType) { return true; };
 		addVariableCandidates(out, atLine, file, sidebar, typedPrefix, Candidate::Kind::Reassign, nullptr, anyType);
 		addFunctionCandidates(out, file, builtins, typedPrefix, /*includeParameterized*/ true, anyType);
@@ -825,8 +734,7 @@ oc::vector<Candidate> AutoCompleteRules::candidatesFor(DSLType expectedType, con
 		addIfMatches(out, Candidate{ "false", Candidate::Kind::KeywordFalse }, typedPrefix);
 		if (offerComparisonLeads)
 		{
-			// Numeric leads for "bool b = i < 5" -- consumable only by a typed comparator (see the parameter
-			// comment); no overlap with the Bool-typed candidates added below.
+			// Numeric comparison leads (offerComparisonLeads).
 			const auto numeric = [](DSLType t) { return t == DSLType::Int || t == DSLType::Float; };
 			addVariableCandidates(out, atLine, file, sidebar, typedPrefix, Candidate::Kind::Variable, excludeVariable, numeric);
 			addFunctionCandidates(out, file, builtins, typedPrefix, /*includeParameterized*/ false, numeric);
@@ -837,16 +745,11 @@ oc::vector<Candidate> AutoCompleteRules::candidatesFor(DSLType expectedType, con
 	addVariableCandidates(out, atLine, file, sidebar, typedPrefix, Candidate::Kind::Variable, excludeVariable, matchesExpected);
 	addFunctionCandidates(out, file, builtins, typedPrefix, /*includeParameterized*/ true, matchesExpected);
 
-	// Chainable variables that DON'T match the slot are still offered as dot-into WAYPOINTS ("test" in a Float
-	// slot, toward "test.x"; a foreach's Entity element toward "e.pos") -- Kind::BindingObject, consumable only
-	// by '.'/confirm into MemberSelect, never as the bare value (matching ones already appeared as plain
-	// Variable candidates above).
+	// Non-matching chainable variables are offered as dot-into waypoints only (Kind::BindingObject).
 	addVariableCandidates(out, atLine, file, sidebar, typedPrefix, Candidate::Kind::BindingObject, excludeVariable,
 		[&](DSLType type) { return dslIsChainableType(type) && type != expectedType; });
 
-	// Free-typed literal entry: only offered once what's typed actually reads as a value of the expected type
-	// (any text is valid String content; Int/Float need looksLike*Literal to hold) -- "bla" must never become
-	// a confirmable Float/Int constant just because no variable/function happens to be named that either.
+	// Typed literal: offered only when the text reads as a value of the expected type.
 	if (!typedPrefix.empty() && isValidLiteralTextImpl(expectedType, typedPrefix))
 	{
 		Candidate c;
@@ -892,11 +795,7 @@ bool AutoCompleteRules::isFunctionNameTaken(const oc::string& name, const DSLScr
 	if (isReservedWord(name))
 		return true;
 
-	// Only BARE-callable builtins reserve a global name. A receiver-based one (a struct's `dot`/`length`, an
-	// object's `getVelocity`, an array's `push`) is only ever reachable through its receiver -- it's excluded
-	// from every plain candidate list (see candidatesForAnyValue) and the loader resolves a bare identifier
-	// against requiresReceiver=false only -- so a local or function of the same name is never ambiguous, and its
-	// generated C++ is a qualified/member call either way.
+	// Only bare-callable builtins reserve a global name; receiver-based ones are reached through their receiver.
 	for (const oc::unique_ptr<DSLSymbol>& s : builtins)
 		if (s->type == ST::FunctionDeclaration && !oc::get<DSLSymbol::FunctionDeclaration>(s->data).requiresReceiver
 			&& oc::get<DSLSymbol::FunctionDeclaration>(s->data).name == name)
@@ -919,8 +818,6 @@ bool AutoCompleteRules::isVariableReferenced(const DSLSymbol* varDecl, const DSL
 	if (headerIndex < 0)
 		return false;
 
-	// Every symbol anywhere in the function's body is a peer in its owning line's flat `symbols` list (see
-	// DSL.ixx's ownership model) -- no recursive tree-walk needed to find nested VariableReferences.
 	const int blockEnd = dslBlockEnd(file, headerIndex);
 	for (int i = headerIndex + 1; i < blockEnd; ++i)
 		for (const oc::unique_ptr<DSLSymbol>& s : file.lines[i]->symbols)
@@ -945,8 +842,7 @@ bool AutoCompleteRules::isFunctionResultUsed(const DSLSymbol* funcDecl, const DS
 {
 	using ST = DSLSymbol::SymbolType;
 
-	// A call that is its own line's HEAD is a call statement -- the one shape that ignores the result. Any
-	// other position (an initializer, an argument, an operand, a return's value) consumed it at its old type.
+	// A call as a line's head ignores its result; any other position consumes it.
 	for (const oc::unique_ptr<DSLCodeLine>& line : file.lines)
 		for (const oc::unique_ptr<DSLSymbol>& s : line->symbols)
 			if (s->type == ST::FunctionCall && oc::get<DSLSymbol::FunctionCall>(s->data).functionSymbol == funcDecl
@@ -985,8 +881,7 @@ oc::vector<Candidate> AutoCompleteRules::candidatesForAnyValue(const DSLCodeLine
 
 namespace
 {
-	// The one construction path every fixed operator list shares -- labels always come from operatorText, so
-	// candidate labels can never drift from how the operator renders.
+	// Shared construction for the fixed operator lists: labels come from operatorText.
 	oc::vector<Candidate> operatorCandidates(oc::initializer_list<DSLOperator> operators, Candidate::Kind kind, const oc::string& typedPrefix)
 	{
 		oc::vector<Candidate> out;
@@ -1010,11 +905,7 @@ oc::vector<Candidate> AutoCompleteRules::receiverCandidates(const ScriptBindings
 {
 	oc::vector<Candidate> out;
 
-	// self.data: no functions, just the document's OWN fields (DSL::dataFields) -- always writable (persistent
-	// data is meant to be read/write), type-filtered the same way any other member is. This is the one place a
-	// read-only hop does NOT propagate (`receiverWritable` is deliberately ignored here): the `data` member
-	// itself is read-only because the block can't be replaced wholesale, not because its contents are off
-	// limits -- they're the script's own storage. ScriptLoader's parseStatement keeps the same exception.
+	// self.data fields are always writable: a read-only `data` member does not make its contents read-only.
 	if (receiverType == DSLType::ScriptData)
 	{
 		const bool statementContext = expectedType == DSLType::Void && !anyValue;
@@ -1036,8 +927,7 @@ oc::vector<Candidate> AutoCompleteRules::receiverCandidates(const ScriptBindings
 		return out;
 	}
 
-	// self.events: one read-only Int per document.eventNames entry (its index) -- never offered in statement
-	// context (not writable, and Int isn't chainable, so there's no valid bare-statement form at all).
+	// self.events: read-only Ints, never a statement.
 	if (receiverType == DSLType::ScriptEvents)
 	{
 		const bool statementContext = expectedType == DSLType::Void && !anyValue;
@@ -1079,8 +969,7 @@ oc::vector<Candidate> AutoCompleteRules::receiverCandidates(const ScriptBindings
 		return out;
 
 	const bool statementContext = expectedType == DSLType::Void && !anyValue;
-	// A call that MUTATES this container is refused while a foreach/ifexist above is reading it (see
-	// FunctionDeclaration::mutatesContainer) -- the editor twin of ScriptLoader's checkContainerNotIterated.
+	// Mutating calls are refused while a foreach / ifexist reads the container (the loader checks the same rule).
 	const bool iterated = atLine != nullptr && isContainerIterated(receiverDecl, receiverPath, *atLine, file);
 	for (size_t i = 0; i < functions->size(); ++i)
 	{
@@ -1098,12 +987,7 @@ oc::vector<Candidate> AutoCompleteRules::receiverCandidates(const ScriptBindings
 		c.receiver = receiverDecl;
 		addIfMatches(out, c, typedPrefix);
 	}
-	// A component member (self.physics) is the host-cached pointer for THIS script's own entity -- valid only
-	// on `self` ITSELF, and only while //@@require guarantees the component is there. Any other entity's
-	// component is reached with `ifexist`, which handles the "it might not have one" case structurally.
-	// Sidebar symbols have no owning line (see addVariableCandidates), and self is the only entity-typed one --
-	// but that alone isn't enough: `self.parent` is Entity-typed and rooted at the same sidebar symbol, so the
-	// path must be EMPTY too, or `self.parent.physics` would offer self's own component for another entity.
+	// A component member is offered only on `self` with an empty path: `self.parent.physics` is another entity's.
 	const bool receiverIsSelf = receiverDecl != nullptr && receiverDecl->line == nullptr && receiverIsRoot;
 	for (const BindingMember& member : *members)
 	{
@@ -1111,12 +995,8 @@ oc::vector<Candidate> AutoCompleteRules::receiverCandidates(const ScriptBindings
 			continue;
 		if (member.requiredComponent != DSLType::Void && !dslIsComponentRequired(document, member.requiredComponent))
 			continue;
-		// A member is writable only if the whole path to it is (see `receiverWritable`) -- everything reachable
-		// through a read-only member is read-only too.
 		const bool writable = receiverWritable && member.writable;
-		// Value contexts type-filter (chainable members always pass, as dot-into waypoints toward a matching
-		// leaf); a STATEMENT context offers WRITABLE members (the lead-in of a member-assignment, `v.x = ...`)
-		// plus chainable-but-unwritable ones (`self.physics`, a waypoint toward a Void-returning dot-call).
+		// Statement context: writable members, plus chainable read-only waypoints.
 		const bool accepted = statementContext ? (writable || dslIsChainableType(member.type))
 			: (anyValue || member.type == expectedType || dslIsChainableType(member.type));
 		if (!accepted)
@@ -1136,8 +1016,7 @@ oc::vector<Candidate> AutoCompleteRules::receiverCandidates(const ScriptBindings
 
 bool AutoCompleteRules::isEqualityOnlyType(DSLType type)
 {
-	// Engine objects are compared by identity (or against null), never ordered. Struct types have no comparison
-	// story at all today, so they're left alone here -- nothing offers them as a comparison operand.
+	// Engine objects compare by identity only.
 	return dslIsEngineObjectType(type);
 }
 
@@ -1198,9 +1077,7 @@ DSLType AutoCompleteRules::expectedTypeForSlot(const SlotRef& slot, const DSLScr
 			return slot.line != nullptr ? enclosingFunctionReturnType(*slot.line, file) : DSLType::Void;
 		if (fc.control == DSLFlowControl::ForEach)
 		{
-			// The sequence, not a condition: an ARRAY of the element type the loop declares. A registered
-			// BindingSequence (self.scene.getChildren()) isn't array-typed, so re-editing that slot in place
-			// isn't offered -- the whole header re-authors through the staged flow instead.
+			// Only an array sequence can be re-edited in place; other sequences re-author through the staged flow.
 			if (fc.forLoopVar == nullptr)
 				return DSLType::Void;
 			const DSLSymbol::VariableDeclaration& elem = oc::get<DSLSymbol::VariableDeclaration>(fc.forLoopVar->data);
@@ -1208,9 +1085,7 @@ DSLType AutoCompleteRules::expectedTypeForSlot(const SlotRef& slot, const DSLScr
 		}
 		if (fc.control == DSLFlowControl::IfExist)
 		{
-			// The SOURCE. A component is fetched off an ENTITY; otherwise, like ForEach's sequence, an array of
-			// the bound type is the only shape re-editable in place -- any other registered lookup (an optional,
-			// an engine collection) re-authors through the staged flow instead.
+			// The source: a component (fetched off an entity) or an array of the bound type can be re-edited in place.
 			if (fc.forLoopVar == nullptr)
 				return DSLType::Void;
 			const DSLSymbol::VariableDeclaration& elem = oc::get<DSLSymbol::VariableDeclaration>(fc.forLoopVar->data);
@@ -1256,10 +1131,7 @@ DSLType AutoCompleteRules::expectedTypeForSlot(const SlotRef& slot, const DSLScr
 
 	case SlotRef::Kind::ExpressionOperand:
 	{
-		// The chain's element type: for an assignment every operand matches the TARGET's own type; for a
-		// comparison or arithmetic chain, whatever any OTHER operand resolves to (all operands of one chain
-		// share a type by construction -- skipping the operand being edited keeps its current occupant from
-		// deciding its own replacement's type).
+		// The type of an operand comes from the other operands, not from the one being replaced.
 		const DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(slot.parent->data);
 		for (size_t i = 0; i < e.operands.size(); ++i)
 		{
@@ -1278,8 +1150,7 @@ DSLType AutoCompleteRules::expectedTypeForSlot(const SlotRef& slot, const DSLScr
 
 namespace
 {
-	// First index PAST the whole if/elseif/else chain opened at `headerIndex` -- dslBlockEnd only reaches the
-	// end of that one BRANCH, since a sibling `else` sits at the header's own scopeLevel.
+	// First index past the whole if / elseif / else chain (dslBlockEnd stops at each branch).
 	int chainEnd(const DSLScriptFile& file, int headerIndex)
 	{
 		const int level = file.lines[headerIndex]->scopeLevel;
@@ -1298,10 +1169,7 @@ namespace
 		}
 	}
 
-	// Whether `name` is bound by an `ifexist` whose CHAIN encloses `atIndex`. Deliberately wider than what
-	// inScopeVariables makes readable: the binding is readable only in the construct's own branch, but it stays
-	// RESERVED across the sibling `else` too, because the generated C++ scopes the condition declaration over
-	// the entire if/else -- redeclaring the name in the else would silently shadow it there.
+	// An ifexist binding stays reserved across its else: the generated C++ scopes it over the whole if/else.
 	bool isChainBoundName(const oc::string& name, const DSLScriptFile& file, int atIndex, DSLSymbol* excludeVariable)
 	{
 		for (int i = atIndex; i >= 0; --i)
@@ -1322,14 +1190,7 @@ namespace
 
 bool AutoCompleteRules::isReservedWord(const oc::string& name)
 {
-	// Every fixed word the grammar's statement/expression parsers (ScriptLang.cpp's flowControlKeyword,
-	// ScriptLoader.cpp's matching literal checks) match LITERALLY -- a name equal to one of these would silently
-	// misparse as the keyword instead of an identifier once the document round-trips through the loader's
-	// plain-text parser. "end" is deliberately NOT here: it's never a real stored symbol (DSL.ixx -- purely a
-	// synthetic render/load artifact recognized only as a whole line consisting of exactly that one token, see
-	// ScriptLoader.cpp), and no legitimate statement is ever just a bare identifier with nothing else (a
-	// declaration needs a type before the name, an assignment an operator, a call parens), so a variable/
-	// function actually named "end" can never produce that single-token line -- safe to allow.
+	// Words the loader matches literally. "end" is allowed: a bare line with only that token is the only form it matches.
 	static const char* const kKeywords[] = {
 		"if", "elseif", "else", "while", "for", "foreach", "ifexist", "in", "at", "ref",
 		"return", "break", "function", "true", "false", "null",
@@ -1385,13 +1246,7 @@ bool AutoCompleteRules::isNameInScope(const oc::string& name, const DSLCodeLine&
 	if (isChainBoundName(name, file, atIndex, excludeVariable))
 		return true;
 
-	// Forward: a declaration made AT atLine stays visible for the rest of ITS OWN enclosing block, nested
-	// blocks included (they can always see outward) -- so anything declared from here through that block's
-	// close, AT ANY DEPTH, collides too. This is what still blocks e.g. renaming an outer variable to match one
-	// a LATER nested if-branch already declares (that inner name isn't reachable FROM atLine yet, so the
-	// backward scan above wouldn't catch it) -- while no longer flagging reuse of a name from an ALREADY-CLOSED
-	// sibling block (a finished loop's own counter, a past if-branch's own local), which the old whole-function
-	// flat scan used to block too.
+	// Forward: names declared later in the rest of this block, at any depth, also collide. Closed sibling blocks do not.
 	const int enclosingHeader = dslEnclosingBlockHeader(file, atIndex);
 	const int scopeEnd = dslBlockEnd(file, enclosingHeader >= 0 ? enclosingHeader : dslEnclosingFunctionHeader(file, atIndex));
 	for (int i = atIndex; i < scopeEnd; ++i)

@@ -7,14 +7,14 @@ import Core.Transform;
 import RendererVK.fwd;
 import Spatial;
 
-import :EntityState; // the state, the per-entity visit and the tree-allocation helpers
+import :EntityState;
 
-// `CullMode` in the .pre (entity level). Lives on the template - the entity reads it through spawnTemplate.
+// The .pre's `CullMode`. Read through the entity's spawn template.
 export enum class EEntityCullMode : uint8
 {
     PerEntity, // every entity owns a spatial entry and culls itself
-    RootOnly,  // only this entity registers, over the render bounds of its whole spawned subtree; the descendants register nothing and render under its pass mask
-    None,      // no spatial entry: never culled, always visited, invisible to spatial queries
+    RootOnly,  // this entity culls its whole spawned subtree; descendants register nothing
+    None,      // no spatial entry: never culled, always visited
 };
 
 export enum EComponentID : uint16
@@ -32,11 +32,10 @@ export enum EComponentID : uint16
     EComponentID_GameStructure = 10,
     EComponentID_GameProjectile = 11,
     EComponentID_HumanoidAnimator = 12,
-    EComponentID_Script   = 13, // should be last so all other components are available on spawn
+    EComponentID_Script   = 13, // keep last: every other component is available on spawn
 };
 
-// THE ENTITY: one cache line, its components appended in the same allocation (see Component.ixx). The local transform (pos / scale / rot) is plain public
-// data in EntityState; everything else is read through the accessors below. The state is in EntityState.ixx; the multi-line bodies are below the types.
+// The entity: one cache line, its components in the same allocation (Component.ixx). pos / scale / rot are public in EntityState.
 export class Entity final : public EntityState
 {
 public:
@@ -49,13 +48,13 @@ public:
 
     Entity* getParent() const { return parent; }
     void reparentEntity(Entity* newParent);
-    void detachFromOwner(); // deletion path: leaves the parent's children list and breaks the tree allocation (conservative)
+    void detachFromOwner(); // deletion path: leaves the parent's children list
 
     // ---- Identity ----
 
     const EntitySpawnTemplate* getSpawnTemplate() const { return spawnTemplate; }
     uint16 getTypeBits() const { return typeBits; } // the component types it carries, 1 << EComponentID
-    const char* getName() const; // "" when unnamed; a name set after the spawn is owned by EntityNameRegistry, else the template's displayName
+    const char* getName() const; // "" when unnamed; a name set after the spawn wins over the template's displayName
     bool hasName() const;
     void setName(oc::string_view name);
     const oc::string& getPrefabName() const;
@@ -76,8 +75,8 @@ public:
     // ---- Culling ----
 
     EEntityCullMode getCullMode() const;
-    const SpatialEntry& getSpatialEntry() const { return spatialEntry; } // invalid: no entry (CullMode None, or covered by a RootOnly root)
-    // The entity whose spatial entry culls this one: itself, the RootOnly ancestor covering it, or null (never culled).
+    const SpatialEntry& getSpatialEntry() const { return spatialEntry; } // invalid: no entry (CullMode None, or under a RootOnly root)
+    // The entity whose spatial entry culls this one: itself, a covering RootOnly ancestor, or null (never culled).
     const Entity* getCullOwner() const;
 
 private:
@@ -127,12 +126,10 @@ export struct EntityArchetype
 
 export EntityArchetype makeEntityArchetype(uint16 typeBits);
 
-// Every render node of the subtree becomes a MOVER (RenderNode::setMover: no shelter for the snow site map), from its next
-// push on: what the game starts to move after the spawn (a structure on the flying ship). Main thread, outside the pass.
+// Marks every render node of the subtree a mover from its next push on (RenderNode::setMover). Main thread, outside the pass.
 export void markMoverTree(Entity* root);
 
-// What Entity::create spawns from: the archetype plus one SpawnInfo recipe per component (World builds them from the .pre; the Entity Editor and the
-// testbed assemble their own).
+// What Entity::create spawns from: the archetype plus one SpawnInfo recipe per component (World builds them from the .pre).
 export struct EntitySpawnTemplate
 {
     EntityArchetype archetype;
@@ -144,19 +141,16 @@ export struct EntitySpawnTemplate
     bool enabled = true;              // spawns with EEntityFlag_Enabled set/cleared ("Enabled" in the .pre)
     bool global = false;              // root spawns with EEntityFlag_Global ("Global true" in the .pre)
     EEntityCullMode cullMode = EEntityCullMode::PerEntity; // "CullMode" in the .pre
-    bool mover = false;               // "Mover true" in the .pre: the game moves it, so its subtree's render nodes are MOVERS (RenderNode::setMover)
-    // RootOnly lazy cache: the render bounds of the whole spawned subtree in this entity's LOCAL space (the same for every instance). State 0 = uncomputed,
-    // 1 = no render node, 2 = valid; stored LAST, same benign-race scheme as treeAllocSize (every writer stores the same values).
+    bool mover = false;               // "Mover true" in the .pre
+    // Lazy caches (benign race: every writer stores the same value; state stored last). treeCullBoundsState: 0 = uncomputed, 1 = no render node, 2 = valid.
     mutable Sphere treeCullBounds{ glm::vec3(0.0f), 0.0f };
     mutable uint32 treeCullBoundsState = 0;
-    mutable uint32 treeAllocSize = 0; // lazy cache: entity + recursive SceneComponent children, 0 = uncomputed
-    // Lazy cache: NetworkComponents in the whole tree, UINT32_MAX = uncomputed (same benign-race scheme as treeAllocSize). Entity::create needs it for server
-    // netId contiguity: only a tree that mints MORE THAN ONE id must hold the manager's register lock across the whole spawn - single-component trees (every
-    // unit/projectile prefab) mint atomically and stay parallel.
+    mutable uint32 treeAllocSize = 0; // 0 = uncomputed
+    // UINT32_MAX = uncomputed. A tree that mints more than one netId holds the register lock across its spawn (netId contiguity); single-component trees do not.
     mutable uint32 treeNetworkCount = UINT32_MAX;
 };
 
-// Deferred entity change events, thread safe API.
+// Deferred entity changes (thread-safe queue, applied by World::handleEntityChanges).
 export struct EntityChange
 {
     struct CreateHierarchy
@@ -193,7 +187,7 @@ export struct EntityChange
         EntityPtr   root;
         oc::string path;
     };
-    // The Entity Editor's save: its document is data, not an entity. updateInstances also respawns the prefab's live instances in the world.
+    // The Entity Editor's save: a document, not an entity. updateInstances also respawns the live instances.
     struct SavePrefabText
     {
         oc::string path;
@@ -205,8 +199,7 @@ export struct EntityChange
         EntityPtr entity;
         bool enabled;
     };
-    // The Animation Editor's save (and its imports): writes the .clip text, registers the clip under the file stem, and swaps the new keys into every
-    // clip set built from that name, in place - live animators play the edit at once.
+    // The Animation Editor's save and imports (live clip sets update in place).
     struct SaveAnimationClip
     {
         oc::string path;

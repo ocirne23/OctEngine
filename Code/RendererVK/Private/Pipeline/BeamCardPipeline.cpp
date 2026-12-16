@@ -14,11 +14,11 @@ void BeamCardPipeline::buildLayout(GraphicsPipelineLayout& layout)
     layout.vertexShader.text = FileSystem::readFileStr(layout.vertexShader.debugFilePath);
     layout.fragmentShader.text = FileSystem::readFileStr(layout.fragmentShader.debugFilePath);
     layout.cullMode = vk::CullModeFlagBits::eNone;
-    layout.blendEnable = true; // the glow adds to the scene
+    layout.blendEnable = true;
     layout.srcColorBlendFactor = vk::BlendFactor::eOne;
     layout.dstColorBlendFactor = vk::BlendFactor::eOne;
     layout.colorWriteAlpha = false; // scene colour alpha = TAA's ocean flag
-    layout.depthTestEnable = false;  // the shader cuts the glow at the scene depth itself
+    layout.depthTestEnable = false;  // the shader cuts the glow at the scene depth
     layout.depthWriteEnable = false;
     constexpr vk::ShaderStageFlags both = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
     auto& b = layout.descriptorSetLayoutBindings;
@@ -45,8 +45,8 @@ void BeamCardPipeline::initialize(vk::RenderPass renderPass, uint32 viewCount)
         m_indirectBuffers[f].initialize(sizeof(vk::DrawIndirectCommand), vk::BufferUsageFlagBits2::eIndirectBuffer,
             vk::MemoryPropertyFlagBits::eHostVisible, false, "BeamCardIndirect", BufferHostAccess::eSequentialWrite);
         m_mappedIndirect[f] = m_indirectBuffers[f].mapMemory<uint32>();
-        m_mappedIndirect[f][0] = 0; // vertexCount
-        m_mappedIndirect[f][1] = 1; // instanceCount
+        m_mappedIndirect[f][0] = 0;
+        m_mappedIndirect[f][1] = 1;
         m_mappedIndirect[f][2] = 0;
         m_mappedIndirect[f][3] = 0;
         m_indirectBuffers[f].flushMappedMemory(sizeof(vk::DrawIndirectCommand));
@@ -64,8 +64,7 @@ void BeamCardPipeline::reloadShaders(vk::RenderPass renderPass)
 
 void BeamCardPipeline::upload(uint32 frameIdx, oc::span<const RendererVKLayout::LightInfo> beams)
 {
-    // A BeamLight: pos = the centre, direction = the axis x the length, width = the core radius, -radius = the range,
-    // rotation = the tip fade (Light.ixx).
+    // BeamLight: pos = centre, direction = axis x length, width = core radius, -radius = range, rotation = tip fade.
     uint32 count = 0;
     Card* const mapped = m_mappedCards[frameIdx].data();
     for (const RendererVKLayout::LightInfo& beam : beams)

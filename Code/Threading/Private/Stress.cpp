@@ -6,11 +6,7 @@ import Settings;
 
 import :JobGraph;
 
-// Benchmark + correctness harness for the JobSystem, driven from the Threading/Stress tweaks
-// (Globals::settings.threading): pick a mode and it runs one measured batch per frame (empty-job
-// throughput, parallelFor, a 128-job hazard-checked graph, or fiber park/resume), publishing timings
-// and scheduler rates under Threading/Stats. "Run self test" fires a one-shot correctness pass
-// (submit/wait sums, parallelFor coverage, read/write hazard ordering, fiber waits, delayed jobs) into the log.
+// Benchmark and correctness harness for the JobSystem, driven from the Threading/Stress tweaks (Globals::settings.threading).
 // Not part of Threading's interface: nothing outside this file drives it.
 class JobSystemStress final
 {
@@ -152,7 +148,7 @@ void JobSystemStress::buildBenchGraph()
                         m_violations.fetch_add(1, oc::memory_order_relaxed);
                 }
                 float f = float(r0 + 1);
-                for (uint32 i = 0; i < 400; ++i) // enough work for overlap windows to be real
+                for (uint32 i = 0; i < 400; ++i)
                     f = f * 1.0001f + 0.5f;
                 m_workSink.fetch_add(int32(f) & 1, oc::memory_order_relaxed);
                 if (w >= 0)
@@ -296,7 +292,6 @@ void JobSystemStress::selfTest()
             value.store(0, oc::memory_order_relaxed);
             graph.runAndWait();
         }
-        // cost/rank plumbing: every node ran (cost >= 1us floor), and the chain head outranks the tail
         bool pass = wrongOrder.load() == 0;
         pass &= graph.getJobCostUs(write1) >= 1 && graph.getJobCostUs(readC) >= 1;
         pass &= graph.getJobRankUs(write1) > graph.getJobRankUs(readC);
@@ -395,10 +390,8 @@ void JobSystemStress::selfTest()
         pass ? Log::info(buf) : Log::error(buf);
     }
 
-    { // pre-emption: a Low job pinned on every worker lets High jobs through at its pre-emption
-      // points. Main and the window helper may run some of the High jobs too, so the pass
-      // condition is "at least one ran at a pre-emption point", not "all did". The spinners time
-      // out, so a broken pre-emption reports FAIL instead of hanging.
+    { // pre-emption: Low spinners on every worker let High jobs through; pass = at least one ran at a pre-emption point
+      // (the spinners time out, so a broken pre-emption reports FAIL instead of hanging)
         const uint32 numSpinners = jobSystem.getNumWorkers();
         constexpr uint32 numHigh = 256;
         oc::atomic<uint32> started = 0;

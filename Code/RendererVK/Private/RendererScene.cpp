@@ -36,29 +36,18 @@ import :LightingUtils;
 
 OC_FWD_ATTACH_BEGIN
 
-// Renderer: THE SCENE THE OUTSIDE OWNS - everything it hands the renderer and takes back, in two halves.
-//
-// RESIDENCY (loaded and unloaded): object containers, render nodes and their transforms, the
-// mesh/material/instance-offset tables, skinned bundles and skinning palettes, the capacity growths
-// they trigger, and the bindless texture descriptor upkeep.
-//
-// SUBMISSION (pushed every frame, mostly from JOBS - see the bottom of this file): lights, fog volumes
-// and decals as lock-free bump claims, plus the persistent particle / force emitter and point-query
-// slot registries, which take the spawn mutex instead. Each is a thin delegate into the object that
-// owns the state; the contracts live there.
-//
-// Nothing here records; see RendererRecord.cpp.
+// Renderer: the scene the outside owns, in two halves: residency (loaded and unloaded) and submission (pushed every frame,
+// mostly from jobs). Nothing here records; see RendererRecord.cpp.
 
 // ---- The push ----
-// Renderer::renderNode pushes one node: its own claim and copy. RenderBatch gathers a job's pushes and flushes them as one claim, one copy and one
-// count add per distinct mesh. Both share the per-node half (writeNodePush).
+// RenderBatch gathers a job's pushes and flushes them as one claim, one copy and one count add per distinct mesh.
 
 bool RendererState::canPushNode(const RenderNode& node, uint32 numInstances) const
 {
     if (node.m_transformIdx >= m_instances.getMaxRenderNodes())
-        return false; // spawned past the node buffers this frame: skipped until the capacity grows at the next beginFrame
+        return false; // past the node buffers: skipped until the capacity grows at the next beginFrame
     if (node.m_lodStateBase != UINT32_MAX && node.m_lodStateBase + numInstances > m_meshLods.getStateCapacity())
-        return false; // the same for its LOD state range (MeshLodRegistry::growStateToPendingDemand)
+        return false; // same for the LOD state range
     return true;
 }
 
@@ -68,7 +57,6 @@ void RendererState::writeNodePush(const RenderNode& node, uint32 passMask, const
     if (node.m_skinnedBundleHandle != UINT32_MAX)
         m_skinned.notePush(node.m_skinnedBundleHandle, m_frameCounter); // present() skins only the pushed bundles
 
-    // Sparse transform upload: copy only when this slot has not seen the node's latest transform.
     const uint32 frameIdx = m_swapChain.getCurrentFrameIndex();
     const uint8 generation = m_instances.getBufferGeneration();
     if ((node.m_transformUploadState >> RendererVKLayout::NUM_FRAMES_IN_FLIGHT) != generation)
@@ -80,14 +68,14 @@ void RendererState::writeNodePush(const RenderNode& node, uint32 passMask, const
         node.m_transformUploadState &= uint8(~frameBit);
     }
     if (node.m_lodStateBase == UINT32_MAX)
-        slot.mappedNodeStates[node.m_transformIdx].passMask = InstanceStream::stampedPassMask(passMask, m_uboFrameIndex); // the push frame: see InstanceStream
+        slot.mappedNodeStates[node.m_transformIdx].passMask = InstanceStream::stampedPassMask(passMask, m_uboFrameIndex);
 }
 
 void Renderer::renderNode(const RenderNode& node, uint32 passMask)
 {
     const uint32 numInstances = (uint32)node.m_meshInstances.size();
     if (numInstances == 0 || passMask == 0)
-        return; // destroyed (freeRenderNode clears the instances), empty, or masked out by its owner
+        return;
     passMask |= node.m_pushFlags; // after the test: a flag alone never pushes
     if (!canPushNode(node, numInstances))
         return;
@@ -98,11 +86,9 @@ void Renderer::renderNode(const RenderNode& node, uint32 passMask)
     InstanceStream::FrameSlot& slot = m_instances.slot(m_swapChain.getCurrentFrameIndex());
     writeNodePush(node, passMask, nullptr, slot);
     memcpy(slot.mappedMeshInstances.data() + startIdx, node.m_meshInstances.data(), numInstances * sizeof(node.m_meshInstances[0]));
-    // The cull's hysteresis-state addressing for this node (stateSlot = instanceIdx + bias), in one write with the mask.
     if (node.m_lodStateBase != UINT32_MAX)
         slot.mappedNodeStates[node.m_transformIdx] = { InstanceStream::stampedPassMask(passMask, m_uboFrameIndex), (int32)node.m_lodStateBase - (int32)startIdx };
 
-    // One count add per run of one mesh (a node's instances of one mesh are usually neighbours).
     uint16 runMesh = node.m_meshInstances[0].meshIdx;
     uint32 runLength = 0;
     for (const RendererVKLayout::InMeshInstance& instance : node.m_meshInstances)
@@ -122,7 +108,7 @@ void RendererState::batchPush(RenderBatch& batch, const RenderNode& node, uint32
 {
     const uint32 numInstances = (uint32)node.m_meshInstances.size();
     if (numInstances == 0 || passMask == 0)
-        return; // see renderNode
+        return;
     passMask |= node.m_pushFlags;
     if (numInstances > RenderBatch::MAX_INSTANCES)
     {
@@ -144,7 +130,7 @@ void RendererState::batchPush(RenderBatch& batch, const RenderNode& node, uint32
 
     for (const RendererVKLayout::InMeshInstance& instance : node.m_meshInstances)
     {
-        const uint16 key = uint16(instance.meshIdx + 1); // meshIdx < USHRT_MAX (addMeshInfos)
+        const uint16 key = uint16(instance.meshIdx + 1); // meshIdx < USHRT_MAX
         uint32 entry = (uint32(instance.meshIdx) * 2654435761u) >> (32 - 6);
         static_assert(RenderBatch::MESH_SLOTS == 1u << 6);
         bool counted = false;
@@ -165,7 +151,7 @@ void RendererState::batchPush(RenderBatch& batch, const RenderNode& node, uint32
             }
         }
         if (!counted)
-            m_instances.noteMeshInstances(instance.meshIdx, 1); // a crowded table: straight in (if the flush's claim fails, a bucket is one too big)
+            m_instances.noteMeshInstances(instance.meshIdx, 1); // crowded table: counted directly
     }
 }
 
@@ -187,8 +173,7 @@ void RendererState::flushBatch(RenderBatch& batch)
             if (batch.m_meshKeys[i] != 0)
                 m_instances.noteMeshInstances(uint16(batch.m_meshKeys[i] - 1), batch.m_meshCounts[i]);
     }
-    // else: did not fit this frame - the nodes are dropped and the capacity grows at the next beginFrame. A dropped node without a LOD chain has its
-    // pass mask stamped already: harmless, it has no instances to cull.
+    // Not fitted this frame: the nodes are dropped and the capacity grows at the next beginFrame.
     batch.m_numInstances = 0;
     batch.m_numLodNodes = 0;
     batch.m_meshKeys.fill(0);
@@ -220,10 +205,10 @@ void RendererState::noteInstanceUse(const RenderNode& node, uint32 passMask, con
         const float projPixels = bounds.radius * m_mipPixelScale / dist;
         log2P = std::log2(oc::max(1.0f, projPixels));
         if (!(passMask & RendererVKLayout::PASS_MAIN))
-            log2P -= 2.0f; // off-screen (shadow/GI-only) nodes tolerate two mips coarser
+            log2P -= 2.0f;
     }
 
-    const bool hasLodChain = node.m_lodStateBase != UINT32_MAX; // allocated at spawn only when the node has a LOD chain
+    const bool hasLodChain = node.m_lodStateBase != UINT32_MAX;
     const oc::span<const RendererVKLayout::MaterialInfo> materials =
         m_materials.getBuffer().getBackingStoreAs<RendererVKLayout::MaterialInfo>();
     uint32 lastMaterialIdx = UINT32_MAX;
@@ -231,12 +216,9 @@ void RendererState::noteInstanceUse(const RenderNode& node, uint32 passMask, con
     {
         Globals::meshStreamer.noteUse(instance.meshIdx);
 
-        // The GPU cull picks each instance's level, so every level of a referenced chain must stay warm in
-        // the mesh streamer. Only AUTHORED chains (no error data) need this: their levels are independent
-        // mesh sets, and a cold one would draw nothing while it re-streams. Generated chains share LOD0's
-        // set, which the noteUse above already touched. Stamped once per group per frame;
-        // races on the stamp are benign: both threads write the same frame value, worst case double-noting.
-        const uint32 groupIdx = hasLodChain ? m_meshLods.getGroupIdxForMesh(instance.meshIdx) : UINT32_MAX; // the instance references the chain's LOD0 mesh
+        // Authored LOD chains: every level stays warm (generated chains share LOD0's set). Stamped once per group per frame;
+        // a race on the stamp is benign (both threads write the same value).
+        const uint32 groupIdx = hasLodChain ? m_meshLods.getGroupIdxForMesh(instance.meshIdx) : UINT32_MAX;
         if (groupIdx != UINT32_MAX)
         {
             MeshLodGroup& group = m_meshLods.getGroup(groupIdx);
@@ -248,7 +230,7 @@ void RendererState::noteInstanceUse(const RenderNode& node, uint32 passMask, con
             }
         }
 
-        if (streamTextures && instance.materialIdx != lastMaterialIdx) // the same material again notes the same textures at the same size
+        if (streamTextures && instance.materialIdx != lastMaterialIdx)
         {
             lastMaterialIdx = instance.materialIdx;
             const RendererVKLayout::MaterialInfo& material = materials[instance.materialIdx];
@@ -262,12 +244,11 @@ void RendererState::noteInstanceUse(const RenderNode& node, uint32 passMask, con
 uint16 RendererState::getOrCreateSolidColorMaterial(const glm::vec3& color, float emissive)
 {
     const glm::vec3 c = glm::clamp(color, 0.0f, 1.0f);
-    // The emissive strength is part of the key, in sixteenths (0 = a plain colour): 8 bits over the 24 of the colour.
     const uint32 strength = (uint32)glm::clamp(emissive * 16.0f + 0.5f, 0.0f, 255.0f);
     const uint32 key = uint32(c.x * 255.0f + 0.5f) | (uint32(c.y * 255.0f + 0.5f) << 8)
         | (uint32(c.z * 255.0f + 0.5f) << 16) | (strength << 24);
-    // Lock-free hit (every spawn of a tinted entity after the colour's first): linear probe until an empty entry.
-    const uint32 home = (key * 2654435761u) >> 22; // 10 bits: SOLID_COLOR_TABLE_SIZE
+    // Lock-free lookup: linear probe until an empty entry.
+    const uint32 home = (key * 2654435761u) >> 22;
     static_assert(SOLID_COLOR_TABLE_SIZE == 1024);
     for (uint32 i = 0; i < SOLID_COLOR_TABLE_SIZE; ++i)
     {
@@ -278,9 +259,7 @@ uint16 RendererState::getOrCreateSolidColorMaterial(const glm::vec3& color, floa
             return (uint16)entry;
     }
 
-    // A new colour: its OWN mutex, not m_spawnMutex - the texture upload below (TextureManager + staging) must
-    // not stall the spawn paths that need the spawn mutex. addMaterialInfos takes that one briefly inside
-    // (order: m_solidColorMutex -> m_spawnMutex; no spawn-mutex holder calls this).
+    // Own mutex, not m_spawnMutex, so the texture upload does not stall spawns. Lock order: m_solidColorMutex -> m_spawnMutex.
     const std::lock_guard lock(m_solidColorMutex);
     if (const auto it = m_solidColorMaterials.find(key); it != m_solidColorMaterials.end())
         return it->second;
@@ -298,28 +277,20 @@ uint16 RendererState::getOrCreateSolidColorMaterial(const glm::vec3& color, floa
     texture.pixel = { uint8(key & 0xFF), uint8((key >> 8) & 0xFF), uint8((key >> 16) & 0xFF), 0xFF };
     const uint16 texIdx = Globals::textureManager.upload(texture, false, true);
 
-    // A PLAIN tint has no MATERIAL_FLAG_NO_RAYTRACING: the flag also drops the instance from the sun shadow caster
-    // cull, and every tinted game entity (units, structures, the player) went shadowless. Tints cast shadows and sit
-    // in the TLAS like any lit material.
-    // An EMISSIVE one (the unlit shader reads the strength from `opacity`, EAlphaMode::Emissive) is OUT OF RAY TRACING, as
-    // its container is (gemsGlow / eyes: ExcludeFromRayTracing, which this tint replaces): a glowing piece is a look, not
-    // geometry. A light at its centre (the cannon shell's) otherwise had every shadow ray toward it hit the piece itself.
-    // ONE initializer, every field decided in it: written as `material.flags |= NO_RAYTRACING` inside an `if` after the
-    // plain fields, the flag never reached the table in the RelWithDebInfo build (the alpha mode and the strength set in
-    // the same `if` did) - unless something read `material.flags` before the add.
+    // A plain tint casts shadows and sits in the TLAS. An emissive one is out of ray tracing (a look, not geometry).
+    // Keep ONE initializer: setting the flag in an `if` after the fields was lost in RelWithDebInfo.
     const bool glows = strength > 0;
     const RendererVKLayout::MaterialInfo material{
         .flags = glows ? RendererVKLayout::MATERIAL_FLAG_NO_RAYTRACING : 0u,
         .opacity = glows ? (float)strength / 16.0f : 1.0f,
         .diffuseTexIdx = texIdx,
         .normalTexIdx = RendererVKLayout::FALLBACK_NORMAL_TEX_IDX,
-        .metalRoughnessTexIdx = 0xFFFF, // lit shading's "no texture": metal 0, roughness 0.65
+        .metalRoughnessTexIdx = 0xFFFF,
         .alphaMode = glows ? (uint16)RendererVKLayout::EAlphaMode::Emissive : (uint16)0,
     };
     const uint16 materialIdx = (uint16)addMaterialInfos({ material });
     m_solidColorMaterials.emplace(key, materialIdx);
-    // Publish to the lock-free mirror (inserts only happen here, under the lock). A full mirror just leaves
-    // the colour on the locked path.
+    // Publish to the lock-free mirror. A full mirror leaves the colour on the locked path.
     for (uint32 i = 0; i < SOLID_COLOR_TABLE_SIZE; ++i)
     {
         oc::atomic<uint64>& entry = m_solidColorTable[(home + i) & (SOLID_COLOR_TABLE_SIZE - 1)];
@@ -329,15 +300,12 @@ uint16 RendererState::getOrCreateSolidColorMaterial(const glm::vec3& color, floa
             break;
         }
     }
-    // No re-record: the texture upload queued the slot's bindless write for every consuming set
-    // (TextureManager::upload -> TextureStreamer::queueDescriptorWrite), and the material row is a
-    // shared-buffer upload. Capacity growth (textures or materials) invalidates on its own.
     return materialIdx;
 }
 
 uint16 RendererState::addMeshMaterial(RendererVKLayout::EPipelineIndex pipeline, bool rayTraced)
 {
-    // What ObjectContainer builds for a textureless procedural scene with a pipeline override.
+    // Matches what ObjectContainer builds for a textureless procedural scene with a pipeline override.
     RendererVKLayout::MaterialInfo material{};
     material.flags = 0;
     material.opacity = 1.0f;
@@ -378,11 +346,7 @@ namespace
 uint16 RendererState::addTextureMaterial(const RenderMaterial::TextureDesc& desc)
 {
     assert(desc.albedoMips && "RenderMaterial::TextureDesc needs albedoMips");
-    // "<debugName>/albedo" and "/normal": the VRAM view (MemoryPanel) splits a name on '/', so each material is a
-    // folder of its textures - and a caller that names materials "<group>/<item>" gets one box per item.
-    // A ONE-CHANNEL albedo (BC4 / R8) is a mask: its channel reads as alpha too, so the alpha readers (the shadow
-    // casters, the ray queries) take it as any texture's. The voxel tier's opacity atlas reads its red as before.
-    // A TWO-CHANNEL albedo (BC5 / Rg8) is a mask with a second value in its green (the shadow billboards' depth).
+    // Names are "<debugName>/albedo" and "/normal" (the VRAM view splits on '/'). A one- or two-channel albedo is a mask.
     using ETextureEncoding = RenderMaterial::ETextureEncoding;
     const bool mask = desc.albedoEncoding == ETextureEncoding::BC4 || desc.albedoEncoding == ETextureEncoding::R8
         || desc.albedoEncoding == ETextureEncoding::BC5 || desc.albedoEncoding == ETextureEncoding::Rg8;
@@ -409,14 +373,12 @@ uint16 RendererState::addTextureMaterial(const RenderMaterial::TextureDesc& desc
     const vk::Format normalFormat = Globals::textureManager.getTexture(material.normalTexIdx).getFormat();
     if (normalFormat == vk::Format::eBc5UnormBlock || normalFormat == vk::Format::eBc5SnormBlock)
         material.flags |= RendererVKLayout::MATERIAL_FLAG_BC5_NORMAL;
-    // No re-record, like getOrCreateSolidColorMaterial: the upload queued its bindless write.
     return (uint16)addMaterialInfos({ material });
 }
 
 uint16 RendererState::addTexture(uint32 width, uint32 height, const oc::vector<oc::span<uint8>>& mips, const char* debugName,
                                  RenderMaterial::ETextureEncoding encoding, bool sRGB)
 {
-    // No re-record: the upload queued its bindless write (as addTextureMaterial's).
     return Globals::textureManager.uploadMips(width, height, toFormat(encoding, sRGB), mips, debugName);
 }
 
@@ -427,7 +389,7 @@ void RendererState::releaseTexture(uint16 texIdx)
 
 void RendererState::destroyTextureMaterial(uint16 materialIdx)
 {
-    // Like removeObjectContainer: the image retires once no frame in flight can sample it, the slot recycles.
+    // The images retire once no frame in flight can sample them.
     const RendererVKLayout::MaterialInfo& material = m_materials.items()[materialIdx];
     m_textures.queueFree(oc::span<const uint16>(&material.diffuseTexIdx, 1));
     if (material.normalTexIdx != RendererVKLayout::FALLBACK_NORMAL_TEX_IDX)
@@ -471,9 +433,8 @@ RenderMesh Renderer::createMesh(const RenderMeshData& data, oc::string_view memT
     return createMesh(oc::span<const RenderMeshData* const>(&level, 1), {}, memTag, raytraced);
 }
 
-// THE VRAM VIEW with the mesh pools split by memory tag (MeshDataManager::memTag): each pool's one buffer becomes "<pool>/<tag>" entries (the bucket-rounded
-// bytes) + "<pool>/<free>" (the rest of the buffer), so the boxes add up to the allocation. The names live for the visit call (the Memory panel and
-// --vram-dump copy them).
+// The VRAM view: each mesh pool splits into "<pool>/<tag>" entries and "<pool>/<free>", so the boxes add up. The names
+// live only for the visit call.
 void Renderer::forEachGpuAllocation(GpuAllocationVisit visit, void* ctx) const
 {
     struct Outer { GpuAllocationVisit visit; void* ctx; };
@@ -516,7 +477,7 @@ RenderMesh Renderer::createMesh(oc::span<const RenderMeshData* const> levels, oc
 {
     assert(levels.size() <= RendererVKLayout::MAX_MESH_LODS && (levels.size() <= 1 || errors.size() >= levels.size()));
     RenderMesh mesh;
-    uint32 numLevels = 0; // up to the first empty level
+    uint32 numLevels = 0;
     uint32 numVertices = 0, numIndices = 0;
     for (; numLevels < (uint32)levels.size() && !levels[numLevels]->vertices.empty() && !levels[numLevels]->indices.empty(); ++numLevels)
     {
@@ -526,7 +487,7 @@ RenderMesh Renderer::createMesh(oc::span<const RenderMeshData* const> levels, oc
     if (numLevels == 0)
         return mesh;
 
-    // ONE vertex range and ONE index range for every level (each level's MeshInfo at its own offsets): a single level uploads straight from its data.
+    // One vertex range and one index range for all levels (each MeshInfo at its own offsets). A single level uploads from its data.
     oc::vector<RendererVKLayout::MeshVertex> packedVertices;
     oc::vector<RendererVKLayout::MeshIndex> packedIndices;
     if (numLevels > 1)
@@ -577,7 +538,7 @@ RenderMesh Renderer::createMesh(oc::span<const RenderMeshData* const> levels, oc
         for (uint32 k = 0; k < numLevels; ++k)
         {
             group.meshIdx[k] = (uint16)(mesh.m_meshIdx + k);
-            group.errors[k] = k == 0 ? 0.0f : oc::max(errors[k], 1e-7f); // nonzero: selects by error, not projected size
+            group.errors[k] = k == 0 ? 0.0f : oc::max(errors[k], 1e-7f); // nonzero: the chain selects by error
         }
         group.center = base.bounds.pos;
         group.radius = base.bounds.radius;
@@ -626,7 +587,7 @@ RenderMesh Renderer::createTerrainMesh(const RenderTerrainMeshData& data, const 
     info.firstIndex = indices.m_firstIndex;
     info.vertexOffset = (int32)mesh.m_firstVertex;
     info.prevVertexDelta = 0;
-    // Not raytraced: no BLAS, the terrain is not in the TLAS. Every ray marches it (terrain_ray.inc.glsl).
+    // Not raytraced: no BLAS, and every ray marches the terrain instead.
     mesh.m_meshIdx = (uint16)addMeshInfos(infos, oc::span<const uint32>(&numVertices, 1), false, false);
     return mesh;
 }
@@ -646,9 +607,9 @@ RenderNode Renderer::spawnMeshNode(const RenderMesh& mesh, uint16 materialIdx, R
     instance.meshIdx = mesh.m_meshIdx;
     instance.materialIdx = materialIdx;
     instance.pipelineIndex = (uint16)pipeline;
-    instance.alphaMode = m_materials.items()[materialIdx].alphaMode; // the TLAS writer's opacity flag reads it
+    instance.alphaMode = m_materials.items()[materialIdx].alphaMode;
     if (mesh.m_lodGroup != UINT32_MAX)
-        node.m_lodStateBase = allocateLodStateRange(1); // GPU hysteresis slot (a mesh with LOD levels)
+        node.m_lodStateBase = allocateLodStateRange(1);
     return node;
 }
 
@@ -726,8 +687,7 @@ OC_FWD_ATTACH_BEGIN
 
 void RendererState::destroyMesh(RenderMesh& mesh)
 {
-    // The same free as removeObjectContainer's for an unstreamed mesh: the LOD chain (detaches the levels from the GPU
-    // LOD selection), the data ranges, then the neutralized MeshInfo slots (their BLASes and side tables go with them).
+    // Same frees as removeObjectContainer for an unstreamed mesh.
     if (mesh.m_lodGroup != UINT32_MAX)
     {
         freeMeshLodGroup(mesh.m_lodGroup);
@@ -751,16 +711,13 @@ void RendererState::destroyMeshIndices(RenderMeshIndices& indices)
 uint16 Renderer::loadEffectTexture(const char* filePath, bool sRGB)
 {
     const uint16 idx = Globals::textureManager.upload(filePath, true, sRGB);
-    // No re-record: the upload queued the slot's bindless write for every consuming set (the
-    // TextureStreamer's pending-write path, applied in recordCommandBuffers before anything records);
-    // growth beyond the descriptor capacity is caught by syncTextureDescriptorCapacity.
     return idx;
 }
 
 
 uint32 RendererState::addRenderNodeTransform(const Transform& transform)
 {
-    return m_instances.allocateTransform(transform); // lock-free (TransformSlots)
+    return m_instances.allocateTransform(transform);
 }
 
 void RenderNode::destroy()
@@ -770,25 +727,22 @@ void RenderNode::destroy()
     Globals::rendererVK.freeRenderNode(*this);
 }
 
-// No GPU sync needed anywhere in the free path: mesh instances, skinning jobs and palettes are
-// re-uploaded into per-frame buffers every frame, transforms upload sparsely on change (dirty on
-// slot reuse), so frames still in flight read their own copies and frames recorded from here on
-// simply never reference the freed slots.
+// No GPU sync in the free path: per-frame buffers are rewritten every frame, so frames in flight keep their own copies.
 void RendererState::freeRenderNode(RenderNode& node)
 {
     if (node.m_transformIdx != UINT32_MAX)
     {
-        m_instances.freeTransform(node.m_transformIdx); // lock-free (TransformSlots)
+        m_instances.freeTransform(node.m_transformIdx);
         node.m_transformIdx = UINT32_MAX;
     }
     if (node.m_skinnedBundleHandle != UINT32_MAX)
     {
-        releaseSkinnedBundle(node.m_skinnedBundleHandle); // lock-free: queued, parked at the next beginFrame
+        releaseSkinnedBundle(node.m_skinnedBundleHandle); // queued, parked at the next beginFrame
         node.m_skinnedBundleHandle = UINT32_MAX;
     }
     if (node.m_lodStateBase != UINT32_MAX)
     {
-        m_meshLods.releaseStateRange(node.m_lodStateBase, (uint32)node.m_meshInstances.size()); // lock-free
+        m_meshLods.releaseStateRange(node.m_lodStateBase, (uint32)node.m_meshInstances.size());
         node.m_lodStateBase = UINT32_MAX;
     }
     node.m_meshInstances.clear();
@@ -796,17 +750,11 @@ void RendererState::freeRenderNode(RenderNode& node)
 
 void RendererState::waitForGpuAndFlushStaging()
 {
-    // Drain first: some buffers being grown here (e.g. m_instanceOffsets.getBuffer()) aren't per-frame-in-flight,
-    // so an already-submitted draw/dispatch may still be reading one while a queued staging copy is about
-    // to write into it (WRITE_AFTER_READ - no fence/semaphore otherwise orders a fresh copy submission
-    // against earlier submissions on the same queue). Flushing pending copies only after this first wait
-    // means their vkCmdCopyBuffer/Image writes always land on an idle GPU.
+    // Drain first: buffers grown here are not per-frame, so a submitted draw may still read one (WRITE_AFTER_READ).
     auto waitResult = Globals::device.graphicsQueueWaitIdle();
     assert(waitResult == vk::Result::eSuccess && "Failed to wait for device idle during capacity growth");
     Globals::stagingManager.flushPending();
-    // Drain again: flushPending() just submitted those copies (targeting the buffer the caller is about to
-    // destroy/recreate) as new GPU work. Without this second wait, destroy() below would race that
-    // submission - "buffer currently in use by command buffer" at vkDestroyBuffer.
+    // Drain again: flushPending() just submitted copies into those buffers; without this, destroy() races them.
     waitResult = Globals::device.graphicsQueueWaitIdle();
     assert(waitResult == vk::Result::eSuccess && "Failed to wait for device idle after staging flush");
     Globals::textureStreamer.onGpuIdle();
@@ -819,7 +767,7 @@ void RendererState::onUniqueMeshCapacityGrown(uint32 maxUniqueMeshes)
     m_instances.onUniqueMeshCapacityGrown(maxUniqueMeshes);
     m_meshLods.onUniqueMeshCapacityGrown(maxUniqueMeshes);
     m_rt.accel().resizeBlasAddressBuffer(maxUniqueMeshes);
-    m_indirectCullComputePipeline.resizeCommandBuffers(maxUniqueMeshes); // the shadow cull's too
+    m_indirectCullComputePipeline.resizeCommandBuffers(maxUniqueMeshes);
     m_staticMeshGraphicsPipeline.resizeMeshCapacity(maxUniqueMeshes);
     m_shadowMapGraphicsPipeline.resizeMeshCapacity(maxUniqueMeshes);
     m_staticMeshGraphicsPipeline.reserveOpaquePreprocess(m_shadowMapGraphicsPipeline.getPreprocessRequirement());
@@ -846,7 +794,7 @@ void RendererState::initBindlessTextures()
             m_decalPipeline.resizeTextureDescriptors(count);
             m_clutterPipeline.resizeTextureDescriptors(count);
             m_entityPreviewPipeline.resizeTextureDescriptors(count);
-            m_snowSitePipeline.resizeTextureDescriptors(count); // a no-op until its first activation
+            m_snowSitePipeline.resizeTextureDescriptors(count);
             for (PerFrameData& perFrame : m_perFrameData)
             {
                 for (uint32 eye = 0; eye < m_sceneViewCount; ++eye)
@@ -881,9 +829,7 @@ void RendererState::removeObjectContainer(ObjectContainer* pObjectContainer)
     oc::erase(m_objectContainers, pObjectContainer);
     ObjectContainer& container = *pObjectContainer;
 
-    // Parked skinned bundles first (they free MeshInfos/output regions that reference the sources).
-    // Every live RenderNode must have been destroyed before the container, so all of its bundles are
-    // parked by now - after the drain, since a despawn only queues its bundle (queuePark).
+    // Parked bundles first: they free MeshInfos that reference the sources. Every node is gone, so all bundles are parked.
     if (container.m_baseSkinnedMeshIdx != UINT32_MAX)
     {
         {
@@ -899,8 +845,7 @@ void RendererState::removeObjectContainer(ObjectContainer* pObjectContainer)
         m_skinned.releaseSources(container.m_baseSkinnedMeshIdx, container.m_numSkinnedMeshes);
     }
 
-    // Streamed mesh sets own their CURRENT mega-buffer ranges (re-streams relocate them); everything
-    // the container uploaded outside a stream set is freed from its own records.
+    // Streamed sets own their current mega-buffer ranges; everything else is freed from the container's own records.
     if (container.m_numMeshInfos > 0)
         Globals::meshStreamer.unregisterSets(container.m_baseMeshInfoIdx, container.m_numMeshInfos);
     for (const ObjectContainer::OwnedDataRange& range : container.m_ownedDataRanges)
@@ -913,7 +858,7 @@ void RendererState::removeObjectContainer(ObjectContainer* pObjectContainer)
         }
     }
 
-    // The shared tables' releases under the lock their adds take (parallel entity spawning): see freeMeshInfoRange.
+    // Under the lock the adds take (see freeMeshInfoRange).
     const std::lock_guard lock(m_spawnMutex);
     freeMeshInfoRange(container.m_baseMeshInfoIdx, container.m_numMeshInfos);
     m_materials.release(container.m_baseMaterialInfoIdx, (uint32)container.m_materialNames.size());
@@ -926,47 +871,37 @@ void RendererState::removeObjectContainer(ObjectContainer* pObjectContainer)
         m_instanceOffsets.release(container.m_skinnedIdentityOffsetIdx, 1);
 
     for (const uint32 groupIdx : container.m_ownedLodGroups)
-        freeMeshLodGroup(groupIdx); // also detaches the member meshes from GPU LOD selection
+        freeMeshLodGroup(groupIdx);
 
-    // The images may still be sampled by in-flight frames: present() frees the slots (rewritten to the
-    // fallback at the next record) and destroys the images once no frame in flight can sample them.
+    // In-flight frames may still sample these images: they are destroyed once none can.
     m_textures.queueFree(container.m_ownedTextures);
-    // Freed mega-buffer/slot ranges may be recycled by an upload later this frame; the shared-table upload
-    // drains the GPU itself before queuing, so no extra synchronization is needed here for that.
 }
 
 void RendererState::freeMeshInfoRange(uint32 baseMeshInfoIdx, uint32 count)
 {
     if (count == 0)
         return;
-    // The add side (addMeshInfos) runs on spawning jobs under this lock: an unlocked release raced it on the table's
-    // free list (a corrupted range vector - the shutdown assert in IndexRangeFreeList::release, 2026-10-07, where
-    // ~RockSystem freed its meshes on main while job workers still created meshes). Recursive: callers may hold it.
+    // Locked: addMeshInfos runs on spawning jobs and races an unlocked release on the free list. Callers may hold it.
     const std::lock_guard lock(m_spawnMutex);
-    // Neutralize the slots: zero indexCount makes the cull's DGC draws, the shadow pass and the TLAS
-    // writer no-ops for any instance still referencing them this frame (a node pushed before the
-    // container died), exactly like streamed-out meshes.
+    // Zero indexCount makes draws and the TLAS writer no-ops for an instance still referencing the slot this frame.
     const oc::span<RendererVKLayout::MeshInfo> infos = m_meshInfos.items();
     for (uint32 i = baseMeshInfoIdx; i < baseMeshInfoIdx + count; ++i)
         infos[i] = RendererVKLayout::MeshInfo{};
     m_meshInfos.upload(baseMeshInfoIdx, count);
-    m_rt.onMeshInfoRangeFreed(baseMeshInfoIdx, count); // side tables, the BLASes/aliases, any queued build
+    m_rt.onMeshInfoRangeFreed(baseMeshInfoIdx, count);
     m_meshInfos.release(baseMeshInfoIdx, count);
 }
 
-// The Renderer's half of a bundle teardown: the MeshInfo range, the output vertex data, the RT job
-// slots and the LOD groups are all its own. SkinnedMeshRegistry::recycleBundle then releases the
-// registry's own slots and clears the entry.
+// The Renderer's half of a bundle teardown. SkinnedMeshRegistry::recycleBundle then releases the registry's own slots.
 void RendererState::destroySkinnedBundle(uint32 bundleHandle)
 {
     const SkinnedInstanceBundle& bundle = m_skinned.getBundle(bundleHandle);
-    uint32 numMeshInfos = bundle.numMeshes; // level 0s + the LOD levels appended after them
+    uint32 numMeshInfos = bundle.numMeshes;
     for (uint32 k = 0; k < bundle.numMeshes; ++k)
     {
         const RendererVKLayout::SkinnedMeshSource& src = m_skinned.getSource(bundle.sourceKey + k);
         numMeshInfos += src.numLodLevels;
-        // The job entry is parked (vertexCount 0) but keeps its output offset for exactly this purpose. The
-        // region is 2 x vertexCount: the deformed vertices + last frame's positions.
+        // The parked job keeps its output offset; the region is 2 x vertexCount (deformed + last frame's positions).
         Globals::meshDataManager.freeVertexData(
             (size_t)m_skinned.getJobOutVertexOffset(bundle.firstJob + k) * sizeof(RendererVKLayout::MeshVertex),
             (size_t)src.vertexCount * 2 * sizeof(RendererVKLayout::MeshVertex));
@@ -975,7 +910,7 @@ void RendererState::destroySkinnedBundle(uint32 bundleHandle)
     m_rt.accel().freeSkinnedJobSlots(bundle.firstJob, bundle.numMeshes);
     for (const uint32 groupIdx : bundle.lodGroupForMesh)
         if (groupIdx != UINT32_MAX)
-            freeMeshLodGroup(groupIdx); // also detaches the member meshes from GPU LOD selection
+            freeMeshLodGroup(groupIdx);
     m_skinned.recycleBundle(bundleHandle);
 }
 
@@ -983,8 +918,7 @@ void RendererState::setMeshStreamedOut(uint16 meshInfoIdx)
 {
     m_meshInfos.items()[meshInfoIdx].indexCount = 0;
     m_meshInfos.upload(meshInfoIdx, 1);
-    // The BLAS goes with the mesh data (rebuilt on re-stream); safe because eviction requires the set
-    // to have been unreferenced for far longer than any in-flight TLAS.
+    // The BLAS goes with the mesh data. Eviction needs the set unreferenced for longer than any in-flight TLAS.
     m_rt.onMeshEvicted(meshInfoIdx);
 }
 
@@ -995,19 +929,17 @@ void RendererState::setMeshStreamedIn(uint16 meshInfoIdx, int32 vertexOffset, ui
     info.firstIndex = firstIndex;
     info.indexCount = indexCount;
     m_meshInfos.upload(meshInfoIdx, 1);
-    m_rt.onMeshStreamedIn(meshInfoIdx); // its BLAS rebuilds in the next recordGlobalIllum
+    m_rt.onMeshStreamedIn(meshInfoIdx);
 }
 
-// SharedTable does the slot claim, the mirror write, the upload and any capacity growth (holes are
-// never compacted, so a range a destroyed container freed is reused first). The callback is the
-// Renderer's own per-slot bookkeeping: the parallel CPU side tables and the BLAS build queue.
+// SharedTable does the claim, the upload and the growth; freed holes are reused first. The callback is the Renderer's per-slot bookkeeping.
 uint32 RendererState::addMeshInfos(const oc::vector<RendererVKLayout::MeshInfo>& meshInfos, oc::span<const uint32> vertexCounts, bool skinnedOutputs,
     bool raytraced)
 {
     assert(vertexCounts.size() == meshInfos.size() && "one exact vertex count per MeshInfo");
     if (meshInfos.empty())
         return m_meshInfos.count();
-    const std::lock_guard lock(m_spawnMutex); // parallel entity spawning
+    const std::lock_guard lock(m_spawnMutex);
 
     const uint32 count = (uint32)meshInfos.size();
     const uint32 baseMeshInfoIdx = m_meshInfos.add(meshInfos, [&](uint32 base, bool reused)
@@ -1017,19 +949,15 @@ uint32 RendererState::addMeshInfos(const oc::vector<RendererVKLayout::MeshInfo>&
             m_meshLods.resizeMeshMapping(base + count);
             assert(base + count < USHRT_MAX);
         }
-        // The BLAS side tables and the build queue: a recycled slot below the one-time build
-        // watermark needs its build queued explicitly, since the watermark scan will not reach it.
+        // A recycled slot below the build watermark needs its BLAS build queued explicitly.
         m_rt.onMeshInfosAdded(base, count, vertexCounts, skinnedOutputs || !raytraced, reused);
-        // Fresh mesh slots must read as "no LOD chain" on the GPU (device memory starts undefined;
-        // addMeshLodGroup overwrites the chained ones right after). A growth re-uploads the whole
-        // mapping itself, so this only has to cover the within-capacity append.
+        // Fresh slots must read as "no LOD chain" (device memory starts undefined). A growth re-uploads the whole mapping.
         if (!reused && base + count <= m_meshInfos.capacity())
             m_meshLods.uploadMeshMapping(base, count);
     });
 
-    // After the capacity check: the alias buffer is grown by resizeBlasAddressBuffer inside the growth
-    // callback, and setNumMeshes writes identity entries for the new range.
-    m_rt.accel().setNumMeshes(m_meshInfos.count()); // identity RT aliases until a LOD group overrides
+    // After the capacity check: the alias buffer grows inside the growth callback.
+    m_rt.accel().setNumMeshes(m_meshInfos.count());
 
     return baseMeshInfoIdx;
 }
@@ -1038,9 +966,8 @@ uint32 RendererState::addMaterialInfos(const oc::vector<RendererVKLayout::Materi
 {
     if (materialInfos.empty())
         return m_materials.count();
-    const std::lock_guard lock(m_spawnMutex); // parallel entity spawning
-    // Within capacity this is a contents-only upload: every pass binds the whole buffer and nothing
-    // recorded depends on the material count, so only a growth re-records.
+    const std::lock_guard lock(m_spawnMutex);
+    // Within capacity this is a contents-only upload; only a growth re-records.
     return m_materials.add(materialInfos);
 }
 
@@ -1048,20 +975,16 @@ uint32 RendererState::addMeshInstanceOffsets(const oc::vector<RendererVKLayout::
 {
     if (meshInstanceOffsets.empty())
         return m_instanceOffsets.count();
-    const std::lock_guard lock(m_spawnMutex); // parallel entity spawning
-    // Within capacity this is a contents-only upload: every pass binds the whole buffer and nothing
-    // recorded depends on the offset count, so only a growth re-records (rebased static spawns hit this).
+    const std::lock_guard lock(m_spawnMutex);
+    // Within capacity this is a contents-only upload; only a growth re-records.
     return m_instanceOffsets.add(meshInstanceOffsets);
 }
 
 
 // ---- The per-frame submission surface ----
 
-// THE choke point for every light record: the light shaders read the record without degenerate-size guards.
-// A zero / non-finite range lights nothing (the falloff divides by it): dropped. A tube's length and an area's
-// height (the direction's magnitude) and its width / radius get a 0.1 mm floor (a zero axis becomes +Y), so the
-// axis divide and the area's horizon smoothstep never see 0. A spot's |direction| (edge softness) is
-// already >= 0.001 (SpotLight).
+// Choke point for every light record. The shaders have no degenerate-size guards: a zero or non-finite range is dropped,
+// and the tube / area sizes get a 0.1 mm floor so their divides never see 0.
 void Renderer::addLightInfo(const RendererVKLayout::LightInfo& lightIn, bool airColumn)
 {
     if (!(glm::abs(lightIn.radius) > 1e-5f))
@@ -1076,7 +999,7 @@ void Renderer::addLightInfo(const RendererVKLayout::LightInfo& lightIn, bool air
         light.width = glm::max(light.width, minSize);
     }
     assert(light.width >= 0.0f || glm::length(light.direction) >= 1e-3f - 1e-6f);
-    if (airColumn && light.width > 0.0f && light.radius < 0.0f) // a beam: also one of the frame's air columns
+    if (airColumn && light.width > 0.0f && light.radius < 0.0f)
         if (const uint32 slot = oc::atomic_ref<uint32>(m_beamLightCount).fetch_add(1); slot < MAX_BEAM_COLUMNS)
             m_beamLights[slot] = light;
     const uint32 idx = m_submission.addLight(m_swapChain.getCurrentFrameIndex(), light);
@@ -1117,8 +1040,7 @@ void Renderer::addDecal(const RendererVKLayout::DecalInfo& decal)
 
 namespace
 {
-    // The fine window reaches >= 28 m from the focus, the coarse one >= 112 m (its corners ~180 m): a stamp farther than
-    // this from the focus the windows were placed around this frame (Tick::centre) lands in neither.
+    // A stamp farther than this from the frame's focus (Tick::centre) lands in neither window.
     constexpr float SNOW_DEFORM_REACH = 150.0f;
     uint32 snowBermBits()
     {
@@ -1162,7 +1084,7 @@ void Renderer::invalidateSnowSite(const glm::vec2& minXZ, const glm::vec2& maxXZ
             m_snowSitePending.push_back(e);
             continue;
         }
-        // Full (a save loads, a wave levels a base): grown into the entry due nearest, never later than asked - nothing is lost.
+        // Full: grow the entry due nearest (never later than asked), so nothing is lost.
         SnowSiteInvalidation* best = &m_snowSitePending[0];
         for (SnowSiteInvalidation& p : m_snowSitePending)
             if (glm::abs(p.due - e.due) < glm::abs(best->due - e.due))
@@ -1182,7 +1104,7 @@ void Renderer::addSnowCrater(const glm::vec3& centre, float radius, float depth)
         return;
     RendererVKLayout::SnowDeformer d;
     d.a = centre;
-    d.radius = glm::min(radius, 4.0f); // one workgroup walks the footprint in the fine map: ~42k texels at 4 m
+    d.radius = glm::min(radius, 4.0f);
     d.b = glm::vec3(glm::min(depth, 2.0f), 0.0f, 0.0f);
     d.packed = RendererVKLayout::SNOW_DEFORMER_CRATER | snowBermBits();
     (void)m_submission.addSnowDeformer(m_swapChain.getCurrentFrameIndex(), d);
@@ -1293,13 +1215,11 @@ RendererVKLayout::ForceQueryResult RendererState::getForceQueryReadback(uint32 s
 
 void Renderer::setForceFieldParams(const ForceFieldParams& params)
 {
-    // The grid toggle and the LIVE team count are compile-time shader defines (FORCE_GRID /
-    // NUM_FORCE_TEAMS): rebuild the force pipelines, same GPU-idle + reload pattern as the ocean
-    // hit-lighting tweak. A team-count change additionally remakes the team-sized bake
-    // volume/buffers (setNumTeams) - a game-mode event, never per-frame.
+    // The grid, density view and team count are shader defines: the force pipelines are rebuilt (GPU idle, then reload).
+    // A team-count change also remakes the team-sized bake buffers (a game-mode event, never per-frame).
     const uint32 numTeams = glm::clamp(params.numTeams, 2u, RendererVKLayout::MAX_FORCE_TEAMS);
     if (params.useGrid != m_forceFieldPipeline.getUseGrid()
-        || params.densityView != m_forceFieldPipeline.getDensityView() // FORCE_DENSITY_VIEW: the debug overlay is a define too
+        || params.densityView != m_forceFieldPipeline.getDensityView()
         || numTeams != m_forceFieldPipeline.getNumTeams()
         || params.unionHalfRes != m_forceFieldPipeline.getUnionHalfRes()
         || params.unionJitter != m_forceFieldPipeline.getUnionJitter())
@@ -1307,10 +1227,9 @@ void Renderer::setForceFieldParams(const ForceFieldParams& params)
         if (Globals::device.graphicsQueueWaitIdle() == vk::Result::eSuccess)
         {
             printf("ForceFieldPipeline: rebuilding force pipelines (grid %d, %u teams, union %s%s)\n",
-                params.useGrid ? 1 : 0, numTeams, // loud: a silent skip here strands stale binaries
+                params.useGrid ? 1 : 0, numTeams,
                 params.unionHalfRes ? "half-res" : "full-res", params.unionJitter ? "" : ", no jitter");
-            // Shader source reads from the frame loop: intentional, rare main-thread IO (a game-
-            // mode switch or the grid tweak), declared so FileSystem's assert stays meaningful.
+            // Rare main-thread IO for the shader source; declared so FileSystem's assert stays meaningful.
             const FileSystem::AllowMainThreadIO allowIo;
             m_forceFieldPipeline.setUseGrid(params.useGrid);
             m_forceFieldPipeline.setDensityView(params.densityView);
@@ -1318,7 +1237,6 @@ void Renderer::setForceFieldParams(const ForceFieldParams& params)
             m_forceFieldPipeline.setUnionJitter(params.unionJitter);
             if (params.unionHalfRes != m_forceFieldPipeline.getUnionHalfRes())
             {
-                // The targets change size (and the march target existence) with the mode.
                 m_forceFieldPipeline.setUnionHalfRes(params.unionHalfRes);
                 const vk::Extent2D ext = renderExtent();
                 m_forceFieldPipeline.resizeIntervalTarget(ext.width, ext.height);
@@ -1339,12 +1257,8 @@ void Renderer::setGrassGround(float chunkSize, uint32 vertexStride, oc::span<con
     m_grassGround.assign(chunks.begin(), chunks.end());
 }
 
-// This slot's frame table (its fence was waited): THE GRASS RINGS around the camera (grassRingLayout, from the base cell
-// and the capped range: u_grass_patchSize / u_grass_range), and the terrain chunks under them - the finest per cell.
-// Then the frame's chunk list is spent: the next frame draws grass only if the terrain hands it over again.
-// A LEVEL's block: GRASS_RING_CELLS cells per side, its centre the camera SNAPPED TO TWO OF ITS CELLS - so its edges lie
-// on the next level's grid, and the next level's cells are either all inside it (not drawn) or all outside. A block
-// moves in steps; the blades do not (they belong to the base cells), so a step shows nothing.
+// This slot's frame table (its fence was waited): the grass rings around the camera and the terrain chunks under them.
+// The frame's chunk list is spent afterwards: grass draws only if the terrain hands it over again.
 void RendererState::uploadGrassFrame(uint32 frameIdx)
 {
     using namespace RendererVKLayout;
@@ -1352,7 +1266,7 @@ void RendererState::uploadGrassFrame(uint32 frameIdx)
     frame.numLevels = 0;
     frame.tableDim = 0;
     m_groundTableValid = false;
-    // The GROUND TABLE serves the grass AND the ground clutter (its cull reads the same chunks): it covers groundRange().
+    // The ground table serves grass and ground clutter; it covers groundRange().
     if ((grassActive() || clutterActive()) && !m_grassGround.empty() && m_grassChunkSize > 0.0f)
     {
         if (grassActive())
@@ -1365,7 +1279,7 @@ void RendererState::uploadGrassFrame(uint32 frameIdx)
                 const glm::vec2 centre = glm::floor(glm::vec2(m_cameraPos.x, m_cameraPos.z) / (2.0f * cell) + 0.5f) * (2.0f * cell);
                 const uint32 lod = layout.lod[k], casterLod = glm::min(lod + 1, GRASS_LODS - 1);
                 frame.levelBlock[k] = glm::vec4(centre - (float)GRASS_RING_HALF * cell, cell, 0.0f);
-                // The mesh as the pipeline HAS it (a tweak's listener rebuilds it): never past a section.
+                // The mesh as the pipeline has it (a tweak listener rebuilds it).
                 frame.levelMesh[k] = glm::uvec4(lod, m_grassPipeline.lodFirstIndex(lod), glm::min(layout.maxBlades[k], m_grassPipeline.lodBlades(lod)),
                     k + 1 < layout.numLevels && layout.lod[k + 1] > lod ? 1u : 0u);
                 frame.levelCaster[k] = glm::uvec4(m_grassPipeline.lodFirstIndex(casterLod), glm::min(layout.maxBlades[k], m_grassPipeline.lodBlades(casterLod)), 0u, 0u);
@@ -1374,7 +1288,7 @@ void RendererState::uploadGrassFrame(uint32 frameIdx)
             frame.patchSize = patchSize;
         }
 
-        const float range = self().groundRange() + 16.0f; // + a margin: a cell past the table gets no ground and draws nothing
+        const float range = self().groundRange() + 16.0f;
         const glm::vec2 camXZ(m_cameraPos.x, m_cameraPos.z);
         const glm::ivec2 tableMin(glm::floor((camXZ - range) / m_grassChunkSize));
         const glm::ivec2 tableMax(glm::floor((camXZ + range) / m_grassChunkSize));
@@ -1390,7 +1304,7 @@ void RendererState::uploadGrassFrame(uint32 frameIdx)
             if (cell.x < 0 || cell.y < 0 || cell.x >= (int)tableDim || cell.y >= (int)tableDim || chunk.res == 0)
                 continue;
             glm::uvec2& entry = table[(uint32)cell.y * tableDim + (uint32)cell.x];
-            if (chunk.res > entry.y) // a LOD hand-over keeps two residents: the finer one
+            if (chunk.res > entry.y)
                 entry = glm::uvec2(chunk.firstVertex, chunk.res);
         }
         memcpy(frame.chunks, table.data(), tableDim * tableDim * sizeof(glm::uvec2));
@@ -1409,8 +1323,8 @@ void Renderer::setTerrainRayNodes(float chunkSize, uint32 lod0Res, oc::span<cons
     m_terrainRayNodes.assign(nodes.begin(), nodes.end());
 }
 
-// This slot's table (its fence was waited; terrain_ray.inc.glsl): the base chunks around the scene focus, as far as the TLAS reaches, each with the finest drawn
-// node over it. Then the frame's node list is spent.
+// This slot's table (its fence was waited): the base chunks around the scene focus, each with the finest drawn node over it.
+// The frame's node list is spent afterwards.
 void RendererState::uploadTerrainRayFrame(uint32 frameIdx)
 {
     using namespace RendererVKLayout;
@@ -1438,7 +1352,7 @@ void RendererState::uploadTerrainRayFrame(uint32 frameIdx)
                 for (int x = lo.x; x < hi.x; ++x)
                 {
                     TerrainRayEntry& entry = m_terrainRayEntries[(size_t)z * tableDim + x];
-                    if (entry.firstVertex == TERRAIN_RAY_NO_NODE || node.lod < entry.lod) // a LOD hand-over keeps two residents: the finer one
+                    if (entry.firstVertex == TERRAIN_RAY_NO_NODE || node.lod < entry.lod)
                         entry = TerrainRayEntry{ node.firstVertex, node.lod, node.minHeight, node.maxHeight };
                 }
             }
@@ -1465,8 +1379,7 @@ void RendererState::uploadTerrainRayFrame(uint32 frameIdx)
     m_terrainRayNodes.clear();
 }
 
-// This slot's snowpack table (its fence was waited; snow.inc.glsl): the pack's depths and states as advanceWeather left
-// them. 20 KB.
+// This slot's snowpack table (its fence was waited).
 void RendererState::uploadSnowTable(uint32 frameIdx)
 {
     const oc::span<const float> depths = m_snowPack.depths();
@@ -1484,7 +1397,7 @@ bool RendererState::smokeActive() const
         m_smokePipeline.hasImages();
 }
 
-// Any thread, at any time between two presents (FrameSubmission's CPU list: present reads it, then empties it).
+// Any thread, between two presents.
 void Renderer::addDisturber(const RendererVKLayout::Disturber& body)
 {
     if (!m_initialized || !(glm::min(body.halfExtents.x, glm::min(body.halfExtents.y, body.halfExtents.z)) > 0.0f))
@@ -1509,8 +1422,7 @@ void Renderer::addSmokeSource(const glm::vec3& position, float radius, float rat
         RendererVKLayout::SmokeSource{ .pos = position, .radius = radius, .rate = glm::max(rate, 0.0f), .heat = glm::max(heat, 0.0f) });
 }
 
-// Any thread. The core is half the radius and gains 7 x its volume over the duration: 8 x the volume = twice the radius,
-// so the air that was in the core then fills the sphere of `radius` (in the open; more on the ground).
+// Any thread. See Smoke.md, The blasts.
 void Renderer::addSmokeBlast(const glm::vec3& position, float radius, float duration)
 {
     if (!m_initialized || !(radius > 0.0f))
@@ -1528,9 +1440,7 @@ void RendererState::recordSmokeSim(uint32 frameIdx)
         m_terrain.getHeightMap().getView(), m_terrain.getHeightMap().getSampler());
 }
 
-// The ground fog's step with this frame's cascades (buildUboSmoke). The fog's clock is the sim clock x "Time scale"; while
-// it stands still the step only moves the map with the camera. A new map (the first step, a new texel size) starts at
-// the thickness the formation and the evaporation hold at rest.
+// The ground fog's step with this frame's cascades (see GroundFog.md). A new map starts at the rest thickness.
 void RendererState::recordSmokeGroundFog(uint32 frameIdx)
 {
     const SmokeParams& s = Globals::settings.smoke;
@@ -1585,34 +1495,31 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
 {
     using namespace RendererVKLayout;
     const SmokeParams& s = Globals::settings.smoke;
-    // THE CLIPMAP follows its rows (a change makes the cascades again, empty) and the scene focus.
+    // The clipmap follows its rows (a change makes the cascades again) and the scene focus.
     m_smokePipeline.setClipmap(SmokePipeline::ClipmapConfig{
         .cascades = s.enabled && s.clipmap ? (uint32)oc::clamp(s.clipmapCascades, 1, (int)MAX_SMOKE_VOLUMES) : 0u,
-        // At least 4: a cascade then lies a brick or more inside the next one, wherever the two snap (the blend band's room).
+        // At least 4 bricks (the blend band's room).
         .bricks = (uint32)oc::clamp(s.clipmapBricks, 4, (int)SMOKE_MAX_BRICKS),
         .heightBricks = (uint32)oc::clamp(s.clipmapHeightBricks, 2, (int)SMOKE_MAX_BRICKS),
         .firstLod = (uint32)oc::clamp(s.clipmapFirstLod, 0, (int)SMOKE_MAX_LOD),
     });
     const bool clipmap = m_smokePipeline.getCascadeCount() > 0;
-    // THE DEBUG SOURCE: a point in front of the camera of the frame that turned it on (it stays in the world).
     if (s.debugSource && !m_smokeDebugSourceOn)
     {
         const glm::mat4& view = m_frameCamera.viewMatrix;
-        m_smokeDebugSourcePos = m_cameraPos - glm::vec3(view[0][2], view[1][2], view[2][2]) * 6.0f; // 6 m along the view
+        m_smokeDebugSourcePos = m_cameraPos - glm::vec3(view[0][2], view[1][2], view[2][2]) * 6.0f;
     }
     m_smokeDebugSourceOn = s.debugSource;
     if (clipmap && s.debugSource)
         m_smokePipeline.addSource(frameIdx, SmokeSource{ .pos = m_smokeDebugSourcePos, .radius = glm::max(s.debugSourceRadius, 0.25f),
             .rate = glm::max(s.debugSourceRate, 0.0f), .heat = glm::max(s.debugSourceHeat, 0.0f) });
-    // The camera as a disturber: it takes the smoke along as it moves through it.
     uint32 smokeDisturbers = 0;
     if (clipmap && s.simCameraDisturbs)
     {
         m_smokePipeline.addDisturber(frameIdx, SmokeDisturber{ .pos = m_cameraPos, .radius = glm::max(s.simCameraRadius, 0.25f), .velocity = m_cameraVelocity, .strength = 1.0f });
         ++smokeDisturbers;
     }
-    // THE FRAME'S DISTURBERS (Renderer::addDisturber) that move the air: a sphere around each body, the nearest to the focus
-    // first, inside the coarsest cascade's reach (its half width from the focus; the box is centred on it within a brick).
+    // The frame's disturbers (Renderer::addDisturber) that move the air: nearest to the focus first, inside the coarsest cascade's reach.
     if (clipmap)
     {
         const glm::vec3 focus = self().sceneFocusOrCamera();
@@ -1632,7 +1539,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
             const float distSq = glm::dot(d, d);
             if (!(glm::max(glm::abs(d.x), glm::abs(d.z)) < reach)) // also drops a NaN centre
                 continue;
-            uint32 at = count < room ? count++ : room; // the insertion sort's slot: past the end = it must beat the farthest
+            uint32 at = count < room ? count++ : room; // insertion sort: past the end, it must beat the farthest kept
             if (at == room)
             {
                 if (room == 0 || distSq >= nearest[room - 1].distSq)
@@ -1651,18 +1558,15 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         }
     }
 
-    // The step's clock: the sim clock's delta (0 while paused: no step), at most 50 ms.
+    // Sim clock step, at most 50 ms.
     const float dt = glm::min((float)Globals::time.getSimDeltaSec(), 0.05f);
-    // "Debug blast": one blast 12 m along the view, on the frame the row turns on.
     if (s.debugBlast && !m_smokeDebugBlastOn)
     {
         const glm::mat4& view = m_frameCamera.viewMatrix;
         self().addSmokeBlast(m_cameraPos - glm::vec3(view[0][2], view[1][2], view[2][2]) * 12.0f, s.debugBlastRadius, s.debugBlastDuration);
     }
     m_smokeDebugBlastOn = s.debugBlast;
-    // THE BLASTS: each one's rate over this step, then its time goes down. The rate falls in a line from twice the mean to
-    // 0 (its mean over the step: the integral of 2 x left / duration), so the push fades out and does not stop at once.
-    // They wait while there is no step; without a clipmap they go.
+    // Each blast's share of this step; blasts wait while there is no step, and are dropped without a clipmap.
     {
         const std::lock_guard<std::mutex> lock(m_smokeBlastMutex);
         if (!clipmap)
@@ -1679,11 +1583,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
             oc::erase_if(m_smokeBlasts, [](const SmokeBlastState& b) { return b.timeLeft <= 0.0f; });
         }
     }
-    // THE FOG FILLS THE CLIPMAP WHILE ITS MAP SETTLES: nothing else puts fog into cells the boxes hold, and the fog map
-    // starts as the formation alone - the fog then flows into the low ground, after the boxes took their first fog. So
-    // from the frame the fog comes into the clipmap, its map starts or new terrain data arrives, every cell takes the
-    // fog's density for 10 x the evaporation's time on the fog's clock (at least the sim clock: a slow fog clock does not
-    // hold the fill for minutes). After it the cells keep their own fog: a hole stays a hole.
+    // While the fog map settles, every clipmap cell takes the fog's density (see GroundFog.md, How the fog comes in).
     const bool fogInClipmap = m_groundFogActive && s.simulate && clipmap;
     if (!fogInClipmap)
         m_smokeFogFillLeft = 0.0f;
@@ -1695,7 +1595,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
     m_smokeFogFillLeft -= dt * glm::max(s.groundFogSpeed, 1.0f);
     const glm::vec2 wind = m_windParams.direction() * (glm::max(m_windParams.speed, 0.0f) * s.simWindScale);
     m_smokePipeline.prepareFrame(frameIdx, SmokePipeline::FrameParams{
-        .centre = self().sceneFocusOrCamera(), // THE scene focus: where the play is, on the ground under a high camera
+        .centre = self().sceneFocusOrCamera(),
         .belowCentre = glm::clamp(s.clipmapBelowFocus, 0.0f, 0.5f),
         .extinction = glm::max(s.extinction, 0.0f),
         .simulate = s.simulate,
@@ -1712,7 +1612,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
         .damping = glm::max(s.simDamping, 0.0f),
         .expansionThinning = s.simExpansionThinning,
         .sourceMinCells = s.clipmapSourceMinCells,
-        // The same condition as u_groundFog_inClipmap (the readers then draw the fog itself only outside the clipmap).
+        // Matches u_groundFog_inClipmap.
         .fogInClipmap = m_groundFogActive && s.simulate,
         .fogFill = fogFill,
         .fogVariation = s.groundFogVariation,
@@ -1739,7 +1639,7 @@ void RendererState::updateSmokeFrame(uint32 frameIdx)
 
 // ---- Ground clutter (ClutterPipeline; Procedural ClutterSystem) ----
 
-// Every mesh's levels go into one vertex / index buffer (ClutterMeshGpu: each level's range; bounds from level 0).
+// All levels of a mesh go into one vertex and index buffer.
 void Renderer::setClutterAssets(oc::span<const RendererVKLayout::ClutterTypeGpu> types, oc::span<const ClutterMesh> meshes)
 {
     using namespace RendererVKLayout;
@@ -1761,8 +1661,7 @@ void Renderer::setClutterAssets(oc::span<const RendererVKLayout::ClutterTypeGpu>
         gpu.bounds = glm::vec4(radius, height, 0.0f, 0.0f);
         for (uint32 lod = 0; lod < CLUTTER_LODS; ++lod)
         {
-            // A missing coarser level reuses the finer one's range, so clutter_cull's LOD pick needs no
-            // step-back over empty slots.
+            // A missing coarser level reuses the finer range (the cull's LOD pick needs no step-back over empty slots).
             if (mesh.indices[lod].empty())
             {
                 if (lod > 0)
@@ -1778,7 +1677,7 @@ void Renderer::setClutterAssets(oc::span<const RendererVKLayout::ClutterTypeGpu>
     for (const ClutterTypeGpu& type : types)
         m_clutterMaxRange = glm::max(m_clutterMaxRange, type.shape.z);
     m_clutterPipeline.setAssets(types, meshGpu, vertices, indices);
-    setHaveToRecordCommandBuffers(); // the draws bind the new buffers
+    setHaveToRecordCommandBuffers();
 }
 
 void Renderer::setRiverWaterMap(glm::vec2 origin, oc::span<const float> heights)
@@ -1792,7 +1691,7 @@ void Renderer::setRiverWaterMap(glm::vec2 origin, oc::span<const float> heights)
     m_riverWaterDirty.fill(true);
 }
 
-// This slot's inland water map (its fence was waited), when this slot has not taken the current one.
+// This slot's inland water map, re-uploaded when dirty (its fence was waited).
 void RendererState::uploadRiverWaterMap(uint32 frameIdx)
 {
     using namespace RendererVKLayout;
@@ -1815,7 +1714,7 @@ void Renderer::setRiverMistSources(oc::span<const RendererVKLayout::RiverMistSou
     m_riverMistDirty.fill(true);
 }
 
-// This slot's river mist sources (its fence was waited), when this slot has not taken the current ones.
+// This slot's river mist sources, re-uploaded when dirty (its fence was waited).
 void RendererState::uploadRiverMist(uint32 frameIdx)
 {
     using namespace RendererVKLayout;
@@ -1844,12 +1743,11 @@ float RendererState::clutterRange() const
 {
     if (!clutterActive())
         return 0.0f;
-    const uint32 maxHalf = (uint32)std::sqrt((float)RendererVKLayout::CLUTTER_MAX_PATCHES) / 2u - 1u; // (2 half + 1)^2 patches
+    const uint32 maxHalf = (uint32)std::sqrt((float)RendererVKLayout::CLUTTER_MAX_PATCHES) / 2u - 1u;
     return glm::min(m_clutterMaxRange * glm::max(m_clutterParams.rangeScale, 0.0f), clutterPatchSize() * (float)maxHalf);
 }
 
-// This slot's clutter frame (its fence was waited): the patch grid around the camera, the counts the cull and the
-// prefix read, the flower draws' index ranges - and the floor map, when this slot has not taken the current one.
+// This slot's clutter frame (its fence was waited): the patch grid, the flower draw ranges, and the floor map when dirty.
 void RendererState::uploadClutterFrame(uint32 frameIdx)
 {
     using namespace RendererVKLayout;

@@ -126,8 +126,7 @@ void SkinningComputePipeline::record(CommandBuffer& commandBuffer, uint32 frameI
 
     vkCommandBuffer.dispatchIndirect(frameData.dispatchArgsBuffer.getBuffer(), 0);
 
-    // Skinned vertices are consumed as vertex input by the forward / shadow passes; last frame's positions
-    // as a storage read by the scene vertex shader (the motion vectors).
+    // Last frame's positions stay a storage read for the motion vectors.
     vk::MemoryBarrier2 memoryBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,

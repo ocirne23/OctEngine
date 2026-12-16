@@ -64,7 +64,7 @@ void PhysicsBody::setAngularVelocity(const glm::vec3& radiansPerSecond)
     b3Body_SetAngularVelocity(toBodyId(m_handle), toB3(radiansPerSecond));
 }
 
-// The trailing `true` is box3d's "wake the body" flag: a settled body would otherwise ignore the impulse entirely, which is never what a gameplay call means.
+// The trailing true wakes the body: a settled body would otherwise ignore the impulse.
 void PhysicsBody::applyImpulse(const glm::vec3& impulse)
 {
     b3Body_ApplyLinearImpulseToCenter(toBodyId(m_handle), toB3(impulse), true);

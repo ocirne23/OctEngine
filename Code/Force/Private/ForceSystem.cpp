@@ -9,20 +9,14 @@ import :ForceSystem;
 
 using namespace RendererVKLayout;
 
-// CPU mirror of the shader's axial density bump (force_field.inc.glsl forceDistributionGain).
-// (Declared in ForceSystem.ixx: the ForceEmitter readbacks in Emitter.cpp use it too.)
+// CPU mirror of force_field.inc.glsl's axial density bump.
 float forceDistributionGain(float t, float D)
 {
     const float b = (t - D) * (1.0f / 0.45f);
     return 0.15f + std::exp(-b * b);
 }
 
-// The emitter's total field budget integral (gain-weighted, in shared quadrature units): the
-// lateral integral of the falloff collapses in the warped-sphere coordinates (substituting the
-// warp turns each axial station into q^-m * (1-X^2)^3 up to a constant), so this is a cheap 1D
-// quadrature. Cached per emitter (depends only on focus + distribution; width scales the total by
-// width^2 analytically and reach by reach^3 - reach is deliberately NOT normalized away, so a
-// bigger bubble is more total power at the same density, not a fainter one).
+// The emitter's total field budget integral (gain-weighted, 1D quadrature). Depends only on focus and distribution.
 static float forceShapeBudget(float focus, float D)
 {
     const float m = 1.0f - 2.0f * glm::clamp(focus, 0.0f, 1.0f);
@@ -38,13 +32,8 @@ static float forceShapeBudget(float focus, float D)
     return (float)sum;
 }
 
-// Reference: the plain gain-free sphere (focus 0.5, width 1) - an emitter with any focus/
-// distribution/width carries exactly this shape's total, so Output is a balance-able budget and
-// narrowing/pinching visibly DENSIFIES the field instead of shedding power.
-// NAMESPACE scope, not a function-local static: the build is /Zc:threadSafeInit-, so a local static
-// first reached from two threads at once is a race, and the merge job's parallelFors reach this one
-// through refreshDistributionScale / sphereReach. A namespace-scope constant is built during static
-// init and carries no per-access guard at all. Pure constant math, so nothing orders against it.
+// Reference budget: the plain sphere (focus 0.5, width 1). Namespace scope on purpose: under /Zc:threadSafeInit-
+// a function-local static reached from two job threads is a race.
 static const float g_forceReferenceBudget = [] {
     double sum = 0.0;
     constexpr int NUM_SAMPLES = 64;
@@ -56,7 +45,7 @@ static const float g_forceReferenceBudget = [] {
     return (float)sum;
 }();
 
-float forceReferenceBudget() { return g_forceReferenceBudget; } // declared in ForceSystem.ixx
+float forceReferenceBudget() { return g_forceReferenceBudget; }
 
 float ForceSystem::refreshDistributionScale(EmitterInstance& inst) const
 {
@@ -77,8 +66,6 @@ static uint32 packDebugColor(const glm::vec3& c)
     const glm::vec3 s = glm::clamp(c, 0.0f, 1.0f) * 255.0f;
     return (uint32)s.x | ((uint32)s.y << 8) | ((uint32)s.z << 16) | 0xFF000000u;
 }
-
-// (The ForceEmitter handle's bodies live in Emitter.cpp.)
 
 // ---- ForceQuery handle ----
 
@@ -119,19 +106,14 @@ ForceQuery::Result ForceQuery::getResult() const
 
 void ForceSystem::setNumTeams(uint32 numTeams)
 {
-    // Takes effect through the per-frame params push: the renderer detects the change, idles the
-    // device once, recompiles the force shaders (NUM_FORCE_TEAMS) and remakes the team-sized
-    // bake volume/buffers.
+    // Applied by the per-frame params push: the renderer idles the device once and recompiles the force shaders.
     m_params.numTeams = glm::clamp(numTeams, 2u, (uint32)MAX_FORCE_TEAMS);
 }
 
 void ForceSystem::initialize()
 {
     ProfileScope scope("ForceSystem::initialize", EProfileCategory::Force);
-    // Reserved to the caps so createEmitter/createQuery growth NEVER reallocates: a concurrent
-    // spawn job may be resolving its own fresh handle while another creates (see m_createMutex in
-    // ForceSystem.ixx). Emitter INSTANCES are capped far above the renderer's slots - only ACTIVE
-    // emitters hold one (see MAX_FORCE_INSTANCES).
+    // Reserved so createEmitter/createQuery never reallocate under a concurrent resolve.
     m_emitters.reserve(MAX_FORCE_INSTANCES);
     m_queries.reserve(RendererVKLayout::MAX_FORCE_QUERIES);
 
@@ -140,14 +122,8 @@ void ForceSystem::initialize()
 
 static float forceIsoLateral(float t, float R, float m, float W, float D, float foldedOutput, float iso);
 
-// VISIBLE-BOUNDS pack (teamFlags.w, decoded by forceVisibleBounds in force_field.inc.glsl): the
-// emitter's own iso-surface extent from the closed-form profile, evaluated at iso x "Visible
-// bounds iso frac" (default 1.0 - tightest boxes; a surface can exist where two sub-iso fields
-// SUM past iso, so lower the frac toward 0.5 for merge slack if a merged bulge ever clips at a
-// box edge; same-team crowds are what the merge system replaces with one group sphere anyway). The proxy/interval draws shrink to this box so the
-// marches skip the empty support space around a bubble far below its reach box (a drained shield
-// in a full-size box); the FIELD keeps the full support everywhere (grid insert, bake fits, CPU
-// mirrors). 0 = nothing clears the reduced iso (or the tweak is 0): the full support box stands.
+// Visible-bounds pack (teamFlags.w, decoded by forceVisibleBounds): the iso extent of the closed-form profile at
+// iso x "Visible bounds iso frac". The draws shrink to this box; the field keeps the full support. 0 = the full box stands.
 static uint32 packVisibleBounds(float R, float m, float W, float D, float foldedOutput, float isoEff, float fullSide)
 {
     if (isoEff <= 0.0f)
@@ -175,10 +151,8 @@ static uint32 packVisibleBounds(float R, float m, float W, float D, float folded
     return loQ | (hiQ << 8) | (latQ << 16);
 }
 
-// outputScale = the distribution budget fold (refreshDistributionScale): the GPU sees Output
-// pre-divided by the gain's field-weighted mean, so total emitted field stays exactly conserved.
-// flags: FORCE_FLAG_ACTIVE for a live field, | FORCE_FLAG_PASSIVE for a merged member that only
-// wants its own readback, 0 for a merged member the compaction should skip entirely.
+// outputScale = the distribution budget fold (refreshDistributionScale), so total emitted field stays conserved.
+// flags: FORCE_FLAG_ACTIVE for a live field, FORCE_FLAG_PASSIVE for a merged member that only reads back, 0 = skip.
 static ForceEmitterGpu buildEmitterGpu(const glm::vec3& pos, const glm::vec3& dir, float output,
     float reach, float focus, uint32 team, float distribution, float width, float outputScale,
     float shellAlpha, uint32 flags = FORCE_FLAG_ACTIVE)
@@ -200,9 +174,7 @@ static ForceEmitterGpu buildEmitterGpu(const glm::vec3& pos, const glm::vec3& di
     return gpu;
 }
 
-// Closed-form iso lateral half-width at axial station t of the warped-sphere shape (mirrors
-// forceContribution): O' g(t) (1 - u^2)^2 = iso -> u^2 = 1 - sqrt(iso / (O' g)), lateral =
-// (R/2) W sqrt((u^2 - X^2) q^-m) where positive; X = 2t - 1, q = (1-X)/(1+X), m = 1 - 2 focus.
+// Closed-form iso lateral half-width at axial station t (mirrors forceContribution).
 static float forceIsoLateral(float t, float R, float m, float W, float D, float foldedOutput, float iso)
 {
     const float peak = foldedOutput * forceDistributionGain(t, D);
@@ -223,8 +195,8 @@ ForceEmitter ForceSystem::createEmitter(uint32 team, const glm::vec3& pos, const
     EmitterInstance staged;
     staged.focus = focus;
     staged.distribution = distribution;
-    refreshDistributionScale(staged); // the shape budget cache the instance starts with
-    const std::lock_guard lock(m_createMutex); // parallel entity spawning
+    refreshDistributionScale(staged);
+    const std::lock_guard lock(m_createMutex);
     uint32 idx;
     if (!m_freeEmitters.empty())
     {
@@ -233,7 +205,7 @@ ForceEmitter ForceSystem::createEmitter(uint32 team, const glm::vec3& pos, const
     }
     else
     {
-        if (m_emitters.size() >= MAX_FORCE_INSTANCES) // the reserve is the hard cap: no reallocation
+        if (m_emitters.size() >= MAX_FORCE_INSTANCES)
         {
             if (!m_instanceCapWarned)
             {
@@ -251,8 +223,7 @@ ForceEmitter ForceSystem::createEmitter(uint32 team, const glm::vec3& pos, const
     inst.generation = m_generationCounter++;
     if (m_generationCounter == 0)
         m_generationCounter = 1;
-    // No renderer slot yet: update() mints one for an ACTIVE emitter and hands it back the frame
-    // the SIM LOD gates the bubble off, so the scarce GPU slots follow the live bubbles only.
+    // No renderer slot yet: update() mints one while the emitter is ACTIVE.
     inst.team = glm::min(team, m_params.numTeams - 1);
     inst.output = output;
     inst.reach = reach;
@@ -270,13 +241,13 @@ ForceEmitter ForceSystem::createEmitter(uint32 team, const glm::vec3& pos, const
 
 ForceQuery ForceSystem::createQuery(const glm::vec3& pos)
 {
-    RenderForceQuery slot = RenderForceQuery::create(); // lock-free slot table
+    RenderForceQuery slot = RenderForceQuery::create();
     if (!slot.isValid())
     {
         printf("ForceSystem: out of force query slots\n");
         return ForceQuery();
     }
-    const std::lock_guard lock(m_createMutex); // parallel entity spawning
+    const std::lock_guard lock(m_createMutex);
     uint32 idx;
     if (!m_freeQueries.empty())
     {
@@ -323,19 +294,19 @@ ForceSystem::QueryInstance* ForceSystem::resolveQuery(uint64 handle)
 
 void ForceSystem::destroyEmitter(uint64 handle)
 {
-    // The renderer slot retires (its own lock) when `rendererSlot` goes out of scope, after the unlock: the instance is
-    // already invalidated, and the slot cannot be re-handed out before it retires.
+    // The renderer slot retires after the unlock (rendererSlot leaves scope). The instance is already invalid, so the
+    // slot cannot be re-handed out early.
     RenderForceEmitter rendererSlot;
     {
-        const std::lock_guard lock(m_createMutex); // parallel entity spawning
+        const std::lock_guard lock(m_createMutex);
         if (EmitterInstance* inst = resolveEmitter(handle))
         {
             rendererSlot = oc::move(inst->rendererSlot);
             inst->generation = 0;
-            inst->group = 0; // its group prunes the stale index on the next merge pass
+            inst->group = 0;
             m_freeEmitters.push_back((uint32)handle);
             --m_numLiveEmitters;
-            if (rendererSlot.isValid()) // a gated-off emitter holds none (see setActive)
+            if (rendererSlot.isValid()) // a gated-off emitter holds none
                 --m_numSlottedEmitters;
         }
     }
@@ -343,9 +314,9 @@ void ForceSystem::destroyEmitter(uint64 handle)
 
 void ForceSystem::destroyQuery(uint64 handle)
 {
-    RenderForceQuery rendererSlot; // see destroyEmitter
+    RenderForceQuery rendererSlot;
     {
-        const std::lock_guard lock(m_createMutex); // parallel entity spawning
+        const std::lock_guard lock(m_createMutex);
         if (QueryInstance* inst = resolveQuery(handle))
         {
             rendererSlot = oc::move(inst->rendererSlot);
@@ -355,10 +326,8 @@ void ForceSystem::destroyQuery(uint64 handle)
     }
 }
 
-// The plain sphere's budget fold (focus 0.5 / distribution 0.5 / width 1) - group and transition
-// spheres all use it; constants only, so computed once.
-// Namespace scope for the same reason as g_forceReferenceBudget (sphereReach runs in the merge
-// job's parallelFors). Declared BELOW that one, so within-TU static init order supplies it first.
+// The plain sphere's budget fold, used by group and transition spheres. Namespace scope on purpose (sphereReach runs
+// in the merge job's parallelFors). Declared after g_forceReferenceBudget, so static init order supplies it.
 static const float g_forceSphereFold = forceReferenceBudget() / forceShapeBudget(0.5f, 0.5f);
 
 static float forceSphereFold() { return g_forceSphereFold; }
@@ -369,7 +338,7 @@ float ForceSystem::sphereReach(float radius, float output) const
     const float iso = m_params.isoThreshold;
     if (radius <= 0.0f || centerDensity <= iso * 1.001f)
         return 0.0f;
-    const float u2 = 1.0f - std::sqrt(iso / centerDensity); // visible radius = (R/2) sqrt(u2)
+    const float u2 = 1.0f - std::sqrt(iso / centerDensity);
     return 2.0f * radius / std::sqrt(u2);
 }
 
@@ -382,16 +351,14 @@ void ForceSystem::joinMerge()
     m_mergeKicked = false;
 }
 
-// One ACTIVE emitter's GPU upload. Called from the upload jobs (own instance, own renderer slot,
-// read-only readback span, PerWorker debug lines) and serially from update() for an emitter that
-// just took a slot back.
+// One emitter's GPU upload. Runs on the upload jobs (own instance and slot only), or serially in update() for an emitter
+// that just took a slot back.
 void ForceSystem::uploadEmitter(Renderer& renderer, EmitterInstance& inst, float blendStep)
 {
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
-    // Transition spheres: advance the blend, pick the live target (the group's displayed
-    // sphere when Joining, the own bubble when Leaving), resolve the end states.
+    // Transition sphere: Joining eases toward the group's sphere, Leaving toward the own bubble.
     if (inst.mergeState == EmitterInstance::EMergeState::Joining && inst.group == 0)
-        inst.mergeState = EmitterInstance::EMergeState::Leaving; // group vanished under it
+        inst.mergeState = EmitterInstance::EMergeState::Leaving;
     glm::vec3 sphereCenter(0.0f);
     float sphereRadius = 0.0f;
     if (inst.mergeState == EmitterInstance::EMergeState::Joining || inst.mergeState == EmitterInstance::EMergeState::Leaving)
@@ -410,25 +377,21 @@ void ForceSystem::uploadEmitter(Renderer& renderer, EmitterInstance& inst, float
             if (!joining)
                 inst.mergeState = EmitterInstance::EMergeState::Own;
             else if (memberCover(inst, toCenter) <= toRadius)
-                inst.mergeState = EmitterInstance::EMergeState::Merged; // the group sphere covers it now
+                inst.mergeState = EmitterInstance::EMergeState::Merged;
         }
     }
-    // A Merged member projects no field: it uploads PASSIVE (the force compute still evaluates
-    // its own slot against the group's field) or not at all (the group's readback is split
-    // among the members in update()).
+    // A Merged member projects no field: it uploads PASSIVE or not at all.
     const bool merged = inst.mergeState == EmitterInstance::EMergeState::Merged;
     const bool transition = inst.mergeState == EmitterInstance::EMergeState::Joining
         || inst.mergeState == EmitterInstance::EMergeState::Leaving;
-    // Readback source (setAnalyticReadback): the GPU integral only for flagged emitters, or for
-    // everyone while no bake is published. A BAKE-READ merged member needs no upload at all -
-    // its taps read its own position against the group's field, which is what PASSIVE bought.
+    // Readback source: the GPU integral for flagged emitters, or for all while no bake is published.
     const bool analytic = inst.analyticReadback || !m_bakePublished;
     const uint32 readbackBit = analytic ? FORCE_FLAG_READBACK : 0u;
     const uint32 flags = !merged ? (FORCE_FLAG_ACTIVE | readbackBit)
         : (analytic && m_merge.memberReadback ? (FORCE_FLAG_ACTIVE | FORCE_FLAG_PASSIVE | FORCE_FLAG_READBACK) : 0u);
-    const float output = liveOutput(inst); // the activation ramp applies to the field
+    const float output = liveOutput(inst);
     const float transitionReach = transition ? sphereReach(sphereRadius, output) : 0.0f;
-    EmitterInstance sphere; // the transition sphere as an instance (upload + debug rings)
+    EmitterInstance sphere;
     if (transitionReach > 0.0f)
     {
         sphere.team = inst.team;
@@ -447,12 +410,10 @@ void ForceSystem::uploadEmitter(Renderer& renderer, EmitterInstance& inst, float
         refreshDistributionScale(transitionReach > 0.0f ? sphere : inst), src.shellAlpha, flags);
     inst.rendererSlot.update(gpu);
     if (!analytic)
-        bakedReadback(inst, gpu); // merged too: its own position's truth against the group's field
+        bakedReadback(inst, gpu);
     else if (flags != 0u)
     {
-        // Latch the GPU force readback (slot-indexed, ~2 frames old; zero until the first lands).
-        // "Force gain" applies HERE, not on the GPU: the compute writes the raw integral, so the
-        // tweak takes effect instantly on the CPU read instead of riding the readback latency.
+        // Latch the GPU readback. Force gain applies here on the CPU, so it needs no recompute.
         const glm::vec4 readback = inst.rendererSlot.readback();
         inst.appliedForce = glm::vec3(readback) * m_params.forceGain;
         inst.pressure = readback.w;
@@ -463,17 +424,15 @@ void ForceSystem::uploadEmitter(Renderer& renderer, EmitterInstance& inst, float
 
 void ForceSystem::bakedReadback(EmitterInstance& inst, const RendererVKLayout::ForceEmitterGpu& gpu) const
 {
-    // Mirrors force_emitter.cs: samples through the bubble weighted by the emitter's own
-    // normalized field, force = Output x mean(wSelf x -grad), pressure = mean(opposing) over the
-    // FULL tap count (a tap outside the own field adds zero, as the shader's `continue` does). The
-    // ring is planar at the bake height - the bake is a ground-band field.
+    // CPU mirror of force_emitter.cs over the published bake. Taps are planar at the bake height. Pressure averages over
+    // the full tap count: a tap outside the own field adds zero.
     const glm::vec3 dir(gpu.dirFocus);
     const float R = gpu.posReach.w;
     const glm::vec3 center = glm::vec3(gpu.posReach) + dir * (R * 0.5f);
     const float sampleRadius = 0.35f * R;
     const float emitterOutput = glm::max(gpu.outputParams.x, 1e-4f);
     const uint32 team = gpu.teamFlags.x;
-    const int ringTaps = R > 20.0f ? 16 : 8; // a base-sized bubble resolves its contact arc
+    const int ringTaps = R > 20.0f ? 16 : 8;
     glm::vec3 force(0.0f);
     float pressure = 0.0f;
     for (int s = 0; s <= ringTaps; ++s)
@@ -500,9 +459,9 @@ void ForceSystem::bakedReadback(EmitterInstance& inst, const RendererVKLayout::F
 void ForceSystem::update(Renderer& renderer, float deltaSec)
 {
     ProfileScope profileScope("Force", EProfileCategory::Force);
-    joinMerge(); // normally already joined at the loop top ("Force merge join", Wait); a guarantee, not the expected path
+    joinMerge(); // normally a no-op: already joined at the loop top
     {
-        ProfileScope prepareScope("Force prepare", EProfileCategory::Force); // params push + the job's retired group slots
+        ProfileScope prepareScope("Force prepare", EProfileCategory::Force);
         renderer.setForceFieldParams(m_params);
         m_retiredGroupSlots.clear();
     }
@@ -510,11 +469,8 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
     const float blendStep = deltaSec / glm::max(m_merge.blendTime, 1e-3f);
     const uint32 numUploadSlots = JobSystem::numChunks((uint32)m_emitters.size(), c_uploadGrain);
     prepareSlots(m_slotChurn, numUploadSlots);
-    // Per-emitter upload on jobs: each iteration touches only its own instance, its own renderer
-    // slot (distinct vector elements, no growth - create/destroy are main-thread outside this),
-    // the read-only readback span and the renderer's per-worker debug lines. An emitter whose
-    // ACTIVE gate flipped only STAGES its index in the chunk's own slot - the renderer slot itself
-    // is minted/retired serially below, where growing the renderer's vectors cannot race these jobs.
+    // Per-emitter upload on jobs: own instance and own renderer slot only. An emitter whose ACTIVE gate flipped stages
+    // its index in its chunk's slot; the renderer slot is minted or retired serially below.
     Globals::jobSystem.parallelFor(0u, (uint32)m_emitters.size(), c_uploadGrain, JobProfile{ "Force upload", EProfileCategory::Force },
         [&](uint32 begin, uint32 end)
     {
@@ -528,10 +484,8 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
         const float rampStep = m_settings.activateRamp > 1e-3f ? deltaSec / m_settings.activateRamp : 1.0f;
         if (!inst.active)
         {
-            // Gated off (SIM LOD): any merge transition is dropped on the spot (the merge pass
-            // already evicted it - never a candidate), and the bubble SHRINKS OUT as its own over
-            // the ramp. Only once dark does the GPU SLOT GO BACK - the far half of a 25k-unit map
-            // must not sit on the renderer's MAX_FORCE_EMITTERS.
+            // Gated off: drop any merge transition at once; the bubble shrinks out over the ramp. The GPU slot goes back
+            // only once dark.
             inst.mergeState = EmitterInstance::EMergeState::Own;
             inst.group = 0;
             inst.blend = 0.0f;
@@ -543,7 +497,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
                 inst.light.fade = 0.0f;
                 if (inst.rendererSlot.isValid())
                     churn.release.push_back(emitterIdx);
-                inst.uploadSettled = true; // skipped from the next frame on, until it is active again
+                inst.uploadSettled = true;
                 continue;
             }
         }
@@ -552,9 +506,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
             inst.uploadSettled = false;
             inst.ramp = glm::min(inst.ramp + rampStep, 1.0f);
         }
-        // The bubble light: lit while this emitter projects its OWN bubble (Own / Leaving); a
-        // Joining or Merged member fades out as its group's light fades in. A light-cluster member
-        // steps its fade only: pushClusterLights sends the cluster's one light below.
+        // Bubble light: lit while the emitter projects its own bubble. A cluster member steps its fade only.
         stepBubbleLight(renderer, inst.light, inst.bubbleLight && inst.bubbleRadius > 0.0f && inst.group == 0,
             inst.bubbleCenter, inst.bubbleRadius, inst.team, deltaSec, inst.shellAlpha, inst.lightCluster == 0);
         if (!inst.rendererSlot.isValid())
@@ -566,8 +518,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
     }
     });
     {
-        // Slot churn, serial on main: releases first, so a slot freed this frame is at least in
-        // the renderer's retirement queue before the acquires ask for one.
+        // Slot churn, serial on main. Releases first, so a slot freed this frame is retiring before the acquires.
         ProfileScope slotScope("Force slots", EProfileCategory::Force);
         for (uint32 s = 0; s < numUploadSlots; ++s)
             for (const uint32 idx : m_slotChurn[s].release)
@@ -581,14 +532,13 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
             for (const uint32 idx : m_slotChurn[s].acquire)
             {
                 EmitterInstance& inst = m_emitters[idx];
-                // A placeholder desc (output 0): uploadEmitter overwrites it on the next line with
-                // the real field, flags included.
+                // Placeholder (output 0): uploadEmitter overwrites it on the next line.
                 inst.rendererSlot = RenderForceEmitter::create(buildEmitterGpu(inst.pos, inst.dir, 0.0f,
                     inst.reach, inst.focus, inst.team, inst.distribution, inst.width,
                     refreshDistributionScale(inst), inst.shellAlpha, 0u));
                 if (!inst.rendererSlot.isValid())
                 {
-                    ++starved; // no field this frame; the next update() tries again
+                    ++starved;
                     continue;
                 }
                 ++m_numSlottedEmitters;
@@ -597,7 +547,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
         }
         if (starved > 0 && !m_slotCapWarned)
         {
-            m_slotCapWarned = true; // once per stretch: more ACTIVE bubbles than the GPU has slots
+            m_slotCapWarned = true;
             printf("ForceSystem: out of GPU force emitter slots (%u of %u held, %u live emitters) - "
                 "%u active emitters have no field\n", m_numSlottedEmitters,
                 RendererVKLayout::MAX_FORCE_EMITTERS, m_numLiveEmitters, starved);
@@ -606,17 +556,13 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
             m_slotCapWarned = false;
         m_settings.statEmitters = (int)m_numLiveEmitters;
         m_settings.statSlots = (int)m_numSlottedEmitters;
-        // A group founded on the merge job has no slot yet: minted here, on main, for the same
-        // reason. Invalid = out of slots this frame; its members still carry their transition
-        // spheres, and the next update() tries again.
+        // A group founded on the merge job gets its slot here, on main.
         for (MergeGroup& group : m_groups)
             if (group.generation != 0 && !group.rendererSlot.isValid())
                 group.rendererSlot = RenderForceEmitter::create(buildEmitterGpu(group.center, up, 0.0f, 1.0f, 0.5f,
                     group.team, 0.5f, 1.0f, 1.0f, 1.0f, 0u));
     }
-    // Per-group upload on jobs: own group, own renderer slot, the read-only readback span, and
-    // (shared readback mode) its OWN members - an emitter belongs to at most one group, so the
-    // member writes are distinct too. Small group counts stay inline (runPass).
+    // Per-group upload on jobs: own group, own slot, and its own members (an emitter belongs to at most one group).
     runPass((uint32)m_groups.size(), 16u, 32u, JobProfile{ "Force groups upload", EProfileCategory::Force },
         [&](uint32 begin, uint32 end)
     {
@@ -628,10 +574,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
         stepBubbleLight(renderer, group.light, group.coverRadius > 0.0f, group.center, group.coverRadius, group.team, deltaSec, group.shellAlpha);
         if (!group.rendererSlot.isValid())
             continue;
-        // The group sphere: focus 0.5 / distribution 0.5 / width 1, axis up, centred on `center`
-        // - its budget fold is the constant sphere fold (namespace scope: worker-reachable).
-        // The group sphere integrates on the GPU only in shared-readback mode, where ANALYTIC
-        // members take their split from it; bake-read members sample their own position.
+        // Group sphere: focus 0.5, width 1, axis up. The GPU integral runs only in shared-readback mode.
         const uint32 groupFlags = FORCE_FLAG_ACTIVE | (m_merge.memberReadback ? 0u : FORCE_FLAG_READBACK);
         group.rendererSlot.update(buildEmitterGpu(group.center - up * (group.reach * 0.5f), up, group.output, group.reach, 0.5f,
             group.team, 0.5f, 1.0f, forceSphereFold(), group.shellAlpha, groupFlags));
@@ -640,16 +583,14 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
         group.pressure = readback.w;
         if (!m_merge.memberReadback)
         {
-            // Shared readback: the group's integral split by output share (getAppliedForce scales
-            // with the emitter's own output, which consumers normalize by), pressure as measured.
+            // Shared readback: the group's integral split by output share.
             const float invSum = 1.0f / glm::max(group.sumOutput, 1e-6f);
             for (const uint32 idx : group.members)
             {
                 EmitterInstance& member = m_emitters[idx];
                 if (member.mergeState != EmitterInstance::EMergeState::Merged
                     || !(member.analyticReadback || !m_bakePublished))
-                    continue; // a Joining member still has its own active transition sphere; a
-                              // bake-read member already sampled its own position in uploadEmitter
+                    continue; // a bake-read member sampled its own position in uploadEmitter
                 member.appliedForce = group.appliedForce * (glm::max(liveOutput(member), 0.0f) * invSum);
                 member.pressure = group.pressure;
             }
@@ -658,7 +599,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
             debugDrawGroup(renderer, group);
     }
     });
-    pushClusterLights(renderer); // the members' fades were stepped by the upload pass above
+    pushClusterLights(renderer);
     ProfileScope queriesScope("Force queries", EProfileCategory::Force);
     for (QueryInstance& query : m_queries)
     {
@@ -682,14 +623,13 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
         }
     }
     queriesScope.stop();
-    { // the baked pressure field: this frame's chunk set out, the paired readback republished
+    {
         ProfileScope bakeScope("Force bake", EProfileCategory::Force);
         buildBakeChunks(renderer);
         ProfileScope publishScope("Force bake publish", EProfileCategory::Force);
         publishBake(renderer);
     }
-    // Kick next frame's merge over this frame's state: it runs during present + the fence wait
-    // and is joined at the loop top (joinMerge) before anything can create/destroy emitters.
+    // Kick the merge job over this frame's state. It is joined at the loop top (joinMerge).
     ProfileScope kickScope("Force merge kick", EProfileCategory::Force);
     m_mergeDeltaSec = deltaSec;
     Globals::jobSystem.submit([this] { updateMerging(m_mergeDeltaSec); },
@@ -697,11 +637,7 @@ void ForceSystem::update(Renderer& renderer, float deltaSec)
     m_mergeKicked = true;
 }
 
-// Draws the emitter's UNCONTESTED iso surface (what its bubble looks like alone): the closed-form
-// profile of the warped-sphere shape solved for the iso threshold - four half-profiles in the two
-// axial planes + a circle at the widest station + the output line pos -> target. Deformation
-// against other bubbles only exists in the field evaluation - this is the authoring view of
-// reach/focus/distribution, not the equilibrium surface.
+// Steps the bubble light's fade and pushes the point light while it is visible.
 void ForceSystem::stepBubbleLight(Renderer& renderer, BubbleLight& light, bool lit, const glm::vec3& center,
     float radius, uint32 team, float deltaSec, float shellAlpha, bool push) const
 {
@@ -732,10 +668,7 @@ bool ForceSystem::bubbleLightRecord(const BubbleLight& light, float shellAlpha, 
         return false;
     // Ease the fade so a light never pops at either end.
     const float f = light.fade * light.fade * (3.0f - 2.0f * light.fade);
-    // Lifted above the bubble centre by a fraction of the radius: a CENTERED structure emitter (Base,
-    // emitter) has its centre inside its own mesh, where a point light is swallowed by the geometry
-    // (dark, or lit from within under RT light shadows). Scaling with the radius keeps it inside the
-    // dome and above the mesh for every bubble size, the player's capsule included.
+    // Lifted by a fraction of the radius, so a centred emitter's light is not swallowed by its own mesh.
     out.pos = light.center + glm::vec3(0.0f, light.radius * s.bubbleLightHeight, 0.0f);
     out.range = light.radius * s.bubbleLightRange;
     out.intensity = s.bubbleLightIntensity * light.radius * light.radius * f * glm::clamp(shellAlpha, 0.0f, 1.0f);
@@ -782,7 +715,7 @@ void ForceSystem::pushClusterLights(Renderer& renderer) const
 void ForceSystem::clusterBubbleLights(uint32 numStagingSlots)
 {
     ProfileScope scope("Force light clusters", EProfileCategory::Force);
-    // Last pass's members go back to their own lights first (a slot re-created since has a new generation: left alone).
+    // Last pass's members revert to their own lights. A re-created slot has a new generation and is left alone.
     for (const oc::pair<uint32, uint32>& member : m_lightClusterMembers)
         if (m_emitters[member.first].generation == member.second)
             m_emitters[member.first].lightCluster = 0;
@@ -801,8 +734,7 @@ void ForceSystem::clusterBubbleLights(uint32 numStagingSlots)
         m_settings.statLightClusters = 0;
         return;
     }
-    // The largest light seeds first. Ties by POSITION, not by instance index: the indices differ between the server and
-    // each client, the structures' positions and sizes do not.
+    // Largest light seeds first. Ties by POSITION, not instance index, so server and clients form the same clusters.
     oc::sort(m_lightCandidates.begin(), m_lightCandidates.end(), [](const LightCandidate& a, const LightCandidate& b) {
         if (a.radius != b.radius) return a.radius > b.radius;
         if (a.center.x != b.center.x) return a.center.x < b.center.x;
@@ -826,7 +758,7 @@ void ForceSystem::clusterBubbleLights(uint32 numStagingSlots)
         const LightCandidate& seed = m_lightCandidates[s];
         const uint32 first = (uint32)m_lightClusterMembers.size();
         m_lightClusterMembers.emplace_back(seed.idx, m_emitters[seed.idx].generation);
-        // Every partner's centre lies within joinK x (r_seed + maxRadius) in x: binary-search the window's start.
+        // Partners lie within the window in x: binary-search its start.
         const float window = joinK * (seed.radius + maxRadius);
         uint32 lo = 0, hi = n;
         while (lo < hi)
@@ -873,7 +805,7 @@ void ForceSystem::debugDrawEmitter(Renderer& renderer, const EmitterInstance& in
     const float R = glm::max(inst.reach, 1e-3f);
     const float m = 1.0f - 2.0f * glm::clamp(inst.focus, 0.0f, 1.0f);
     const float W = glm::clamp(inst.width, 0.05f, 4.0f);
-    // Same fold the upload applies (cache is fresh: update() refreshed it before drawing).
+    // Same fold as the upload.
     const float foldedOutput = inst.output * forceReferenceBudget() / (glm::max(inst.distNormE, 1e-6f) * W * W);
     const float D = glm::clamp(inst.distribution, 0.0f, 1.0f);
     const auto isoLateral = [&](float t) { return forceIsoLateral(t, R, m, W, D, foldedOutput, m_params.isoThreshold); };
@@ -914,7 +846,7 @@ void ForceSystem::debugDrawEmitter(Renderer& renderer, const EmitterInstance& in
             prev = p;
         }
     }
-    renderer.addDebugLine(inst.pos, inst.pos + dir * R, color); // the output line (emitter -> target)
+    renderer.addDebugLine(inst.pos, inst.pos + dir * R, color);
 }
 
 // ---- merging ----
@@ -925,19 +857,14 @@ static float forceDist2(const glm::vec3& a, const glm::vec3& b)
     return glm::dot(d, d);
 }
 
-// Bounding sphere of the emitter's UNCONTESTED iso bubble: centre at the output line's midpoint,
-// radius = the farthest iso-profile point over sampled axial stations (+2% slack for the sampling).
-// Works for any shape; radius 0 = no bubble above iso (e.g. a collapsed shield's 0.01 output),
-// which keeps the emitter out of every group.
-// Runs on a job (one emitter per call, writes only its own instance + the worker's staging list).
+// Bounding sphere of the uncontested iso bubble: centre at the output line's midpoint, radius = the farthest iso point.
+// Radius 0 = no bubble above iso, which keeps the emitter out of every group. Runs on a job: writes only its own
+// instance and the chunk's staging lists.
 void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>& candidates, oc::vector<uint32>& lightCandidates)
 {
     if (!inst.active && inst.ramp <= 0.0f)
     {
-        // No bubble once gated off AND dark: evicted from its group by the member sweep (radius
-        // 0 = unfit), never a candidate. The bounds cache is dropped so reactivation recomputes.
-        // (While still fading out it keeps a shrinking OWN bubble below - but is no candidate.)
-        // Written ONCE: the settled flag keeps every later frame a first-line read.
+        // Gated off and dark: no bubble, never a candidate. Written once; the settled flag keeps later frames a first-line read.
         if (inst.boundsSettled)
             return;
         inst.bubbleRadius = 0.0f;
@@ -947,8 +874,7 @@ void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>&
         return;
     }
     inst.boundsSettled = false;
-    // A LARGE bubble light that shows (the upload pass stepped it last frame; a dark-settled emitter's fade is 0) is a
-    // light-merge candidate (clusterBubbleLights).
+    // A large bubble light that shows is a light-merge candidate (clusterBubbleLights).
     if (m_settings.bubbleLightMerge && inst.light.fade > 0.0f
         && inst.light.radius * m_settings.bubbleLightRange >= m_settings.bubbleLightMergeMinRange)
         lightCandidates.push_back((uint32)(&inst - m_emitters.data()));
@@ -960,7 +886,7 @@ void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>&
     inst.bubbleValid = true;
     inst.bubbleCenter = center;
     const float iso = m_params.isoThreshold;
-    const float output = liveOutput(inst); // the bubble grows with the activation ramp
+    const float output = liveOutput(inst);
     if (inst.boundsOutput != output || inst.boundsReach != inst.reach || inst.boundsFocus != inst.focus
         || inst.boundsDist != inst.distribution || inst.boundsWidth != inst.width || inst.boundsIso != iso)
     {
@@ -987,9 +913,9 @@ void ForceSystem::refreshBubbleBounds(EmitterInstance& inst, oc::vector<uint32>&
         }
         inst.bubbleRadius = r2 > 0.0f ? std::sqrt(r2) * 1.02f : 0.0f;
     }
-    // A candidate is mergeable, has a bubble, and could fit SOME group at all (its own cover term
-    // under "Max group radius") - a map-scale emitter would otherwise stretch the candidate cells.
-    inst.candidate = inst.active && inst.mergeable && inst.bubbleRadius > 0.0f // a fading-out bubble never merges
+    // A candidate is mergeable, has a bubble, and fits SOME group under "Max group radius". A map-scale emitter
+    // would otherwise stretch the candidate cells.
+    inst.candidate = inst.active && inst.mergeable && inst.bubbleRadius > 0.0f
         && m_merge.radiusScale * inst.bubbleRadius * m_merge.coverScale + m_merge.coverMargin <= m_merge.maxRadius;
     if (inst.candidate)
     {
@@ -1039,8 +965,7 @@ uint32 ForceSystem::createGroup(uint32 team)
     return idx;
 }
 
-// Every live member gets a field back where the group sphere stands (a caller moving members to
-// another group clears the list first).
+// Every live member gets a field back where the group sphere stands.
 void ForceSystem::dissolveGroup(uint32 groupIdx)
 {
     MergeGroup& group = m_groups[groupIdx];
@@ -1054,8 +979,7 @@ void ForceSystem::dissolveGroup(uint32 groupIdx)
     m_freeGroups.push_back(groupIdx);
 }
 
-// Transitions restart from wherever the emitter's field currently IS: the own bubble (Own), the
-// sphere uploaded last frame (mid-transition), or the group sphere the caller passes (Merged).
+// Transitions restart from where the field currently is: the own bubble, the sphere uploaded last frame, or the group sphere.
 void ForceSystem::beginJoin(EmitterInstance& inst, uint32 groupIdx, const glm::vec3& fromCenter, float fromRadius)
 {
     const bool midTransition = inst.mergeState == EmitterInstance::EMergeState::Joining
@@ -1073,7 +997,7 @@ void ForceSystem::beginLeave(EmitterInstance& inst, const glm::vec3& groupCenter
 {
     const bool midTransition = inst.mergeState == EmitterInstance::EMergeState::Joining
         || inst.mergeState == EmitterInstance::EMergeState::Leaving;
-    // "Leave from group sphere" picks the start between the own bubble (0) and the group sphere (1).
+    // Leave start: between the own bubble (0) and the group sphere (1).
     const float f = glm::clamp(m_merge.leaveFromGroup, 0.0f, 1.0f);
     inst.blendFromCenter = midTransition ? inst.blendCenter : glm::mix(inst.bubbleCenter, groupCenter, f);
     inst.blendFromRadius = midTransition ? inst.blendRadius : glm::mix(inst.bubbleRadius, groupRadius, f);
@@ -1084,15 +1008,10 @@ void ForceSystem::beginLeave(EmitterInstance& inst, const glm::vec3& groupCenter
     inst.group = 0;
 }
 
-// Exponential ease of the displayed sphere toward the target; the radius is FLOORED by the cover
-// of the Merged members at the displayed centre (they project no field of their own - Joining
-// members still carry their transition sphere, so they may wait for the growth).
+// Eases the displayed sphere toward the target. The radius is floored by the Merged members' cover at the displayed centre.
 void ForceSystem::smoothGroup(MergeGroup& group, float deltaSec)
 {
-    // Follow the members' own MOTION 1:1 (output-weighted mean displacement of the members that
-    // were already in the group last frame - a just-joined member still has blend 0), so a moving
-    // crowd carries its sphere along instead of towing it on a time constant; the ease below then
-    // only absorbs the membership-induced jumps of the centroid.
+    // Follow the members' motion 1:1 (output-weighted), so a moving crowd carries its sphere. The ease absorbs membership jumps.
     glm::vec3 motion(0.0f);
     float motionWeight = 0.0f;
     for (const uint32 idx : group.members)
@@ -1121,10 +1040,8 @@ void ForceSystem::smoothGroup(MergeGroup& group, float deltaSec)
     group.reach = sphereReach(group.coverRadius, group.output);
 }
 
-// Group TARGET sphere from the members: centre = output-weighted centroid of the bubble centres,
-// iso radius = the cover of every member bubble + margin, output = max(sum * fraction, the densest
-// member's centre density) so the merged bubble is never fainter than any member. smoothGroup
-// eases the displayed sphere there and solves its reach so the visible radius equals the cover.
+// Group target sphere: centre = output-weighted centroid of the bubble centres, radius = the cover of every member
+// plus margin. Output is never less than the densest member's, so the merged bubble is never fainter than any member.
 bool ForceSystem::recomputeCover(MergeGroup& group)
 {
     float sumOut = 0.0f;
@@ -1168,13 +1085,8 @@ bool ForceSystem::recomputeCover(MergeGroup& group)
     return true;
 }
 
-// The body of the "Force merge" job (see joinMerge). Every pass that is per-emitter or per-group
-// is a runPass (inline when small, parallelFor when not): an emitter's bounds refresh writes only
-// its own instance + its chunk's staging slot, a group's leave/cover pass touches only its own
-// members (an emitter belongs to at most one group), and the neighbour search reads the sorted
-// candidate cells and stages pairs per chunk. Only the candidate sort, the pair UNION (group
-// creation / membership moves across groups) and the dissolve sweep are serial - their cost is
-// the number of candidates and join-distance PAIRS, not the emitter count. No renderer access here.
+// The merge job body (see joinMerge). Per-item passes are runPass. Only the candidate sort, the pair union and the
+// dissolve sweep are serial. No renderer access.
 // ---- the baked pressure field (see ForceSystem.ixx) ----
 
 static uint64 bakeChunkKey(int bx, int bz)
@@ -1182,10 +1094,7 @@ static uint64 bakeChunkKey(int bx, int bz)
     return ((uint64)(uint32)bx << 32) | (uint32)bz;
 }
 
-// Chunk selection: every emitter's / group's support box is rasterized to 16 m chunk keys on jobs
-// (a PerWorker key list each - no shared set, no cap check on the hot path), then ONE serial
-// sort + unique over the staged keys, capped at MAX_FORCE_BAKE_CHUNKS. The cap therefore drops
-// the highest keys (a corner of the covered area) instead of whichever emitter scanned last.
+// Chunk selection: support boxes are rasterized to 16 m chunk keys on jobs (one BakeKeySet per worker), then merged serially.
 void ForceSystem::buildBakeChunks(Renderer& renderer)
 {
     m_bakeChunkScratch.clear();
@@ -1210,11 +1119,10 @@ void ForceSystem::buildBakeChunks(Renderer& renderer)
         for (uint32 i = begin; i < end; ++i)
         {
             const EmitterInstance& inst = m_emitters[i];
-            // Gated-off first: it is the common reject on a big map and shares the instance's
-            // FIRST cache line with the generation, so the scan stays one line per dead emitter.
+            // Gated-off first: the common reject on a big map, one first-line read.
             if (inst.generation == 0 || !inst.active || !inst.rendererSlot.isValid()
                 || inst.mergeState == EmitterInstance::EMergeState::Merged || inst.output <= 0.0f)
-                continue; // merged members / gated-off / slotless emitters project no field of their own
+                continue;
             // Conservative XZ box of the support (the forceEmitterBounds rule): the output line
             // pos .. pos + dir * reach, expanded by the lateral half-width.
             const glm::vec3 target = inst.pos + inst.dir * inst.reach;
@@ -1225,9 +1133,7 @@ void ForceSystem::buildBakeChunks(Renderer& renderer)
             if (inst.mergeState == EmitterInstance::EMergeState::Joining
                 || inst.mergeState == EmitterInstance::EMergeState::Leaving)
             {
-                // The transition sphere lerps between the own bubble and the group sphere - cover
-                // where it currently stands too (sub-iso fringe past 3x the visible radius is
-                // negligible, so the multiplier is enough).
+                // The transition sphere: cover where it stands now too.
                 const float r = glm::max(inst.blendRadius * 3.0f, 1.0f);
                 lo = glm::min(lo, glm::vec2(inst.blendCenter.x, inst.blendCenter.z) - r);
                 hi = glm::max(hi, glm::vec2(inst.blendCenter.x, inst.blendCenter.z) + r);
@@ -1244,8 +1150,7 @@ void ForceSystem::buildBakeChunks(Renderer& renderer)
             addBox(mainKeys, glm::vec2(group.center.x, group.center.z) - r,
                    glm::vec2(group.center.x, group.center.z) + r);
         }
-        // Serial merge: the workers' unique lists (a few hundred keys each at most) through one
-        // more stamp table - no concatenate, no sort.
+        // Serial merge of the workers' unique lists through one more key set.
         m_bakeMerge.begin();
         m_bakeKeyStaging.forEach([&](const BakeKeySet& keys) {
             for (const uint64 key : keys.unique)
@@ -1260,9 +1165,8 @@ void ForceSystem::buildBakeChunks(Renderer& renderer)
         capped = uniqueKeys.size() > (size_t)MAX_FORCE_BAKE_CHUNKS;
         if (capped)
         {
-            // Keep the chunks nearest the covered set's centroid: the OUTERMOST regions go
-            // unbaked, never a coherent half-plane (the key packs bx as uint32, so negative X
-            // sorts last - cutting the sorted tail would drop every chunk on one side).
+            // Keep the chunks nearest the covered set's centroid, so the outermost go unbaked. Never cut the sorted tail:
+            // the key packs bx as uint32, so negative X sorts last and a tail cut would drop a whole half-plane.
             glm::dvec2 centroid(0.0);
             for (const uint64 key : uniqueKeys)
                 centroid += glm::dvec2((int)(uint32)(key >> 32), (int)(uint32)key);
@@ -1281,7 +1185,7 @@ void ForceSystem::buildBakeChunks(Renderer& renderer)
     m_settings.statBakeChunks = (int)m_bakeChunkScratch.size();
     if (capped && !m_bakeCapWarned)
     {
-        m_bakeCapWarned = true; // once: dropped chunks read as zero field (no push/exposure there)
+        m_bakeCapWarned = true; // once; dropped chunks read as zero field
         printf("ForceSystem: baked-field chunk cap hit (%u) - outermost emitter regions unbaked\n",
             MAX_FORCE_BAKE_CHUNKS);
     }
@@ -1290,27 +1194,22 @@ void ForceSystem::buildBakeChunks(Renderer& renderer)
 
 void ForceSystem::publishBake(Renderer& renderer)
 {
-    // Copy THIS slot's readback (paired with the chunk list it was evaluated for) into stable
-    // CPU storage: the mapped buffer is only safe until present re-submits the slot, while the
-    // published copy is read by next frame's entity pass.
+    // Copy the readback into stable CPU storage: the mapped buffer is only safe until present re-submits the slot.
     const ForceBakeReadback bake = renderer.getForceBakeReadback();
-    // TEAM-SIZED stride, mirroring force_bake.cs: one vec4 per sample with <= 4 live teams.
+    // Team-sized stride: one vec4 per sample with <= 4 live teams.
     const size_t vec4PerChunk = (size_t)FORCE_BAKE_SAMPLES_PER_CHUNK * ((m_params.numTeams + 3u) / 4u);
     const size_t numChunks = glm::min(bake.chunks.size(), bake.data.size() / vec4PerChunk);
-    // Sized ONCE to the cap (a team-count change re-sizes): a per-frame resize would construct
-    // up to the whole 2-4 MB again whenever the chunk count grows back.
+    // Sized once to the cap (a team-count change re-sizes). A per-frame resize would rebuild up to 2-4 MB.
     if (m_bakeData.size() != vec4PerChunk * MAX_FORCE_BAKE_CHUNKS)
         m_bakeData.resize(vec4PerChunk * MAX_FORCE_BAKE_CHUNKS);
-    // The copy (up to 512 chunks x 4 KB per team quad) fans out per chunk: distinct destination
-    // ranges, a read-only mapped source.
+    // Copy fans out per chunk: distinct destination ranges.
     runPass((uint32)numChunks, 16u, 64u, JobProfile{ "Force bake copy", EProfileCategory::Force },
         [&](uint32 begin, uint32 end)
     {
         memcpy(m_bakeData.data() + (size_t)begin * vec4PerChunk, bake.data.data() + (size_t)begin * vec4PerChunk,
             (size_t)(end - begin) * vec4PerChunk * sizeof(glm::vec4));
     });
-    // The lookup: a dense grid over the chunks' bounding box (O(1) per corner) when it fits,
-    // else the sorted key list. Both build in O(numChunks).
+    // Lookup: a dense grid over the chunks' bounds when it fits, else the sorted key list.
     glm::ivec2 lo(INT32_MAX), hi(INT32_MIN);
     for (size_t b = 0; b < numChunks; ++b)
     {
@@ -1334,7 +1233,7 @@ void ForceSystem::publishBake(Renderer& renderer)
             m_bakeSorted.emplace_back(bakeChunkKey(bake.chunks[b].x, bake.chunks[b].y), (uint32)b);
         oc::sort(m_bakeSorted.begin(), m_bakeSorted.end());
     }
-    m_bakePublished = m_settings.bakeEnabled; // disabled: samplers report invalid, callers fall back
+    m_bakePublished = m_settings.bakeEnabled; // disabled: samplers report invalid
 }
 
 uint32 ForceSystem::findBakeChunk(int bx, int bz) const
@@ -1397,13 +1296,12 @@ ForceSystem::FieldSample ForceSystem::sampleBakedField(const glm::vec3& pos, uin
     constexpr int N = (int)FORCE_BAKE_CHUNK_SAMPLES;
     constexpr float c_invSpacing = 1.0f / FORCE_BAKE_SAMPLE_SPACING;
     const uint32 numTeams = m_params.numTeams;
-    const size_t vec4PerSample = (numTeams + 3u) / 4u; // mirrors force_bake.cs's team-sized stride
+    const size_t vec4PerSample = (numTeams + 3u) / 4u;
     const float gxf = pos.x * c_invSpacing;
     const float gzf = pos.z * c_invSpacing;
     const int gx0 = (int)std::floor(gxf), gz0 = (int)std::floor(gzf);
     const float fx = gxf - (float)gx0, fz = gzf - (float)gz0;
-    // The 2x2 lattice corners around the point - ONE fetch serves the bilinear value, the owning
-    // team AND the gradient. A corner in a missing chunk is ZERO field (outside every support).
+    // The 2x2 corners: one fetch serves the value, the owning team and the gradient. A corner in a missing chunk is zero field.
     float corner[4][MAX_FORCE_TEAMS] = {};
     bool any = false;
     for (int c = 0; c < 4; ++c)
@@ -1436,10 +1334,8 @@ ForceSystem::FieldSample ForceSystem::sampleBakedField(const glm::vec3& pos, uin
             second = glm::max(second, phi[t]);
     s.owningTeam = best;
     s.field = phi[best];
-    s.inside = phi[best] > glm::max(m_params.isoThreshold, second); // hard-max bound (no junction
-                                                                   // smoothing - rim-blur scale)
-    // The opposing field (vs the SAMPLED team) per corner: bilinear value + the analytic gradient
-    // of the bilinear patch - continuous inside a cell, gameplay-grade across them.
+    s.inside = phi[best] > glm::max(m_params.isoThreshold, second);
+    // Opposing field per corner: bilinear value and the analytic gradient of the bilinear patch.
     float o[4];
     for (int c = 0; c < 4; ++c)
     {
@@ -1461,8 +1357,7 @@ void ForceSystem::updateMerging(float deltaSec)
     const uint32 numEmitters = (uint32)m_emitters.size();
     const uint32 numGroups = (uint32)m_groups.size();
 
-    // 1. Bubble bounds for every live emitter (cached profile; the transition targets need fresh
-    // centres even while merging is disabled) + the candidate staging, one slot per chunk.
+    // 1. Bubble bounds for every live emitter, plus the candidate staging. Runs even with merging off (transition targets).
     const uint32 numBoundsSlots = passSlots(numEmitters, 64u, 256u);
     prepareSlots(m_candidateStaging, numBoundsSlots);
     prepareSlots(m_lightStaging, numBoundsSlots);
@@ -1476,7 +1371,7 @@ void ForceSystem::updateMerging(float deltaSec)
             if (m_emitters[i].generation != 0)
                 refreshBubbleBounds(m_emitters[i], candidates, lightCandidates);
     });
-    // 1b. The large bubble lights' clusters (independent of the bubble merging, so before its enabled check).
+    // 1b. Large bubble light clusters, independent of bubble merging.
     clusterBubbleLights(numBoundsSlots);
 
     if (!m_merge.enabled)
@@ -1491,18 +1386,14 @@ void ForceSystem::updateMerging(float deltaSec)
     const float leaveK = glm::max(m_merge.leaveDistance, joinK); // leave never tighter than join
     const uint32 maxMembers = (uint32)glm::max(m_merge.maxMembers, 2);
     const float maxRadius = glm::max(m_merge.maxRadius, 0.0f);
-    // fits: adding a bubble (c, r) keeps the group under its size cap and its cover under the max
-    // radius (tested against the current centre; the cover is recomputed after the join pass).
+    // fits: the group stays under its size cap and max cover radius (tested at the current centre).
     const auto fits = [&](const MergeGroup& group, const EmitterInstance& m) {
         return group.members.size() < maxMembers
             && memberCover(m, group.targetCenter) * m_merge.coverScale + m_merge.coverMargin <= maxRadius;
     };
 
-    // 2. Leave pass (one job per group): prune dead/re-created slots, then drop members that no
-    // longer qualify - not mergeable, no bubble, team changed, too far from the centre, or
-    // (hysteresis) no other member within leaveK * (ri + rj). leaveK < 1 means the member's own
-    // bubble still overlaps a neighbour's - i.e. is still inside the group's cover - on the frame
-    // it gets its field back.
+    // 2. Leave pass (one job per group): prune stale slots, then drop members that no longer qualify. Hysteresis: a
+    // member leaves only with no neighbour within leaveK x (ri + rj).
     runPass(numGroups, 1u, 8u, JobProfile{ "Force merge leave", EProfileCategory::Force },
         [&](uint32 begin, uint32 end)
     {
@@ -1555,11 +1446,8 @@ void ForceSystem::updateMerging(float deltaSec)
     }
     });
 
-    // 3. Candidate cells (serial: concatenate the staged candidates, sort by cell key - a few
-    // hundred entries) then the neighbour search (one job per candidate chunk): each candidate
-    // binary-searches the 27 cells around its own and stages the pairs (i < j, once) that pass
-    // the exact test joinK * (ri + rj). Cell = 2 x the largest join radius, so no partner can sit
-    // outside the neighbourhood.
+    // 3. Candidate cells (sorted serially by cell key), then the neighbour search per chunk: each candidate probes the 27
+    // cells around it and stages the pairs that pass the exact join test.
     {
         ProfileScope cellsScope("Force merge cells", EProfileCategory::Force);
         m_cells.clear();
@@ -1591,7 +1479,6 @@ void ForceSystem::updateMerging(float deltaSec)
             {
                 // sign-extended 64-bit offsets (modular add; the +2^20 field bias keeps a -1 from borrowing)
                 const uint64 nkey = key + (uint64)((int64)dx << 42) + (uint64)((int64)dy << 21) + (uint64)(int64)dz;
-                // lower_bound over the sorted keys
                 uint32 lo = 0, hi = numCandidates;
                 while (lo < hi)
                 {
@@ -1614,9 +1501,8 @@ void ForceSystem::updateMerging(float deltaSec)
         }
     });
 
-    // 4. Union pass (serial - creates groups, moves membership across groups): an ungrouped pair
-    // founds a group, an ungrouped emitter joins its neighbour's group, two groups merge (smaller
-    // into larger) when the result fits.
+    // 4. Union pass (serial): a pair founds a group, a lone emitter joins its neighbour's group, two groups merge
+    // (smaller into larger) when the result fits.
     const auto processPair = [&](uint32 ia, uint32 ib)
     {
             EmitterInstance& ea = m_emitters[ia];
@@ -1636,8 +1522,7 @@ void ForceSystem::updateMerging(float deltaSec)
                     dissolveGroup(g);
                     return;
                 }
-                // The group sphere GROWS out of the larger founder's bubble (smoothGroup eases it to
-                // the cover); both founders keep their own field as Joining transition spheres.
+                // The group sphere grows out of the larger founder's bubble. Both founders keep their field as Joining spheres.
                 const EmitterInstance& seed = ea.bubbleRadius >= eb.bubbleRadius ? ea : eb;
                 group.center = seed.bubbleCenter;
                 group.coverRadius = seed.bubbleRadius;
@@ -1669,8 +1554,7 @@ void ForceSystem::updateMerging(float deltaSec)
                 if (dst.members.size() + src.members.size() > maxMembers
                     || glm::distance(src.targetCenter, dst.targetCenter) + src.targetRadius + m_merge.coverMargin > maxRadius)
                     return;
-                // The small group's members slide into the big one as Joining spheres starting
-                // from the small group's sphere (their summed own outputs stand in for it).
+                // The small group's members join the big one as Joining spheres from the small group's sphere.
                 for (const uint32 idx : src.members)
                 {
                     dst.members.push_back(idx);
@@ -1687,9 +1571,8 @@ void ForceSystem::updateMerging(float deltaSec)
                 processPair((uint32)(pair >> 32), (uint32)pair);
     }
 
-    // 5. Covers (one job per group): target + displayed sphere; undersized groups flag a dissolve
-    // that the serial sweep performs (renderer slot + the members' Leaving transitions).
-    const uint32 numGroupsNow = (uint32)m_groups.size(); // the union pass may have created some
+    // 5. Covers (one job per group) flag undersized groups; the serial sweep below dissolves them.
+    const uint32 numGroupsNow = (uint32)m_groups.size();
     runPass(numGroupsNow, 1u, 8u, JobProfile{ "Force merge cover", EProfileCategory::Force },
         [&](uint32 begin, uint32 end)
     {
@@ -1720,8 +1603,7 @@ void ForceSystem::updateMerging(float deltaSec)
     }
 }
 
-// The group sphere as the debug rings draw any emitter, plus a spoke from its centre to every
-// member's bubble centre (so the coverage is readable at a glance).
+// The group sphere, drawn as an emitter's rings, plus a spoke from its centre to each member's bubble centre.
 void ForceSystem::debugDrawGroup(Renderer& renderer, const MergeGroup& group) const
 {
     EmitterInstance sphere;

@@ -4,32 +4,24 @@ import Core;
 import :VK;
 import :Layout;
 
-// GPU pass timings via vkCmdWriteTimestamp, pushed into the Profiler's "GPU" track so the UI panel
-// shows them on the same timeline as the CPU threads. One query pool per frame-in-flight; scopes are
-// recorded into the PRIMARY command buffer (re-recorded every frame) OUTSIDE render passes only
-// (multiview render passes replicate timestamp writes per view). Results are read back in
-// Renderer::beginFrame after the slot's fence wait (~NUM_FRAMES_IN_FLIGHT frames latent) and mapped
-// onto the CPU tick timeline via VK_KHR_calibrated_timestamps (QPC domain) when available, else
-// anchored to the CPU submit time.
+// GPU pass timings (vkCmdWriteTimestamp) for the Profiler's "GPU" track. Scopes sit outside render passes only. See Core/Profiling.md.
 export class GpuProfiler final
 {
 public:
     static constexpr uint32 MAX_SCOPES = 128; // per frame slot; 2 timestamps each
 
-    void initialize(); // after Device; also requires Globals::profiler.initialize() to have run (main.cpp does it first)
-    void destroy();    // device-idle: frees the per-slot query pools (~Renderer calls it)
+    void initialize(); // after Device and Globals::profiler.initialize()
+    void destroy();    // device idle: frees the per-slot query pools
 
-    // After the slot's fence wait, before anything re-records into it: reads the slot's previous
-    // results and pushes them to the profiler GPU track. Runs as a job (kicked in beginFrame, joined
-    // in recordCommandBuffers before beginRecord) - host-side Vulkan calls only, no CB access.
+    // After the slot's fence wait: reads the previous results into the GPU track. Host-side Vulkan calls only.
     void collect(uint32 frameIdx);
 
-    // At primary command buffer begin (outside any render pass): resets the slot's pool + scope list.
+    // Primary command buffer begin: resets the slot's pool and scope list.
     void beginRecord(vk::CommandBuffer cmd, uint32 frameIdx);
-    void beginScope(vk::CommandBuffer cmd, const char* name); // name must be a string literal
+    void beginScope(vk::CommandBuffer cmd, const char* name); // name: a string literal
     void endScope(vk::CommandBuffer cmd);
 
-    void onSubmit(uint32 frameIdx); // right before queue submit: CPU-time anchor for the uncalibrated fallback
+    void onSubmit(uint32 frameIdx); // right before submit: the CPU anchor of the uncalibrated fallback
 
 private:
 

@@ -31,7 +31,7 @@ static bool isPrefabFile(const oc::string& path)
 	return path.size() > 4 && path.compare(path.size() - 4, 4, ".pre") == 0;
 }
 
-// Relative to Assets/, the form the registry and the .pre files use. A drag from the browser can carry an absolute one.
+// Relative to Assets/, the form the registry and .pre files use. A browser drag can carry an absolute path.
 static oc::string assetRelativePath(const oc::string& path)
 {
 	if (!FileSystem::isAbsolute(path))
@@ -55,7 +55,7 @@ void EntityEditor::setDocument(EntityDocNode&& root, const oc::string& path)
 	m_selectedId = m_root->id;
 	m_path = path;
 	m_baselineText = serializeEntityDoc(*m_root, documentId());
-	m_dirty = path.empty(); // a document with no file has something to save
+	m_dirty = path.empty();
 	m_editPending = false;
 	m_committed = *m_root;
 	m_undoStack.clear();
@@ -151,7 +151,7 @@ void EntityEditor::flushMainThreadWork()
 		if (!tmpl)
 			continue;
 		EntityDocNode child = makeDocNode(*tmpl, m_nextId);
-		child.transform = Transform(); // the reference site's placement: at the parent
+		child.transform = Transform();
 		const uint64 childId = child.id;
 		parent->hasScene = true;
 		parent->children.push_back(oc::move(child));
@@ -250,12 +250,12 @@ void EntityEditor::doNew(const oc::string& name)
 	EntityDocNode root;
 	root.id = m_nextId++;
 	root.name = name;
-	root.hasScene = true; // a new entity can hold children from the start
+	root.hasScene = true;
 	setDocument(oc::move(root), oc::string());
 	m_framePending = true;
 }
 
-// A scene entity with a registered file opens that file. Anything else opens as a copy of what it is now, with no file. The live entity stays untouched either way.
+// A scene entity with a registered file opens that file. Anything else opens as a copy with no file. The live entity is never changed.
 void EntityEditor::doOpenSelected()
 {
 	Entity* entity = m_pendingSwitchEntity.get();
@@ -327,7 +327,7 @@ void EntityEditor::addChild(uint64 parentId)
 	EntityDocNode child;
 	child.id = m_nextId++;
 	child.name = "Entity";
-	parent->hasScene = true; // adding a child makes the entity able to hold it
+	parent->hasScene = true;
 	m_selectedId = child.id;
 	m_renameNodeId = child.id;
 	strncpy_s(m_renameBuf, sizeof(m_renameBuf), child.name.c_str(), sizeof(m_renameBuf) - 1);
@@ -654,7 +654,6 @@ void EntityEditor::renderToolbar(const Rect& viewportRect)
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("A save also respawns this prefab's live instances in the world, in place.\nOff: only the next spawn gets the new version.");
 
-	// The file and its state, on a line of their own.
 	const bool dirty = m_dirty || m_editPending;
 	ImGui::TextColored(dirty ? ImVec4(1.0f, 0.72f, 0.3f, 1.0f) : ImVec4(0.55f, 0.8f, 0.55f, 1.0f), dirty ? "Unsaved" : "Saved");
 	ImGui::SameLine();
@@ -686,7 +685,7 @@ void EntityEditor::renderPrefabList(float height)
 		if (ImGui::Selectable(name.c_str()) && path)
 		{
 			requestOpen(*path);
-			ImGui::CloseCurrentPopup(); // nothing when the list is not in a popup
+			ImGui::CloseCurrentPopup();
 		}
 		if (path && ImGui::IsItemHovered())
 			ImGui::SetTooltip("%s", path->c_str());
@@ -743,7 +742,6 @@ void EntityEditor::renderTreeNode(EntityDocNode& node)
 	bool open = false;
 	if (m_renameNodeId == nodeId)
 	{
-		// In place of the row's text, after its arrow.
 		ImGui::SetNextItemWidth(-FLT_MIN);
 		if (m_renameFocusPending)
 		{
@@ -866,7 +864,7 @@ void EntityEditor::renderTree()
 	renderTreeNode(*m_root);
 	ImGui::PopStyleVar();
 
-	// A click on the empty area under the rows selects the root. Also the target for dropping onto the document as a whole.
+	// A click on the empty area under the rows selects the root.
 	const ImVec2 rest = ImGui::GetContentRegionAvail();
 	if (rest.y > 4.0f)
 	{
@@ -959,7 +957,7 @@ void EntityEditor::render(Entity* sceneSelection, const Rect& viewportRect)
 	else
 	{
 		const ImVec2 avail = ImGui::GetContentRegionAvail();
-		// Side by side when there is room for both, the preview on top when the panel is narrow. Both splitters are the child windows' own resize edges.
+		// Side by side when wide enough, preview on top when narrow.
 		const bool sideBySide = avail.x >= 520.0f;
 		if (sideBySide)
 		{

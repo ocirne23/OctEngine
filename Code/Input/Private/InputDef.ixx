@@ -1,6 +1,6 @@
 module;
 
-#ifndef _MSC_VER // clang: SDL's own SDL_Scancode (no fixed underlying type) cannot merge with an opaque `: int` one
+#ifndef _MSC_VER // clang: SDL_Scancode has no fixed underlying type and cannot merge with the opaque `: int` one
 #include "LinuxGmfPrelude.h"
 #include <SDL3/SDL_scancode.h>
 #endif
@@ -8,7 +8,7 @@ module;
 export module Input:Input;
 
 import Core;
-import Core.fwd; // Window (the event-source pointer below)
+import Core.fwd;
 
 export OC_FWD_ATTACH struct SDL_MouseWheelEvent;
 export OC_FWD_ATTACH struct SDL_MouseMotionEvent;
@@ -28,7 +28,7 @@ export OC_FWD_ATTACH struct SDL_WindowEvent;
 export enum SDL_Scancode : int;
 #endif
 
-#ifndef _MSC_VER // clang: the listeners' friend lines would otherwise introduce a module-attached Input
+#ifndef _MSC_VER // clang: the listeners' friend lines would otherwise add a module-attached Input
 export OC_FWD_ATTACH class Input;
 #endif
 
@@ -90,7 +90,7 @@ public:
 
     T* operator->() const { return m_listener; }
     explicit operator bool() const { return m_listener != nullptr; }
-    void reset(); // unregisters now; defined below Globals::input
+    void reset(); // unregisters now
 
 private:
     friend class Input;
@@ -126,7 +126,7 @@ public:
     void setMouseCaptured(bool captured)       { m_mouseCaptured = captured; } // a tool (e.g. gizmo) owns the left-drag
 
     bool isKeyDown(SDL_Scancode key) const { return m_pKeyStates[key]; }
-    bool isKeyDownByName(const char* keyName) const; // resolves the name via Core.SDL scancodeFromName
+    bool isKeyDownByName(const char* keyName) const;
     bool isMouseInWindow() const           { return m_mouseInWindow; }
     bool isWindowHasFocus() const          { return m_windowHasFocus; }
     bool wantMouseGrab() const             { return m_wantMousieGrab; }
@@ -145,7 +145,7 @@ private:
     void removeListener(const SystemEventListener* listener) { oc::erase_if(m_systemEventListeners, [listener](const auto& l) { return l.get() == listener; }); }
 
     const bool* m_pKeyStates = nullptr;
-    Window* m_window = nullptr; // event source: the window thread's pumped buffer (see Core.Window)
+    Window* m_window = nullptr;
     oc::vector<oc::unique_ptr<MouseListener>>    m_mouseListeners;
     oc::vector<oc::unique_ptr<KeyboardListener>> m_keyboardListeners;
     oc::vector<oc::unique_ptr<SystemEventListener>> m_systemEventListeners;
@@ -165,7 +165,7 @@ export namespace Globals
 #ifdef _MSC_VER
 export template<typename T>
 #else
-template<typename T> // clang: an out-of-class member definition cannot be exported (the class already is)
+template<typename T> // clang: an out-of-class member cannot be exported when the class already is
 #endif
 void InputListenerHandle<T>::reset()
 {

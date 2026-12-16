@@ -2,14 +2,14 @@ export module Settings.Threading;
 
 import Core;
 
-// The types are attached to the GLOBAL module, so Settings.fwd's forward declarations name the same entities.
+// Attached to the global module, so the forward declarations in Settings.fwd name the same types.
 extern "C++"
 {
 
-// "Threading/Stress": the JobSystemStress harness - controls plus its readouts.
+// "Threading/Stress": the JobSystemStress harness.
 export struct JobStressSettings
 {
-    int mode = 0; // Off, Empty jobs, ParallelFor, Graph, Fiber wait
+    int mode = 0;
     int batchSize = 10000;
     int parallelSize = 1 << 20;
     int grainSize = 4096;
@@ -19,7 +19,7 @@ export struct JobStressSettings
     int violations = 0;
 };
 
-// "Threading/Stats": scheduler rates, written by the JobSystemStress harness.
+// "Threading/Stats": scheduler rates, written by the harness.
 export struct JobStatsSettings
 {
     int executedPerSec = 0;

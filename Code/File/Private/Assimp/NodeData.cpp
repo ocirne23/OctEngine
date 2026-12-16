@@ -50,8 +50,7 @@ uint32 NodeData::getMeshIndex(uint32 meshIdx) const
 
 void NodeData::getTransform(glm::vec3& pos, glm::vec3& scale, glm::quat& rot) const
 {
-    // aiQuaternion is laid out w,x,y,z; glm::quat defaults to x,y,z,w in memory, so it can't be aliased
-    // directly. Decompose into a real aiQuaternion, then build the glm::quat by component (w,x,y,z).
+    // aiQuaternion is w,x,y,z and glm::quat is x,y,z,w in memory: build the glm::quat by component.
     aiQuaternion q;
     m_pNode->mTransformation.Decompose(reinterpret_cast<aiVector3D&>(scale), q, reinterpret_cast<aiVector3D&>(pos));
     rot = glm::quat(q.w, q.x, q.y, q.z);
@@ -93,31 +92,6 @@ uint32 NodeData::getNumChildrenRecursive() const
     }
     return numChildren;
 }
-/*
-oc::unique_ptr<INodeData> NodeData::findChild(oc::initializer_list<const char*> hierarchy) const
-{
-    const aiNode* pNode = m_pNode;
-    for (const char* name : hierarchy)
-    {
-        for (uint32 childIdx = 0; childIdx < pNode->mNumChildren; childIdx++)
-        {
-            if (strcmp(pNode->mChildren[childIdx]->mName.C_Str(), name) == 0)
-            {
-                pNode = pNode->mChildren[childIdx];
-                break;
-            }
-        }
-        if (pNode == m_pNode)
-        {
-            assert(false && "Could not find child node with name");
-            pNode = nullptr;
-            break;
-        }
-    }
-
-    return oc::make_unique<NodeData>(pNode);
-}*/
-
 oc::vector<oc::string> NodeData::getChildrenNames() const
 {
     oc::vector<oc::string> childrenNames;

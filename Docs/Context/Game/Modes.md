@@ -3,7 +3,7 @@
 The co-op mode (`--coop`): its world and start, the third-person player, crosshair aim, the staff beam, teams, the enemy AI's
 targeting range gates, and the known gaps. Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/Match.cpp`, `MatchCoop.cpp`, `MatchInput.cpp`, `Player.cpp`, `GameCamera.ixx`, `PlayerLocomotion.ixx`;
+**Code:** `Code/Game/Private/Match.cpp`, `Code/Game/Private/MatchCoop.cpp`, `Code/Game/Private/MatchInput.cpp`, `Code/Game/Private/Player.cpp`, `Code/Game/Private/GameCamera.ixx`, `Code/Game/Private/PlayerLocomotion.ixx`;
 tweaks "Game/Coop", "Game/Camera", "Game/Player", "Network/Player".
 
 **See also:**

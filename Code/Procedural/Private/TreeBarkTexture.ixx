@@ -5,11 +5,7 @@ import Core.glm;
 
 import :TreeSpecies;
 
-// The procedural bark texture of a species (placeholder until authored textures exist). Tiles in both
-// directions, matching the bark UVs: u once around a branch, v along it in units of the base circumference.
-// Furrows: two families of meandering fissure lines along the branch that cross and merge into braided
-// ridges, rare horizontal breaks, rounded ridge crowns, fine grain and fibres, lichen patches. RGBA8 sRGB albedo + a LINEAR RGB tangent-space
-// normal map from the same height field (x along u, y along v), each with its own box-filtered mip chain.
+// Procedural bark texture of a species. Tiles in both directions, matching the bark UVs (u around, v along, in base circumferences).
 export namespace Procedural
 {
 	struct TreeBarkTexture

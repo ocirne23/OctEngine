@@ -10,10 +10,8 @@ import :GraphicsPipeline;
 import :DescriptorSet;
 import :RenderPass;
 
-// Fullscreen composite: samples the TAA-resolved scene colour and writes it into the swapchain (drawn
-// before ImGui in the swapchain render pass). This is the HDR -> display mapping: exposure and the
-// selected tonemap operator run here (composite.fs.glsl), everything upstream is linear radiance.
-// No vertex buffers; a single combined-image-sampler binding plus a small push-constant block.
+// ---- Composite: HDR -> display into the swapchain ----
+// Exposure and the tonemapper run here; everything upstream is linear. Draws before ImGui in the swapchain pass.
 export class CompositePipeline final
 {
 public:
@@ -27,13 +25,11 @@ public:
         vk::ImageLayout resolvedLayout = vk::ImageLayout::eGeneral; // GENERAL for TAA, SHADER_READ_ONLY for SceneColor
         vk::Sampler   sampler;
         vk::Buffer    exposureBuffer; // eye-adaptation { avgLum, exposure } (storage)
-        // Bloom (BloomPipeline): level 0 + its linear sampler (always bound) and the uv transform full-frame uv ->
-        // level 0's viewport region. The exposure, the tonemapper and the bloom mix ride the frame UBO (u_post).
+        // Bloom level 0 + sampler (always bound) and full-frame uv -> level 0's viewport region. Exposure and the bloom mix ride the UBO.
         vk::ImageView bloomView;
         vk::Sampler   bloomSampler;
         glm::vec4 bloomUv = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
-        // The motion blur GATHER runs here (MotionBlurPipeline): its velocity + neighbour max (+ the sampler),
-        // the scene depth (SCENE_DEPTH_SAMPLED_LAYOUT), the frame UBO. Always bound; u_post_mbSamples 0 = off.
+        // Motion blur gather inputs (always bound; u_post_mbSamples 0 = off).
         vk::ImageView mbVelocityView;
         vk::ImageView mbNeighborMaxView;
         vk::ImageView mbDepthView;

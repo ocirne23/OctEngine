@@ -7,21 +7,10 @@ import :Texture;
 import :TextureManager;
 import :TextureStreamer;
 
-// The Renderer's side of the BINDLESS texture arrays. Two counts matter and they are not the same:
-//  * the LAYOUT CAP (`getLayoutCap`) is the device limit baked into every pipeline layout at creation
-//    and passed to every reloadShaders - it never changes;
-//  * the LIVE DESCRIPTOR COUNT (`getDescriptorCount`) is what the variable-count sets are actually
-//    allocated with, and it follows TextureManager's generation.
-//
-// Everything that consumes the arrays - six pipelines and the per-frame descriptor sets - is reached
-// through two callbacks, because which sets exist is the Renderer's business, not this class's:
-//  * onCapacityChanged(count): the GPU is already idle; re-allocate every consuming set for `count`.
-//  * onSlotWrite(frameIdx, texIdx, view): point one slot of every consuming set at one view.
-//
-// It also holds the DEFERRED FREE queue: a destroyed container's images may still be sampled by an
-// in-flight frame. present() frees the queued slots (they point at the fallback from that frame's record
-// on) and keeps their images here until NUM_FRAMES_IN_FLIGHT frames later, when no frame can sample them -
-// no GPU drain.
+// The Renderer's side of the BINDLESS texture arrays. The LAYOUT CAP (getLayoutCap) is baked into pipeline layouts and never
+// changes; the LIVE COUNT (getDescriptorCount) sizes the variable-count sets and follows TextureManager's generation.
+// Consumers are reached through two callbacks: onCapacityChanged(count) (GPU idle; re-allocate the sets) and
+// onSlotWrite(frameIdx, texIdx, view). Also the deferred-free queue: a freed image lives until NUM_FRAMES_IN_FLIGHT later.
 export class BindlessTextures final
 {
 public:
@@ -36,22 +25,16 @@ public:
     uint32 getLayoutCap() const { return m_layoutCap; }
     uint32 getDescriptorCount() const { return m_descriptorCount; }
 
-    // Re-allocates the variable-count sets when the live texture count outgrew them. Runs at
-    // beginFrame AND again in present() before recording, because containers loaded after beginFrame
-    // (terrain streaming, mid-frame spawns) upload textures that this frame's record would otherwise
-    // write past the descriptor capacity. `onGpuIdle` runs before the sets are re-created.
+    // Re-allocates the sets when the live count outgrew them. Runs at beginFrame and again in present() before recording.
     // Returns true when it grew (the caller re-records).
     bool syncCapacity(const oc::function<void()>& onGpuIdle);
 
-    // Drains the streamer's queued slot writes into this frame slot's sets. Call before anything
-    // records against them.
+    // Drains the streamer's queued slot writes into this frame slot's sets. Call before recording against them.
     void applyPendingWrites(uint32 frameIdx);
 
     // ---- Deferred frees (container teardown, splat set replacement) ----
     void queueFree(oc::span<const uint16> texIndices) { m_pendingFrees.insert(m_pendingFrees.end(), texIndices.begin(), texIndices.end()); }
-    // Once per present(), before the record: frees the queued slots (each slot's bindless entries rewrite to the
-    // fallback when its frame slot next records) and destroys the retired images whose frames are done. `gpuIdle`
-    // (a capacity growth's drain) destroys every retired image at once.
+    // Once per present(), before the record. gpuIdle destroys every retired image at once.
     void processPendingFrees(uint32 frameCounter, bool gpuIdle = false);
 
 private:
@@ -68,6 +51,6 @@ private:
     uint32 m_descriptorCount = RendererVKLayout::INITIAL_TEXTURES;
     uint32 m_generation = 0; // last seen TextureManager::getGeneration()
     oc::vector<uint16> m_pendingFrees;
-    oc::vector<uint16> m_writes; // applyPendingWrites: the slot's taken list (kept: no allocation per frame)
-    oc::vector<RetiredTexture> m_retired; // destroyed by ~RendererState's members after its device drain at the latest
+    oc::vector<uint16> m_writes;
+    oc::vector<RetiredTexture> m_retired; // destroyed after the device drain (~RendererState)
 };

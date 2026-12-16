@@ -1,14 +1,14 @@
 # Physics
 
-> Library documentation for `Code/Physics`.
+> Library documentation for `Code/Physics/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 box3d (Erin Catto's 3D engine, C API) wrapped in `module Physics`: the world and its fixed step, the job-driven solver, the
 body-command queue, bodies, shapes, layers, raycasts, joints, the water sampler and the collider debug draw. box3d links
 PRIVATE and **never leaks** — ids are stored as integer bits (`b3BodyId` in a `uint64`, `b3WorldId` in a `uint32`).
 
-**Code:** `Code/Physics/Public/` (`PhysicsWorld.ixx`, `Body.ixx`, `PhysicsTypes.ixx`), `Code/Physics/Private/`
-(`PhysicsWorld.cpp`, `Body.cpp`, `TaskScheduler.cpp`, `Convert.ixx`, `Joint.cpp`, `Layers.cpp`, `Mesh.cpp`). Tweaks:
+**Code:** `Code/Physics/Public/PhysicsWorld.ixx`, `Code/Physics/Public/Body.ixx`, `Code/Physics/Public/PhysicsTypes.ixx`,
+`Code/Physics/Private/PhysicsWorld.cpp`, `Code/Physics/Private/Body.cpp`, `Code/Physics/Private/TaskScheduler.cpp`, `Code/Physics/Private/Convert.ixx`, `Code/Physics/Private/Joint.cpp`, `Code/Physics/Private/Layers.cpp`, `Code/Physics/Private/Mesh.cpp`. Tweaks:
 "Physics/World", "Physics/Buoyancy", "Physics/Debug".
 
 ## The documentation files — to change X, read Y
@@ -28,21 +28,21 @@ PRIVATE and **never leaks** — ids are stored as integer bits (`b3BodyId` in a 
 ## Source layout: the public API split
 
 The same split as RendererVK's ("The public API split" in [RendererVK SourceLayout.md](../RendererVK/SourceLayout.md)). The
-primary interface `Public/PhysicsModule.ixx` exports `:PhysicsTypes`, `:Body` and `:PhysicsWorld` only.
+primary interface `Code/Physics/Public/PhysicsModule.ixx` exports `:PhysicsTypes`, `:Body` and `:PhysicsWorld` only.
 
 | API (`Public/`) | State / internals (`Private/`) |
 |---|---|
-| `PhysicsTypes.ixx`: `PhysicsLayers`, `PhysicsMesh`, `PhysicsJoint`, the body / shape enums, `PhysicsShape`, `PhysicsBodyDesc`, `EPhysicsBodyCommand` | |
-| `Body.ixx`: `PhysicsBody` | `Convert.ixx`: the glm <-> box3d conversions, the handle bit-casts, `g_bodyLifecycleMutex` |
-| `PhysicsWorld.ixx`: `class PhysicsWorld final : public PhysicsWorldState`, `Globals::physics` | `PhysicsWorldState.ixx`: the box3d world, the step, the command queue, `shutdown` (from its destructor), the sinks |
-| | `TaskScheduler.ixx`: `PhysicsTaskScheduler` |
+| `Code/Physics/Public/PhysicsTypes.ixx`: `PhysicsLayers`, `PhysicsMesh`, `PhysicsJoint`, the body / shape enums, `PhysicsShape`, `PhysicsBodyDesc`, `EPhysicsBodyCommand` | |
+| `Code/Physics/Public/Body.ixx`: `PhysicsBody` | `Code/Physics/Private/Convert.ixx`: the glm <-> box3d conversions, the handle bit-casts, `g_bodyLifecycleMutex` |
+| `Code/Physics/Public/PhysicsWorld.ixx`: `class PhysicsWorld final : public PhysicsWorldState`, `Globals::physics` | `Code/Physics/Private/PhysicsWorldState.ixx`: the box3d world, the step, the command queue, `shutdown` (from its destructor), the sinks |
+| | `Code/Physics/Private/TaskScheduler.ixx`: `PhysicsTaskScheduler` |
 
 `EPhysicsBodyCommand` is at namespace scope because the state's queue stores it; `PhysicsWorld::EBodyCommand` is its alias.
 The state spells the sampler and sink `oc::function` types out; the API names them (`WaterSurfaceFn`, `DebugLineFn`, ...).
 
 ## `Globals::physics` (`PhysicsWorld`)
 
-[PhysicsWorld.ixx](../../../Code/Physics/Public/PhysicsWorld.ixx).
+`Code/Physics/Public/PhysicsWorld.ixx`.
 
 ### The frame and the fixed step
 
@@ -102,7 +102,7 @@ can wait a frame keeps off the step's worker load — see "The frame's physics s
 
 ### Tweaks
 
-`PhysicsSettings` = `Globals::settings.physics` (registered in `Code/Settings`, `Settings.Physics`). The world
+`PhysicsSettings` = `Globals::settings.physics` (registered in `Code/Settings/`, `Settings.Physics`). The world
 reads the values directly and attaches listeners for the ones box3d keeps itself (gravity, worker count,
 contact tuning). `workerCount` and `contactHertz` start at 0 = "not set": `initialize()` fills in the
 default unless an override set them first.
@@ -167,7 +167,7 @@ them without a cast. The two facts the interface therefore cannot check are `sta
 ### Worker count
 
 `defaultWorkerCount()` = `clamp(jobSystem.getNumWorkers(), 1, B3_MAX_WORKERS)`
-([TaskScheduler.cpp](../../../Code/Physics/Private/TaskScheduler.cpp)). box3d counts the thread driving the step as a
+(`Code/Physics/Private/TaskScheduler.cpp`). box3d counts the thread driving the step as a
 worker too and hands it a slice, so the engine's worker count already covers main.
 
 The `Worker count` tweak is live (`b3World_SetWorkerCount` on the next step). **1 = single-threaded,
@@ -244,7 +244,7 @@ every other body write exists only as a command.
 
 box3d's body create and destroy mutate shared world arrays (body pools, broadphase), so concurrent
 spawn and despawn jobs serialize on ONE module-wide mutex, `g_bodyLifecycleMutex`
-([Convert.ixx](../../../Code/Physics/Private/Convert.ixx)). It is at namespace scope per the `/Zc:threadSafeInit-` rule;
+(`Code/Physics/Private/Convert.ixx`). It is at namespace scope per the `/Zc:threadSafeInit-` rule;
 a `std::mutex` is constant-initialized, so static init is safe.
 
 ## `PhysicsBody`
@@ -266,7 +266,7 @@ Move-only RAII, like `RenderNode`. Destroying the handle destroys the body.
 
 ## Shapes and bodies
 
-`PhysicsShape` ([PhysicsTypes.ixx](../../../Code/Physics/Public/PhysicsTypes.ixx)): `Box` / `Sphere` / `Capsule` / `Hull` /
+`PhysicsShape` (`Code/Physics/Public/PhysicsTypes.ixx`): `Box` / `Sphere` / `Capsule` / `Hull` /
 `Mesh`, with `halfExtents`, `radius`, `halfHeight` (centre to hemisphere centre, along local Y),
 `offset`, `density` (1000 kg/m³), `friction` (0.6), `restitution`, `categoryBits`, `maskBits`,
 `groupIndex`, `isSensor`, `contactEvents`.

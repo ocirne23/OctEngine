@@ -128,9 +128,7 @@ const IMeshData* CookedSceneData::getMesh(const char* pMeshName) const
 
 bool CookedSceneData::load(const oc::string& cachePath, const oc::string& sourcePath, uint64 sourceMTime, uint64 sourceSize, uint64 optionsHash)
 {
-    // Cooked scenes load at SPAWN (main thread, cached afterwards) and on the terrain/mesh-stream
-    // jobs - both intended, so the main-thread policy is satisfied explicitly here.
-    // Through FileSystem, so a cache inside a mounted .dat pack is served too.
+    // Main thread at spawn (cached afterwards) and on jobs: both intended. Through FileSystem, so packs serve it too.
     if (!FileSystem::readFileBytes(cachePath, m_blob, /*allowMainThread*/ true) || m_blob.size() < sizeof(CookedHeader))
     {
         m_blob.clear();
@@ -246,8 +244,7 @@ bool CookedSceneData::load(const oc::string& cachePath, const oc::string& source
     return true;
 }
 
-// The skeleton and the clip assets, copied out of the blob; then the animation set on the skeleton exactly as the importer
-// builds it (SceneData::buildAnimations: each clip asset through buildAnimationClip, named by its track, addClipToSet).
+// Copies the skeleton and clip assets out of the blob, then builds the animation set as the importer does (SceneData::buildAnimations).
 bool CookedSceneData::loadAnimationData()
 {
     const CookedHeader& header = *reinterpret_cast<const CookedHeader*>(m_blob.data());

@@ -22,7 +22,6 @@ namespace
 		if (const AssetNode* n = node.find(key))
 			value = n->asInt(0, value);
 	}
-	// `a b` (one value: both).
 	void readPair(const AssetNode& node, const char* key, glm::vec2& value)
 	{
 		if (const AssetNode* n = node.find(key))
@@ -87,7 +86,6 @@ namespace Procedural
 		readFloat(*type, "Roughness", out.roughness);
 		readInt(*type, "Lod", out.lodTriangles);
 
-		// Pebble: the rock shape keys (a small rock - the defaults of a smooth river stone).
 		out.rock.name = out.name;
 		out.rock.seed = out.seed;
 		out.rock.aspect = glm::vec3(1.0f, 0.55f, 0.75f);
@@ -95,11 +93,9 @@ namespace Procedural
 		out.rock.noiseAmplitude = 0.025f;
 		out.rock.noiseOctaves = 3;
 		readRockShapeKeys(*type, out.rock);
-		// Branch.
 		readFloat(*type, "Thickness", out.thickness);
 		readInt(*type, "Twigs", out.twigs);
 		readFloat(*type, "Bend", out.bend);
-		// Mushroom.
 		if (const AssetNode* n = type->find("Cap"))
 		{
 			const oc::string cap = n->asString();
@@ -110,7 +106,6 @@ namespace Procedural
 		readFloat(*type, "StemRadius", out.stemRadius);
 		readInt(*type, "Group", out.group);
 		readFloat(*type, "Spots", out.spots);
-		// Cactus (its ribs are the rock key `Ribs`, read above into out.rock).
 		if (const AssetNode* n = type->find("Form"))
 		{
 			const oc::string form = n->asString();
@@ -118,7 +113,6 @@ namespace Procedural
 		}
 		readFloat(*type, "Girth", out.girth);
 		readInt(*type, "Pads", out.pads);
-		// Flower.
 		if (const AssetNode* n = type->find("Head"))
 		{
 			const oc::string head = n->asString();
@@ -144,7 +138,6 @@ namespace Procedural
 			out.petalShape = iequals(shape, "Notched") ? EPetalShape::Notched : iequals(shape, "Pointed") ? EPetalShape::Pointed
 				: iequals(shape, "Fringed") ? EPetalShape::Fringed : iequals(shape, "None") ? EPetalShape::None : EPetalShape::Round;
 		}
-		// Grain: the awns (0..1 = 0 .. 2 x the ear's length). A flower has no spots, so they ride that slot of the record.
 		readFloat(*type, "Awns", out.spots);
 
 		for (const AssetNode* placement : type->findAll("Placement"))
@@ -170,7 +163,7 @@ namespace Procedural
 			readPair(*placement, "Wet", p.wet);
 			readPair(*placement, "River", p.river);
 			if (const AssetNode* n = placement->find("River"))
-				p.riverCurve = glm::clamp(n->asFloat(2, 1.0f), 0.1f, 16.0f); // River none full [curve]
+				p.riverCurve = glm::clamp(n->asFloat(2, 1.0f), 0.1f, 16.0f);
 			readPair(*placement, "Flow", p.flow);
 			readPair(*placement, "Water", p.water);
 			if (const AssetNode* n = placement->find("Ring"))
@@ -186,7 +179,7 @@ namespace Procedural
 			out.placements.push_back(p);
 		}
 
-		// Clamp what would break the generators; everything else is the author's call.
+		// Clamp only what would break the generators.
 		out.variantCount = glm::clamp(out.variantCount, 1, 16);
 		out.scale = glm::clamp(out.scale, glm::vec2(0.005f), glm::vec2(4.0f));
 		out.scale.y = glm::max(out.scale.y, out.scale.x);
@@ -197,7 +190,7 @@ namespace Procedural
 		out.lodTriangles = glm::clamp(out.lodTriangles, 32, 4000);
 		out.rock.lodTriangles = out.lodTriangles;
 		clampRockShape(out.rock);
-		out.rock.lodTriangles = out.lodTriangles; // a pebble: far fewer triangles than a rock's minimum
+		out.rock.lodTriangles = out.lodTriangles;
 		out.thickness = glm::clamp(out.thickness, 0.005f, 0.2f);
 		out.twigs = glm::clamp(out.twigs, 0, 6);
 		out.bend = glm::clamp(out.bend, 0.0f, 90.0f);

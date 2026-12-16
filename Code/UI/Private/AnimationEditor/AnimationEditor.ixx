@@ -11,10 +11,8 @@ import Animation;
 import Entity;
 import RendererVK;
 
-// THE ANIMATION EDITOR: authors a .clip (keyframes by bone name) on a preview rig, in the style of Unity's Animation window - a timeline with a dopesheet and
-// a curve view, record mode (a pose edit while recording keys it at the playhead), a bone gizmo in its own preview, events, and an FBX / .anm importer.
-// Like the Entity Editor, the document is DATA: nothing of it is in the world until a save, which goes to World as EntityChange::SaveAnimationClip and
-// hot-swaps the clip into every live animator that plays it.
+// Animation Editor: authors a .clip on a preview rig (timeline, dopesheet, curves, record mode, bone gizmo, events, FBX / .anm import).
+// The document is data. A save goes to World as EntityChange::SaveAnimationClip and hot-swaps the clip into live animators.
 export class AnimationEditor
 {
 public:
@@ -63,7 +61,7 @@ private:
 	// ---- Rig ----
 
 	void setRig(const oc::string& containerName);
-	void resolveRig();          // the container is loaded (lookup only, this is the worker): the skeleton and the player
+	void resolveRig();          // skeleton and player from the loaded container (lookup only)
 	void rebuildRuntimeClip();  // the document -> the runtime clip on the rig, when either changed
 	void needContainer(const oc::string& name);
 	const Skeleton* skeleton() const { return m_skeleton; }
@@ -76,7 +74,7 @@ private:
 		ClipChannel channel;
 		float time;
 	};
-	// A key's identity: track, channel and the exact time bits, so a selection survives every edit that does not move the key (and is decodable back).
+	// Key identity: track, channel and the exact time bits (decodable back).
 	static uint64 keyId(uint32 track, ClipChannel channel, float time);
 	static KeyRef keyFromId(uint64 id);
 	bool isKeySelected(uint32 track, ClipChannel channel, float time) const { return m_keySelection.count(keyId(track, channel, time)) != 0; }
@@ -99,23 +97,21 @@ private:
 	float snapTime(float t) const;
 	float gridStep() const { return m_clip.step(); }             // seconds per key step
 	int32 stepIndex(float t) const { return (int32)glm::round(t / gridStep()); }
-	// A time past the end grows the clip by whole steps (the step stays, the step count grows); the events keep their seconds.
+	// A time past the end grows the clip by whole steps.
 	void extendTo(float t);
 	float latestContent() const; // the time of the last key or event
-	// After a drag or a delete: if the end held a key or an event before (latestBefore) and holds none now, the clip shrinks by whole steps to
-	// its new last key or event (one step when nothing is left). A clip whose end was empty keeps its length.
+	// After a drag or a delete that empties the end, the clip shrinks by whole steps.
 	void shrinkToContent(float latestBefore);
 
 	// The bone's pose at the playhead as the preview shows it: an unkeyed edit (the override), else the sampled pose.
 	void currentLocalPose(int32 bone, glm::vec3& pos, glm::quat& rot, glm::vec3& scale) const;
-	// A pose edit from the gizmo or the inspector. Recording: keys it at the playhead. Not recording: an override, shown until the time changes (K keys it).
+	// Pose edit: keys at the playhead while recording, else an override (K keys it).
 	void editBonePose(int32 bone, ClipChannel channel, const glm::vec3& pos, const glm::quat& rot, const glm::vec3& scale);
 	void clearOverrides() { m_overrides.clear(); }
 
 	// ---- Clip operations ----
 
-	// scaleKeys: the keys and the step scale with the length (the step count stays). Otherwise the step stays: the clip is trimmed or extended by
-	// whole steps.
+	// scaleKeys: keys scale with the length. Otherwise the clip is trimmed or extended by whole steps.
 	void setClipDuration(float seconds, bool scaleKeys);
 	void setSteps(uint32 steps); // the length stays, the step changes; the keys keep their times
 	void reduceKeys();
@@ -165,7 +161,7 @@ private:
 	void renderTimelineHeader(const ImVec2& origin, float width);
 	void renderDopesheet(const ImVec2& origin, float width, float height);
 	void renderCurves(const ImVec2& origin, float width, float height);
-	// The press / drag / release logic of a lane of diamonds (rowIdx = c_summaryRow for the summary lane), shared by the dopesheet and the summary lane.
+	// Press, drag and release of a lane of diamonds, shared by the dopesheet and the summary lane.
 	void handleKeyPress(int32 rowIdx, float keyTime, bool hitKey);
 	void handleKeyDrag(bool released);
 	void zoomTime(float wheel, float mouseX);
@@ -175,7 +171,7 @@ private:
 	float xToTime(float x) const { return m_viewStart + (x - m_timelineX0) / m_pixelsPerSecond; }
 	void frameAll(float width);
 	void rowTimes(const Row& row, oc::vector<float>& out) const; // the sorted, unique key times a row shows
-	// One diamond of a lane: the keys at one time, how many of them are selected, and (one channel) their blend mode. Sorted by time, one pass.
+	// One diamond: the keys at one time. Gathered in one sorted pass.
 	struct Diamond
 	{
 		float time;

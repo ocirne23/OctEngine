@@ -8,26 +8,10 @@ import :GeneratorV3;
 import :RiverNetwork;
 import :RiverUnits;
 
-// THE RIVER SAMPLER (Docs/Context/Procedural/Rivers.md): an ITerrainSampler that wraps the diffusion generator and carves the river
-// units into it, so every terrain consumer - the chunks, the collider, both bakes, the tree / rock records - gets the
-// rivers from the one datum with no change of its own. A wrapper, not a part of TerrainGenV3: the units are built FROM
-// the generator's tiles.
-//
-// It owns the UNIT STORE: a unit is built (or loaded from disk) on first touch, blocking like a tile miss - concurrent
-// requesters of the same unit park on its event, one builds. A query resolves the units within the carve reach of its
-// rect once (sampleGrid: one store lookup per unit, not per point).
-//
-// The carve per channel piece, in the model frame (d = distance from the centre line, S = the water surface there,
-// w = half-width, D = the channel depth): the channel - its sides at "Channel wall slope" from S at d = w down to a flat
-// bed at S - D (RiverCarveConfig::channelCut) -, ONE CURVE over the bank and
-// the floodplain (w x ("Bank factor" + "Floodplain factor") wide) rising "Bank height" x the hydraulic depth (not D) as (x / width)^"Floodplain
-// curve", then the valley wall at "Valley slope" for "Carve reach" past the floodplain's edge, fading out over its last
-// 30 %. The floodplain is always carved whole. It only ever LOWERS the ground (a soft min) and the pieces compose by
-// min. A pure function of (x, z) - never of the query's grid step: the terrain's edge stitch needs that.
-//
-// Water: `TerrainPoint::inlandWater` + waterKind River inside a perennial channel, Lake over a lake's wet pixels (a
-// pan is a dry bed). `waterLevel` stays the sea's, so the ocean, its bakes and buoyancy never see inland water (7.1).
-// flowAngle01 = the channel's direction (the flow bake keeps an authored direction). Coarse queries pass through.
+// The river sampler (RiverSampler.md): an ITerrainSampler that wraps the diffusion generator and carves the river units into it,
+// so every terrain consumer gets the rivers from the one datum. The units are built from the generator's tiles and cached in
+// a store (blocking on a miss, like a tile). The carve is a pure function of (x, z), never of the query's grid step.
+// `waterLevel` stays the sea's: the ocean, its bakes and buoyancy never see inland water. Coarse queries pass through.
 export namespace Procedural
 {
 	struct RiverCarveConfig
@@ -80,12 +64,8 @@ export namespace Procedural
 			const float d = unitDepth * channelDepthScale;
 			return d > channelMinDepth ? d : channelMinDepth;
 		}
-		// THE CHANNEL'S CROSS-SECTION: how far below the surface the bed lies `e` in from the channel's edge, for a channel
-		// of half-width hw (e, hw and the result in any one unit; the slope is the same in the model frame and the world):
-		// the sides at "Channel wall slope" down to a FLAT bed at the channel depth D, rounded at the foot (a smooth min over
-		// 0.15 D). The depth does not steepen the sides - a deeper channel's are only longer - and the slope never makes
-		// the channel shallower: where the sides would not reach D within 80 % of the half-width (a narrow, deep channel)
-		// they steepen just enough to, so at least the middle 20 % is bed at the full depth.
+		// The channel cross-section: how far below the surface the bed lies `e` in from the edge, for half-width hw. The sides at
+		// "Channel wall slope" down to a flat bed at depth D, rounded at the foot. At least the middle 20 % is bed at full depth.
 		static float channelCut(float e, float D, float hw, float slope)
 		{
 			const float minSlope = D / (0.8f * (hw > 1e-4f ? hw : 1e-4f));
@@ -199,9 +179,7 @@ export namespace Procedural
 		void apply(const Block& b, double worldX, double worldZ, TerrainPoint& p) const;
 		// apply's water, nothing else; `river` (optional) = the water is a river channel's, not a lake's
 		float inlandWater(const Block& b, double worldX, double worldZ, float none, bool* river = nullptr) const;
-		// The grid grows past the unit by m_reachPx (the largest piece reach); each piece is listed in the cells its own reach
-		// (its floodplain edge + the carve reach) touches. Then the unit's water is SUNK under the other rivers' carves
-		// (sinkUnderCarves).
+		// The grid grows past the unit by m_reachPx; each piece is listed in the cells its own reach touches.
 		oc::shared_ptr<const PreparedRiverUnit> prepare(oc::shared_ptr<const RiverUnit> unit) const;
 		void matchInlets(RiverUnit& u) const;
 		void fadeOpenEnds(RiverUnit& u) const;

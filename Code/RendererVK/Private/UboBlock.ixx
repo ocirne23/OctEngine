@@ -6,26 +6,9 @@ import Settings.Tweaks;
 
 import :Layout;
 
-// THE FRAME UBO: one std140 block, laid out by registration - no C++ struct mirrors it. EVERY value is ONE line, its
-// GLSL name, a lambda and its SOURCES:
-//
-//     ubo.add("fog_density", f.density);                                          // a tweak as it is
-//     ubo.add("fog_albedo", [&] { return f.albedo * f.albedoIntensity; }, f.albedo, f.albedoIntensity);
-//     ubo.add("sunColor", [this] { return m_skyParams.sunColor * m_skyParams.sunIntensity; }, UboLive);
-//
-// Sources that are all tweak variables (by reference: their addresses, resolved by TweakRegistry::sourceState) make the
-// value LOCKABLE: a GLSL const while every one of them is locked (Renderer::applyUboLocks). UboLive marks a value that
-// also reads something that is no tweak (the camera, the clock, a readback): never baked. Moving a value between the two
-// is editing its sources. UboPresent is a live value only present() knows (evaluatePresent; its entries are contiguous
-// and upload alone). addArray takes a lambda per element index.
-//
-// The GLSL type comes from the lambda's return type (bool / int -> float, the way the shaders compare them). The block
-// packs the entries with std140 rules in registration order; an array's element must be a 16-byte multiple (vec4, uvec4,
-// mat4). evaluate() runs every lambda once per frame build, in registration order; buildUboDeclaration
-// (UboDeclaration.cpp) makes the GLSL from the same entries: a flat block of u_<name>, each member at its offset.
-//
-// A lambda runs every frame, long after the registration returns: it captures `[&]` over local REFERENCES to
-// long-lived objects only (a reference captured by reference names the object itself) or `this` - never a local value.
+// THE FRAME UBO: one std140 block laid out by registration. Usage and the lockable / live rules: Docs FrameUbo.md.
+// A lambda runs every frame, long after the registration returns: it captures `[&]` over local REFERENCES to long-lived
+// objects only, or `this` - never a local value.
 
 namespace UboBlockDetail
 {
@@ -133,8 +116,7 @@ public:
         setSources(e, sources...);
     }
 
-    // Every value but the present ones into the block; the live ones only when asked (the init bake skips them: what
-    // they read may not exist yet).
+    // The live values only when asked: the init bake skips them, their sources may not exist yet.
     void evaluate(bool includeLive = true)
     {
         for (const Entry& e : m_entries)
@@ -167,7 +149,6 @@ private:
         e.size = size;
         e.count = count;
         m_end = e.offset + size * oc::max(count, 1u);
-        // std140: the block's size rounds to 16; the member after an array or a vec4 starts aligned anyway.
         m_bytes.resize((m_end + 15u) & ~15u, 0);
         return e;
     }
@@ -200,9 +181,8 @@ private:
 
 namespace RendererVKLayout
 {
-    // The GLSL text of the whole declaration (UboDeclaration.cpp): the flat block (every entry at its offset), the
-    // UBO_LIVE_ defines and the consts. baked[i] (parallel to the entries): entry i is a const of its value in
-    // `bakedValues` (the block's bytes) instead of a block member (the member keeps its slot as u_<name>Baked).
+    // The GLSL text of the whole declaration (UboDeclaration.cpp). baked[i]: entry i is a const of its value in
+    // `bakedValues`, not a block member.
     export oc::string buildUboDeclaration(const UboBlock& block, const uint8* bakedValues, oc::span<const uint8> baked);
     // g_uboEntryStates from the same inputs: one hash per entry of everything its declaration lines say.
     export void buildUboEntryStates(const UboBlock& block, const uint8* bakedValues, oc::span<const uint8> baked);

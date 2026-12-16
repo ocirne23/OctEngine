@@ -12,8 +12,7 @@ import :FreeFlyCameraController;
 
 namespace
 {
-    // Camera right for a world-up-locked basis. Degenerates when looking straight along the pole,
-    // where any right is valid: keep the one the current basis already implies.
+    // Right for a world-up-locked basis. Degenerate at the pole: keeps the right the current basis implies.
     glm::vec3 worldLockedRight(glm::vec3 direction, glm::vec3 worldUp, glm::vec3 currentUp)
     {
         const glm::vec3 right = glm::cross(direction, worldUp);
@@ -62,9 +61,7 @@ void FreeFlyCameraController::initialize(glm::vec3 position, glm::vec3 lookAt, g
             glm::vec2 delta = currentPos - m_lastMousePos;
             m_lastMousePos = currentPos;
 
-            // Windows coalesces WM_MOUSEMOVE, so a frame hitch collapses the whole move into one
-            // event; missed events around focus changes do the same. A real mouse never travels
-            // this far between two events, so drop it and resume from the new position.
+            // Coalesced or missed events give a huge delta: drop it and resume from the new position.
             if (glm::dot(delta, delta) > m_maxLookDelta * m_maxLookDelta)
                 return;
 
@@ -73,7 +70,7 @@ void FreeFlyCameraController::initialize(glm::vec3 position, glm::vec3 lookAt, g
 
             if (m_settings.lockToWorldUp)
             {
-                // Clamped so the yaw axis stays well conditioned at the pole. update() derives m_up.
+                // Clamped short of the pole. update() derives m_up.
                 constexpr float c_maxPitch = 1.55334303f; // 89 degrees
                 const float currentPitch = std::asin(glm::clamp(glm::dot(m_direction, m_worldUp), -1.0f, 1.0f));
                 pitch = glm::clamp(currentPitch + pitch, -c_maxPitch, c_maxPitch) - currentPitch;
@@ -94,7 +91,7 @@ void FreeFlyCameraController::initialize(glm::vec3 position, glm::vec3 lookAt, g
     m_mouseListener->onMouseWheelMoved = [this](const SDL_MouseWheelEvent& evt)
         {
             if (!m_movementEnabled)
-                return; // the wheel belongs to whoever borrowed the fly keys (the player's third-person zoom)
+                return; // the wheel belongs to whoever borrowed the fly keys
             m_settings.speed = oc::clamp(m_settings.speed * (evt.y > 0.0f ? 1.1f : 0.9f), 0.1f, 400.0f);
         };
 }
@@ -115,8 +112,7 @@ void FreeFlyCameraController::update(double deltaTime)
     Input& input = Globals::input;
     const bool viewportActive = input.isWindowHasFocus() && Globals::ui.isViewportFocused();
 
-    // Input::update drops mouse events while the viewport is unfocused, so the button release that
-    // ends a drag can go missing entirely. End it from the frame state, which always runs.
+    // Input drops mouse events while unfocused, so a release can be missed: end the drag from the frame state.
     if (!viewportActive)
     {
         m_isMouseDown = false;
@@ -149,8 +145,7 @@ void FreeFlyCameraController::update(double deltaTime)
         }
     }
 
-    // Rebuilding from the world up every frame is what keeps roll out; it also levels out whatever
-    // roll free mode left behind when the lock is toggled back on.
+    // Rebuilt from world up each frame: keeps roll out, and levels any roll left by free mode.
     if (m_settings.lockToWorldUp)
         m_up = glm::normalize(glm::cross(worldLockedRight(m_direction, m_worldUp, m_up), m_direction));
 

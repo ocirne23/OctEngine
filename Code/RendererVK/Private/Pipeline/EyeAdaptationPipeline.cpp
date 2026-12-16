@@ -70,7 +70,7 @@ void EyeAdaptationPipeline::initialize()
         m_mappedParams[i] = m_paramsBuffer[i].mapMemory<GpuParams>();
     }
 
-    // Zero the persistent adaptation state (avgLum = 0 -> the reduce shader snaps on the first frame).
+    // avgLum = 0 makes the reduce shader snap on the first frame.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "EyeAdapt.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -107,9 +107,7 @@ void EyeAdaptationPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
     const uint32 pixelCount = (uint32)oc::max(params.viewportSize.x * params.viewportSize.y, 1);
     auto paramsInfo = vk::DescriptorBufferInfo{ .buffer = m_paramsBuffer[frameIdx].getBuffer(), .range = vk::WholeSize };
 
-    // Clear the histogram, then make the clear visible to the build pass. The same barrier orders last frame's
-    // reads of bloom level 0 (the upsample chain's compute, the composite's fragment) before this frame's write,
-    // and makes last frame's exposure (the reduce's write) visible to the bloom threshold.
+    // The same barrier orders last frame's bloom level 0 reads before this frame's write, and last frame's exposure before the threshold.
     cmd.fillBuffer(m_histogramBuffer.getBuffer(), 0, vk::WholeSize, 0u);
     {
         vk::MemoryBarrier2 bar{
@@ -119,7 +117,6 @@ void EyeAdaptationPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
         cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &bar });
     }
 
-    // Pass 1: build histogram.
     {
         DescriptorSet& set = m_histogramSets[frameIdx];
         vk::DescriptorSet vkSet = set.getDescriptorSet();
@@ -145,7 +142,6 @@ void EyeAdaptationPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
         cmd.dispatch(gx, gy, 1);
     }
 
-    // histogram write -> reduce read
     {
         vk::MemoryBarrier2 bar{
             .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader, .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -153,7 +149,6 @@ void EyeAdaptationPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
         cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &bar });
     }
 
-    // Pass 2: reduce to an adapted exposure.
     {
         DescriptorSet& set = m_reduceSets[frameIdx];
         vk::DescriptorSet vkSet = set.getDescriptorSet();
@@ -172,7 +167,6 @@ void EyeAdaptationPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
         cmd.dispatch(1, 1, 1);
     }
 
-    // adapt write -> composite fragment read
     {
         vk::MemoryBarrier2 bar{
             .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader, .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,

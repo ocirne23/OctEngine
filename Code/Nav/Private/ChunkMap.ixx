@@ -3,11 +3,9 @@ export module Nav:ChunkMap;
 import Core;
 import :Grid;
 
-// Sparse chunk storage: an open-addressed uint64 -> unique_ptr<T> map (the Spatial CellMap
-// pattern - splitmix64 hash, power-of-two capacity, linear probing, backward-shift deletion). The
-// values are heap-owned so growth never moves a chunk: readers on workers may hold a chunk
-// pointer for a whole frame while nothing inserts/erases (all mutation is main-thread or inside
-// the build job that owns the map). find() is the hot path - units resolve their chunk every tick.
+// Sparse chunk storage: open-addressed uint64 -> unique_ptr<T>. Values are heap-owned, so growth never moves a chunk.
+// Workers may hold a chunk pointer for a frame only while nothing inserts or erases (all mutation is on main or in
+// the build job that owns the map).
 export namespace Nav
 {
     template<typename T>
@@ -17,10 +15,7 @@ export namespace Nav
 
         ChunkMap() { reset(64); }
 
-        // Chunks are POOLED: reset and erase park the values in m_pool and getOrCreate re-initializes
-        // one from there, so a rebuild (the TeamField resets every 0.25 s) or an evict/regrow cycle
-        // allocates nothing once the peak chunk count has been reached. reset also keeps the table
-        // capacity, so the rebuild does not regrow through the doublings again.
+        // Chunks are pooled: reset and erase park them, getOrCreate reuses one. reset keeps the table capacity.
         void reset(uint32 capacity)
         {
             for (oc::unique_ptr<T>& value : m_values)
@@ -81,7 +76,7 @@ export namespace Nav
             }
             releaseChunk(m_values[slot]);
             uint32 hole = slot;
-            while (true) // backward-shift: pull later probe-chain entries into the hole
+            while (true) // backward-shift deletion
             {
                 slot = (slot + 1) & mask;
                 if (m_keys[slot] == InvalidChunkKey)
@@ -95,7 +90,7 @@ export namespace Nav
                 }
             }
             m_keys[hole] = InvalidChunkKey;
-            m_values[hole].reset(); // moved-from by the shift (or the released slot itself): already null
+            m_values[hole].reset();
             --m_size;
         }
 
@@ -119,7 +114,7 @@ export namespace Nav
         template<typename Pred>
         void eraseIf(Pred&& pred) // pred(uint64 key, T&) -> bool
         {
-            m_doomed.clear(); // kept scratch: no allocation on the per-step eviction sweep
+            m_doomed.clear();
             for (uint32 slot = 0; slot < m_capacity; ++slot)
                 if (m_keys[slot] != InvalidChunkKey && pred(m_keys[slot], *m_values[slot]))
                     m_doomed.push_back(m_keys[slot]);

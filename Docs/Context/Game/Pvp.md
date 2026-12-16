@@ -3,7 +3,7 @@
 The top-down PvP mode: the arenas (`EPvpMap`), their rock terrain grid and resource nodes, how every instance derives the same arena
 (the GMp event), the per-player teams, and how structures take damage. Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/MatchMap.cpp` (`CoopMap`, `finishGrid`, `rebuildPvpMap`), `MatchNet.cpp` (teams, GMp), `Match.cpp`;
+**Code:** `Code/Game/Private/MatchMap.cpp` (`CoopMap`, `finishGrid`, `rebuildPvpMap`), `Code/Game/Private/MatchNet.cpp` (teams, GMp), `Code/Game/Private/Match.cpp`;
 `Assets/Entities/Game/rock.pre`, `terrainmark.pre`.
 
 **See also:** [Sync.md](Sync.md) (the wire), [Structures.md](Structures.md) (the Bases), [Economy.md](Economy.md).

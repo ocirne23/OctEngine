@@ -40,9 +40,7 @@ uint8 FactionLayer::sample(float x, float z) const
     return m_bytes[(size_t)cz * Size + cx];
 }
 
-// The source field: every source's disc, (1 - d / radius)^2 x its strength, summed and held in -127..127 (a
-// saturating add) - where the two sides overlap, the stronger and nearer one is left. Only the cells the last stamp
-// and this one touch are written. It also sets the sweep's ACTIVE BOX: the stamped rectangles' bounds + the margin.
+// Source field: each disc's (1 - d / radius)^2 x strength, saturating-added in -127..127; sets the sweep's active box.
 void FactionLayer::stampSources()
 {
     for (const glm::ivec4& rect : m_stamped)
@@ -97,7 +95,7 @@ bool FactionLayer::tick(float deltaSec, glm::ivec4& outDirty)
         stampSources();
         m_stampDue = false;
     }
-    if (m_box.z < m_box.x) // no source on the grid: nothing moves. Look again next frame (a stamp of no sources is free)
+    if (m_box.z < m_box.x)
     {
         m_stampDue = true;
         return false;
@@ -108,7 +106,6 @@ bool FactionLayer::tick(float deltaSec, glm::ivec4& outDirty)
     m_rowCarry -= (float)rows;
     rows = glm::min(rows, m_box.w + 1 - m_row);
 
-    // One explicit step of a cell's sweep interval; both rates are clamped, so a long interval cannot overshoot.
     const float diffuse = glm::clamp(s.diffusion * sweepSec, 0.0f, 0.9f);
     const float pull = sweepSec / glm::max(s.sourceSeconds, 0.01f) * (1.0f / 127.0f);
     const int x0 = m_box.x, x1 = m_box.z;
@@ -125,7 +122,6 @@ bool FactionLayer::tick(float deltaSec, glm::ivec4& outDirty)
             const uint32 here = row[x];
             const uint32 sum = (uint32)row[glm::max(x - 1, 0)] + (uint32)row[glm::min(x + 1, Size - 1)] + (uint32)up[x] + (uint32)down[x];
             const int source = sourceRow[x];
-            // Land at rest: no source on it and the same value all around. Most of the box, most of the time.
             if (source == 0 && sum == here * 4u)
                 continue;
             float v = (float)here;
@@ -150,15 +146,13 @@ bool FactionLayer::tick(float deltaSec, glm::ivec4& outDirty)
         return false;
     m_rowCarry = 0.0f;
     m_stampDue = true;
-    const bool changed = m_dirty.z >= m_dirty.x; // a sweep that moved no byte sends nothing
+    const bool changed = m_dirty.z >= m_dirty.x;
     outDirty = m_dirty;
     m_dirty = glm::ivec4(Size, Size, -1, -1);
     return changed;
 }
 
-// THE END STATE, computed: every cell a source touches goes fully to that source's side in time (the pull only stops at
-// 0 or 65535; diffusion only softens the edge), so the settled land is the sign of the source field. One pass over the
-// stamped rectangles, no simulation.
+// End state of the land: every cell a source touches goes to that source's side, computed in one pass.
 void FactionLayer::settle()
 {
     if (!m_valid)
@@ -175,7 +169,6 @@ void FactionLayer::settle()
                     m_bytes[row + x] = source > 0 ? 255 : 0;
                 }
         }
-    // The next tick starts a fresh sweep; the caller sends the whole map, so nothing is dirty.
     m_stampDue = true;
     m_rowCarry = 0.0f;
     m_dirty = glm::ivec4(Size, Size, -1, -1);

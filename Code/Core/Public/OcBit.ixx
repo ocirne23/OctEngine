@@ -1,21 +1,6 @@
-// The engine's bit vocabulary -- the replacement for <bit>, which OcSTL deliberately does NOT
-// export. Every one of the std spellings (std::popcount, std::countr_zero, std::bit_width, ...)
-// is written to run on ANY x86 baseline, so each one either dispatches on a runtime
-// __isa_available check or expands to the portable BSF/BSR sequence with its zero-input fixup --
-// a branch and a fixup on paths that are one instruction wide. The engine compiles with
-// /arch:AVX2, so POPCNT, LZCNT and the whole BMI1/BMI2 set are baseline instructions here: these
-// wrappers name them directly and nothing tests for CPU support.
-//
-// Consequence of naming the instructions directly: tzcnt/lzcnt are DEFINED on zero (they return
-// the operand width, matching std::countr_zero / std::countl_zero). That is a property of the
-// TZCNT/LZCNT encodings, not of BSF/BSR -- do not lower the /arch level without revisiting it.
-//
-// The operations are templates over the unsigned builtin types and are width-exact: passing a
-// uint8 to lzcnt() answers in 8-bit terms, not in the 32-bit register's terms. Signed types are
-// refused (the concept does not accept them) -- bit math on a sign bit wants an explicit cast.
-//
-// Sits at the very bottom of Core next to Core.OcSTL and Core.Profiler: it imports nothing, and
-// Core.ixx re-exports it, so every importer of Core has oc::popcnt & co.
+// The bit vocabulary, in place of <bit>. Names the instructions directly (the engine builds with /arch:AVX2, so POPCNT,
+// LZCNT and BMI1/BMI2 are baseline) and tests no CPU support. tzcnt/lzcnt are defined on zero: a property of the TZCNT/LZCNT
+// encodings, so do not lower /arch without revisiting this. Templates are width-exact; signed types are refused.
 module;
 
 #include <intrin.h>    // the rotates
@@ -26,9 +11,7 @@ export module Core.OcBit;
 
 export namespace oc
 {
-    // The unsigned builtin types, spelled without <type_traits> (this module imports nothing).
-    // `unsigned long` is a distinct type from `unsigned int` on MSVC even though both are 32 bits,
-    // so it has to be listed or every DWORD-typed call site would fail to match.
+    // The unsigned builtin types. `unsigned long` must be listed: on MSVC it is distinct from `unsigned int`.
     namespace bitDetail
     {
         template<typename T> inline constexpr bool isUnsignedInt = false;
@@ -44,9 +27,7 @@ export namespace oc
 
     template<UnsignedInt T> inline constexpr uint32_t bitCount = uint32_t(sizeof(T) * 8);
 
-    // Reinterpret the object representation. Not an instruction at all -- a compiler builtin, and
-    // the one piece of <bit> that never had a dispatch problem. It lives here so nothing has to
-    // import <bit> for it. Usable in constant expressions, unlike everything below.
+    // Reinterpret the object representation (a compiler builtin). Usable in constant expressions.
     template<typename To, typename From>
     [[nodiscard]] constexpr To bitCast(const From& from) { return __builtin_bit_cast(To, from); }
 
@@ -111,8 +92,7 @@ export namespace oc
     [[nodiscard]] inline uint32_t byteSwap(uint32_t v) { return _byteswap_ulong(v); }
     [[nodiscard]] inline uint64_t byteSwap(uint64_t v) { return _byteswap_uint64(v); }
 
-    // BMI1. The idioms these replace (v & (v - 1), v & -v, ~a & b) compile to the same single
-    // instruction; they are named here so a bit-twiddling site can say what it means.
+    // BMI1. The idioms they replace (v & (v - 1), v & -v, ~a & b) compile to the same instruction.
     template<UnsignedInt T> [[nodiscard]] inline T blsr(T v)   // clear the lowest set bit
     {
         if constexpr (sizeof(T) == 8) return T(_blsr_u64(uint64_t(v)));

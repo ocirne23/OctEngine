@@ -3,14 +3,14 @@
 GPU particles plus projected decals: `.pfx` effects, effect instances, particle streams (beam glitter), puffs (one-shot bursts),
 the GPU simulation and draw, the spawn path for other compute passes (ocean spray, river mist), decals.
 
-**Code:** `Code/Particle/Private/System.ixx` / `.cpp` (`Globals::particleSystem`), `Effect.ixx` / `.cpp` (the `.pfx` grammar);
+**Code:** `Code/Particle/Private/System.ixx` / `Code/Particle/Private/System.cpp` (`Globals::particleSystem`), `Code/Particle/Private/Effect.ixx` / `Code/Particle/Private/Effect.cpp` (the `.pfx` grammar);
 `Assets/Shaders/Particles/`; `Assets/Effects/*.pfx`; tweaks `Particles`, `Decals`.
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 **This library is only the gameplay/authoring layer.** The GPU side — `ParticlePipeline`,
 `DecalPipeline` (`Code/RendererVK/Private/Pipeline/`), the GPU structs and the `MAX_*` caps in
-[Layout.ixx](../../../Code/RendererVK/Private/Layout.ixx) — lives in RendererVK.
+`Code/RendererVK/Private/Layout.ixx` — lives in RendererVK.
 
 ## The documentation files
 
@@ -21,7 +21,7 @@ the GPU simulation and draw, the spawn path for other compute passes (ocean spra
 
 ## `Globals::particleSystem`
 
-[System.ixx](../../../Code/Particle/Private/System.ixx).
+`Code/Particle/Private/System.ixx`.
 
 * `initialize()` before world spawns (empty, but keep the call — it is the init seam; headless never
   calls it).
@@ -38,7 +38,7 @@ the GPU simulation and draw, the spawn path for other compute passes (ocean spra
 `ParticleEffect::setTransform` / `setVelocity` write only their own instance's slot, so they are
 **safe from the parallel entity pass** (one writer per instance) and stay lock-free.
 
-Everything else takes `m_effectMutex` ([System.ixx](../../../Code/Particle/Private/System.ixx)), because effect
+Everything else takes `m_effectMutex` (`Code/Particle/Private/System.ixx`), because effect
 create/destroy runs concurrently from parallel spawn jobs:
 
 | Path | Locking |
@@ -147,7 +147,7 @@ lighting, soft depth fade, and premultiplied blend with per-emitter `additivity`
 
 It is the `"Particles"` scene stage inside "Scene forward", AFTER the far-trees / cloud / fog apply stages and the
 beam cards, before the force fields (the stage table, `RendererState::buildSceneStages` in
-[RendererRecord.cpp](../../../Code/RendererVK/Private/RendererRecord.cpp)).
+`Code/RendererVK/Private/RendererRecord.cpp`).
 
 ### Lighting (`Lit true`)
 
@@ -215,7 +215,7 @@ no `WaterFloor` / `AboveWater` - those are the sea's surface), its first emitter
 
 A `ParticleEffectDesc` is a named set of `ParticleEmitterDesc`s — fire = flames + smoke + embers.
 `loadParticleEffect(path, ...)` parses the text asset; the **full grammar is documented at its declaration in
-[Effect.ixx](../../../Code/Particle/Private/Effect.ixx)**, every entry optional. Demos: `Assets/Effects/fire.pfx`,
+`Code/Particle/Private/Effect.ixx`**, every entry optional. Demos: `Assets/Effects/fire.pfx`,
 `rain.pfx`, `snow.pfx`, `dust.pfx`, `underwater.pfx`.
 
 Emitter fields group as:

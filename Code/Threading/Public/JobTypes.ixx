@@ -4,8 +4,6 @@ import Core;
 
 import :JobTypesState; // the state
 
-// The value types of the JobSystem's API (JobSystem.ixx). The state is in JobTypesState.ixx.
-
 // ---- Submit parameters ----
 
 // Required on every submit: the scheduler scopes the job with it. `name` must be a string literal.
@@ -25,18 +23,17 @@ export constexpr uint32 NumJobPriorities = 3;
 
 export enum EJobFlags : uint8
 {
-    // REQUIRED when the body waits on a counter it did not create: a non-fiber stack never runs it inline inside another job (deadlock). See
-    // "ForeignWait" in Threading CONTEXT.md.
+    // REQUIRED when the body waits on a counter it did not create, or a non-fiber stack can deadlock. See ForeignWait in CONTEXT.md.
     EJobFlag_ForeignWait = 4,
 };
 
-// Post-update jobs: kicked before present, joined in the next frame. Frame: joined first thing in the next frame. Sim: joined before the entity-change drains.
+// Frame joins first thing in the next frame; Sim joins before the entity-change drains.
 export enum class EPostUpdateBatch : uint8 { Frame, Sim, Count };
 
 // ---- Completion ----
 
-// Completion counter. A waiter may free it the moment it reads zero, so the zero transition never touches its memory after that (the invariants:
-// "JobCounter" in Threading CONTEXT.md). Must outlive every job signaling it and every wait on it; re-add() only after the previous batch's waits returned.
+// Completion counter. Must outlive every job signaling it and every wait on it; a waiter may free it once the wait returns.
+// re-add() only after the previous batch's waits returned. Invariants: JobCounter in CONTEXT.md.
 export class alignas(64) JobCounter final : public JobCounterState
 {
 public:
@@ -61,7 +58,7 @@ public:
     explicit JobCost(uint32 initialNsPerItem = 250) : JobCostState(initialNsPerItem) {}
 
     uint64 nsPerItem() const { return m_nsPerItem.load(oc::memory_order_relaxed); }
-    void addSample(uint64 totalNs, uint32 numItems); // the parallelFor runners feed it; a caller may feed its own measurements (World's update batches)
+    void addSample(uint64 totalNs, uint32 numItems); // a caller may feed its own measurements
 
     JobCost(const JobCost&) = delete;
     JobCost& operator=(const JobCost&) = delete;
@@ -71,13 +68,13 @@ public:
 
 export struct JobSystemDesc
 {
-    uint32 numWorkers = 0;                   // 0 = cores - 2 (main + the window thread), min 1; see "Worker sizing" in Threading CONTEXT.md
+    uint32 numWorkers = 0;                   // 0 = auto: cores - 2, min 1 (CONTEXT.md, Worker sizing)
     uint32 numFibers = 64;                   // max concurrently started-but-unfinished jobs (parked waits hold one)
     uint32 fiberStackCommit = 64 * 1024;
     uint32 fiberStackReserve = 512 * 1024;
-    uint32 jobPoolCapacity = 65536;          // ad-hoc jobs in flight (rounded up to a power of two): 8 MB of Jobs
-    uint32 queueCapacity = 65536;            // per priority class (rounded up to a power of two): a whole pool can sit in one ring
-    uint32 dequeCapacity = 4096;             // per worker (rounded up to a power of two)
+    uint32 jobPoolCapacity = 65536;          // ad-hoc jobs in flight (capacities round up to a power of two)
+    uint32 queueCapacity = 65536;            // per priority class
+    uint32 dequeCapacity = 4096;             // per worker
     uint32 postUpdateQueueCapacity = 1024;   // submitPostUpdate jobs awaiting the frame's kick
     uint32 parallelForTargetChunkNs = 25000; // auto-grain (JobCost overload) aims chunks at this duration
 };

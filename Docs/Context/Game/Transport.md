@@ -4,8 +4,8 @@ Goods as whole cells on cables (power cable, pipeline, conveyor): the node graph
 themselves - crossings, the derived networks, the cell occupancy hash (`m_cells`, `cellsFree`), what is walk-through, the arms and the
 bottleneck rings.
 
-**Code:** `Code/Game/Private/Transport.cpp` (`kickTransport`, `joinTransport`), `StructuresNetwork.cpp` (`rebuildNetworks`, `updateArms`),
-`StructuresPlacement.cpp` (`cellsFree`, `planCrossing`), `Structures.ixx`. Tweaks: "Game/Economy" ("Transport ...", "Cable / Pipeline /
+**Code:** `Code/Game/Private/Transport.cpp` (`kickTransport`, `joinTransport`), `Code/Game/Private/StructuresNetwork.cpp` (`rebuildNetworks`, `updateArms`),
+`Code/Game/Private/StructuresPlacement.cpp` (`cellsFree`, `planCrossing`), `Code/Game/Private/Structures.ixx`. Tweaks: "Game/Economy" ("Transport ...", "Cable / Pipeline /
 Conveyor ...", "Storage ...").
 
 **See also:** by default almost nothing rides a cable: light moves on beams ([BeamLight.md](BeamLight.md), "Beams") and the goods by
@@ -39,7 +39,7 @@ routing, and the consumer nearest the producer is served first (what a conveyor 
     2-cell segments). **The Base's shield is FREE** (no per-second draw, no pressure surcharge — only the enemy siege load drains it), so
     the Base is a pure storage building: it banks for the grid and self-generates a trickle.
 * **Tick**: fixed "Transport tick rate (Hz)" 10, staggered over "Transport spread (groups)" 4 so a big base's work lands on several
-  frames.
+  frames. Group g ticks at phase g / spread of the period; a late group re-arms one period from now, so a hitch never spirals.
 
 ### Per tick, on main (`kickTransport`)
 
@@ -48,7 +48,8 @@ Inject every due slot, then ONE job ("Transport tick"). Supply is capped at the 
 * A PRODUCER's taken cells simply come off its store at the join — the transport is that store's only drain, so no reservation and no
   visible dip.
 * STORAGE reserves, since the Base's siege load drains it meanwhile, refunded at the join.
-* Metered machines — turret shot energy / fire interval — meter their demand with a carry.
+* Metered machines — turret shot energy / fire interval — meter their demand with a carry. The meter accrues only with headroom and
+  allows at least one cell a tick, so a sub-cell rate still reaches one cell.
 
 ### The job
 
@@ -86,6 +87,7 @@ Scopes: `Transport inject` / `Transport apply` / `Transport join` (main), `Trans
 * Cells in the cables are real: a long run buffers `segments × its medium's cells per segment`, and a cut line keeps what it held (fills
   survive rebuilds by structure id, save as `Fill`, and mirror to clients by id — GCf, see [Sync.md](Sync.md): the fill plus the ~2 s
   throughput average as a fraction of the rate, so clients draw the same bottleneck rings and label numbers).
+* A self-generating storage (the Base) can overshoot its capacity by a trickle; the join clamps it.
 
 ## Physical cables
 

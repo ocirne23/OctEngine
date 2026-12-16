@@ -245,7 +245,8 @@ maxDistance)` → optional `RayHit` (`point`/`normal`/`distance`, via `ifexist R
 `rayCastDistance(...)` → float, `sendEvent(eventName)`, `sendEventTo(entity, eventName)`,
 `sendNetworkEvent(eventName)`, `networkEventSender()`, `setSun(direction, color, intensity)`,
 `spawnPointLight(position, range, color, intensity)`, `setGravity(gravity)`, `drawLine(from, to, color)`
-(this frame only). Members: `sunDirection`, `time` (seconds since startup), `camera` (→ read-only
+(this frame only). `networkEventSender()` is 0 for the server (server-stamped).
+Members: `sunDirection`, `time` (seconds since startup), `camera` (→ read-only
 `position`, `direction`, `up`, `right`, `fovDeg`, `nearPlane`, `farPlane`).
 
 ### math (ALL ANGLES IN DEGREES)
@@ -253,12 +254,14 @@ maxDistance)` → optional `RayHit` (`point`/`normal`/`distance`, via `ifexist R
 `lerp inverseLerp remap step smoothstep moveTowards`, `sin cos tan asin acos atan atan2 toRadians toDegrees`,
 `wrapAngle deltaAngle lerpAngle moveTowardsAngle`, `randomFloat randomInt randomUnitVector` (engine-side
 stream, hot-reload safe), `quatFromEuler(eulerDeg) quatFromAxisAngle(axis, angleDeg) quatIdentity()
-quatLookRotation(forward, up)`. Members: `pi`, `tau`, `epsilon`.
+quatLookRotation(forward, up)`. Members: `pi`, `tau`, `epsilon`. `mod` follows the dividend (fmod). `inverseLerp` returns 0
+for an empty range. `randomInt` is inclusive at both ends. `wrapAngle` returns [-180, 180].
 
 ### hud
 `setSlot(slot, label, count)`, `setSlotCount`, `clearSlot`, `selectSlot`, `setHotbarVisible`,
 `setBar(name, value, maxValue, color)`, `removeBar`, `setCounter(name, value, decimals, color)`,
-`removeCounter`, `clear()`; member `selectedSlot`. Slot keys fire the global "Hotbar Select" event.
+`removeCounter`, `clear()`; member `selectedSlot`. Slot keys fire the global "Hotbar Select" event. The hotbar draws and
+selects only while visible and some slot is assigned. `setBar` clamps `value` to 0..maxValue.
 
 ### Free functions
 `printf(format, ...)` (engine log), `isKeyDown(keyName)`.

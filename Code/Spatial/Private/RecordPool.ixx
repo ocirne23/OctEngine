@@ -22,10 +22,7 @@ enum ERecordFlag : uint8
     RecordFlag_NoSpawnGuard = 64, // registerEntry(spawnVisible = false)
 };
 
-// SoA storage for every registered entry, by handle slot: what a handle needs and a query test does not. Position, radius and
-// layer mask live only in the entry's CellBlock lane (before it is indexed, in its pending Index / Move op). Rows are VirtualArrays
-// (reserved up front, never move; read through the packed base pointers below), so acquire is lock-free: a tagged free stack, else
-// a bump of the high-water mark. release() at commit only.
+// SoA storage per handle slot. Position, radius and layer mask live only in the entry's CellBlock lane.
 class RecordPool final
 {
 public:
@@ -52,7 +49,7 @@ public:
         uint64 head = m_freeHead.load(oc::memory_order_acquire);
         while ((uint32)head != EMPTY)
         {
-            // A stale link (the slot was popped and pushed again meanwhile) fails the CAS: the tag moved.
+            // A stale link fails the CAS: the tag moved.
             const uint32 idx = (uint32)head;
             const uint64 popped = bumpTag(head) | oc::atomic_ref<uint32>(m_next[idx]).load(oc::memory_order_relaxed);
             if (m_freeHead.compare_exchange_weak(head, popped, oc::memory_order_acquire, oc::memory_order_acquire))
@@ -93,8 +90,7 @@ public:
     uint32 capacity() const { return m_count.load(oc::memory_order_acquire); }
     uint32 numAlive() const { return m_numAlive.load(oc::memory_order_relaxed); }
 
-    // The row base pointers, together in ONE cache line: a VirtualArray is ~640 B (most of it its commit-step table), so through the
-    // VirtualArrays themselves every row of an updateEntry / getPassMask was a different line. Set by initialize; a row never moves.
+    // Row base pointers, one cache line. Set by initialize; a row never moves.
     alignas(64) uint64* cellKey = nullptr; // current cell Morton key at `level`
     uint64* userData = nullptr;
     PassStamps* stamps = nullptr;          // stamp generation per pass (see SpatialStamp)

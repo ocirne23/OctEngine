@@ -101,9 +101,7 @@ bool ProceduralSceneData::initializeFromMesh(const MeshGeometryDesc& geometry, c
 	[[maybe_unused]] bool matOk = material.initialize("ProceduralMeshMaterial");
 	assert(matOk && "Failed to initialize ProceduralMaterialData");
 
-	// Only build textures when the caller supplies a color map. Otherwise the material keeps its default
-	// UINT32_MAX texture indices, so the renderer resolves it to the shared fallback diffuse/normal textures
-	// (no per-mesh texture upload). Texture 0 = diffuse (color map), texture 1 = flat normal.
+	// Textures only when a color map is supplied. Otherwise the indices stay UINT32_MAX (shared fallbacks, no upload).
 	if (colorRGBA && colorWidth > 0 && colorHeight > 0)
 	{
 		ProceduralTextureData& diffuseTex = m_textures.emplace_back();

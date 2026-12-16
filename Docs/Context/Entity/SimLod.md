@@ -6,7 +6,7 @@ How the World decides which entities are visited each frame and with which delta
 rate, throttled, dormant), the visible set, zones, the gates for force bubbles and buoyancy, parking a far unit's body and
 waking it, and the background selection job.
 
-**Code:** `Code/Entity/Private/World.cpp` + `WorldState.ixx`, API in `Code/Entity/Public/World.ixx`, settings in
+**Code:** `Code/Entity/Private/World.cpp` + `Code/Entity/Private/WorldState.ixx`, API in `Code/Entity/Public/World.ixx`, settings in
 `Code/Settings/Public/World.ixx`. Tweaks: "Game/Sim LOD", "Game/Sim LOD/Follows", "Game/Sim LOD/Stats".
 
 **See also:**
@@ -17,7 +17,7 @@ waking it, and the background selection job.
 
 ## The tweaks
 
-`SimLodConfig` = `Globals::settings.world.simLod` (`Settings.World`, Code/Settings/Public/World.ixx; the World holds a
+`SimLodConfig` = `Globals::settings.world.simLod` (`Settings.World`, `Code/Settings/Public/World.ixx`; the World holds a
 const reference). "Game/Sim LOD" tweaks — per-process performance tuning, neither Saved nor Synced.
 
 **Decided ENTIRELY in World.** The entity only sees its delta.
@@ -45,7 +45,7 @@ const reference). "Game/Sim LOD" tweaks — per-process performance tuning, neit
 `World::setSimLodFocus(points, count)` — at most `MaxSimLodFocus` 16 — every frame BEFORE `world.update`.
 `GameMatch::update` publishes every player capsule (own plus the server's client twins) plus greedy clusters of the
 friendly non-AI units (refreshed every 0.25 s, up to the cap), so an army fighting far from every player is not
-dormant; main.cpp publishes the camera in the plain testbed.
+dormant; `Code/App/main.cpp` publishes the camera in the plain testbed.
 
 **Zones.** `World::setSimLodZones(spheres, count)` — at most `MaxSimLodZones` 64, xyz center plus w radius — are
 spheres that stamp **tier 1 out to radius + `zoneMargin` and tier 2 over a further `zoneTier2Band`, never tier 0.**

@@ -5,8 +5,7 @@ import Core.glm;
 import :Emitter;
 import :ForceSystem;
 
-// The ForceEmitter handle: every call resolves the instance through Globals::forceSystem (a
-// generation-checked index - a stale handle reads as invalid) and touches only that instance.
+// Every call resolves the instance through Globals::forceSystem (generation-checked: a stale handle reads as invalid).
 
 ForceEmitter& ForceEmitter::operator=(ForceEmitter&& move) noexcept
 {
@@ -106,7 +105,7 @@ void ForceEmitter::setBubbleLight(bool lit)
 void ForceEmitter::setMergeable(bool mergeable)
 {
     if (ForceSystem::EmitterInstance* inst = Globals::forceSystem.resolveEmitter(m_handle))
-        inst->mergeable = mergeable; // a cleared flag makes the next merge pass drop it from its group
+        inst->mergeable = mergeable;
 }
 
 bool ForceEmitter::getMergeable() const
@@ -163,8 +162,6 @@ float ForceEmitter::getEquilibriumRadius() const
     const ForceSystem::EmitterInstance* inst = Globals::forceSystem.resolveEmitter(m_handle);
     if (!inst)
         return 0.0f;
-    // Same fold + gain the upload and the debug rings use; the distNorm cache is refreshed by
-    // every update(), so a same-frame focus/distribution setter is at most one frame stale.
     const float W = glm::clamp(inst->width, 0.05f, 4.0f);
     const float folded = inst->output * forceReferenceBudget() / (glm::max(inst->distNormE, 1e-6f) * W * W);
     const float centerDensity = folded * forceDistributionGain(0.5f, glm::clamp(inst->distribution, 0.0f, 1.0f));

@@ -60,8 +60,7 @@ void SnowSitePipeline::recordInvalidate(vk::CommandBuffer cmd, oc::span<const In
     bool first = true;
     for (const Invalidation& r : rects)
     {
-        // Clipped to the window the map holds (the caller drops the rectangles outside it): outside it a slot is another
-        // world position (toroidal), and what scrolls in later is traced fresh.
+        // Clipped to the held window: outside it a slot is another world position (toroidal).
         const glm::ivec2 lo = glm::max(r.min, m_origin);
         const glm::ivec2 size = glm::min(r.min + r.size, m_origin + res) - lo;
         if (size.x <= 0 || size.y <= 0 || r.bits == 0)
@@ -108,8 +107,7 @@ void SnowSitePipeline::buildLayout(ComputePipelineLayout& layout, uint32 maxText
     layout.pushConstantRanges.push_back(vk::PushConstantRange{ .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = m_block.size() });
 }
 
-// The two images, cleared to OPEN SKY (no top, everything passes) so a reader before the first trace sees no shelter,
-// then left in SHADER_READ_ONLY_OPTIMAL and handed to the TextureManager, which frees them.
+// The two images are cleared to open sky, then handed to the TextureManager, which frees them.
 void SnowSitePipeline::createImages()
 {
     using namespace RendererVKLayout;
@@ -203,8 +201,7 @@ void SnowSitePipeline::createImages()
     Globals::device.getDevice().updateDescriptorSets(1, &write, 0, nullptr);
 }
 
-// The window: SNOW_SITE_RES texels centred on the focus, its origin an integer lattice coord. A tick re-centres it and
-// traces what scrolled in plus one row slice; an activation (or a jump past the window) traces it all.
+// The window: SNOW_SITE_RES texels centred on the focus. A tick re-centres it and traces what scrolled in plus one slice.
 SnowSitePipeline::Tick SnowSitePipeline::advance(bool wanted, float realDeltaSec, const glm::vec3& focus)
 {
     using namespace RendererVKLayout;
@@ -268,8 +265,7 @@ void SnowSitePipeline::reloadShaders()
         printf("SnowSitePipeline: shader reload failed, keeping previous pipeline\n");
 }
 
-// The bindless array (the alpha test): new sets with the grown count, then every live view; afterwards slots arrive one at
-// a time through updateTextureDescriptor.
+// The bindless array: new sets with the grown count, then every live view.
 void SnowSitePipeline::resizeTextureDescriptors(uint32 count)
 {
     if (!m_built)
@@ -320,8 +316,7 @@ void SnowSitePipeline::updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, 
     Globals::device.getDevice().updateDescriptorSets(1, &write, 0, nullptr);
 }
 
-// Read-only <-> GENERAL, keeping the contents (the window is only partly rewritten). Into GENERAL: after every earlier
-// sampled read on the queue (the last frame's readers); back: before every later one.
+// Read-only <-> GENERAL, keeping the contents. Into GENERAL: after every earlier sampled read on the queue.
 void SnowSitePipeline::transition(vk::CommandBuffer cmd, bool toWrite)
 {
     const vk::ImageLayout read = vk::ImageLayout::eShaderReadOnlyOptimal;

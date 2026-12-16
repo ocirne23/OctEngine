@@ -4,7 +4,7 @@ How light (energy) moves between buildings with no cable: Mirrors and Hearths be
 hubs level among each other and feed the emitters, turrets and wards. Links, ranges, rates, the light balance, the beams' look, the
 "No light store in reach" badges, and the fields that sleep by day.
 
-**Code:** `Code/Game/Private/Light.cpp` (`rebuildLightLinks`, `tickLight`, `levelLightNet`, `drawLightLinks`), `Structures.ixx`.
+**Code:** `Code/Game/Private/Light.cpp` (`rebuildLightLinks`, `tickLight`, `levelLightNet`, `drawLightLinks`), `Code/Game/Private/Structures.ixx`.
 Tweaks: "Game/Light"; "Sleeping field alpha" in "Game/Structures"; the stores and draws in "Game/Economy".
 
 **See also:** [Economy.md](Economy.md) (what uses light, buffers), [Transport.md](Transport.md) (the cable flow that runs with "Beams"

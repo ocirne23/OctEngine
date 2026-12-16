@@ -19,8 +19,6 @@ public:
 private:
 	oc::vector<EntityChange> m_changes; // enable-toggles: main-thread work, drained via UI::takeEntityChanges
 
-	// The script's exposed ScriptData fields, edited LIVE (never serialized -- the .pre holds the initial value,
-	// authored in the Entity Editor). Reads the layout from the loaded module's field table, so it shows nothing
-	// until the script has compiled.
+	// Exposed ScriptData fields, edited live (see the .cpp).
 	void drawScriptDataFields(ScriptComponent& script);
 };

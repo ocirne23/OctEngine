@@ -11,16 +11,12 @@ import Core.Rect;
 import Settings.Tweaks;
 
 import :MainMenu;
-import :TweakPanel; // drawTweakVar - the settings page draws the same widget rows
+import :TweakPanel;
 
 namespace
 {
-	// ---- The lobby's world-preview texture: ONE ImGui-managed texture (ImTextureData), uploaded like the font atlas - no renderer API ----
-	// A NAMESPACE-SCOPE plain global, deliberately NOT a MainMenu member: ImGui_ImplVulkan_Shutdown
-	// (the renderer's dtor) walks ImGui::GetPlatformIO().Textures and destroys every entry with
-	// RefCount 1, so the object must still exist then - and UI (XCU9) is the first engine global to
-	// go, while a plain global destructs after every numbered section, the renderer's included.
-	// The wrapper frees only the CPU pixels, after the backend has released the GPU side.
+	// ---- The lobby's world-preview texture ----
+	// Namespace scope on purpose: the renderer's ImGui shutdown walks the texture list after UI is destroyed.
 	struct PreviewTexture
 	{
 		ImTextureData data;
@@ -29,10 +25,6 @@ namespace
 	PreviewTexture g_previewTexture;
 
 	// ---- Settings curation ----
-	// The settings page is BUILT FROM THE TWEAK REGISTRY: each section lists top-level category
-	// prefixes (a prefix pulls the whole subtree - "Ocean" includes "Ocean/Waves"), and dev-only
-	// branches are filtered below. A tweak that is not registered yet (e.g. Game/* before a game
-	// mode started) simply does not appear.
 	struct SettingsSection
 	{
 		const char* name;
@@ -57,7 +49,7 @@ namespace
 
 	bool matchesPrefix(oc::string_view category, oc::string_view prefix)
 	{
-		// "Fog" matches "Fog" and "Fog/Quality"; "RT" never matches "RTAO"
+		// "Fog" matches "Fog/Quality"; "RT" never matches "RTAO"
 		if (!oc::startsWith(category, prefix))
 			return false;
 		return category.size() == prefix.size() || category[prefix.size()] == '/';
@@ -65,8 +57,7 @@ namespace
 
 	bool varExcluded(const TweakVar& var)
 	{
-		// Dev-only branches that never belong in a game settings menu; matched anywhere in the
-		// category path ("Force/Debug", "Terrain/V3", the testbed's "Force/Emitter", ...).
+		// Dev-only branches, matched anywhere in the category path.
 		constexpr oc::string_view c_excluded[] = { "Debug", "Stress", "Stats", "Cheats", "Emitter", "V3" };
 		for (const oc::string_view bad : c_excluded)
 			if (var.category.find(bad) != oc::string_view::npos)
@@ -100,7 +91,6 @@ void MainMenu::render(const Rect& fullRect, oc::vector<const TweakVar*>& deferre
 	if (vpSize.x <= 0 || vpSize.y <= 0)
 		return;
 
-	// dim the world behind the menu
 	ImGui::GetBackgroundDrawList()->AddRectFilled(
 		ImVec2((float)fullRect.min.x, (float)fullRect.min.y),
 		ImVec2((float)fullRect.max.x, (float)fullRect.max.y),
@@ -115,7 +105,6 @@ void MainMenu::render(const Rect& fullRect, oc::vector<const TweakVar*>& deferre
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 20.0f));
 	if (m_lobbyOpen)
 	{
-		// The local lobby adds the world column (the preview map) on the right; height fits content.
 		ImGui::SetNextWindowSize(ImVec2(m_lobbyView.local ? 1080.0f : 520.0f, 0.0f), ImGuiCond_Always);
 		if (ImGui::Begin("##MainMenuLobby", nullptr, flags))
 			renderLobby();
@@ -131,7 +120,7 @@ void MainMenu::render(const Rect& fullRect, oc::vector<const TweakVar*>& deferre
 	}
 	else
 	{
-		ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Always); // height fits content
+		ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Always);
 		if (ImGui::Begin("##MainMenu", nullptr, flags))
 			renderMain();
 		ImGui::End();
@@ -139,14 +128,8 @@ void MainMenu::render(const Rect& fullRect, oc::vector<const TweakVar*>& deferre
 	ImGui::PopStyleVar(2);
 }
 
-// The Esc overlay: a fullscreen click-blocking DIM window (a background-draw-list rect would sit
-// UNDER the docked panels, a foreground one OVER the buttons - a window layers correctly), then
-// the button window on top of it. Both are FOCUSED ONLY ON THE OPENING FRAME (dim first, buttons
-// last, so the pair lands above the editor panels with the buttons in front): a per-frame
-// SetNextWindowFocus re-runs ImGui's focus change every Begin, and that CLEARS THE ACTIVE WIDGET
-// each time - a button press never survived to its release, so clicks did nothing. Afterwards the
-// display order is stable on its own: the dim blocks clicks from reaching the panels, and its
-// NoBringToFrontOnFocus keeps a click on the dim itself from raising it over the buttons.
+// Esc overlay: a click-blocking dim window, then the button window. Both are focused only on the opening frame:
+// a per-frame SetNextWindowFocus clears the active widget, so a button press never reaches its release.
 void MainMenu::renderEscape(EEscapeLayout layout)
 {
 	const bool focusThisFrame = m_escapeFocusPending;
@@ -189,13 +172,12 @@ void MainMenu::renderEscape(EEscapeLayout layout)
 		if (ImGui::Button("Resume", buttonSize))
 			m_escapeAction = EscapeMenuAction::Resume;
 		if (m_escapeOffersPause && !m_gamePaused && ImGui::Button("Pause game", buttonSize))
-			m_escapeAction = EscapeMenuAction::Pause; // shared: every player sees the paused box
+			m_escapeAction = EscapeMenuAction::Pause;
 		if (layout != EEscapeLayout::Lobby)
 		{
 			ImGui::Spacing();
 			ImGui::Checkbox("Debug panels", layout == EEscapeLayout::Game ? &m_debugPanels : &m_editorPanels);
-			// The Profiler panel's Pause button without the panel: freezes the profiler's rings +
-			// frame marks (Profiler::setPaused); the panel adopts the state when it next shows.
+			// Freezes the profiler rings and frame marks; the Profiler panel adopts the state when shown.
 			bool profilerPaused = Globals::profiler.isPaused();
 			if (ImGui::Checkbox("Pause profiler", &profilerPaused))
 				Globals::profiler.setPaused(profilerPaused);
@@ -214,9 +196,7 @@ void MainMenu::renderPausedBox()
 {
 	if (!m_gamePaused)
 		return;
-	// The SHARED pause: a small centered box over everything (under the escape menu when both
-	// are up), with the one button any player may press. It never dims the screen - the game
-	// view stays readable while everyone waits.
+	// Shared pause box. Unlike the escape menu, it does not dim the screen.
 	const ImGuiViewport* viewport = ImGui::GetMainViewport();
 	const ImVec2 center(viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + viewport->Size.y * 0.35f);
 	ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -269,12 +249,9 @@ void MainMenu::renderMain()
 	const ImVec2 buttonSize(width, 42.0f);
 	if (ImGui::Button("Play co-op (PvE)", buttonSize))
 		start(MainMenuAction::EType::StartCoop);
-	//if (ImGui::Button("Play PvP", buttonSize))
-	//	start(MainMenuAction::EType::StartPvp);
 	if (ImGui::Button("Sandbox (engine testbed)", buttonSize))
 		start(MainMenuAction::EType::StartSandbox);
-	// LOAD SCENARIO: offline co-op with a saved game loaded (--game --coop --scenario <path>; the load waits for the Base
-	// site). The multiplayer fields below do not apply to it.
+	// Offline co-op from a saved game. The multiplayer fields below do not apply.
 	if (ImGui::Button("Load scenario (co-op)", buttonSize))
 	{
 		m_status.clear();
@@ -291,7 +268,7 @@ void MainMenu::renderMain()
 	if (m_host)
 	{
 		ImGui::TextUnformatted("Other players connect to:");
-		// read-only InputText so the address is selectable
+		// Read-only, so the address can be selected.
 		char endpoint[64];
 		snprintf(endpoint, sizeof(endpoint), "%s", m_hostEndpoint.c_str());
 		ImGui::SetNextItemWidth(-FLT_MIN);
@@ -331,12 +308,11 @@ void MainMenu::renderLobby()
 		centeredText("Connecting to server...");
 		ImGui::Spacing();
 		if (ImGui::Button("Leave", ImVec2(ImGui::GetContentRegionAvail().x, 38.0f)))
-			m_lobbyAction.type = LobbyAction::EType::Leave; // the way out of a dead address
+			m_lobbyAction.type = LobbyAction::EType::Leave;
 		return;
 	}
 
-	// Local: two columns - the match settings and buttons left, the world block (seed + preview map)
-	// right. Everything below reads its width from the cell, so the column is transparent to it.
+	// Local lobby: match settings and buttons left, the world block right.
 	const bool twoColumns = m_lobbyView.local
 		&& ImGui::BeginTable("##lobbyColumns", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV);
 	if (twoColumns)
@@ -360,7 +336,7 @@ void MainMenu::renderLobby()
 	}
 
 	const float width = ImGui::GetContentRegionAvail().x;
-	if (!m_lobbyView.coop) // (co-op has no map settings: its map is the procedural terrain)
+	if (!m_lobbyView.coop)
 	{
 		ImGui::SeparatorText("Match");
 		const int mapCount = (int)m_lobbyView.pvpMapNames.size();
@@ -368,7 +344,6 @@ void MainMenu::renderLobby()
 		const char* mapName = mapCount > 0 ? m_lobbyView.pvpMapNames[mapIdx] : "?";
 		if (m_lobbyView.hosting)
 		{
-			// The arena pick: a combo, applied at once (one broadcast per pick).
 			ImGui::SetNextItemWidth(-FLT_MIN);
 			if (ImGui::BeginCombo("##lobbyPvpMap", mapName))
 			{
@@ -381,7 +356,7 @@ void MainMenu::renderLobby()
 				ImGui::EndCombo();
 			}
 			ImGui::TextDisabled("Map");
-			// Same commit-on-release pattern as the map widgets: one broadcast per edit.
+			// Commit on release: one broadcast per edit.
 			if (!m_teamsEditActive)
 				m_teamsEdit = m_lobbyView.numTeams;
 			ImGui::SetNextItemWidth(-FLT_MIN);
@@ -408,7 +383,7 @@ void MainMenu::renderLobby()
 	for (const LobbyView::Player& player : m_lobbyView.players)
 	{
 		if (m_lobbyView.local)
-			break; // one player, no ready check: nothing to list
+			break;
 		char name[48];
 		snprintf(name, sizeof(name), "%s %u%s", player.clientId == 0 ? "Host" : "Player",
 			player.clientId, player.isSelf ? "  (you)" : "");
@@ -420,9 +395,7 @@ void MainMenu::renderLobby()
 			snprintf(team, sizeof(team), "Team %d", (int)player.team + 1);
 			if (player.isSelf)
 			{
-				// Only OUR row is a picker; the host's count bounds it. The pick reaches the
-				// server as an LbT request (or applies at once on the host) and the LbS echo
-				// moves the row - the same round trip the Ready toggle takes.
+				// Only our own row is a picker. The host's team count bounds it.
 				ImGui::SetNextItemWidth(110.0f);
 				char comboId[32];
 				snprintf(comboId, sizeof(comboId), "##lobbyTeam%u", player.clientId);
@@ -474,8 +447,7 @@ void MainMenu::renderLobby()
 	const ImVec2 buttonSize(width, 38.0f);
 	if (m_lobbyView.local)
 	{
-		// No ready check offline. A seeded world holds Start until its chunks are in (the world
-		// column shows the bar); an unseeded lobby starts on the flat default at once.
+		// No ready check offline. A seeded world holds Start until its tiles are in.
 		const bool worldBusy = m_lobbyView.world.seeded && !m_lobbyView.world.seededSettled;
 		ImGui::BeginDisabled(worldBusy);
 		if (ImGui::Button("Start", buttonSize))
@@ -515,11 +487,8 @@ void MainMenu::uploadPreviewImage(const LobbyPreviewImage& image)
 	ImTextureData& tex = g_previewTexture.data;
 	if (tex.Pixels == nullptr)
 	{
-		// First image: create the texture and REGISTER it as a user texture. ImGui rebuilds
-		// PlatformIO.Textures at every Render (atlas textures + the registered user list), so a plain
-		// push into that vector is gone before main services it; a registered texture is appended
-		// every frame, which is what gets it created, updated and destroyed at shutdown.
-		// RefCount 1 = "one context uses it", which is what the backend's shutdown destroys.
+		// Register as a user texture: ImGui rebuilds PlatformIO.Textures every Render, so a plain push is lost.
+		// RefCount 1: the backend's shutdown destroys it.
 		tex.Create(ImTextureFormat_RGBA32, (int)image.width, (int)image.height);
 		tex.RefCount = 1;
 		tex.UseColors = true;
@@ -527,11 +496,10 @@ void MainMenu::uploadPreviewImage(const LobbyPreviewImage& image)
 		ImGui::RegisterUserTexture(&tex);
 	}
 	else if (tex.Width != (int)image.width || tex.Height != (int)image.height)
-		return; // fixed-size by construction (TerrainPreview::c_resolution); never resized live
+		return; // fixed size (TerrainPreview::c_resolution)
 	memcpy(tex.GetPixels(), image.rgba.data(), (size_t)image.width * image.height * 4);
 	if (tex.Status == ImTextureStatus_OK || tex.Status == ImTextureStatus_WantUpdates)
 	{
-		// A create uploads the whole buffer anyway; an existing texture gets one full-rect update.
 		ImTextureRect rect;
 		rect.x = 0;
 		rect.y = 0;
@@ -560,7 +528,7 @@ void MainMenu::renderLobbyWorld()
 	ImGui::SetNextItemWidth(width - 270.0f);
 	ImGui::InputInt("##terrainSeed", &m_terrainSeedEdit, 0, 0);
 	ImGui::SameLine();
-	if (ImGui::Button("Random##terrainSeed", ImVec2(76.0f, 0.0f))) // the co-op map block has its own "Random"
+	if (ImGui::Button("Random##terrainSeed", ImVec2(76.0f, 0.0f)))
 		m_terrainSeedEdit = (int)((uint64)(ImGui::GetTime() * 1e6) % 16000000u);
 	ImGui::SameLine();
 	ImGui::BeginDisabled(previewBusy);
@@ -581,16 +549,12 @@ void MainMenu::renderLobbyWorld()
 	const ImVec2 mapMin = ImGui::GetCursorScreenPos();
 	const ImVec2 mapMax(mapMin.x + mapSize, mapMin.y + mapSize);
 	ImDrawList* draw = ImGui::GetWindowDrawList();
-	// Draw the image only once the backend has CREATED the texture (Status OK, a real id): a draw
-	// command recorded against a WantCreate texture binds a null descriptor set. The create lands
-	// on main at the top of the next frame, so the map shows one pass after its first upload.
+	// Draw only once the texture is created: a draw recorded against WantCreate binds a null descriptor set.
 	const bool haveMap = world.image && m_previewUploadedGeneration == world.image->generation
 		&& g_previewTexture.data.Status == ImTextureStatus_OK && g_previewTexture.data.TexID != 0;
 	if (haveMap)
 	{
-		// The view: a zoom-in window of the map (uv0..uv1), centred on m_mapCenter. Everything below
-		// maps between MAP space (0..1 over the whole image - the picks, the seeded square) and
-		// SCREEN space through that window, so the overlays follow the zoom.
+		// Zoom window (uv0..uv1) on m_mapCenter. Map space (0..1 over the whole image) maps to screen through it.
 		m_mapZoom = glm::clamp(m_mapZoom, 1.0f, 32.0f);
 		const auto clampCenter = [&]()
 		{
@@ -598,7 +562,7 @@ void MainMenu::renderLobbyWorld()
 			m_mapCenter = glm::clamp(m_mapCenter, glm::vec2(half), glm::vec2(1.0f - half));
 		};
 		clampCenter();
-		const float span = 1.0f / m_mapZoom; // map units visible across the image
+		const float span = 1.0f / m_mapZoom;
 		const ImVec2 uv0(m_mapCenter.x - span * 0.5f, m_mapCenter.y - span * 0.5f);
 		const ImVec2 uv1(m_mapCenter.x + span * 0.5f, m_mapCenter.y + span * 0.5f);
 		const auto toMap = [&](ImVec2 s) { return glm::vec2(uv0.x + (s.x - mapMin.x) / mapSize * span, uv0.y + (s.y - mapMin.y) / mapSize * span); };
@@ -609,7 +573,6 @@ void MainMenu::renderLobbyWorld()
 		const ImGuiIO& io = ImGui::GetIO();
 		const ImVec2 mouse = ImGui::GetMousePos();
 
-		// Wheel: zoom about the cursor (the map point under it stays put).
 		if (hovered && io.MouseWheel != 0.0f)
 		{
 			const glm::vec2 anchor = toMap(mouse);
@@ -619,7 +582,6 @@ void MainMenu::renderLobbyWorld()
 			m_mapZoom = newZoom;
 			clampCenter();
 		}
-		// Left button: a drag pans, a release without a drag picks. Double-click resets the view.
 		if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
 			m_mapPressed = true;
@@ -649,7 +611,7 @@ void MainMenu::renderLobbyWorld()
 			m_mapCenter = glm::vec2(0.5f);
 		}
 
-		draw->PushClipRect(mapMin, mapMax, true); // overlays clip to the visible window of the map
+		draw->PushClipRect(mapMin, mapMax, true);
 		const auto marker = [&](glm::vec2 pick, ImU32 colour, float radius)
 		{
 			const ImVec2 c = toScreen(pick);
@@ -659,7 +621,7 @@ void MainMenu::renderLobbyWorld()
 		};
 		if (world.seeded && world.seededAreaValid)
 		{
-			// The generated tiles' footprint (tile-aligned, so a little larger than the picked size).
+			// Generated tiles' footprint (tile-aligned).
 			const ImU32 area = ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 0.63f, 0.16f, 0.9f));
 			const ImVec2 a = toScreen(world.seededAreaMin);
 			const ImVec2 b = toScreen(world.seededAreaMax);
@@ -667,7 +629,7 @@ void MainMenu::renderLobbyWorld()
 			draw->AddRect(a, b, area, 0.0f, 0, 2.0f);
 		}
 		if (world.seeded)
-			marker(world.seededPick, ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 0.63f, 0.16f, 1.0f)), 9.0f); // where the world is built
+			marker(world.seededPick, ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 0.63f, 0.16f, 1.0f)), 9.0f);
 		if (m_previewPicked)
 			marker(m_previewPick, ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, 0.9f)), 7.0f);
 		draw->PopClipRect();
@@ -705,9 +667,7 @@ void MainMenu::renderLobbyWorld()
 
 	// ---- Seed world ----
 	ImGui::SeparatorText("Seed world");
-	// The playable area: how much terrain the seeding generates tiles for (and the streamer's ring
-	// is sized to). The caption estimates the tile count from the preview's tile size, so the cost
-	// of a pick is visible before pressing the button.
+	// Playable area: the terrain tiles the seeding generates. The caption estimates the cost before the button is pressed.
 	static constexpr float c_areaSizes[] = { 512.0f, 1024.0f, 2048.0f, 4096.0f, 8192.0f };
 	static constexpr const char* c_areaLabels[] = { "512 m", "1 km", "2 km", "4 km", "8 km" };
 	m_areaSizeIdx = glm::clamp(m_areaSizeIdx, 0, 4);
@@ -771,7 +731,6 @@ void MainMenu::renderSettings(oc::vector<const TweakVar*>& deferredCallbacks)
 	ImGui::SetWindowFontScale(1.0f);
 	ImGui::Separator();
 
-	// left: section list
 	ImGui::BeginChild("##sections", ImVec2(150.0f, 0.0f), ImGuiChildFlags_None);
 	for (int i = 0; i < (int)(sizeof(c_sections) / sizeof(c_sections[0])); ++i)
 		if (ImGui::Selectable(c_sections[i].name, i == m_settingsSection))
@@ -779,7 +738,7 @@ void MainMenu::renderSettings(oc::vector<const TweakVar*>& deferredCallbacks)
 	ImGui::EndChild();
 	ImGui::SameLine();
 
-	// right: every registered tweak the section's category prefixes pull in, grouped by category
+	// Every registered tweak under the section's prefixes, grouped by category.
 	ImGui::BeginChild("##vars", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 	const SettingsSection& section = c_sections[m_settingsSection];
 	const oc::vector<TweakVar>& vars = TweakRegistry::get().vars();

@@ -151,7 +151,7 @@ bool Texture::initialize(const char* filePath, bool generateMips, bool sRGB)
 
     if (extension == ".dds")
     {
-        // Texture loads run on the streaming/loader threads; the assert catches a main-thread slip.
+        // Loader threads: the assert catches a main-thread slip.
         FileReader file; // on disk or in a mounted .dat pack
         if (!file.open(filePath))
         {
@@ -160,8 +160,7 @@ bool Texture::initialize(const char* filePath, bool generateMips, bool sRGB)
         }
         const size_t size = (size_t)file.size();
 
-        // Header first: it lays out the whole mip chain, so the pixel read below can be narrowed to
-        // just the mips this image will actually contain.
+        // Header first: the pixel read covers only the mips this image holds.
         const size_t headerSize = oc::min(size, sizeof(dds::Header));
         fileData.resize(headerSize);
         if (!file.read(0, fileData.data(), headerSize))
@@ -183,8 +182,7 @@ bool Texture::initialize(const char* filePath, bool generateMips, bool sRGB)
         if (format == vk::Format::eUndefined)
             return false;
 
-        // Plain 2D textures with a mip chain qualify for mip streaming: capture where each mip lives in
-        // the file so the TextureStreamer can re-read arbitrary mip ranges later.
+        // Mipped 2D textures stream: record where each mip lives in the file.
         if (numMipLevels > 1 && !header.is_cubemap() && !header.is_1d() && !header.is_3d() && header.array_size() == 1)
         {
             m_pStreamingMeta = oc::make_unique<StreamedTextureMeta>();
@@ -204,8 +202,7 @@ bool Texture::initialize(const char* filePath, bool generateMips, bool sRGB)
             }
         }
 
-        // Tail-only initial load: upload just the always-resident low-res tail and let the
-        // TextureStreamer bring higher mips in by priority. Unstreamable textures load everything.
+        // Tail-only initial load; the TextureStreamer brings higher mips in by priority.
         uint32 firstMip = 0;
         if (m_pStreamingMeta && Globals::textureStreamer.isStreamingEnabled())
         {
@@ -236,18 +233,6 @@ bool Texture::initialize(const char* filePath, bool generateMips, bool sRGB)
     else
     {
         assert(false && "reimplement non dds loading");
-        /*
-        oc::unique_ptr<uint8, void(*)(uint8*)> pData(
-            stbi_load(pFilePath, (int*)&m_width, (int*)&m_height, (int*)&m_numChannels, 4),
-            [](uint8* p) { if (p) stbi_image_free(p); });
-
-        const vk::DeviceSize imageSize = m_width * m_height * 4;
-        if (!pData)
-        {
-            assert(false && "Failed to load image");
-            return false;
-        }
-        */
     }
 
 	// A streamed source's mip layout must stay exactly the file's: never synthesize a chain from it
@@ -369,10 +354,7 @@ bool Texture::initialize(uint32 width, uint32 height, vk::Format format, const o
 	m_width = width;
 	m_height = height;
 	m_format = format;
-    // Only synthesize a full mip chain when generating from a single source level (the blit path below).
-    // When the source already carries its own mips (e.g. DDS), use them as-is so the image's mipLevels and
-    // the upload loop stay in lockstep - otherwise the loop reads past imageDataMips and upper levels of the
-    // image are left undefined.
+    // Synthesize a mip chain only from a single source level. A source with its own mips (DDS) keeps them: mipLevels and the upload loop must agree.
     const bool generateFromSingle = generateMips && imageDataMips.size() == 1;
     m_numMipLevels = generateFromSingle ? (uint32)(std::floor(std::log2(oc::max(width, height)))) + 1 : (uint32)imageDataMips.size();
 
@@ -411,8 +393,7 @@ bool Texture::initialize(uint32 width, uint32 height, vk::Format format, const o
             .layerCount = imageCreateInfo.arrayLayers
         }
     };
-    // A one-channel MASK: its channel reads as alpha too (and as G and B), so every alpha reader takes it as any texture's.
-    // A two-channel one keeps its own green (a second value beside the mask).
+    // A one-channel mask reads as alpha too. A two-channel one keeps its own green.
     if (redAsAlpha)
     {
         const bool twoChannel = format == vk::Format::eBc5UnormBlock || format == vk::Format::eR8G8Unorm;

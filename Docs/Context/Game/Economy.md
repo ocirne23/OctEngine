@@ -3,8 +3,8 @@
 What the base-building economy is made of: where a team may build (the player-placed Beacon and its circle), the population of
 workers that production runs on, food and who eats it, the buffers of the buildings, and the HUD's status panel.
 
-**Code:** `Code/Game/Private/StructuresEconomy.cpp` (`tickProduction`, `updateStaffing`), `StructuresPlacement.cpp` (`baseFit`,
-`stockBase`), `Structures.ixx`, `StructureTypes.ixx`, `Match.cpp` (`updateHud`). Tweaks: "Game/Economy", "Game/Population",
+**Code:** `Code/Game/Private/StructuresEconomy.cpp` (`tickProduction`, `updateStaffing`), `Code/Game/Private/StructuresPlacement.cpp` (`baseFit`,
+`stockBase`), `Code/Game/Private/Structures.ixx`, `Code/Game/Private/StructureTypes.ixx`, `Code/Game/Private/Match.cpp` (`updateHud`). Tweaks: "Game/Economy", "Game/Population",
 "Game/Construction" (`Code/Settings/Private/Game.cpp`).
 
 ## The economy docs: to change X, read Y
@@ -136,7 +136,8 @@ before the alarm: "The urgent needs" in [Carriers.md](Carriers.md).
 * The lumberyard (fuel), the quarry (minerals) and the farm (food): "Harvest building store" 100.
 * The consumers: "Internal buffer" 30.
 * The shield emitters hold deeper stores: "Emitter buffer" 50, "Bastion buffer" 150 (the emitter restart charge clamps to each).
-* "Generator buffer" 30, "Generator fuel tank" 30, "Battery capacity" 1500.
+* "Generator buffer" 30, "Generator fuel tank" 30, "Battery capacity" 1500. A generator burns its tank only while its buffer has room
+  (a full buffer is export-limited, so it burns nothing).
 * **A barracks holds no light and no minerals: its FOOD capacity is the selected unit's cost** and that store is the build bar
   (Who uses food, above).
 

@@ -3,10 +3,8 @@ export module Animation:Skeleton;
 import Core;
 import Core.glm;
 
-// A flattened bone/joint hierarchy for skeletal animation. Bones are stored parent-before-child so a
-// single forward pass can compose global transforms (a child's parent is always already computed). Every
-// node of the source hierarchy becomes a bone here (intermediate non-skinning nodes included) so the
-// transform chain stays intact; nodes that are not actual skin bones simply keep an identity inverseBind.
+// Flattened bone hierarchy, parent-before-child. Every source node is a bone, so transform chains stay intact.
+// Non-skin nodes keep an identity inverseBind.
 export struct Skeleton
 {
     oc::vector<oc::string> boneNames;                   // parent-before-child order

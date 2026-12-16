@@ -35,7 +35,7 @@ void VRFreeFlyCameraController::update(double deltaTime)
     const glm::vec3 forward = headWorld * glm::vec3(0.0f, 0.0f, -1.0f);
     const glm::vec3 right = headWorld * glm::vec3(1.0f, 0.0f, 0.0f);
 
-	m_position += (right * deadzone(move.x) + forward * deadzone(move.y)) * m_moveSpeed * dt; // move in head-relative directions
+	m_position += (right * deadzone(move.x) + forward * deadzone(move.y)) * m_moveSpeed * dt;
 
     const float vdz2 = m_verticalDeadzone * m_verticalDeadzone;
     const float vertical = (rightStick.y * rightStick.y < vdz2) ? 0.0f : rightStick.y;

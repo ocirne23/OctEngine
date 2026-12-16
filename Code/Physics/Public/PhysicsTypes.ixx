@@ -4,14 +4,12 @@ import Core;
 import Core.glm;
 import Core.Transform;
 
-export class PhysicsWorld; // declared before the handles' friend lines
+export class PhysicsWorld;
 
 // ---- Layers ----
 
-// Named collision layers. A name maps to one of 64 category bits, allocated on first use;
-// "Default" is bit 0 (the categoryBits/maskBits defaults below). Two shapes collide when each one's
-// mask contains the other's category (unless a non-zero matching groupIndex overrides: negative =
-// never collide, positive = always).
+// Named collision layers: each name maps to one of 64 category bits, allocated on first use. "Default" is bit 0.
+// Two shapes collide when each one's mask contains the other's category (a non-zero matching groupIndex overrides).
 export namespace PhysicsLayers
 {
     uint64 bit(oc::string_view name);
@@ -20,8 +18,7 @@ export namespace PhysicsLayers
 
 // ---- Handles ----
 
-// A shared triangle-mesh collision BVH (box3d b3MeshData). Mesh shapes reference it, so it must
-// outlive every body using it. Movable RAII, like PhysicsBody.
+// A shared triangle-mesh collision BVH (box3d b3MeshData). Must outlive every body using it.
 export class PhysicsMesh final
 {
 public:
@@ -43,8 +40,7 @@ private:
     uint64 m_data = 0; // b3MeshData*
 };
 
-// RAII handle to a joint. Destroying an attached body destroys the joint too, so the handle
-// validates before destroying.
+// RAII handle to a joint. Destroying an attached body also removes the joint, so the handle validates before destroying.
 export class PhysicsJoint final
 {
 public:
@@ -82,8 +78,8 @@ export enum class EPhysicsShapeType : uint8
     Box,
     Sphere,
     Capsule,
-    Hull, // convex hull reduced from a point cloud (hullPoints)
-    Mesh, // triangle-mesh BVH (mesh), static bodies only
+    Hull,
+    Mesh, // static bodies only
 };
 
 export struct PhysicsShape
@@ -100,7 +96,7 @@ export struct PhysicsShape
     uint64 maskBits = PhysicsLayers::All;    // the layers this shape collides with
     int groupIndex = 0;                      // box3d collision group override, 0 = none
 
-    oc::vector<glm::vec3> hullPoints;       // Hull: point cloud, reduced to a convex hull at body creation
+    oc::vector<glm::vec3> hullPoints;       // Hull: point cloud, reduced to a convex hull at creation
     int maxHullVertices = 32;                // Hull: vertex budget for the reduction (clamped to [4, 64])
     const PhysicsMesh* mesh = nullptr;       // Mesh: shared triangle BVH, must outlive the body
 
@@ -114,11 +110,10 @@ export struct PhysicsBodyDesc
     Transform transform;                          // world placement; transform.scale is baked into the shape dimensions
     glm::vec3 linearVelocity = glm::vec3(0.0f);
     void* userData = nullptr;                     // reported back through ContactEvent (the engine stores Entity* here)
-    bool lockRotation = false;                    // solver-level lock on all angular axes: the body never rotates
-                                                  // (upright character capsules); contacts apply no torque
+    bool lockRotation = false;                    // solver-level lock on all angular axes (upright characters). No torque from contacts.
 };
 
-// ---- The body-command queue (PhysicsWorld::queueBodyCommand, spelled PhysicsWorld::EBodyCommand) ----
+// ---- The body-command queue ----
 
 // `a` is the velocity/impulse/force/torque, `b` the world-space point for the AtPoint variants.
 export enum class EPhysicsBodyCommand : uint8
@@ -126,17 +121,11 @@ export enum class EPhysicsBodyCommand : uint8
     Teleport, SetLinearVelocity, SetAngularVelocity, ApplyImpulse, ApplyImpulseAtPoint,
     ApplyAngularImpulse, ApplyForce, ApplyForceAtPoint, ApplyTorque,
     SetGravityScale, SetLinearDamping, SetAngularDamping, SetAwake, // scalar in a.x
-    SetEnabled, // scalar in a.x: 0 = b3Body_Disable (out of the broadphase + solver entirely,
-                // pose kept), else b3Body_Enable. The pass-safe form of PhysicsBody::setEnabled
+    SetEnabled, // scalar in a.x: 0 = disable (pose kept), else enable. The pass-safe form of PhysicsBody::setEnabled
     SetWorldGravity,
-    // Bounded velocity steering toward a target (network correction "push"): a = target linear
-    // velocity, b = target angular velocity, c.x/c.y = max linear/angular velocity change applied
-    // THIS drain. The linear half lands as a center impulse of at most mass*c.x (composes with the
-    // sim like any hit); the angular half is the exact result the ideal angular impulse I*dw would
-    // produce, applied as a capped velocity add (the inertia tensor cancels out of the math).
+    // Network correction "push": a = target linear velocity, b = target angular velocity, c.x/c.y = max change this drain.
     NudgeVelocity,
-    // a.x = a layer's bit index (PhysicsLayers): every shape of the body moves to that ONE layer (its categoryBits),
-    // its mask kept - the pass-safe way to give a spawned body another layer than its prefab's.
+    // a.x = a layer's bit index. Every shape of the body moves to that one layer, mask kept.
     SetLayer,
 };
 

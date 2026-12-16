@@ -32,7 +32,6 @@ void SpatialStressTest::update(const glm::dvec3& cameraPos, const Frustum& frust
         s.queryMs = std::chrono::duration<float, std::milli>(Clock::now() - start).count();
         if (s.verifyBruteForce)
         {
-            // double-precision reference; tiny deltas are float rounding on the sphere boundary
             int expected = 0;
             for (size_t i = 0; i < m_positions.size(); ++i)
             {

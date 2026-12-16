@@ -12,7 +12,7 @@ IndirectCommandsLayout::~IndirectCommandsLayout()
 
 bool IndirectCommandsLayout::initialize(const char* debugName, vk::PipelineLayout pipelineLayout, vk::ShaderStageFlags shaderStages, bool useExecutionSet)
 {
-    // Token 0 (optional): select the pipeline variant for this sequence from the Indirect Execution Set.
+    // Token 0 (optional): the pipeline variant, from the execution set.
     vk::IndirectCommandsExecutionSetTokenEXT executionSetToken{
         .type = vk::IndirectExecutionSetInfoTypeEXT::ePipelines,
         .shaderStages = shaderStages,
@@ -20,7 +20,6 @@ bool IndirectCommandsLayout::initialize(const char* debugName, vk::PipelineLayou
     vk::IndirectCommandsTokenDataEXT executionSetTokenData;
     executionSetTokenData.pExecutionSet = &executionSetToken;
 
-    // Always present: DRAW_INDEXED carries no token data struct; its buffer payload is a VkDrawIndexedIndirectCommand.
     oc::vector<vk::IndirectCommandsLayoutTokenEXT> tokens;
     if (useExecutionSet)
     {

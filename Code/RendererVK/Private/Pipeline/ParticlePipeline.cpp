@@ -46,7 +46,7 @@ void ParticlePipeline::buildEmitLayout(ComputePipelineLayout& layout, bool gpuSp
     layout.computeShaderDebugFilePath = "Shaders/Particles/particle_emit.cs.glsl";
     layout.computeShaderText = FileSystem::readFileStr(layout.computeShaderDebugFilePath);
     if (gpuSpawn)
-        layout.defines.push_back(ShaderDefine{ "PARTICLE_GPU_SPAWN", "1" }); // binding 6 = the request buffer
+        layout.defines.push_back(ShaderDefine{ "PARTICLE_GPU_SPAWN", "1" });
     auto& b = layout.descriptorSetLayoutBindings;
     for (uint32 binding = 0; binding <= 6; ++binding)
         b.push_back(vk::DescriptorSetLayoutBinding{ .binding = binding,
@@ -293,9 +293,7 @@ void ParticlePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, 
         cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &barrier });
     };
 
-    // The pool/lists/counters are shared across frames in flight: order this frame's compute writes
-    // after the previous submission's draw (vertex storage reads + indirect reads) and make its own
-    // sim writes visible (queue-global: barriers order across command buffers on the same queue).
+    // Pool, lists and counters are shared across frames in flight: this frame's compute writes wait for the previous draw.
     fullBarrier(vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eDrawIndirect | vk::PipelineStageFlagBits2::eComputeShader,
         vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eComputeShader,
@@ -333,8 +331,6 @@ void ParticlePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, 
         cmd.dispatchIndirect(m_beginDispatchBuffers[frameIdx].getBuffer(), 0);
     }
 
-    // begin wrote the counters: the emits read them, and the GPU emit's dispatch args are consumed by
-    // dispatchIndirect.
     fullBarrier(vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eDrawIndirect,
         vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eIndirectCommandRead);
@@ -357,8 +353,7 @@ void ParticlePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, 
         cmd.dispatchIndirect(m_emitDispatchBuffers[frameIdx].getBuffer(), 0);
     }
 
-    { // GPU emit: one thread per producer request (GPU-sized dispatch, count latched by begin). Appends to
-      // the same IN list + dead stack as the CPU emit through atomics, so no barrier between the two.
+    { // GPU emit: one thread per producer request (GPU-sized dispatch, count latched by begin). Same IN list and dead stack as the CPU emit (atomics).
         DescriptorSet& set = m_emitGpuSets[frameIdx];
         oc::array<DescriptorSetUpdateInfo, 7> updates{
             DescriptorSetUpdateInfo{ .binding = 0, .type = vk::DescriptorType::eUniformBuffer, .bufferInfos = { bufInfo(m_paramsBuffers[frameIdx]) } },
@@ -373,10 +368,9 @@ void ParticlePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, 
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_emitGpuPipeline.getPipeline());
         vk::DescriptorSet vkSet = set.getDescriptorSet();
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_emitGpuPipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
-        cmd.dispatchIndirect(m_countersBuffer.getBuffer(), GPU_EMIT_DISPATCH_OFFSET); // c_gpuEmitGroups
+        cmd.dispatchIndirect(m_countersBuffer.getBuffer(), GPU_EMIT_DISPATCH_OFFSET);
     }
 
-    // emit wrote the IN count + pool; the sim dispatch args (begin) are consumed by dispatchIndirect.
     fullBarrier(vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eDrawIndirect,
         vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eIndirectCommandRead);
@@ -402,11 +396,10 @@ void ParticlePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, 
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_simPipeline.getPipeline());
         vk::DescriptorSet vkSet = set.getDescriptorSet();
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_simPipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
-        cmd.dispatchIndirect(m_countersBuffer.getBuffer(), 0); // c_simGroups at offset 0
+        cmd.dispatchIndirect(m_countersBuffer.getBuffer(), 0);
     }
 
-    // sim writes -> billboard draw: OUT alive list read in the vertex shader, alive count read as the
-    // indirect draw's instanceCount.
+    // The draw reads the OUT list in the vertex shader; its count is the indirect draw's instanceCount.
     fullBarrier(vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eDrawIndirect,
         vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eIndirectCommandRead);

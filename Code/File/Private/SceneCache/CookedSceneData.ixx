@@ -13,21 +13,13 @@ import :IMaterialData;
 import :ITextureData;
 import :INodeData;
 
-// Cooked scene cache (.vsc): a binary snapshot of everything ObjectContainer / CollisionSource consume
-// from an imported model, written to Assets/Local/Cooked on first import and re-read with a single
-// fread afterwards (see SceneCooker.cpp). Raw little-endian structs, no versioning/compat: any layout
-// change bumps SCENE_CACHE_VERSION and stale files silently re-cook. All offsets are absolute file
-// offsets; strings are null-terminated in one blob.
-// SKINNED / ANIMATED scenes cook too: the skeleton (CookedBone), each skinned mesh's bone indices + weights, and the
-// scene's animations as skeleton-independent CLIP ASSETS (CookedClip / CookedTrack / keys by bone name) - the reader
-// resolves them against the skeleton like the importer does (buildAnimationClip). A CLIP-ONLY cache (an animation file
-// the .anm entries name: ISceneData::importClipAssets) is the same format with one empty root node and no meshes.
+// Cooked scene cache (.vsc): a binary snapshot of an imported model, read back with one fread (see SceneCooker.cpp).
+// Raw structs, no compatibility: a layout change bumps SCENE_CACHE_VERSION. Offsets are absolute; strings are
+// null-terminated in one blob. Format and validity rules: Docs/Context/File/SceneCache.md.
 export namespace SceneCache
 {
     constexpr uint32 SCENE_CACHE_MAGIC   = 'V' | ('R' << 8) | ('S' << 16) | ('C' << 24);
-    constexpr uint32 SCENE_CACHE_VERSION = 8; // v8: skeletons, skin weights and clips (skinned / animated scenes cook);
-                                              // v7: the roughness floor in every roughness-slot texture (cooked BC1
-                                              // and copied authored BC1/BC2/BC3); v6: deterministic cache names
+    constexpr uint32 SCENE_CACHE_VERSION = 8; // bump on any layout or cooked-data guarantee change (stale files re-cook)
     constexpr uint32 MAX_COOKED_LOD_LEVELS = 7; // generated levels beyond LOD0 the format can hold
 
     struct CookedHeader

@@ -2,40 +2,26 @@ export module Procedural:Diffusion.ModelAssets;
 
 import Core;
 
-// Locates the diffusion model assets and parses the per-model constants that drive the pipeline.
-// (Port of the reference's ModelAssetManager + WorldPipelineModelConfig, minus the downloader.)
-//
-// The models ship WITH the repo under Assets/TerrainDiffusion/ (git-lfs, like the .dll/.lib deps) rather
-// than being fetched at runtime as the reference mod does - they are always present, so there is no network
-// path, no manifest and no hash check here. The upstream provenance is recorded in
-// Assets/THIRD_PARTY_ASSETS.md.
+// Locates the diffusion model assets and parses their per-model constants. The models ship in the repo under
+// Assets/TerrainDiffusion/ (git-lfs): no download, no manifest, no hash check. Provenance: Assets/THIRD_PARTY_ASSETS.md.
 export namespace Procedural::Diffusion
 {
-	// Which assets a given stage needs. The coarse model is 22 MB; base + decoder are another 2.25 GB, so
-	// the coarse-only bring-up path avoids loading them.
+	// Which assets a stage needs. CoarseOnly skips the 2.25 GB base and decoder.
 	enum class EAssetSet : uint8
 	{
 		CoarseOnly, // coarse_model.onnx + both configs
 		Full        // + base_model.onnx + decoder_model.onnx
 	};
 
-	// Which weights to run. Precision is baked into the model FILE (ONNX Runtime cannot run an fp32 graph
-	// in fp16), so Fp16 means "load <stem>_fp16.onnx instead" - an OPTIONAL, separate set produced offline
-	// by Tools/convert_models_fp16.py. The fp32 originals always ship and are never replaced; a missing
-	// converted file just falls back to them.
-	//
-	// Their graph inputs/outputs are still fp32 (the conversion casts just inside the boundary), so nothing
-	// downstream of the file path changes. Output is NOT bit-identical to fp32 - the same seed grows
-	// slightly different terrain - so the choice is part of the world config, not a free speed knob.
+	// Which weights to run. Precision is baked into the model FILE: Fp16 loads <stem>_fp16.onnx when present, else the fp32
+	// original. The graph I/O stays fp32. Output is NOT bit-identical to fp32, so the choice is part of the world config.
 	enum class EPrecision : uint8
 	{
 		Fp32,
 		Fp16
 	};
 
-	// world_pipeline_config.json. Only these fields are load-bearing: the reference also parses
-	// drop_water_pct, elev_coarse_pool_mode and p5_coarse_pool_mode, which have ZERO call sites there -
-	// dead metadata carried over from the Python config. Deliberately not represented.
+	// world_pipeline_config.json: only the load-bearing fields.
 	struct ModelConfig
 	{
 		float nativeResolution = 30.0f;   // metres per native pixel
@@ -50,8 +36,7 @@ export namespace Procedural::Diffusion
 		oc::vector<float> histogramRaw;  // 5; all zeros when the file says null (which it does)
 	};
 
-	// pipeline_data.json - seed-INDEPENDENT real-world (WorldClim/ETOPO) distributions. The matching
-	// noise-side quantiles are seed-dependent and are built at runtime by SyntheticMapFactory instead.
+	// pipeline_data.json: seed-independent real-world (WorldClim/ETOPO) distributions.
 	struct PipelineData
 	{
 		int32 nQuantiles = 64;
@@ -65,8 +50,7 @@ export namespace Procedural::Diffusion
 	class ModelAssets
 	{
 	public:
-		// Synchronous and cheap (a few file stats + two small JSON parses; the .onnx files are NOT read
-		// here - OnnxModel does that). Returns false and logs on any problem; error() has the detail.
+		// Synchronous and cheap: does not read the .onnx files. Returns false and logs on any problem; error() has the detail.
 		bool load(EAssetSet set);
 		bool isLoaded() const { return m_loaded; }
 
@@ -77,16 +61,11 @@ export namespace Procedural::Diffusion
 		// Assets/TerrainDiffusion, as an Assets-relative path.
 		static oc::string modelDir();
 		static oc::string assetPath(oc::string_view fileName);
-		// The model file to load for `stem` ("coarse_model", "base_model", "decoder_model") at the requested
-		// precision, falling back to the fp32 original when the converted file is absent - which is the
-		// normal state, since converting is an optional offline step.
+		// The model file for `stem` ("coarse_model", ...) at the requested precision; falls back to fp32 when the converted file is absent.
 		static oc::string modelPath(oc::string_view stem, EPrecision precision);
-		// The converted model beside its fp32 original: Assets/TerrainDiffusion/<stem>_fp16.onnx. Written by
-		// Tools/convert_models_fp16.py, by hand; the engine only ever reads it.
+		// Assets/TerrainDiffusion/<stem>_fp16.onnx, written by Tools/convert_models_fp16.py by hand; the engine only reads it.
 		static oc::string fp16Path(oc::string_view stem);
-		// True when EVERY model of the set has an fp16 file present. Mixing precisions across the three
-		// stages is allowed and works (each session is independent), but it makes a perf number impossible
-		// to interpret, so the caller logs which stages actually got converted.
+		// True when EVERY model of the set has an fp16 file. Mixing precisions works but makes perf numbers hard to read.
 		static bool hasFp16Models(EAssetSet set);
 
 	private:

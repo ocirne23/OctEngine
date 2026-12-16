@@ -4,7 +4,7 @@ World placement of trees, bushes and rocks: `TreeWorld`'s 4-byte records per ter
 spacing, the rocks' ground rules), their generation jobs and GPU pool, and the world mode of `TreeSystem` (the near chunks expanded into
 drawn trees, the trunk and rock colliders, the hand-over to the far-tree volume).
 
-**Code:** `Code/Procedural/Private/TreeWorld.cpp` / `.ixx` (records), `TreeSystem.cpp` / `.ixx` (world mode); the GPU pool
+**Code:** `Code/Procedural/Private/TreeWorld.cpp` / `Code/Procedural/Private/TreeWorld.ixx` (records), `Code/Procedural/Private/TreeSystem.cpp` / `Code/Procedural/Private/TreeSystem.ixx` (world mode); the GPU pool
 `Code/RendererVK/Private/Data/TreeRecordPool.cpp`; the shader mirror `Assets/Shaders/Trees/tree_record.inc.glsl`. Tweaks: "Trees/World",
 "Trees/World/Colliders" (`Code/Settings/Private/Trees.cpp`), "Rocks/World".
 

@@ -5,7 +5,7 @@ costs, the wave recipes (archetypes, sprinkle, heavies, body cap, low-tier mass)
 spells, night temperature). Read [CONTEXT.md](CONTEXT.md) and [Modes.md](Modes.md) first.
 
 **Code:** `Code/Game/Private/MatchCoop.cpp` (`tickWaves`, `queueWave`, `tickCoopSpawns`, `tickRaiders`, `tickCoopWeather`,
-`c_waveArchetypes`), `Npc.cpp` (`spawnLooseUnits`), `Assets/Entities/Game/enemy*.pre`; tweaks "Game/Coop", "Game/Weather".
+`c_waveArchetypes`), `Code/Game/Private/Npc.cpp` (`spawnLooseUnits`), `Assets/Entities/Game/enemy*.pre`; tweaks "Game/Coop", "Game/Weather".
 
 **See also:** [CoopLight.md](CoopLight.md) (the sun as the clock, burn, shadow form, demon bubbles), [CoopEvents.md](CoopEvents.md) (the faction
 layer, the spawn fog), [Units.md](Units.md) (parked loose units, the far tick), [SaveLoad.md](SaveLoad.md) (the pending trickle).
@@ -132,7 +132,7 @@ Costs are the "Game/Coop" "Cost \<type\>" defaults.
 
 ## Wave composition
 
-### Archetypes (`c_waveArchetypes`, [MatchCoop.cpp](../../../Code/Game/Private/MatchCoop.cpp))
+### Archetypes (`c_waveArchetypes`, `Code/Game/Private/MatchCoop.cpp`)
 
 ONE archetype per wave: a named recipe of weighted types (up to 5 — "endgame"), **gated by a minimum
 night** (`minWave`, 1-based), weights jittered ×0.6–1.4, and **never the same recipe twice in a row** when a choice

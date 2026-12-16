@@ -24,7 +24,7 @@ static void readTemplateComponents(const EntitySpawnTemplate& tmpl, EntityDocNod
             if (!child.tmpl)
                 continue;
             EntityDocNode childNode = makeDocNode(*child.tmpl, nextId);
-            childNode.transform = child.localTransform; // the reference site's placement, not the template's default
+            childNode.transform = child.localTransform;
             if (!child.name.empty())
                 childNode.name = child.name;
             if (!child.enabled)
@@ -54,7 +54,6 @@ EntityDocNode makeDocNode(const EntitySpawnTemplate& tmpl, uint64& nextId)
     node.id = nextId++;
     node.name = tmpl.displayName;
     node.transform = tmpl.defaultTransform;
-    // A template with a registered prefab name came from a `Prefab <name>` line; an inline `Entity` has none.
     if (!tmpl.prefabName.empty() && Globals::assetRegistry.findPrefab(tmpl.prefabName))
         node.prefabRef = tmpl.prefabName;
     readTemplateComponents(tmpl, node, nextId);
@@ -68,7 +67,7 @@ static void writeOverrides(const EntityDocNode& node, AssetNode& out, const oc::
     if (!node.name.empty() && node.name != tokenName)
         out.set("Name", node.name);
     if (!node.enabled)
-        out.set("Enabled", false); // enabled is the default, so only the disabled state is authored
+        out.set("Enabled", false);
     if (node.global)
         out.set("Global", true);
     if (node.mover)
@@ -108,7 +107,7 @@ static AssetNode& addComponent(AssetNode& out, const char* typeName)
     return component;
 }
 
-// A component that wrote nothing is dropped, as in Prefab.cpp: an empty one means nothing at the next load. Scene and Network are pure presence.
+// A component that wrote nothing is dropped, as in Prefab.cpp. Scene and Network are pure presence.
 static void dropIfEmpty(AssetNode& out)
 {
     if (out.children.back().children.empty())
@@ -187,7 +186,7 @@ bool docSubtreeContains(const EntityDocNode& root, uint64 id)
 void collectDocProblems(const EntityDocNode& node, oc::vector<oc::string>& out)
 {
     if (node.isReference())
-        return; // authored in its own file
+        return;
     if (node.hasRender)
     {
         const oc::string& name = node.render.containerName;

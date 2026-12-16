@@ -1,6 +1,6 @@
 module RendererVK;
 
-import :StagingManager; // ?
+import :StagingManager;
 
 import Core;
 import :VK;
@@ -25,10 +25,9 @@ StagingManager::~StagingManager()
 {
     vk::Device vkDevice = Globals::device.getDevice();
     if (!vkDevice)
-        return; // never initialized (a headless server): the Vulkan loader aborts on calls through a null device
+        return; // never initialized (headless): the Vulkan loader aborts on a null device
     for (int i = 0; i < NUM_STAGING_BUFFERS; i++)
     {
-        //m_stagingBuffers[m_currentBuffer].unmapMemory();
         vkDevice.destroyFence(m_fences[i]);
         vkDevice.destroySemaphore(m_semaphores[i]);
     }
@@ -80,9 +79,6 @@ vk::DeviceSize StagingManager::claimNoLock(vk::DeviceSize dataSize, vk::DeviceSi
     return offset;
 }
 
-// The memcpy runs OUTSIDE the mutex, so concurrent uploads copy in parallel (the terrain's chunk uploads, ~15 MB
-// each): the claimed range is this caller's alone, and the writer count keeps updateNoLock from flushing and
-// submitting the buffer before the copy has landed.
 vk::Semaphore StagingManager::copyAndUnlock(std::unique_lock<std::mutex>& lock, vk::DeviceSize offset, vk::DeviceSize dataSize, const void* data)
 {
     const int buffer = beginWriteAndUnlock(lock);
@@ -111,8 +107,7 @@ void StagingManager::recordImageRegionCopies(vk::CommandBuffer cmd)
     {
         const ImageRegion& r = copy.region;
         const vk::ImageSubresourceRange range{ vk::ImageAspectFlagBits::eColor, 0, 1, r.baseLayer, r.layerCount };
-        // WRITE_AFTER_READ on every earlier sample (a barrier's first scope is every command earlier in submission order,
-        // earlier submissions included) and WRITE_AFTER_WRITE on an earlier copy into the same image (this batch or one before).
+        // Waits for earlier samples (WAR) and earlier copies into this image (WAW).
         const vk::ImageMemoryBarrier2 toDst{
             .srcStageMask = r.readStages | vk::PipelineStageFlagBits2::eCopy,
             .srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eTransferWrite,
@@ -162,7 +157,7 @@ vk::Semaphore StagingManager::upload(vk::Buffer dstBuffer, vk::DeviceSize dataSi
 vk::Semaphore StagingManager::uploadShared(vk::Buffer dstBuffer, vk::DeviceSize dataSize, const void* data, vk::DeviceSize dstOffset)
 {
     std::unique_lock<std::mutex> lock(m_mutex);
-    const vk::DeviceSize offset = claimNoLock(dataSize, 1); // may submit the previous batch: the flag is this one's
+    const vk::DeviceSize offset = claimNoLock(dataSize, 1); // the claim may submit the previous batch, so set the flag after it
     m_sharedWrite = true;
     m_bufferCopyRegions.emplace_back(oc::pair<vk::Buffer, vk::BufferCopy>{ dstBuffer, vk::BufferCopy{ .srcOffset = offset, .dstOffset = dstOffset, .size = dataSize } });
     return copyAndUnlock(lock, offset, dataSize, data);
@@ -244,8 +239,7 @@ vk::Semaphore StagingManager::updateNoLock()
     if (result != vk::Result::eSuccess)
         assert(false && "Failed to reset fence");
 
-    // Every range claimed in this buffer must be written before the flush and the submit (copyAndUnlock). No new
-    // writer can join meanwhile - a claim takes m_mutex, which this holds - and a writer takes no lock to finish.
+    // Waits for every writer of this buffer (copyAndUnlock) before the flush and submit.
     oc::atomic<uint32>& writers = m_numWriters[m_currentBuffer];
     for (uint32 n = writers.load(oc::memory_order_acquire); n != 0; n = writers.load(oc::memory_order_acquire))
         writers.wait(n, oc::memory_order_acquire);
@@ -257,9 +251,7 @@ vk::Semaphore StagingManager::updateNoLock()
     commandBuffer.addSignalSemaphore(m_semaphores[m_currentBuffer]);
     vk::CommandBuffer vkCommandBuffer = commandBuffer.begin(true);
 
-    // A shared buffer's copy (uploadShared) waits for everything submitted to the queue before this batch - a barrier's
-    // first scope is every command earlier in submission order, earlier submissions included - so it cannot overwrite
-    // bytes a frame in flight still reads. A batch without one (the per-frame uploads, fresh buffers) keeps its overlap.
+    // A batch holding an uploadShared copy waits for all earlier queue work (see GpuUploads.md).
     if (m_sharedWrite)
     {
         const vk::MemoryBarrier2 afterEarlierWork{
@@ -272,10 +264,8 @@ vk::Semaphore StagingManager::updateNoLock()
         m_sharedWrite = false;
     }
 
-    // Copies into the SAME bytes must land in submission order - a capacity growth re-uploads a whole buffer, a later
-    // update in the same batch one entry of it (MeshLodRegistry) - but the copies of one batch are unordered. A copy
-    // that overlaps the range written to its buffer since the last barrier (one bounding range per buffer: a false
-    // positive costs a barrier, never an order) waits for the earlier ones (copy -> copy).
+    // Copies into the same bytes keep submission order: an overlap with the range written since the last barrier
+    // gets a copy -> copy barrier.
     struct Written
     {
         vk::Buffer buffer;
@@ -352,11 +342,7 @@ vk::Semaphore StagingManager::updateNoLock()
 
     for (const ImageMipCopy& mipCopy : m_imageMipCopyList)
     {
-        // The source is a streamed texture's replaced image: every mip sits in eShaderReadOnlyOptimal,
-        // and the srcStage covers everything that may still be sampling it from earlier submissions on
-        // this queue (fragment forward/shadow + compute GI/RTAO, incl. their ray queries). It
-        // is never transitioned back - nothing samples it after this frame's descriptor swap, and it is
-        // deferred-destroyed by the TextureStreamer.
+        // srcStage covers earlier sampling on this queue; the source is never transitioned back (TextureStreamer destroys it).
         oc::array<vk::ImageMemoryBarrier2, 2> preCopyBarriers{
             vk::ImageMemoryBarrier2{
                 .srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader,
@@ -563,10 +549,8 @@ vk::Semaphore StagingManager::updateNoLock()
     m_imageRegionCopies.clear();
     m_mappedMemory = m_mappedStagingBuffers[m_currentBuffer];
 
-    // The caller starts memcpy'ing into this buffer immediately (in upload*()), so it must be idle now: its
-    // previous submission may still be reading it on the GPU. Waiting here - before any write - rather than
-    // at the next submit (which happens after those writes) is what prevents the host from racing the copy.
-    result = vkDevice.waitForFences(1, &m_fences[m_currentBuffer], vk::True, UINT64_MAX);
+    // Wait before any write: the next upload*() memcpys into this buffer, which the previous submit may still read.
+    result =vkDevice.waitForFences(1, &m_fences[m_currentBuffer], vk::True, UINT64_MAX);
     if (result != vk::Result::eSuccess)
         assert(false && "Failed to wait for fence");
 

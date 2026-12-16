@@ -4,8 +4,8 @@ import Core;
 import Core.glm;
 import :PhysicsTypes;
 
-// RAII handle to a rigid body (movable, like RenderNode). Destroying the handle destroys the body. The direct setters are main-thread only; anything that
-// can run on a job writes through PhysicsWorld::queueBodyCommand.
+// RAII handle to a rigid body. Destroying the handle destroys the body. Direct setters are main-thread only;
+// job code writes through PhysicsWorld::queueBodyCommand.
 export class PhysicsBody final
 {
 public:
@@ -18,8 +18,7 @@ public:
     bool isValid() const { return m_handle != 0; }
     void destroy();
 
-    // Removes/re-adds the body from the simulation entirely (no collision, no queries, no events).
-    // Expensive in box3d; callers should track state and avoid redundant toggles.
+    // Removes or re-adds the body entirely (no collision, queries or events). Expensive: avoid redundant toggles.
     void setEnabled(bool enabled);
     bool isEnabled() const;
 
@@ -39,7 +38,7 @@ public:
     void getAABB(glm::vec3& outLower, glm::vec3& outUpper) const; // world AABB over every shape (the body origin if none)
     glm::vec3 getPointVelocity(const glm::vec3& worldPoint) const; // includes the spin contribution
 
-    float getGravityScale() const; // per-body multiplier on world gravity (0 = floats, 1 = normal, negative = falls upward)
+    float getGravityScale() const; // per-body multiplier on world gravity (0 floats, negative falls upward)
     float getLinearDamping() const;
     float getAngularDamping() const;
     bool isAwake() const;

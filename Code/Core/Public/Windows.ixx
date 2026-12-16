@@ -16,9 +16,7 @@ module;
 export module Core.Windows;
 
 #ifndef _MSC_VER
-// Linux: no Win32. This exports POSIX implementations of the few Win32 calls whose meaning carries over one to one
-// (sleep, the performance counter, the thread id, reserve/commit address space), so their callers stay as they are.
-// Everything with no one-to-one POSIX meaning (fibers, processes, file handles, DLLs) is under _MSC_VER at its call site.
+// Linux: POSIX versions of the Win32 calls that carry over one to one. Everything else is under _MSC_VER at its call site.
 export using BOOL = int;
 export using DWORD = uint32_t;
 export using SIZE_T = size_t;
@@ -58,8 +56,7 @@ export inline BOOL QueryPerformanceCounter(LARGE_INTEGER* counter)
 
 export inline DWORD GetCurrentThreadId() { return DWORD(syscall(SYS_gettid)); }
 
-// Runtime-loaded libraries: dlopen. The optional vendor DLLs (Aftermath) are asked for by their Windows file names, which
-// dlopen does not find, so those features stay off exactly as on a Windows machine without the DLL.
+// Runtime-loaded libraries use dlopen. Optional vendor DLLs (Aftermath) stay off, as on a Windows machine without them.
 export using HMODULE = void*;
 export inline HMODULE LoadLibraryA(const char* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
 export inline void* GetProcAddress(HMODULE module, const char* name) { return dlsym(module, name); }
@@ -77,12 +74,10 @@ export inline DWORD GetEnvironmentVariableA(const char* name, char* buffer, DWOR
 }
 export inline void OutputDebugStringA(const char* text) { fputs(text, stderr); }
 
-// The Windows scheduler tick; Linux nanosleep already has sub-millisecond resolution.
 export inline unsigned timeBeginPeriod(unsigned) { return 0; }
 export inline unsigned timeEndPeriod(unsigned) { return 0; }
 
-// Reserve / commit / release, for VirtualArray. A reservation keeps its size in a header page in front of the base
-// that is returned, because munmap needs the size and VirtualFree(MEM_RELEASE) does not pass it.
+// Reserve / commit / release for VirtualArray. The reservation stores its size in a header page, since munmap needs it.
 export inline void* VirtualAlloc(void* address, SIZE_T bytes, DWORD type, DWORD)
 {
     const size_t page = size_t(sysconf(_SC_PAGESIZE));
@@ -111,7 +106,7 @@ export inline BOOL VirtualFree(void* address, SIZE_T, DWORD type)
     return munmap(mapping, *reinterpret_cast<size_t*>(mapping)) == 0 ? TRUE : FALSE;
 }
 
-// privateBytes = resident anonymous memory (RssAnon), workingSetBytes = resident set, both from /proc/self/status.
+// privateBytes = RssAnon, workingSetBytes = resident set, from /proc/self/status.
 export inline bool getProcessMemoryUsage(SIZE_T& privateBytes, SIZE_T& workingSetBytes)
 {
     FILE* status = fopen("/proc/self/status", "r");
@@ -132,8 +127,7 @@ export inline bool getProcessMemoryUsage(SIZE_T& privateBytes, SIZE_T& workingSe
 #else
 export import <Windows.h>;
 
-// Win32 #defines don't cross the named-module boundary, so re-expose the ones we use as
-// typed constants. (#undef first in case the header unit makes them active macros here.)
+// Win32 #defines do not cross the module boundary: re-expose the ones used as typed constants.
 #undef FALSE
 #undef TRUE
 #undef INFINITE
@@ -152,9 +146,7 @@ export inline constexpr DWORD MEM_RESERVE = 0x00002000;
 export inline constexpr DWORD MEM_RELEASE = 0x00008000;
 export inline constexpr DWORD PAGE_READWRITE = 0x04;
 
-// Whole-process memory counters (the Memory panel's header line). K32GetProcessMemoryInfo lives in
-// kernel32 but is DECLARED in <Psapi.h>, which cannot be its own header unit (it needs Windows.h
-// included first) - so declare the little we use here, layout-matching PROCESS_MEMORY_COUNTERS_EX.
+// Whole-process memory counters. <Psapi.h> cannot be a header unit, so the used part is declared here, layout-matching PROCESS_MEMORY_COUNTERS_EX.
 struct ProcessMemoryCountersEx
 {
     DWORD cb;
@@ -171,8 +163,7 @@ struct ProcessMemoryCountersEx
 };
 extern "C" __declspec(dllimport) BOOL __stdcall K32GetProcessMemoryInfo(HANDLE process, ProcessMemoryCountersEx* counters, DWORD cb);
 
-// privateBytes = committed private memory (Task Manager's "Commit"), workingSetBytes = resident
-// physical (Task Manager's default "Memory" column is the private working set, slightly below this).
+// privateBytes = committed private memory, workingSetBytes = resident physical memory.
 export inline bool getProcessMemoryUsage(SIZE_T& privateBytes, SIZE_T& workingSetBytes)
 {
     ProcessMemoryCountersEx counters{ .cb = sizeof(ProcessMemoryCountersEx) };

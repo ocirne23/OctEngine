@@ -4,9 +4,9 @@ The overview of the lighting docs, plus: the scene focus (the point that every d
 ambient occlusion and the depth-derived normals, the sun cycle (time of day), and beam lights (light tubes, beacon columns,
 beam cards).
 
-**Code:** `Code/RendererVK/Public/Renderer.ixx` (`setSceneFocus`), `Public/Light.ixx` (`BeamLight`),
-`Private/RendererUbo.cpp` (`advanceSunCycle`), `Private/Util/LightingUtils.ixx`, `Private/Pipeline/RTAOPipeline.cpp`,
-`BeamCardPipeline.cpp`, `LightGridComputePipeline.cpp`; `Assets/Shaders/Lighting/rtao.cs.glsl`, `ao_temporal.cs.glsl`,
+**Code:** `Code/RendererVK/Public/Renderer.ixx` (`setSceneFocus`), `Code/RendererVK/Public/Light.ixx` (`BeamLight`),
+`Code/RendererVK/Private/RendererUbo.cpp` (`advanceSunCycle`), `Code/RendererVK/Private/Util/LightingUtils.ixx`, `Code/RendererVK/Private/Pipeline/RTAOPipeline.cpp`,
+`Code/RendererVK/Private/Pipeline/BeamCardPipeline.cpp`, `Code/RendererVK/Private/Pipeline/LightGridComputePipeline.cpp`; `Assets/Shaders/Lighting/rtao.cs.glsl`, `ao_temporal.cs.glsl`,
 `ao_spatial.cs.glsl`, `local_lights.inc.glsl`, `Assets/Shaders/Sky/beam_glow.inc.glsl`. Tweaks: "Sky", "Sky/Sun", "RTAO",
 "Editor/Freeze scene focus".
 
@@ -60,6 +60,13 @@ a preset that stays live in the panel (the game's match ctor/dtor; the dtor keep
 define).
 
 ## RTAO and normals
+
+### The RTAO passes (`RTAOPipeline`)
+
+Three half-res compute passes, all images GENERAL: **trace** (ray query on the GI TLAS from the scene depth, raw AO),
+**temporal** (reprojects last frame's accumulated AO by `prevMvp`, rejects disocclusions, blends; this frame's result is the next
+history, ping-ponged like the GI grid), **spatial** (depth / plane-aware bilateral blur to the final AO). The output is `rgb` = the
+bent normal (world space, average unoccluded direction) and `a` = AO. A zero bent normal means none.
 
 ### The forward pass reads last frame's AO
 

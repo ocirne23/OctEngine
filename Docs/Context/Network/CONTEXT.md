@@ -1,6 +1,6 @@
 # Network
 
-> Library documentation for `Code/Network`.
+> Library documentation for `Code/Network/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency
 > direction.
 >
@@ -12,8 +12,8 @@ Winsock UDP/TCP plus a reliable-UDP game protocol: deliveries and channels, acks
 encryption, rate and abuse limits, bit-exact serialization, the TCP helpers, LAN / public address lookup and link simulation.
 Core-only; `Ws2_32` and `Bcrypt` are PRIVATE.
 
-**Code:** `Code/Network/Private/` — `Reliable` (`NetHost`), `Socket`, `Crypto` (`.ixx` + `.cpp`), `Serialization.ixx`,
-`Address.ixx`. The "Network" tweaks belong to the replication layer, not to this library.
+**Code:** `Code/Network/Private/` — `Code/Network/Private/Reliable.ixx` (`NetHost`), `Code/Network/Private/Socket.ixx`, `Code/Network/Private/Crypto.ixx` and `Code/Network/Private/Crypto.cpp`, `Code/Network/Private/Serialization.ixx`,
+`Code/Network/Private/Address.ixx`. The "Network" tweaks belong to the replication layer, not to this library.
 
 Partitions `:Address`, `:Serialization`, `:Socket`, `:Crypto` (nothing exported), `:Reliable`,
 re-exported from `Public/Network.ixx`.
@@ -28,7 +28,7 @@ re-exported from `Public/Network.ixx`.
 
 ## `NetHost` — the reliable-UDP protocol
 
-[Reliable.ixx:211](../../../Code/Network/Private/Reliable.ixx#L211). Symmetric: one host accepts incoming (server),
+`Code/Network/Private/Reliable.ixx:211`. Symmetric: one host accepts incoming (server),
 connects out (client), or both at once. Two hosts that `connect()` to each other resolve the
 simultaneous handshake automatically (p2p, tie-broken on the connect salts).
 
@@ -61,7 +61,7 @@ nothing on the wire** — and each channel is ordered only within itself, so a b
 never head-of-line-blocks another.
 
 `netMaxSinglePacketMessage(maxPacketSize, encrypted)`
-([Reliable.ixx:130](../../../Code/Network/Private/Reliable.ixx#L130)) is the exported way to derive your own message cap.
+(`Code/Network/Private/Reliable.ixx:130`) is the exported way to derive your own message cap.
 **Use it instead of hardcoding a margin**, which silently rots the moment any header grows. Entity's
 `MaxEventMessageBytes` and the snapshot cap (`snapshotMaxBytes`) are static_asserted against it.
 
@@ -114,7 +114,7 @@ All of it is Windows CNG (hardware AES) behind `:Crypto`, which exports nothing 
 
 ## Abuse limits
 
-All in `NetHostConfig` ([Reliable.ixx:90](../../../Code/Network/Private/Reliable.ixx#L90)), and **all enforced before any
+All in `NetHostConfig` (`Code/Network/Private/Reliable.ixx:90`), and **all enforced before any
 parsing or allocation**.
 
 | Limit | Default | Why |
@@ -126,7 +126,7 @@ parsing or allocation**.
 | `maxQueuedReliablePerChannel` | 1024 | A peer that stops acking while we keep queueing is an unbounded memory sink. |
 
 **The token bucket lives in a FIXED 512-slot table** (`RateBucketCount`,
-[Reliable.ixx:299](../../../Code/Network/Private/Reliable.ixx#L299)), keyed by source address. Fixed because the thing
+`Code/Network/Private/Reliable.ixx:299`), keyed by source address. Fixed because the thing
 being defended against is an attacker who varies its source address — a per-address map would itself
 be the memory attack. Two addresses colliding on a slot merely share a (generous) budget.
 
@@ -140,8 +140,8 @@ limits set too tight. The server title bar shows it.
 
 ## `:Serialization`
 
-`NetWriter` ([Serialization.ixx:9](../../../Code/Network/Private/Serialization.ixx#L9)) and `NetReader`
-([Serialization.ixx:96](../../../Code/Network/Private/Serialization.ixx#L96)) work over caller-provided spans.
+`NetWriter` (`Code/Network/Private/Serialization.ixx:9`) and `NetReader`
+(`Code/Network/Private/Serialization.ixx:96`) work over caller-provided spans.
 
 * Trivially-copyable `write<T>` / `read<T>`, plus `writeAt` to patch a count written before its
   items.
@@ -154,7 +154,7 @@ limits set too tight. The server title bar shows it.
 
 > The bounds check is written as `numBytes > size - pos`, **not** `pos + numBytes > size`: `numBytes`
 > is a wire-supplied length, and near 2^64 that addition wraps past the check
-> ([Serialization.ixx:165](../../../Code/Network/Private/Serialization.ixx#L165)).
+> (`Code/Network/Private/Serialization.ixx:165`).
 
 ## `:Socket`
 
@@ -164,10 +164,10 @@ Non-blocking, RAII movable handles. Winsock initializes lazily on first use.
 |---|---|
 | `UdpSocket` | 512 KB `SO_RCVBUF` and `SO_SNDBUF`, optional `SO_BROADCAST`, and **`SIO_UDP_CONNRESET` disabled** — otherwise an ICMP port-unreachable from one peer fails subsequent `recvfrom` calls. |
 | `TcpSocket` / `TcpListener` | `TCP_NODELAY` set; `poll()` reports `Closed` / `Connecting` / `Connected` / `Failed`. |
-| `TcpMessageStream` ([Socket.ixx:144](../../../Code/Network/Private/Socket.ixx#L144)) | Length-prefixed framing (`uint32` size + payload) with buffering for partial non-blocking sends and receives. `MaxMessageSize` 16 MB; a bigger declared size closes the socket, since there is no way to resync a hostile stream. Call `flushSend()` every frame while data is pending. |
+| `TcpMessageStream` (`Code/Network/Private/Socket.ixx:144`) | Length-prefixed framing (`uint32` size + payload) with buffering for partial non-blocking sends and receives. `MaxMessageSize` 16 MB; a bigger declared size closes the socket, since there is no way to resync a hostile stream. Call `flushSend()` every frame while data is pending. |
 | `netResolveHost(host, port)` | Blocking DNS, first IPv4 result. |
-| `netGetLocalAddress()` ([Socket.ixx:17](../../../Code/Network/Private/Socket.ixx#L17)) | The LAN IPv4 other machines dial. Route selection through a **connected UDP socket — no packet is sent**. Loopback when there is no route. |
-| `netGetExternalAddress(timeoutMs = 3000)` ([Socket.ixx:24](../../../Code/Network/Private/Socket.ixx#L24)) | The PUBLIC IPv4. A plain-HTTP GET to checkip.amazonaws.com and fallbacks — **the engine has no TLS, so HTTPS-only services are out**. **BLOCKING: background thread only.** The router must still forward the port for the endpoint to be reachable. |
+| `netGetLocalAddress()` (`Code/Network/Private/Socket.ixx:17`) | The LAN IPv4 other machines dial. Route selection through a **connected UDP socket — no packet is sent**. Loopback when there is no route. |
+| `netGetExternalAddress(timeoutMs = 3000)` (`Code/Network/Private/Socket.ixx:24`) | The PUBLIC IPv4. A plain-HTTP GET to checkip.amazonaws.com and fallbacks — **the engine has no TLS, so HTTPS-only services are out**. **BLOCKING: background thread only.** The router must still forward the port for the endpoint to be reachable. |
 
 Both address helpers return port 0; callers fill in their own. They feed the main menu's host display
 — see [`Docs/Context/App/Menu.md`](../App/Menu.md).

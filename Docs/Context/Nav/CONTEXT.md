@@ -1,6 +1,6 @@
 # Nav
 
-> Library documentation for `Code/Nav`.
+> Library documentation for `Code/Nav/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 Sparse per-TEAM fields for crowd pathfinding: the distance field to the nearest enemy (`TeamField`), the crowd flow lanes
@@ -10,8 +10,8 @@ Sparse per-TEAM fields for crowd pathfinding: the distance field to the nearest 
 **Entity-agnostic by design.** The GAME feeds obstacles and sources — it knows footprints and teams —
 and UNITS read the results from the parallel entity pass. This library knows nothing about entities.
 
-**Code:** `Code/Nav/Private/System.cpp` + `System.ixx` (`NavSystem`), `Field.cpp` + `Field.ixx` (`TeamField`), `Density.cpp` +
-`Density.ixx` (`FlowField`, `PressureField`), `Grid.ixx`, `ChunkMap.ixx`. The feed: `GameMatch::gatherNavFeed` in
+**Code:** `Code/Nav/Private/System.cpp` + `Code/Nav/Private/System.ixx` (`NavSystem`), `Code/Nav/Private/Field.cpp` + `Code/Nav/Private/Field.ixx` (`TeamField`), `Code/Nav/Private/Density.cpp` +
+`Code/Nav/Private/Density.ixx` (`FlowField`, `PressureField`), `Code/Nav/Private/Grid.ixx`, `Code/Nav/Private/ChunkMap.ixx`. The feed: `GameMatch::gatherNavFeed` in
 `Code/Game/Private/Match.cpp`. Tweaks: "Nav".
 
 `Globals::navSystem` sits in init_seg `OC_SEG_NAV` and is the first global to destruct; its dtor
@@ -51,7 +51,7 @@ Server and single-player only: units gate on authority, and clients feed obstacl
 
 ## Inputs from the game
 
-`GameMatch::gatherNavFeed` ([Match.cpp](../../../Code/Game/Private/Match.cpp)) rebuilds both lists
+`GameMatch::gatherNavFeed` (`Code/Game/Private/Match.cpp`) rebuilds both lists
 as a POST-UPDATE job (`EPostUpdateBatch::Sim`, joined before the next frame's entity-change drains)
 and calls the setters from that job; Nav change-detects them there. The unit sweep is SLICED over
 the "Rebuild interval" (`rebuildInterval()`), publishing once per cycle — sources are only ever
@@ -122,7 +122,7 @@ target too), `id`, `kind`:
 
 ## `TeamField`
 
-[Field.ixx](../../../Code/Nav/Private/Field.ixx). Per chunk, three parallel arrays:
+`Code/Nav/Private/Field.ixx`. Per chunk, three parallel arrays:
 
 | Array | Meaning |
 |---|---|
@@ -142,7 +142,7 @@ a field is exactly as big as its reach.**
 1. `rasterizeObstacles` pre-creates every reachable chunk serially, then parallelFors the Blocked
    stamping (per obstacle), the breachable stamping (per obstacle) and the clearance ring (per
    chunk) — racing writers all write the same byte value. **Which cells a box covers** (an obstacle, an edge wall, a
-   source's seed square) is `cellsCovered` (Grid.ixx): the box's edges move in by up to 10 cm (at most a quarter of
+   source's seed square) is `cellsCovered` (`Code/Nav/Private/Grid.ixx`): the box's edges move in by up to 10 cm (at most a quarter of
    the box), so a footprint on the cell lines covers exactly its cells. Tried a 1 mm margin, dropped because far from
    the origin (11 km: a float step is ~1 mm) a 2x2 building blocked a third column of cells.
 2. The flood is a **CHUNK-WAVE Dijkstra**. Each wave parallelFors `floodSolveChunk`: a 256-cell
@@ -204,7 +204,7 @@ therefore have NO points inside; their granularity is the chunk / the job.
 
 ### `CostWindow` — the per-tick raster snapshot
 
-In [Field.ixx](../../../Code/Nav/Private/Field.ixx). `snapshotCosts(centre, radiusCells, out)` fills a stack-local
+In `Code/Nav/Private/Field.ixx`. `snapshotCosts(centre, radiusCells, out)` fills a stack-local
 window with a handful of chunk lookups and row copies.
 
 **Why:** the chunk-hash helpers pay a `find()` PER CELL, and a steering unit makes 100+ such reads
@@ -218,7 +218,7 @@ probe.
 ## `NavSystem::update` (main)
 
 Runs in the kick/join window right after `physics.update`, before the game tick and `world.update`
-([main.cpp](../../../Code/App/main.cpp)). A build published here is read by the same
+(`Code/App/main.cpp`). A build published here is read by the same
 frame's game tick and entity pass.
 
 1. Retire expired seed stamps and **apply the seed plans whose A\* job finished** (`applySeedPlans`:
@@ -240,7 +240,7 @@ frame's game tick and entity pass.
 
 ### The field steps are a post-update job
 
-`runFieldSteps` ([System.cpp](../../../Code/Nav/Private/System.cpp)), queued through
+`runFieldSteps` (`Code/Nav/Private/System.cpp`), queued through
 `submitPostUpdate` in the `Sim` batch, so main kicks it just before `present` and joins it before
 the next frame's entity-change drains.
 
@@ -277,7 +277,7 @@ members, so a step allocates nothing.
 
 ## `FlowField`
 
-[Density.ixx:53](../../../Code/Nav/Private/Density.ixx#L53). Fixed-point `int16` at `Scale` 1024 (±32 m/s summed per
+`Code/Nav/Private/Density.ixx:53`. Fixed-point `int16` at `Scale` 1024 (±32 m/s summed per
 cell), double-buffered. The seeded lanes written into it are in [SeedPaths.md](SeedPaths.md).
 
 * `splat(xz, velocity)` is worker-safe (atomic adds). The read buffer is an **EMA of the splatted
@@ -297,7 +297,7 @@ cell), double-buffered. The seeded lanes written into it are in [SeedPaths.md](S
 
 ## `PressureField`
 
-[Density.ixx:128](../../../Code/Nav/Private/Density.ixx#L128). A **SIGNED** scalar: positive = jams and crowd presence,
+`Code/Nav/Private/Density.ixx:128`. A **SIGNED** scalar: positive = jams and crowd presence,
 negative = seeded lanes.
 
 * `inject(xz, amount)` is worker-safe. `value()` and `gradient()` are worker-safe reads.
@@ -324,7 +324,7 @@ negative = seeded lanes.
 
 ## Tweaks: `Nav/*`
 
-`NavSettings` = `Globals::settings.nav`, defaults and registration in `Code/Settings` - `Settings.Nav`. The unit steering's
+`NavSettings` = `Globals::settings.nav`, defaults and registration in `Code/Settings/` - `Settings.Nav`. The unit steering's
 `Game/Nav` tweaks are in [Steering.md](Steering.md).
 
 | Tweak | Default |
@@ -353,7 +353,7 @@ negative = seeded lanes.
 
 `drawDebug(focus, lineSink)` — renderer-agnostic. "Debug team" 0..7 selects a team field; **8 selects
 the local player's move-order goal field**. It draws on the y = 0 plane (Nav knows no terrain): the game's sink
-(`GameMatch`, Match.cpp) lifts each line end by the ground under it (`groundY`, one probe per 1 m square per frame).
+(`GameMatch`, `Code/Game/Private/Match.cpp`) lifts each line end by the ground under it (`groundY`, one probe per 1 m square per frame).
 
 | Mode | Draws |
 |---|---|

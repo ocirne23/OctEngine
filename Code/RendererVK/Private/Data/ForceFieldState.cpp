@@ -19,7 +19,7 @@ void ForceFieldState::buildShellCull(bool enabled, const Frustum& centerFrustum,
 {
     const ForceFieldParams& params = *m_params;
     m_shellCull = ForceFieldPipeline::ShellCull{};
-    m_shellCull.sampledRadius = glm::max(params.sampledShellRadius, 1.0f); // the tweak min
+    m_shellCull.sampledRadius = glm::max(params.sampledShellRadius, 1.0f);
     if (enabled)
     {
         m_shellCull.enabled = true;
@@ -27,17 +27,16 @@ void ForceFieldState::buildShellCull(bool enabled, const Frustum& centerFrustum,
         m_shellCull.cameraPos = cameraPos;
         m_shellCull.pixelScale = pixelScale;
         m_shellCull.minPixels = params.minShellPixels;
-        // One analytic march per pixel; the density DEBUG view stays per-proxy (the union FS does not
-        // implement it), so it forces the old path while on.
+        // The density debug view is per-proxy only: the union march does not implement it.
         m_shellCull.unionPass = params.unionMarch && !params.densityView;
     }
-    m_shellCull.bakeVolume = m_shellBakeActive; // set by buildUboForce (this frame's fit)
+    m_shellCull.bakeVolume = m_shellBakeActive;
     m_shellCull.logTierDebug = params.logTierDebug;
 }
 
 void ForceFieldState::buildGrid(ForceFieldPipeline& pipeline, uint32 frameIdx)
 {
-    // Compacts the ACTIVE emitter slots + uploads query positions (this slot's fence was waited).
+    // The slot's fence has been waited.
     pipeline.upload(frameIdx, m_emitters.slots(), m_queries.slots(), m_bakeChunks, m_bakeSampleY, m_shellCull);
     m_gridNeedsGrow = false;
     if (!m_params->enabled || !pipeline.getUseGrid())

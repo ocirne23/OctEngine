@@ -32,8 +32,7 @@ bool ComputePipeline::initialize(const ComputePipelineLayout& layout)
     if (!layout.descriptorBindingFlags.empty())
     {
         layoutInfo.pNext = &bindingFlagsInfo;
-        // Same contract as GraphicsPipeline: any binding flags imply the layout may carry
-        // UPDATE_AFTER_BIND bindings (the pool is created with eUpdateAfterBind).
+        // As GraphicsPipeline: binding flags imply UPDATE_AFTER_BIND bindings.
         layoutInfo.flags |= vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool;
     }
     auto layoutResult = vkDevice.createDescriptorSetLayout(layoutInfo);

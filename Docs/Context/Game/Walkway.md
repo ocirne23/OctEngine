@@ -3,8 +3,8 @@
 The pieces that players, guards and carriers walk on or through: the Bridge and the Gate on water (river, lake, sea), and the Walkway - a
 raised deck behind a wall with stairs, how its deck tilts over uneven ground, its legs and its colliders.
 
-**Code:** `Code/Game/Private/StructuresNetwork.cpp` (`solveWalkwayDecks`, `updateWalkway`, `updateArms`), `StructuresPlacement.cpp`
-(`groundFit`), `StructureTypes.ixx` (`standsOnWater`), `MatchInput.cpp` (`roadPieceAt`). Prefabs `bridge.pre`, `gate.pre`, `walkway.pre`,
+**Code:** `Code/Game/Private/StructuresNetwork.cpp` (`solveWalkwayDecks`, `updateWalkway`, `updateArms`), `Code/Game/Private/StructuresPlacement.cpp`
+(`groundFit`), `Code/Game/Private/StructureTypes.ixx` (`standsOnWater`), `Code/Game/Private/MatchInput.cpp` (`roadPieceAt`). Prefabs `bridge.pre`, `gate.pre`, `walkway.pre`,
 `walkwayDeck.pre`, `walkwayStairs.pre`, `walkwayLegs.pre`; `Models/walkway.obj`.
 
 **See also:** [Construction.md](Construction.md) (the placement tests), [Transport.md](Transport.md) (the Bridge and the Walkway are cable
@@ -84,7 +84,7 @@ centre height and a slope along X and Z), solved for all decks at once by 8 Jaco
 whatever the roster order).
 
 * **Each step's edge aims:** an edge shared with a neighbour DECK aims at the middle of the two planes' heights there, an edge at a neighbour
-  STAIRS' top or a built WARD's top at that height (a HARD edge: they do not move), every other edge at the deck's own height; a neighbour
+  STAIRS' top or a built tower top (a ward's or the Watch post's) at that height (a HARD edge: they do not move), every other edge at the deck's own height; a neighbour
   more than 1.2 m higher or lower is a real step and is not met.
 * **Each deck then fits its plane:** the centre is the mean of its axes' middles (an axis with a hard edge weighs 4x, one with no neighbour
   nothing), and an axis' slope comes from its hard edge when it has one (that edge is then exact), else from its two edges.

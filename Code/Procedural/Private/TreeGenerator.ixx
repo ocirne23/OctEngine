@@ -6,16 +6,11 @@ import Core.Transform;
 
 import :TreeSpecies;
 
-// The piece library generator and the composite function.
-//
-// A species generates once into a TreeLibrary: TRUNKS (with attach slots) and BRANCH MODULES (a main
-// branch with its sub-branches and leaves). A tree is never generated as a whole: compositeTree() picks a
-// trunk and fills its slots with modules from a seed. The composite is pure integer hashing (treeHash) so
-// the GPU version (G4) reproduces it bit for bit; keep the two in step.
+// A species generates once into a TreeLibrary: trunks (with attach slots) and branch modules. compositeTree() fills a
+// trunk's slots with modules from a seed. The composite is pure integer hashing (treeHash), mirrored in GLSL: keep both in step.
 export namespace Procedural
 {
-	// One piece mesh in plain arrays (MeshGeometryDesc-compatible). `bones` is the per-vertex bone index
-	// inside the piece (rigid, one bone per vertex for now).
+	// One piece mesh in plain arrays (MeshGeometryDesc-compatible). `bones`: per-vertex bone index in the piece.
 	struct TreeMesh
 	{
 		oc::vector<glm::vec3> positions;
@@ -29,8 +24,7 @@ export namespace Procedural
 		uint32 numVertices() const { return (uint32)positions.size(); }
 	};
 
-	// A bone inside a piece: bone 0 is the piece root. Pivot + axis give the wind its rotation centre and
-	// branch direction (piece-local).
+	// A bone inside a piece (piece-local): bone 0 is the root; pivot and axis are the wind's rotation centre and direction.
 	struct TreeBone
 	{
 		int16 parent = -1;
@@ -39,19 +33,16 @@ export namespace Procedural
 		float length = 1.0f;
 	};
 
-	// Where a trunk accepts a module (trunk-local): the module root sits at `pos`, grows along `dir`, and is
-	// scaled so its length becomes `length`.
+	// Where a trunk accepts a module (trunk-local): the module root at `pos`, growing along `dir`, scaled to `length`.
 	struct TreeSlot
 	{
 		glm::vec3 pos{ 0.0f };
 		glm::vec3 dir{ 0.0f, 1.0f, 0.0f };
 		float length = 1.0f;
-		float radius = 0.1f;  // trunk radius at the slot
+		float radius = 0.1f;
 	};
 
-	// Mesh LODs per piece, all meshed from ONE skeleton (same branches, stubs and leaf placements):
-	// fewer rings and sides, the deepest branch levels dropped, fewer but larger leaves (same total area),
-	// no stubs at the coarse levels. Level 0 is the full piece.
+	// Mesh LODs per piece, all from ONE skeleton. Level 0 is the full piece.
 	constexpr uint32 TREE_PIECE_LODS = 4;
 
 	// One placed piece of a composited tree, tree-local.
@@ -60,19 +51,19 @@ export namespace Procedural
 		uint16 pieceIdx = 0;
 		bool trunk = false;
 		Transform local;
-		uint8 windPhase = 0; // a module's wind phase (0..7, bakeTreeVariant): two placements of one module sway apart
+		uint8 windPhase = 0; // wind phase, 0..7
 	};
 
 	struct TreePiece
 	{
 		TreeMesh bark[TREE_PIECE_LODS];
 		TreeMesh leaves[TREE_PIECE_LODS];
-		float lodError[TREE_PIECE_LODS] = {}; // piece-local deviation per level (0 for level 0), for the GPU selector
+		float lodError[TREE_PIECE_LODS] = {}; // piece-local error per level, for the GPU LOD selector
 		oc::vector<TreeBone> bones;
 		oc::vector<TreeSlot> slots; // trunks only
 		float length = 1.0f;        // trunk height / nominal module length (m)
 		float baseRadius = 0.1f;    // root radius at the base (m, unscaled)
-		float pitch = 0.0f;         // modules: the root's angle from world-up (rad) it was grown for - its up / down
+		float pitch = 0.0f;         // modules: the root's angle from world-up (rad) it was grown for
 	};
 
 	struct TreeLibrary
@@ -84,10 +75,8 @@ export namespace Procedural
 	// Pure; any thread. Deterministic from the species (its seed included).
 	void generateTreeLibrary(const TreeSpeciesDesc& species, TreeLibrary& out);
 
-	// A BAKED tree variant: the composite of `seed` merged into ONE piece - per LOD level all its pieces' bark
-	// into one mesh and all their leaves into another, at tree scale 1 (the instance scales). Each level's
-	// error is the largest of its pieces' (x their placement scale). Bones are dropped (0). The runtime draws
-	// these instead of compositing, so a tree costs one set of records, not one per piece.
+	// A BAKED tree variant: the composite of `seed` merged into ONE piece per LOD (bark and leaves each in one mesh),
+	// at tree scale 1. Bones are dropped. Each level's error is the largest of its pieces' (x placement scale).
 	void bakeTreeVariant(const TreeSpeciesDesc& species, const TreeLibrary& library, uint32 seed, TreePiece& out);
 
 	// The composite function: a unique tree from `seed`, tree-local (the caller adds the tree transform).

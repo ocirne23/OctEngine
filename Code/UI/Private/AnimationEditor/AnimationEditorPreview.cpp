@@ -47,7 +47,7 @@ struct PreviewView
 	glm::vec3 rayDirection(const ImVec2& mouse, const glm::vec3& cameraPos) const
 	{
 		const glm::vec2 ndc = (glm::vec2(mouse.x, mouse.y) - imageMin) / imageSize * 2.0f - 1.0f;
-		const glm::vec4 farPoint = glm::inverse(viewProj) * glm::vec4(ndc, 0.0f, 1.0f); // reversed-Z: z 0 is the far plane
+		const glm::vec4 farPoint = glm::inverse(viewProj) * glm::vec4(ndc, 0.0f, 1.0f);
 		return glm::normalize(glm::vec3(farPoint) / farPoint.w - cameraPos);
 	}
 };
@@ -115,7 +115,7 @@ void AnimationEditor::drawSkeleton(const glm::mat4& viewProj, const glm::vec2& i
 	{
 		const int32 parent = skel.parentIndices[i];
 		if (parent < 0 || skel.parentIndices[parent] < 0)
-			continue; // the link up to the scene root is no bone
+			continue;
 		ImVec2 a, b;
 		if (!view.project(glm::vec3(globals[parent][3]), a) || !view.project(glm::vec3(globals[i][3]), b))
 			continue;
@@ -239,7 +239,7 @@ bool AnimationEditor::updateGizmo(const glm::mat4& viewProj, const glm::vec3& ca
 				angle = glm::atan(glm::dot(glm::cross(m_gizmoStartVector, v1), axis), glm::dot(m_gizmoStartVector, v1));
 			}
 			else
-				angle = (io.MousePos.x - m_gizmoStartMouse.x) * 0.01f; // edge-on ring: the mouse's sideways travel
+				angle = (io.MousePos.x - m_gizmoStartMouse.x) * 0.01f;
 			if (io.KeyCtrl)
 				angle = glm::radians(glm::round(glm::degrees(angle) / 15.0f) * 15.0f);
 			// A turn about a WORLD axis through the bone, in the parent's frame: local' = parent^-1 * q * parent * local.
@@ -282,7 +282,6 @@ bool AnimationEditor::updateGizmo(const glm::mat4& viewProj, const glm::vec3& ca
 				const glm::vec3 p3 = origin + (u * glm::cos(angle) + v * glm::sin(angle)) * size;
 				ImVec2 p;
 				const bool ok = view.project(p3, p);
-				// The far half of a ring dims: it reads as a sphere.
 				const bool front = glm::dot(p3 - origin, cameraPos - origin) >= 0.0f;
 				if (ok && prevOk)
 					list->AddLine(prev, p, front || a == lit ? color : (color & 0x00FFFFFFu) | 0x50000000u, thickness);

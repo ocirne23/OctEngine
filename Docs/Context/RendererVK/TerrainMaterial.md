@@ -7,8 +7,8 @@ packed textures, the noise texture and the macro variation, height blending and 
 the dead wood and the saguaro (`LitRock`), which takes its surface from the same splat.
 
 **Code:** `Assets/Shaders/Terrain/`: `terrain_splat.inc.glsl`, `terrain_common.inc.glsl`, `instanced_indirect_terrain.fs.glsl`,
-`instanced_indirect_rock.vs.glsl` / `.fs.glsl`, `cactus.inc.glsl`; `Data/TerrainResources.ixx` / `.cpp`,
-`Pipeline/StaticMeshGraphicsPipeline.cpp`, `RendererUbo.cpp` (under `Code/RendererVK/Private/`). Tweaks: "Terrain/Textures",
+`instanced_indirect_rock.vs.glsl` / `.fs.glsl`, `cactus.inc.glsl`; `Code/RendererVK/Private/Data/TerrainResources.ixx` / `Code/RendererVK/Private/Data/TerrainResources.cpp`,
+`Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.cpp`, `Code/RendererVK/Private/RendererUbo.cpp` (under `Code/RendererVK/Private/`). Tweaks: "Terrain/Textures",
 "Rocks/Material", "Renderer/Textures/Anisotropy".
 
 **See also:** [Terrain.md](Terrain.md) (the mesh, tessellation and its normals), [FactionMap.md](FactionMap.md) (the enemy / player land
@@ -23,6 +23,10 @@ finishes.
 * The box (`TerrainSplatMaterial::climate`) arrives with temperature already in t01 but **precipitation still in mm/yr: its divisor is
   the live tweak "Terrain/V3/Precip for full humidity"** (`v3PrecipFullHumidity`), which `buildUboTerrain` applies every frame, so that
   tweak reaches the shader without a texture re-upload.
+* **The climate table** (`TERRAIN_TEX_SOURCES`, `TerrainStreamer.cpp`): each Ground and Rock entry has a box in real units (C, mm/yr). The bands
+  follow the Whittaker diagram: hot entries sit at higher precipitation than cold ones with similar vegetation. An axis at its full range means
+  "does not care". **The boxes ABUT with only a narrow overlap**: a point inside two boxes scores 1.0 on both, so a wide overlap is a permanent
+  50/50 mix. The blend comes from the Gaussian tails just outside each edge.
 * Materials lay out `[numGround][numRock][beach?][snow?]` as ONE contiguous range (climate boxes index the same slots), but **that is
   slot order, not draw order: the shader composites ground → beach → rock → snow**, so rock covers the beach.
 * **Beach and snow are OVERLAYS, not materials the climate blend can pick** — beach paints over the waterline whatever the climate, and

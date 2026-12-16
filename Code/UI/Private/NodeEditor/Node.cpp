@@ -25,7 +25,6 @@ Node& Node::initFromDef(ImVec2 initialPos, const NodeDef& def)
 {
     initialize(initialPos, def.displayName, ENodeStyle_Full, 0xFF333333);
     m_typeId = def.typeId;
-    // Writable pins (a value you can assign to) draw as a square to set them apart from read-only circles.
     auto applyMutability = [](Pin& pin, EMutableType m)
     {
         pin.mutability = m;
@@ -69,8 +68,6 @@ Node& Node::addOutput(EDataType dataType, const oc::string& name)
     return *this;
 }
 
-// A Script Data member is a writable (square), concretely-typed output pin - writable so a Set node can
-// store into the persistent field, and readable so any node can read it.
 Node& Node::addMember(EDataType type, const oc::string& name)
 {
     addOutput(type, name);
@@ -86,15 +83,12 @@ void Node::eraseOutputPin(int index)
         m_outputPins.erase(m_outputPins.begin() + index);
 }
 
-// An On Event entry is a plain (unconnected-source) Exec output: something else fires it by name at runtime.
 Node& Node::addEventEntry(const oc::string& name)
 {
     addOutput(EDataType::Exec, name);
     return *this;
 }
 
-// A Trigger Audio alias entry is an exec INPUT pin: flow entering it plays that sound. Alias pins sit in
-// front of the node's data inputs (Entity/Position/Volume/Pitch), in AudioComponent order.
 Node& Node::addAudioEntry(const oc::string& name)
 {
     addInput(EDataType::Exec, name, "");
@@ -105,7 +99,6 @@ Node& Node::addAudioEntry(const oc::string& name)
     return *this;
 }
 
-// A reroute carries one value straight through: an input and an output pin of the same (link) type.
 Node& Node::makeReroute(EDataType type)
 {
     addInput(type, "", "");
@@ -113,16 +106,12 @@ Node& Node::makeReroute(EDataType type)
     return *this;
 }
 
-// A function parameter is a plain readable data OUTPUT pin on the Function Input node: the body reads it, and
-// codegen resolves it to the C++ parameter of the generated function.
 Node& Node::addParam(EDataType type, const oc::string& name)
 {
     addOutput(type, name);
     return *this;
 }
 
-// A function return is a data INPUT pin on the Function Output node: whatever feeds it is assigned to the
-// generated function's out-parameter when the body reaches the Function Output.
 Node& Node::addReturn(EDataType type, const oc::string& name)
 {
     addInput(type, name, defaultValueForType(type));
@@ -138,10 +127,10 @@ void Node::eraseInputPin(int index)
 Node& Node::makeFunctionCall(const oc::vector<oc::pair<EDataType, oc::string>>& params,
                              const oc::vector<oc::pair<EDataType, oc::string>>& returns)
 {
-    addInput(EDataType::Exec, "", "");            // pin 0: exec in
+    addInput(EDataType::Exec, "", "");
     for (const auto& [type, name] : params)
         addInput(type, name, defaultValueForType(type));
-    addOutput(EDataType::Exec, "");               // pin 0: exec out
+    addOutput(EDataType::Exec, "");
     for (const auto& [type, name] : returns)
         addOutput(type, name);
     return *this;
@@ -156,18 +145,16 @@ MemberEdit Node::takeMemberEdit()
 
 namespace
 {
-    constexpr float kPinIcon = 16.0f;        // reserved square for a pin's shape marker
-    constexpr float kColumnGap = 24.0f;      // gap between the input and output columns
+    constexpr float kPinIcon = 16.0f;
+    constexpr float kColumnGap = 24.0f;
     constexpr float kDefaultFieldWidth = 120.0f;
-    constexpr float kVec3FieldWidth = 150.0f; // three drag-float boxes side by side (see renderInputRow)
+    constexpr float kVec3FieldWidth = 150.0f;
 
     bool hasInlineDefault(const Pin& pin)
     {
         return pin.dataType != EDataType::Exec && pin.type == EPinType_Input && pin.numConnections == 0;
     }
 
-    // Numeric/bool literals are short (~5 chars), so give them a narrow box; strings keep the wide one; a
-    // Vec3 gets three narrow boxes (x/y/z) side by side.
     float defaultFieldWidth(const Pin& pin)
     {
         switch (pin.dataType)
@@ -180,7 +167,6 @@ namespace
         }
     }
 
-    // Reserves a fixed square and draws the pin's shape into it, registering it as the pin's hit-rect.
     void drawPinIcon(const Pin& pin)
     {
         const ImVec2 topLeft = ImGui::GetCursorScreenPos();
@@ -218,7 +204,6 @@ namespace
         return w;
     }
 
-    // Input row, left aligned at leftX: [icon] name [default field]. No trailing SameLine.
     void renderInputRow(Pin& pin, float leftX, float spacing)
     {
         bool firstElement = true;
@@ -256,16 +241,11 @@ namespace
                 buf[k] = (k + 1 < sizeof(buf) && k < value.size()) ? value[k] : '\0';
             ImGui::PushID(&pin);
             ImGui::SetNextItemWidth(defaultFieldWidth(pin));
-            // An Entity pin defaults to `self` and a Pointer pin to `nullptr`; there's no literal to type, you
-            // retarget it by dragging a link into the pin. Show the value read-only so it can't be edited into
-            // an invalid expression.
             const ImGuiInputTextFlags flags =
                 (pin.dataType == EDataType::Entity || pin.dataType == EDataType::Pointer) ? ImGuiInputTextFlags_ReadOnly : 0;
             if (ImGui::InputText("##v", buf, sizeof(buf), flags) && !(flags & ImGuiInputTextFlags_ReadOnly))
-                pin.defaultValue = buf; // echoed live as typed; validated/reformatted once editing ends below
-            // Type-check on commit (not per-keystroke, so partial input like "-" or "3." can still be typed):
-            // reformat into a canonical literal ("3" -> "3.0f", "TRUE" -> "true"), or fall back to the type's
-            // default if what's there doesn't parse as this pin's type. "default" always passes through as-is.
+                pin.defaultValue = buf;
+            // Checked on commit, not per keystroke, so partial input like "-" can still be typed.
             if (ImGui::IsItemDeactivatedAfterEdit())
             {
                 if (auto formatted = formatLiteral(pin.dataType, pin.defaultValue))
@@ -277,7 +257,6 @@ namespace
         }
     }
 
-    // Output row, right aligned so its right edge lands on rightX: name [icon].
     void renderOutputRow(Pin& pin, float rightX, float spacing)
     {
         ImGui::SetCursorPosX(rightX - measureRow(pin, spacing));
@@ -301,9 +280,7 @@ namespace
 
 namespace
 {
-    // Keep member names valid C++ identifiers as the user types: strip anything but [A-Za-z0-9_] and don't
-    // let a digit lead. Empty stays empty (the row still renders; codegen just yields a broken field the
-    // compiler flags, which surfaces in the log).
+    // Strips anything but [A-Za-z0-9_] and any leading digit, so member names stay valid C++ identifiers.
     oc::string sanitizeIdentifier(const char* text)
     {
         oc::string out;
@@ -312,16 +289,13 @@ namespace
             const char c = *p;
             const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
             if (!ok) continue;
-            if (out.empty() && c >= '0' && c <= '9') continue; // no leading digit
+            if (out.empty() && c >= '0' && c <= '9') continue;
             out += c;
         }
         return out;
     }
 }
 
-// Script Data node: an editable list of persistent members. Each row is [type][name][x] with the member's
-// output pin on the right edge. Structural edits are recorded (m_memberRemoveRequest / m_membersDirty) for
-// Scene to apply, since it owns the links that touch these pins.
 void Node::updateDynamic(bool firstFrame)
 {
     if (firstFrame)
@@ -330,7 +304,6 @@ void Node::updateDynamic(bool firstFrame)
     const ImGuiStyle& style = ImGui::GetStyle();
     const float spacing = style.ItemSpacing.x;
 
-    // Column widths: a fixed type button (widest token), a fixed name field, a square remove button, the pin.
     float typeBtnW = 0.0f;
     for (EDataType t : memberTypes)
         typeBtnW = fmaxf(typeBtnW, ImGui::CalcTextSize(memberTypeToken(t)).x);
@@ -364,10 +337,6 @@ void Node::updateDynamic(bool firstFrame)
         ImGui::PushID(i);
         ImGui::SetCursorPosX(nodeLeftX);
 
-        // Every edit is recorded as an op; Scene applies it to all Script Data nodes so their member sets stay
-        // identical. The pins update when Scene replays the op (same frame), not here.
-
-        // Type button: click to cycle to the next member type.
         if (ImGui::Button(memberTypeToken(pin.dataType), ImVec2(typeBtnW, 0.0f)))
         {
             constexpr int typeCount = (int)(sizeof(memberTypes) / sizeof(memberTypes[0]));
@@ -406,8 +375,6 @@ void Node::updateDynamic(bool firstFrame)
     ed::EndNode();
 }
 
-// On Event node: an editable list of named entries. Each row is [name][x] with the entry's Exec output pin
-// on the right edge; something else fires an entry by name at runtime (ScriptComponent::fireEvent).
 void Node::updateEvent(bool firstFrame)
 {
     if (firstFrame)
@@ -445,8 +412,6 @@ void Node::updateEvent(bool firstFrame)
         ImGui::PushID(i);
         ImGui::SetCursorPosX(nodeLeftX);
 
-        // Every edit is recorded as an op; Scene applies it to all On Event nodes so their entry sets stay
-        // identical. The pins update when Scene replays the op (same frame), not here.
         char buf[64];
         for (size_t k = 0; k < sizeof(buf); ++k)
             buf[k] = (k + 1 < sizeof(buf) && k < pin.name.size()) ? pin.name[k] : '\0';
@@ -475,10 +440,6 @@ void Node::updateEvent(bool firstFrame)
     ed::EndNode();
 }
 
-// Function Input / Function Output node: a function-name field plus an editable list of typed pins (the
-// parameters or return values). pin 0 is the fixed exec pin (output for Input, input for Output) that rides
-// the title line; the editable pins follow. Edits are recorded as MemberEdits with absolute pin indices and
-// applied by Scene (which owns the links). inputSide picks which pin list is the editable one.
 void Node::updateFunctionIO(bool firstFrame, bool inputSide)
 {
     if (firstFrame)
@@ -508,7 +469,6 @@ void Node::updateFunctionIO(bool firstFrame, bool inputSide)
     const ImVec2 nodeOriginScreen = ImGui::GetCursorScreenPos();
     const float nodeLeftX = ImGui::GetCursorPosX();
 
-    // Title line with the fixed exec pin: left (exec-in) for Function Output, right (exec-out) for Function Input.
     ImGui::BeginGroup();
     ImGui::SetCursorPosX(nodeLeftX);
     if (inputSide && !m_inputPins.empty())
@@ -534,8 +494,6 @@ void Node::updateFunctionIO(bool firstFrame, bool inputSide)
         ImVec2(nodeOriginScreen.x + nodeW, dividerY), ImColor(255, 255, 255, 40), 1.0f);
     ImGui::Dummy(ImVec2(nodeW, 4.0f));
 
-    // Function name field - only on Function Input (it names the function). Function Output has no name; it
-    // pairs to the Input whose exec flow reaches it (see Scene codegen), so it needs no identity of its own.
     if (!inputSide)
     {
         char buf[64];
@@ -549,14 +507,13 @@ void Node::updateFunctionIO(bool firstFrame, bool inputSide)
         ImGui::PopID();
     }
 
-    // Editable typed pins (pin 0 is the exec pin, skipped).
     for (int i = 1; i < (int)editPins.size(); ++i)
     {
         Pin& pin = *editPins[i];
         ImGui::PushID(i);
         ImGui::SetCursorPosX(nodeLeftX);
 
-        if (inputSide) // Function Output: the return's input pin sits on the left, before the controls.
+        if (inputSide)
         {
             ed::BeginPin(pin, ed::PinKind::Input);
             drawPinIcon(pin);
@@ -585,7 +542,7 @@ void Node::updateFunctionIO(bool firstFrame, bool inputSide)
         if (ImGui::Button("x", ImVec2(removeW, 0.0f)))
             m_pendingEdit = { EMemberOp::Remove, i, pin.dataType, "" };
 
-        if (!inputSide) // Function Input: the param's output pin sits on the right, after the controls.
+        if (!inputSide)
         {
             ImGui::SameLine(0.0f, 0.0f);
             ImGui::SetCursorPosX(nodeLeftX + nodeW - kPinIcon);
@@ -611,16 +568,16 @@ void Node::updateLabel(bool firstFrame)
         ed::SetNodePosition(*this, m_initialPos);
 
     ed::PushStyleVar(ed::StyleVar_NodePadding,     ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ed::PushStyleColor(ed::StyleColor_NodeBg,      ImVec4(1.0f, 1.0f, 1.0f, 0.05f)); // faint fill over the whole box
-    ed::PushStyleColor(ed::StyleColor_NodeBorder,  ImVec4(1.0f, 1.0f, 1.0f, 0.35f)); // the box outline
-    ed::PushStyleColor(ed::StyleColor_GroupBg,     ImVec4(0.0f, 0.0f, 0.0f, 0.0f));   // transparent body (no black box)
-    ed::PushStyleColor(ed::StyleColor_GroupBorder, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));   // node border already frames it
+    ed::PushStyleColor(ed::StyleColor_NodeBg,      ImVec4(1.0f, 1.0f, 1.0f, 0.05f));
+    ed::PushStyleColor(ed::StyleColor_NodeBorder,  ImVec4(1.0f, 1.0f, 1.0f, 0.35f));
+    ed::PushStyleColor(ed::StyleColor_GroupBg,     ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ed::PushStyleColor(ed::StyleColor_GroupBorder, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
     ImVec2 nodeSize = ed::GetNodeSize(*this);
     const float headerH = ImGui::GetFrameHeight() + 8.0f;
     nodeSize.y -= headerH;
 
-    // When the script window isn't visible.. node size explodes for some reason.. work around it by forcing size back down..
+    // Workaround: node size jumps when the script window is hidden. Clamp it back down.
     const float maxSizeChangeHack = 200.0f;
     if (m_labelSize.x != 0.0f && m_labelSize.y != 0.0f)
     {
@@ -634,15 +591,14 @@ void Node::updateLabel(bool firstFrame)
     }
     else
     {
-        m_labelSize = ImVec2(220.0f, 140.0f); // initial size
+        m_labelSize = ImVec2(220.0f, 140.0f);
     }
 
     ed::BeginNode(*this);
     ImGui::PushID(this);
     const ImVec2 headerMin = ImGui::GetCursorScreenPos();
 
-    // Title bar caption, overlaid inside the header strip (drawn via an absolute cursor, so it never adds to
-    // the node's measured height). Plain text keeps the bar grabbable for dragging; double-click to rename.
+    // Plain text (not a button) keeps the title bar grabbable for dragging.
     ImGui::SetCursorScreenPos(ImVec2(headerMin.x + 10.0f, headerMin.y + 4.0f));
     if (m_editingLabel)
     {
@@ -656,7 +612,7 @@ void Node::updateLabel(bool firstFrame)
             m_labelText = buf;
         ImGui::PopStyleColor();
         if (ImGui::IsItemDeactivated())
-            m_editingLabel = false; // Enter or focus loss ends the rename
+            m_editingLabel = false;
     }
     else
     {
@@ -668,16 +624,14 @@ void Node::updateLabel(bool firstFrame)
         }
     }
 
-    // Divider under the title bar.
     ImGui::GetWindowDrawList()->AddLine(
         ImVec2(headerMin.x, headerMin.y + headerH - 1.0f),
         ImVec2(headerMin.x + m_labelSize.x, headerMin.y + headerH - 1.0f),
         ImColor(255, 255, 255, 40), 1.0f);
 
-    // Reserve the body exactly headerH below the top (explicit position → no auto-spacing added).
     ImGui::SetCursorScreenPos(ImVec2(headerMin.x, headerMin.y + headerH));
     
-    ed::Group(m_labelSize); // the resizable body (uses m_labelSize on the first frame, its own size after)
+    ed::Group(m_labelSize);
 
     ImGui::PopID();
     ed::EndNode();
@@ -685,8 +639,6 @@ void Node::updateLabel(bool firstFrame)
     ed::PopStyleVar();
 }
 
-// Reroute waypoint: a small dot with its input pin on the left edge and output pin on the right edge, leaving
-// the middle grabbable so the node can be dragged. Links route into the left and out of the right.
 void Node::updateReroute(bool firstFrame)
 {
     if (firstFrame)
@@ -695,11 +647,11 @@ void Node::updateReroute(bool firstFrame)
     Pin* in  = m_inputPins.empty()  ? nullptr : m_inputPins[0].get();
     Pin* out = m_outputPins.empty() ? nullptr : m_outputPins[0].get();
 
-    constexpr float w = 18.0f, h = 18.0f; // square + full rounding below => the selection border is a circle
+    constexpr float w = 18.0f, h = 18.0f;
     ed::PushStyleVar(ed::StyleVar_NodePadding, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ed::PushStyleVar(ed::StyleVar_NodeRounding, w * 0.5f);
-    ed::PushStyleVar(ed::StyleVar_LinkStrength, 0.0f); // let links meet the dot at their true angle, not forced horizontal
-    ed::PushStyleColor(ed::StyleColor_NodeBg,     ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // no node body - just the dot
+    ed::PushStyleVar(ed::StyleVar_LinkStrength, 0.0f);
+    ed::PushStyleColor(ed::StyleColor_NodeBg,     ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ed::PushStyleColor(ed::StyleColor_NodeBorder, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ed::BeginNode(*this);
     ImGui::PushID(this);
@@ -711,9 +663,7 @@ void Node::updateReroute(bool firstFrame)
     const uint32 col = in ? in->color : 0xFFFFFFFFu;
     ImGui::GetWindowDrawList()->AddCircleFilled(c, 5.0f, col, 12);
 
-    // Pins pivot at the dot centre (so links meet at the dot) but keep only a tiny hit rect tucked in the far
-    // corner - the whole centre stays draggable as the node body, and the pins are effectively not grabbable.
-    // Overlaid back at the dummy's top-left so their (empty) groups add no height, keeping the bounds square.
+    // Pins pivot on the dot centre; their hit rects sit in the far corner so the centre stays draggable.
     constexpr float pinW = 2.0f;
     if (in)
     {
@@ -779,16 +729,12 @@ void Node::update(double /*deltaSec*/, bool firstFrame)
 
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
 
-    // A single exec pin rides on the title line (input left, output right). Data pins go in the body
-    // columns; so do exec pins when there are 2+ of them on that side (e.g. Branch's true/false outputs,
-    // Trigger Audio's alias inputs) so each keeps its label instead of losing it to the title line.
+    // One exec pin per side rides the title line; more than one goes in the body so each keeps its label.
     int execInputCount = 0;
     for (const auto& pinPtr : m_inputPins)
         if (pinPtr->dataType == EDataType::Exec)
             ++execInputCount;
 
-    // Trigger Audio always body-routes its exec inputs: they are named sound aliases, and the label
-    // matters even when the component declares just one sound.
     const bool titleInputExecAllowed = execInputCount == 1 && !isTriggerAudio();
 
     Pin* inputExec = nullptr;
@@ -816,7 +762,6 @@ void Node::update(double /*deltaSec*/, bool firstFrame)
             bodyOutputs.push_back(pinPtr.get());
     }
 
-    // Measure first so the layout is stable on the very first frame (no feedback from GetNodeSize).
     float inputColW = 0.0f;
     for (Pin* pin : bodyInputs)
         inputColW = fmaxf(inputColW, measureRow(*pin, spacing));
@@ -824,7 +769,6 @@ void Node::update(double /*deltaSec*/, bool firstFrame)
     for (Pin* pin : bodyOutputs)
         outputColW = fmaxf(outputColW, measureRow(*pin, spacing));
 
-    // Optional dropdown property (e.g. the Conditional's comparison operator), shown as a cycle button.
     const NodeDef* def = findNodeDef(m_typeId);
     const bool hasProperty = def && !def->enumOptions.empty();
     float propW = 0.0f;
@@ -847,7 +791,7 @@ void Node::update(double /*deltaSec*/, bool firstFrame)
     const ImVec2 nodeOriginScreen = ImGui::GetCursorScreenPos();
     const float nodeLeftX = ImGui::GetCursorPosX();
 
-    // ---- title line: [exec in] title [exec out] ----
+    // ---- title line ----
     ImGui::BeginGroup();
     ImGui::SetCursorPosX(nodeLeftX);
     if (inputExec)
@@ -869,15 +813,13 @@ void Node::update(double /*deltaSec*/, bool firstFrame)
     }
     ImGui::EndGroup();
 
-    // Divider + spacing only when there's a body beneath the title. A node that carries nothing but its
-    // title-line exec pins (e.g. Update, Break) stays compact - no line, no gap.
     const bool hasBody = !bodyInputs.empty() || !bodyOutputs.empty() || hasProperty;
     if (hasBody)
     {
         const float dividerY = ImGui::GetItemRectMax().y + 2.0f;
         ImGui::GetWindowDrawList()->AddLine(ImVec2(nodeOriginScreen.x, dividerY),
             ImVec2(nodeOriginScreen.x + nodeW, dividerY), ImColor(255, 255, 255, 40), 1.0f);
-        ImGui::Dummy(ImVec2(nodeW, 4.0f)); // reserve full width + a little breathing room below the title
+        ImGui::Dummy(ImVec2(nodeW, 4.0f));
     }
 
     if (hasProperty)
@@ -885,13 +827,12 @@ void Node::update(double /*deltaSec*/, bool firstFrame)
         const int count = (int)def->enumOptions.size();
         ImGui::SetCursorPosX(nodeLeftX + (nodeW - propW) * 0.5f);
         if (ImGui::Button(def->enumOptions[m_enumSelection].c_str(), ImVec2(propW, 0.0f)))
-            m_enumSelection = (m_enumSelection + 1) % count; // click to cycle through the operators
+            m_enumSelection = (m_enumSelection + 1) % count;
         ImGui::Dummy(ImVec2(nodeW, 2.0f));
     }
 
     const float bodyTopY = ImGui::GetCursorPosY();
 
-    // Input column (left), then output column (right) starting back at the same Y.
     for (Pin* pin : bodyInputs)
         renderInputRow(*pin, nodeLeftX, spacing);
 

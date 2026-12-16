@@ -6,7 +6,7 @@ How an order becomes a way to walk: goal fields (one destination, used by the pl
 paths: one A* plan written as a lane that a whole crowd follows, with the rate limiter that makes per-unit requests cheap and
 the list of who asks for a lane.
 
-**Code:** `Code/Nav/Private/System.cpp` + `System.ixx` (`setGoal`, `seedPath`, `requestSeedPath`, `applySeedPlans`),
+**Code:** `Code/Nav/Private/System.cpp` + `Code/Nav/Private/System.ixx` (`setGoal`, `seedPath`, `requestSeedPath`, `applySeedPlans`),
 `Code/Nav/Private/Field.cpp` (`findPath`), `Code/Nav/Private/Density.cpp` (the lane and trough writes). Tweaks: "Nav" (Seed
 area / cooldown / max/frame / trough / trough squeeze / range), table in [CONTEXT.md](CONTEXT.md).
 
@@ -30,7 +30,7 @@ static constexpr uint32 GoalExpireFrames = 60;
 * `GoalKeyPlayer` is the local player's RMB move order. `GamePlayer::tickMovement` sets it each frame
   while an order stands, walks straight while the destination is in line of sight, follows the
   field's `steerPoint` when something stands in between, goes straight line until the field is
-  built, and clears on arrival ([Player.cpp](../../../Code/Game/Private/Player.cpp)).
+  built, and clears on arrival (`Code/Game/Private/Player.cpp`).
 * **Works on CLIENTS too** — the nav feed runs there with obstacles only, so the goal field is local.
 
 ## Seed paths: one A\*, one lane, the whole crowd
@@ -39,7 +39,7 @@ The single most important idea here: **nothing per-unit plans. One A\* writes a 
 follows it.**
 
 `seedPath(team, from, to, speed, laneWidth, clearance)`
-([System.ixx:67](../../../Code/Nav/Private/System.ixx#L67)) plans ONE route with A* over the raster
+(`Code/Nav/Private/System.ixx:67`) plans ONE route with A* over the raster
 (`TeamField::findPath` — straight-shot test first, then octile A*, string-pulled by `lineOfSight`),
 then writes it in TWO places.
 
@@ -79,6 +79,10 @@ route exists" (`false` = no raster yet): a failed search is dropped silently at 
   as an arc while the polyline stays put — a rounded path could cut a wall corner.
 * Blocked lateral cells hand their share to the surviving ones, so **a lane squeezing past a wall
   FOCUSES on its centre instead of thinning**.
+* **Constriction boost**: a cell between two blocked lateral cells is written 1.6x harder, since no surrounding
+  flow supports it.
+* **Never a vector aimed at a wall**: at a one-cell gap the junction blend points at the wall beside the opening.
+  The write falls back to the segment direction, then to the straight line to the segment's end.
 * The `raster` argument is REQUIRED: a wide lane beside a building would otherwise write flow into
   cells nothing can stand in.
 
@@ -100,7 +104,7 @@ of the group is stale by the time anyone gets there.
 
 ## `requestSeedPath` — the rate limiter
 
-[System.ixx:75](../../../Code/Nav/Private/System.ixx#L75). **This is what makes a per-unit request affordable.**
+`Code/Nav/Private/System.ixx:75`. **This is what makes a per-unit request affordable.**
 
 * It refuses a plan when one of the same team was already made within "Seed area" of BOTH its start
   and its destination inside "Seed cooldown", and caps plan jobs queued at "Seed max/frame".
@@ -116,10 +120,10 @@ of the group is stale by the time anyone gets there.
 
 | Caller | Where |
 |---|---|
-| A fresh RMB move order for the selected units, started at the centroid of their LARGEST CLUSTER (single-linkage flood fill at "Group cluster radius" 12 m — a straggler must not drag the lane's origin off the bulk) | `GameMatch::orderSelectedUnits`, [MatchInput.cpp](../../../Code/Game/Private/MatchInput.cpp) |
-| Every barracks route change, leg by leg | `GameMatch::seedRouteLane`, [MatchInput.cpp](../../../Code/Game/Private/MatchInput.cpp) |
-| Each co-op wave, once, at `queueWave` (and again when a save with a pending wave loads) | [MatchCoop.cpp](../../../Code/Game/Private/MatchCoop.cpp) |
-| **EVERY unit on its own jittered timer**, while it walks a ROUTE or a MOVE ORDER (never on a wander) — a unit chasing a HUNTED enemy (nav field / local search / engage) requests one only on `GameUnitParams::huntSeedTeam` (the co-op AI team; -1 = none), so friendly units never carve lanes toward enemies | `SeedRequest` in [GameUnitComponent.cpp](../../../Code/Entity/Private/Components/Game/GameUnitComponent.cpp), drained by `NpcSystem::service` in [Npc.cpp](../../../Code/Game/Private/Npc.cpp) |
+| A fresh RMB move order for the selected units, started at the centroid of their LARGEST CLUSTER (single-linkage flood fill at "Group cluster radius" 12 m — a straggler must not drag the lane's origin off the bulk) | `GameMatch::orderSelectedUnits`, `Code/Game/Private/MatchInput.cpp` |
+| Every barracks route change, leg by leg | `GameMatch::seedRouteLane`, `Code/Game/Private/MatchInput.cpp` |
+| Each co-op wave, once, at `queueWave` (and again when a save with a pending wave loads) | `Code/Game/Private/MatchCoop.cpp` |
+| **EVERY unit on its own jittered timer**, while it walks a ROUTE or a MOVE ORDER (never on a wander) — a unit chasing a HUNTED enemy (nav field / local search / engage) requests one only on `GameUnitParams::huntSeedTeam` (the co-op AI team; -1 = none), so friendly units never carve lanes toward enemies | `SeedRequest` in `Code/Entity/Private/Components/Game/GameUnitComponent.cpp`, drained by `NpcSystem::service` in `Code/Game/Private/Npc.cpp` |
 
 The unit path queues a `SeedRequest{from, to, team, stuck}` every "Seed request interval (s)"
 (×0.75–1.25 jitter, random phase at spawn). **The due time is on the SIM CLOCK** (`m_seedDue` against

@@ -33,10 +33,7 @@ void AccelerationStructure::initialize(uint32 maxUniqueMeshes)
     if (m_scratchAlignment == 0)
         m_scratchAlignment = 256;
 
-    // The BLAS addresses and the mesh alias table: SEQUENTIAL WRITE (ReBAR, device-local) - the TLAS instance write
-    // reads one of each per instance every frame (in cached system memory each read crossed PCIe: "BLAS builds" 0.21 ->
-    // 0.19 ms with the instance stream moved too). The CPU only writes them (resizeBlasAddressBuffer's read-back is
-    // rare); the alias table's CPU reads go to the m_meshAlias mirror.
+    // Sequential-write (ReBAR): the CPU only writes these; the alias table's reads go to the m_meshAlias mirror.
     for (uint32 f = 0; f < RendererVKLayout::NUM_FRAMES_IN_FLIGHT; ++f)
     {
         m_blasAddressBuffers[f].initialize(maxUniqueMeshes * sizeof(uint64),
@@ -54,12 +51,7 @@ void AccelerationStructure::initialize(uint32 maxUniqueMeshes)
     m_meshAlias.assign(m_mappedMeshAlias.size(), 0);
 }
 
-// AN ENTRY NOTHING WROTE MUST READ 0 ("no BLAS": the TLAS writer makes the instance inactive). An entry is written
-// only when its mesh builds, frees or evicts a BLAS - a mesh that never builds one (created not raytraced, a
-// streamed-out mesh before its first stream-in) never gets a write, and fresh buffer memory is UNDEFINED (recycled
-// allocator memory after a growth: stale bytes). The writer then took the garbage for a BLAS reference and the TLAS
-// build / traversal chased a wild pointer: DEVICE LOST - first hit by the rock preview (2026-10-05), the first
-// not-raytraced meshes drawn as plain nodes in every pass, mostly while terrain streaming grew the mesh capacity.
+// An entry nothing wrote must read 0 ("no BLAS"): fresh buffer memory is undefined, and the TLAS writer would chase it.
 void AccelerationStructure::zeroBlasAddresses(uint32 frameIdx, size_t first)
 {
     const oc::span<uint64> mapped = m_mappedBlasAddresses[frameIdx];
@@ -216,8 +208,7 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
     const RendererVKLayout::MeshInfo* meshInfos, const uint32* vertexCounts, oc::span<const uint32> meshIndices,
     bool allowCompaction)
 {
-    // Only self-aliased meshes with live geometry build a BLAS: LOD-chain levels share their RT level's,
-    // and streamed-out meshes (indexCount 0) wait for their re-stream rebuild.
+    // Only self-aliased meshes with live geometry build a BLAS.
     oc::vector<uint32> toBuild;
     toBuild.reserve(meshIndices.size());
     uint32 maxMeshIdx = 0;
@@ -249,14 +240,8 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
         const RendererVKLayout::MeshInfo& mi = meshInfos[toBuild[i]];
         const uint32 primCount = mi.indexCount / 3;
 
-        // maxVertex MUST be tight: declaring the whole buffer makes the driver bound the BLAS over every
-        // vertex, ballooning its AABB to span the scene and degenerating the BVH (catastrophically slow
-        // ray traversal -> TDR / device lost). The Renderer tracks every mesh's exact vertex count (the
-        // old next-mesh-offset heuristic broke once LOD levels shared vertex ranges and the streamer's
-        // free-list ended offset monotonicity).
-        //
-        // vk::DeviceOrHostAddressConstKHR / AccelerationStructureGeometryDataKHR are unions, which can't
-        // be designated-initialized; default-construct then assign the active union member.
+        // maxVertex must be tight: a BLAS over the whole buffer spans the scene and degrades traversal.
+        // Unions: default-construct, then assign the active member.
         vk::AccelerationStructureGeometryTrianglesDataKHR tri{
             .vertexFormat = vk::Format::eR32G32B32Sfloat,
             .vertexStride = sizeof(RendererVKLayout::MeshVertex),
@@ -269,8 +254,7 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
 
         geoms[i] = vk::AccelerationStructureGeometryKHR{
             .geometryType = vk::GeometryTypeKHR::eTriangles,
-            // Opacity is decided per TLAS instance (ForceOpaque for everything except alpha-masked
-            // materials, see gi_tlas_instances.cs.glsl), so the BLAS geometry must not be flagged opaque.
+            // Opacity is per TLAS instance: the geometry must not be flagged opaque.
             .flags = {},
         };
         geoms[i].geometry.triangles = tri;
@@ -284,11 +268,7 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
         };
         uint32 maxPrim = primCount;
         sizes[i] = dev.getAccelerationStructureBuildSizesKHR(vk::AccelerationStructureBuildTypeKHR::eDevice, buildInfos[i], maxPrim);
-        // ONE scratch region for every build, as large as the largest: pass 2 runs the builds one after another with an
-        // AS-build barrier between each pair, which orders their scratch reads and writes too (the spec synchronizes
-        // scratch with the build stage and the AS read / write accesses). A region per build summed every build of the
-        // frame - 50+ MB after the load's large batch, kept by the grow-only buffer. Tried before the serialization:
-        // concurrent builds sharing one region faulted the GPU.
+        // One scratch region, as large as the largest build: the serialized builds share it.
         scratchOffsets[i] = 0;
         totalScratch = oc::max(totalScratch, (sizes[i].buildScratchSize + align - 1) & ~(align - 1));
 
@@ -304,8 +284,7 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
     {
         ensureScratch(m_blasScratch[frameIdx], m_blasScratchAlignedAddr[frameIdx], totalScratch);
 
-        // Pass 2: create and build each BLAS, serialized with a barrier between builds (which also orders their
-        // shared scratch region). Serializing removes any concurrent-build interaction as a variable.
+        // Pass 2: create and build each BLAS; a barrier between builds also orders the shared scratch.
         for (uint32 i = 0; i < count; i++)
         {
             Blas& blas = m_blasList[toBuild[i]];
@@ -344,7 +323,6 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
             cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &b });
         }
 
-        // One barrier so all BLAS builds complete before the TLAS build (or any reads) consume them.
         vk::MemoryBarrier2 bar{
             .srcStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
             .srcAccessMask = vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
@@ -353,9 +331,7 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
         };
         cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &bar });
 
-        // Compacted-size queries for the freshly built BLASes; recordCompaction reads them once the
-        // frame-slot fence guarantees this command buffer executed (a recorded CB is always submitted:
-        // the acquire-failure early-out happens before recordCommandBuffers).
+        // Read by recordCompaction once the frame-slot fence has passed.
         if (allowCompaction)
         {
             CompactionBatch batch;
@@ -376,9 +352,7 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
         }
     }
 
-    // Address-fill: every aliased mesh's entry mirrors its target's authoritative address (skinned meshes
-    // are self-aliased no-ops here). Covers both freshly built chains and re-stream rebuilds whose aliased
-    // levels live in other registration batches. syncFrameAddresses publishes these per slot.
+    // Address fill: each aliased entry mirrors its target's address; syncFrameAddresses publishes it per slot.
     for (uint32 m = 0; m < m_numAliasMeshes; ++m)
         if (m_meshAlias[m] != m)
         {
@@ -389,11 +363,11 @@ void AccelerationStructure::recordBuildBlas(uint32 frameIdx, vk::CommandBuffer c
 
 void AccelerationStructure::recordCompaction(uint32 frameIdx, vk::CommandBuffer cmd)
 {
-    (void)frameIdx; // address changes go through markStaticBlasAddr + syncFrameAddresses (per-slot safe)
+    (void)frameIdx;
     vk::Device dev = Globals::device.getDevice();
     m_compactionFrame++;
 
-    // Retire originals whose replacement every in-flight TLAS has picked up by now.
+    // Retire originals every in-flight TLAS has moved off.
     size_t kept = 0;
     for (RetiredBlas& retired : m_retiredBlas)
     {
@@ -407,15 +381,14 @@ void AccelerationStructure::recordCompaction(uint32 frameIdx, vk::CommandBuffer 
     }
     m_retiredBlas.resize(kept);
 
-    // +1 over the frames-in-flight window: a batch stamped in frame F is submitted at F's end, and F's
-    // fence is first waited by beginFrame(F+2) - reading at F+1 would make eWait stall on the live frame.
+    // Must be more than NUM_FRAMES_IN_FLIGHT: reading earlier makes eWait stall on the live frame.
     bool recordedCopy = false;
     while (!m_compactionBatches.empty()
         && m_compactionFrame - m_compactionBatches.front().frameStamp > RendererVKLayout::NUM_FRAMES_IN_FLIGHT)
     {
         CompactionBatch& batch = m_compactionBatches.front();
         oc::vector<uint64> compactedSizes(batch.meshIndices.size());
-        // eWait is a formality: the batch's command buffer completed behind the frame-slot fence.
+        // eWait is a formality: the batch completed behind the frame fence.
         const vk::Result queryResult = dev.getQueryPoolResults(batch.queryPool, 0, (uint32)compactedSizes.size(),
             compactedSizes.size() * sizeof(uint64), compactedSizes.data(), sizeof(uint64),
             vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
@@ -458,9 +431,7 @@ void AccelerationStructure::recordCompaction(uint32 frameIdx, vk::CommandBuffer 
 
                 vk::AccelerationStructureDeviceAddressInfoKHR ai{ .accelerationStructure = blas.handle };
                 const uint64 blasAddr = dev.getAccelerationStructureAddressKHR(ai);
-                // Do NOT write other frame slots here: their in-flight TLAS-instance compute is reading
-                // them, and this compacted BLAS's copy hasn't executed in those frames yet. Each slot
-                // publishes the new address in its own fenced frame via syncFrameAddresses.
+                // Other slots are written only in their own fenced frame (syncFrameAddresses): their TLAS compute reads them.
                 markStaticBlasAddr(meshIdx, blasAddr);
                 recordedCopy = true;
             }
@@ -471,10 +442,7 @@ void AccelerationStructure::recordCompaction(uint32 frameIdx, vk::CommandBuffer 
 
     if (recordedCopy)
     {
-        // Aliased LOD levels follow their target's new address (published per slot by syncFrameAddresses),
-        // then this frame's TLAS build (later in the same command buffer) must see the copies completed.
-        // Compact copies execute in the acceleration-structure-build stage (no ray_tracing_maintenance1 =
-        // no separate copy stage).
+        // Compact copies run in the AS-build stage (no separate copy stage without ray_tracing_maintenance1).
         for (uint32 m = 0; m < m_numAliasMeshes; ++m)
             if (m_meshAlias[m] != m)
             {
@@ -514,8 +482,6 @@ void AccelerationStructure::recordBuildSkinnedBlas(vk::CommandBuffer cmd, uint32
     bool wroteAddresses = false;
 
     // Pass 1: build geometry + sizes, find total scratch, (re)allocate BLAS buffers for new entries.
-    // The build arrays are members reused every frame (this runs per frame while anything skinned is
-    // on screen): assign() refills in place, so the steady state allocates nothing.
     const uint32 count = (uint32)builds.size();
     oc::vector<vk::AccelerationStructureGeometryKHR>& geoms = m_skinnedGeoms;
     oc::vector<vk::AccelerationStructureBuildGeometryInfoKHR>& buildInfos = m_skinnedBuildInfos;
@@ -533,12 +499,12 @@ void AccelerationStructure::recordBuildSkinnedBlas(vk::CommandBuffer cmd, uint32
         const SkinnedBlasBuild& b = builds[i];
         const uint32 primCount = b.indexCount / 3;
         if (primCount == 0)
-            continue; // parked bundle (freed skinned node): keep the slot in place, skip the rebuild
+            continue; // parked bundle: keep its slot
 
         vk::AccelerationStructureGeometryTrianglesDataKHR tri{
             .vertexFormat = vk::Format::eR32G32B32Sfloat,
             .vertexStride = sizeof(RendererVKLayout::MeshVertex),
-            .maxVertex = b.vertexCount - 1u, // exact: a skinned mesh owns a private contiguous region
+            .maxVertex = b.vertexCount - 1u,
             .indexType = vk::IndexType::eUint32,
         };
         tri.vertexData.deviceAddress = vbAddr;
@@ -549,17 +515,17 @@ void AccelerationStructure::recordBuildSkinnedBlas(vk::CommandBuffer cmd, uint32
         geoms[i].geometry.triangles = tri;
         buildInfos[i] = vk::AccelerationStructureBuildGeometryInfoKHR{
             .type = vk::AccelerationStructureTypeKHR::eBottomLevel,
-            .flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild, // rebuilt every frame
+            .flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild,
             .mode = vk::BuildAccelerationStructureModeKHR::eBuild,
             .geometryCount = 1,
             .pGeometries = &geoms[i],
         };
         uint32 maxPrim = primCount;
         const vk::AccelerationStructureBuildSizesInfoKHR sizes = dev.getAccelerationStructureBuildSizesKHR(vk::AccelerationStructureBuildTypeKHR::eDevice, buildInfos[i], maxPrim);
-        scratchOffsets[i] = 0; // one region, the largest build's: the builds are serialized (as the static ones)
+        scratchOffsets[i] = 0;
         totalScratch = oc::max(totalScratch, (sizes.buildScratchSize + align - 1) & ~(align - 1));
 
-        // Allocate the BLAS buffer + handle once (geometry size is constant); reused/rebuilt in place after.
+        // Allocated once: the geometry size is constant.
         Blas& blas = slot[i];
         if (!blas.handle)
         {
@@ -573,7 +539,7 @@ void AccelerationStructure::recordBuildSkinnedBlas(vk::CommandBuffer cmd, uint32
             Globals::device.setDebugName(blas.handle, oc::format("BLAS skinned mesh {}", b.meshIdx).c_str());
             vk::AccelerationStructureDeviceAddressInfoKHR ai{ .accelerationStructure = blas.handle };
             m_mappedBlasAddresses[frameIdx][b.meshIdx] = dev.getAccelerationStructureAddressKHR(ai);
-            wroteAddresses = true; // fresh slot OR a freed job slot re-created for new geometry
+            wroteAddresses = true;
         }
 
         ranges[i] = vk::AccelerationStructureBuildRangeInfoKHR{
@@ -588,11 +554,11 @@ void AccelerationStructure::recordBuildSkinnedBlas(vk::CommandBuffer cmd, uint32
 
     ensureScratch(m_skinnedBlasScratch[frameIdx], m_skinnedBlasScratchAlignedAddr[frameIdx], totalScratch);
 
-    // Pass 2: rebuild each BLAS in place, serialized with a barrier (which also orders their shared scratch region).
+    // Pass 2: rebuild each BLAS in place, serialized with a barrier (which also orders their shared scratch).
     for (uint32 i = 0; i < count; ++i)
     {
         if (ranges[i].primitiveCount == 0)
-            continue; // parked bundle, skipped in pass 1
+            continue;
         buildInfos[i].dstAccelerationStructure = slot[i].handle;
         buildInfos[i].scratchData.deviceAddress = m_skinnedBlasScratchAlignedAddr[frameIdx] + scratchOffsets[i];
         const vk::AccelerationStructureBuildRangeInfoKHR* pRange = &ranges[i];
@@ -610,7 +576,7 @@ void AccelerationStructure::recordBuildSkinnedBlas(vk::CommandBuffer cmd, uint32
 
 namespace
 {
-    // The TLAS build description shared by the size query and the build (instance geometry, fast-trace).
+    // The TLAS build description, shared by the size query and the build.
     struct TlasBuildDesc
     {
         vk::AccelerationStructureGeometryKHR geom;
@@ -637,12 +603,11 @@ namespace
 
 bool AccelerationStructure::ensureTlasCapacity(uint32 frameIdx, uint32 capacity)
 {
-    // Recreated only when the capacity (the instance buffer's slot count) changes; the per-frame build
-    // covers the live count, which never exceeds it.
+    // Recreated only when the instance capacity changes.
     if (m_tlas[frameIdx] && capacity == m_tlasCapacity[frameIdx])
         return false;
     vk::Device dev = Globals::device.getDevice();
-    const TlasBuildDesc desc(0); // the size query ignores the instance address
+    const TlasBuildDesc desc(0);
     vk::AccelerationStructureBuildSizesInfoKHR sizes = dev.getAccelerationStructureBuildSizesKHR(vk::AccelerationStructureBuildTypeKHR::eDevice, desc.buildInfo, capacity);
     if (m_tlas[frameIdx])
         dev.destroyAccelerationStructureKHR(m_tlas[frameIdx]);

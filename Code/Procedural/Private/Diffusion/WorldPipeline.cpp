@@ -20,56 +20,25 @@ namespace Procedural::Diffusion
 		constexpr int32 COARSE_TILE_STRIDE = 48;
 		constexpr int32 COARSE_STEPS = 20;
 		constexpr int32 LATENT_TILE_SIZE = 64;
-		// MUST be exactly LATENT_TILE_SIZE / 2. This is NOT a tunable overlap/cost dial, however much it
-		// looks like one - the latent stage silently produces a garbage world at any other value. Measured,
-		// on a region whose correct elevation is 3017..5708 m (100% land):
-		//     stride 16 -> -128..1661 m,  93% land   (wrong)
-		//     stride 32 ->  3017..5708 m, 100% land  (correct)
-		//     stride 48 -> -4494..-4263 m,  0% land  (mountain range comes out as deep ocean)
-		//     stride 64 -> -4483..-3892 m,  0% land
-		// Only SIZE/2 is right, and 64 being just as broken as 48 rules out any coarse-lattice alignment
-		// story: at 50% overlap the tent windows sum to exactly 1 (a partition of unity), and this stage
-		// depends on that. Blending LATENTS is not blending outputs - the weight-channel normalisation that
-		// makes the other stages stride-agnostic does not rescue this one.
-		// The failure is silent and does not look like a bug: overlapping windows still AGREE with each
-		// other to 7 cm, so any tile-agreement check reports "consistent" while the terrain is inverted.
-		// Catching it needs an ABSOLUTE check - the native surface against the coarse stage's own
-		// prediction for the same region - not tiles compared against each other.
+		// MUST be exactly LATENT_TILE_SIZE / 2: any other stride silently inverts the terrain, and overlapping tiles still agree
+		// with each other, so only an absolute check catches it. Measurements: Generator.md (The three stages and their tuning).
 		constexpr int32 LATENT_TILE_STRIDE = LATENT_TILE_SIZE / 2;
 
-		// Batch sizes, chosen from measured DirectML scaling on these models rather than the reference's
-		// values (it uses 4 for latent and never batches coarse). Per-item cost at batch 1 -> 4 -> 8:
-		//   base    43.7 -> 32.9 -> 21.9 ms
-		//   coarse   6.1 ->  4.9 ->  3.3 ms
-		//   decoder 48.8 -> 59.7 -> 51.9 ms  (gets WORSE: the decoder is compute-bound, so batching only
-		//                                     adds latency. It deliberately stays unbatched.)
-		// 8 is where it stops paying: a later sweep at 16 and 32 moved base by 0% (675 -> 674 -> 691 ms)
-		// while cutting dispatches 4x, which is the evidence that this pipeline is NOT dispatch-bound and
-		// that neither bigger batches nor fp16 nor IO binding has anything left to reclaim. The only wins
-		// left are algorithmic - do less work (see the stride above), not dispatch it better.
-		// Both models take a dynamic batch dim, and a partial final batch is fine.
+		// Batch sizes, measured on DirectML (Generator.md, The three stages and their tuning). Both models take a dynamic batch dim.
 #ifdef _MSC_VER
 		constexpr int32 LATENT_BATCH = 8;
 		constexpr int32 COARSE_BATCH = 8;
 #else
-		// CUDA on Linux shares the GPU with the renderer (~2.4 GB left on an 8 GB card): batch 8 ran out of memory. The
-		// noise is seeded per window, so the batch size does not change the tiles.
+		// CUDA shares the GPU with the renderer: batch 8 ran out of memory. Noise is seeded per window, so batch size does not change the tiles.
 		constexpr int32 LATENT_BATCH = 2;
 		constexpr int32 COARSE_BATCH = 2;
 #endif
 		constexpr int32 DECODER_TILE_SIZE = 256;
-		// Unlike the latent stride above, this one IS a real overlap/cost dial: every value tried (192, 224,
-		// 240, 256) reproduces the reference elevation to within ~0.1% (3017..5708 m -> 3024..5706 at 224),
-		// because the decoder's weight-channel normalisation genuinely is stride-agnostic.
-		// 192 -> 224 measured: decoder 401 -> 347 ms, total inference ~1300 -> ~1156 ms (-11%). Less than
-		// the tile count suggests - wider tiles need more latent tiles around the edges (74 -> 86 items), so
-		// part of the decoder saving is handed back to the latent stage. 240/256 gave nothing further.
-		// Stopping at 224 (1.14x redundancy): the decoder draws the visible fine detail, so it is the stage
-		// where a too-thin blend window would actually be seen, and a range check cannot detect a seam.
+		// A real overlap/cost dial, unlike the latent stride (Generator.md, The three stages and their tuning).
 		constexpr int32 DECODER_TILE_STRIDE = 224;
 		constexpr size_t CACHE_LIMIT_BYTES = 100ull * 1024 * 1024; // per stage, as in the reference
 
-		// The low-frequency elevation band's normalisation. Hardcoded in the reference too (not config).
+		// Low-frequency band normalisation. Hardcoded in the reference too.
 		constexpr float LOWFREQ_MEAN = -31.4f;
 		constexpr float LOWFREQ_STD = 38.6f;
 
@@ -80,9 +49,7 @@ namespace Procedural::Diffusion
 		constexpr int32 COND_DIMS[6] = { 16, 16, 4, 16, 5, 1 };
 		constexpr int32 COND_TOTAL = 58;
 
-		// Separable tent: 1.0 at the tile centre falling linearly to eps at each edge. Every stage
-		// pre-multiplies its data channels by this and ships the raw window as the last channel, so summing
-		// overlapping tiles and dividing by the summed weight yields a smooth partition-of-unity blend.
+		// Separable tent: 1.0 at the centre, eps at each edge. Stages pre-multiply their data channels by it and ship the window as the last channel.
 		oc::vector<float> linearWeightWindow(int32 size)
 		{
 			oc::vector<float> w((size_t)size * size);
@@ -100,8 +67,7 @@ namespace Procedural::Diffusion
 			return w;
 		}
 
-		// Recover a value from the weighted-sum/weight pair. The guard is the reference's; see InfiniteTensor
-		// for why the sums are weighted in the first place.
+		// Recover a value from a weighted-sum/weight pair (guard as in the reference).
 		float unweight(float weightedValue, float weight)
 		{
 			return (weight > 1e-6f) ? weightedValue / weight : 0.0f;
@@ -112,7 +78,7 @@ namespace Procedural::Diffusion
 			for (int32 c = 0; c < C; c++)
 				for (int32 r = 0; r < dH; r++)
 				{
-					const int32 sr = r * sH / dH; // integer division, as in the reference
+					const int32 sr = r * sH / dH;
 					const float* srow = src + (size_t)c * sH * sW + (size_t)sr * sW;
 					float* drow = dst + (size_t)c * dH * dW + (size_t)r * dW;
 					for (int32 col = 0; col < dW; col++)
@@ -185,8 +151,7 @@ namespace Procedural::Diffusion
 		m_data = data;
 		m_coarseOnly = coarseOnly;
 
-		// The decoder stage divides S and ST by latentCompression; nothing in the reference checks that it
-		// divides evenly, which would silently misalign the latent patch it reads.
+		// Nothing in the reference checks this, and a non-divisor silently misaligns the latent patch the decoder reads.
 		if (!coarseOnly && (DECODER_TILE_SIZE % cfg.latentCompression != 0 ||
 		                    DECODER_TILE_STRIDE % cfg.latentCompression != 0))
 		{
@@ -196,8 +161,7 @@ namespace Procedural::Diffusion
 			return false;
 		}
 
-		// Precision resolves PER MODEL: an fp16 file that was never converted falls back to its fp32
-		// original rather than failing the load, so a partial conversion still runs.
+		// Precision resolves per model: a missing fp16 file falls back to fp32 rather than failing the load.
 		if (!m_coarseModel.load(ModelAssets::modelPath("coarse_model", precision), "coarse", device))
 			return false;
 		if (!coarseOnly)
@@ -250,9 +214,7 @@ namespace Procedural::Diffusion
 		if (newSeed == m_seed || !m_valid)
 			return;
 		m_seed = newSeed;
-		// The stage lambdas read m_seed through `this`, so they pick this up with no rebuild - matching the
-		// reference, where seed is volatile and read through the lambda's enclosing instance. Capturing the
-		// seed BY VALUE in the lambda would silently break reseeding.
+		// Stage lambdas read m_seed through `this`: capturing the seed by value would silently break reseeding.
 		m_syntheticMap = oc::make_unique<SyntheticMapFactory>(m_seed, m_config, m_data);
 		m_tileStore->clearAllCaches();
 	}
@@ -297,9 +259,7 @@ namespace Procedural::Diffusion
 			const int32 i1 = windowIndices[(size_t)b].v[1] * ST; // output window offset is 0
 			const int32 j1 = windowIndices[(size_t)b].v[2] * ST;
 
-			// Conditioning: the synthetic climate sketch.
-			// The i/j swap is deliberate and load-bearing (the reference carries the same note): i is row/y,
-			// j is column/x, and sample() takes (x1, y1, x2, y2).
+			// The i/j swap is deliberate: i is row/y, j is column/x, and sample() takes (x1, y1, x2, y2).
 			m_syntheticMap->sample(j1, i1, j1 + S, i1 + S, syn);
 
 			// Temperature channel: compress everything at or below 20 C away from 20.
@@ -312,8 +272,7 @@ namespace Procedural::Diffusion
 
 			gaussianNoisePatch(m_seed, i1, j1, S, S, 5, S, S, condNoise.data());
 
-			// Normalise, then mix toward noise at the configured SNR. Note the index map: the synthetic map
-			// has no p5 channel, so it lines up with model channels [0, 2, 3, 4, 5], skipping 1.
+			// Normalise, then mix toward noise at the configured SNR. The synthetic map has no p5 channel: it maps to model channels [0, 2, 3, 4, 5].
 			for (int32 ch = 0; ch < 5; ch++)
 			{
 				const float mean = m_config.coarseMeans[(size_t)MEAN_IDX[ch]];
@@ -337,8 +296,7 @@ namespace Procedural::Diffusion
 		}
 
 		// --- 20-step DPM-Solver++, all tiles stepping together ---------------------------------------
-		// Every tile shares the sigma schedule, so step k is one dispatch for the whole batch. Each tile
-		// still needs its own scheduler: the multistep solver carries per-tile history.
+		// Each tile needs its own scheduler: the multistep solver carries per-tile history.
 		oc::vector<EDMScheduler> scheds;
 		scheds.reserve((size_t)batch);
 		for (int32 b = 0; b < batch; b++)
@@ -389,7 +347,6 @@ namespace Procedural::Diffusion
 				return failed();
 			assert(modelOut.size() == (size_t)batch * 6 * plane);
 
-			// Each tile advances its own solver state, in place on its slice of the shared batch buffer.
 			for (int32 b = 0; b < batch; b++)
 			{
 				const oc::span<const float> mo(modelOut.data() + (size_t)b * 6 * plane, 6 * plane);
@@ -404,8 +361,7 @@ namespace Procedural::Diffusion
 		oc::vector<float> out(6 * plane);
 		for (int32 b = 0; b < batch; b++)
 		{
-			// The coarse output is NOT negated (unlike base/decoder) - it goes through the scheduler's EDM
-			// output preconditioning instead.
+			// Not negated, unlike base and decoder: the EDM output preconditioning handles it.
 			for (int32 ch = 0; ch < 6; ch++)
 			{
 				const float mean = m_config.coarseMeans[(size_t)ch];
@@ -455,9 +411,7 @@ namespace Procedural::Diffusion
 		const int32 outStride[3] = { 6, ST, ST };
 		const TensorWindow outWin(outSize, outStride);
 
-		// The hinge of the whole coordinate system: a latent tile INDEX steps 1 coarse pixel, and reads a
-		// 4x4 coarse patch with a 1-pixel halo (hence the -1 offset). Since a latent tile advances 32 latent
-		// pixels per index step, 1 coarse pixel == 32 * latentCompression native pixels.
+		// A latent tile index step is one coarse pixel. The tile reads a 4x4 coarse patch with a 1-pixel halo (the -1 offset).
 		const int32 coarseSize[3] = { 7, 4, 4 };
 		const int32 coarseStride[3] = { 7, 1, 1 };
 		const int32 coarseOffset[3] = { 0, -1, -1 };
@@ -493,8 +447,7 @@ namespace Procedural::Diffusion
 		constexpr int32 N = 16; // 4x4 coarse patch
 		assert(coarseSlice.data.size() == 7 * N);
 
-		// Recover the 6 coarse channels, then normalise. NaN -> 0 (the reference guards this; a coarse
-		// pixel with zero weight would otherwise poison the whole conditioning vector).
+		// Recover the 6 coarse channels, then normalise. NaN -> 0: a zero-weight pixel would poison the whole vector.
 		float condImg7[7 * N];
 		for (int32 ch = 0; ch < 6; ch++)
 			for (int32 px = 0; px < N; px++)
@@ -510,8 +463,7 @@ namespace Procedural::Diffusion
 				condImg7[6 * N + px] = maskNorm;
 		}
 
-		// Climate components average only the INNER 2x2 of the patch - the halo is context for the model,
-		// not part of the summary.
+		// Climate means use only the inner 2x2 of the patch; the halo is context.
 		float climateMeans[4];
 		for (int32 ch = 0; ch < 4; ch++)
 		{
@@ -526,8 +478,7 @@ namespace Procedural::Diffusion
 
 		const float noiseLevelNorm = (0.0f - 0.5f) * (float)std::sqrt(12.0);
 
-		// mp_concat: [means | p5 | climate | mask | histogram | noise level], each scaled to preserve
-		// magnitude across the concatenation.
+		// mp_concat layout: [means | p5 | climate | mask | histogram | noise level], each scaled.
 		int32 off = 0;
 		auto append = [&](const float* src, int32 count, float scale)
 		{
@@ -765,10 +716,7 @@ namespace Procedural::Diffusion
 					* LOWFREQ_STD + LOWFREQ_MEAN;
 		}
 
-		// Re-derive the low band from the decoded surface (denoise), then recombine. This IS the pipeline's
-		// macro/detail split: the surface is the smooth low band plus the decoder's high-frequency residual.
-		// (Inlined rather than calling laplacianDecode, which would redo the same upsample internally, so
-		// the macro band can be reported alongside for free.)
+		// Smooth low band (denoised) plus the decoder residual. Inlined rather than laplacianDecode, so the macro band comes free.
 		const Grid newLowres = laplacianDenoise(residual, lowfreq, sigma);
 		const Grid macroP = bilinearResize(newLowres, residual.h, residual.w);
 
@@ -784,35 +732,19 @@ namespace Procedural::Diffusion
 				outElev[(size_t)r * W + c] = javaSignum(es) * es * es;
 			}
 
-		// NOT the low band `macroP` computed just above, even though it is the pipeline's own macro/detail
-		// split and is sitting right there for free. See computeCoarseSurface.
+		// Not macroP: see computeCoarseSurface for why the macro band is the coarse surface.
 		if (outMacro)
 			computeCoarseSurface(i1, j1, i2, j2, *outMacro);
 	}
 
-	// The COARSE stage's elevation, resampled onto the native window: the surface the terrain shader
-	// measures crag relief against, as (mesh height - altitude).
-	//
-	// Why not the Laplacian low band, which computeElev has already built: the terrain-data map has two
-	// cascades, and the far one is served by ESampleDetail::Coarse, which runs the coarse stage ALONE -
-	// skipping the latent stage is exactly what makes it ~249x cheaper. So the far cascade HAS no low band;
-	// it can only report the coarse surface. If the near cascade answered with the low band instead, the
-	// same mountain would measure its relief against two surfaces ~6x apart in smoothing, and it did:
-	// near 19.5 m vs far 427.7 m of mean crag at mpp=30, so peaks that rendered rocky in the distance went
-	// bare as the camera approached (55% of a mountain region). Both cascades now answer with the only
-	// surface BOTH can compute.
-	//
-	// The price: macro is a 7.68 km surface, so high ground flatter than one coarse pixel reads as craggy
-	// rather than as plateau - there is no longer a reference fine enough to tell those apart.
-	//
-	// Nearly free: the coarse tiles this reads are already resident, since the latent stage is conditioned
-	// on them and computeClimate slices the same window with a larger pad.
+	// The coarse stage's elevation resampled onto the native window: the macro surface the terrain shader measures crag relief against.
+	// Not the latent low band (Generator.md, The macro surface). The coarse tiles are already resident, so this costs little.
 	void WorldPipeline::computeCoarseSurface(int32 i1, int32 j1, int32 i2, int32 j2, oc::vector<float>& out)
 	{
 		const int32 S = 32 * m_config.latentCompression; // native pixels per coarse pixel (256)
 		const int32 ci1 = floorDiv(i1, S), cj1 = floorDiv(j1, S);
 		const int32 ci2 = -floorDiv(-i2, S), cj2 = -floorDiv(-j2, S); // ceil
-		constexpr int32 pad = 2;                                      // bilinear needs 1 neighbour; 2 is slack
+		constexpr int32 pad = 2;
 
 		const int32 g0i = ci1 - pad, g0j = cj1 - pad; // coarse index of the slice's [0,0]
 		const int32 cStart[3] = { 0, g0i, g0j };
@@ -824,9 +756,7 @@ namespace Procedural::Diffusion
 		Grid coarseElev(cH, cW);
 		for (size_t i = 0; i < cplane; i++)
 		{
-			// SIGNED, unlike computeClimate's otherwise identical decode: that one clamps the ocean to 0
-			// because its temperature regression only wants land. Here the seabed must stay below sea level,
-			// or the whole ocean floor would report a macro of 0 and read as one enormous crag.
+			// Signed, unlike computeClimate: the seabed must stay below sea level, or the ocean floor would read as one enormous crag.
 			const float e = unweight(slice.data[0 * cplane + i], slice.data[6 * cplane + i]);
 			coarseElev.data[i] = javaSignum(e) * e * e;
 		}
@@ -835,9 +765,7 @@ namespace Procedural::Diffusion
 		out.resize((size_t)H * W);
 		for (int32 r = 0; r < H; r++)
 		{
-			// Pixel-CENTRE mapping: native -> coarse -> this grid's index. Must match computeClimate's
-			// convention exactly. Using native/S instead is a half-coarse-pixel error = 128 native px =
-			// 3.84 km at true scale, and it is precisely the bug that made near and far disagree on CLIMATE.
+			// Pixel-centre mapping: must match computeClimate exactly. native/S would be a half-coarse-pixel error (3.84 km at true scale).
 			const float gridY = ((float)(i1 + r) + 0.5f) / (float)S - 0.5f - (float)g0i;
 			for (int32 c = 0; c < W; c++)
 			{
@@ -870,8 +798,7 @@ namespace Procedural::Diffusion
 		for (size_t i = 0; i < cplane; i++)
 		{
 			const float w = coarseSlice.data[6 * cplane + i];
-			// Coarse elevation: undo the sqrt, clamping ocean to 0 (as the reference does here - note this
-			// differs from computeElev, which keeps the sign).
+			// Undo the sqrt, clamping ocean to 0 (unlike computeElev, which keeps the sign).
 			const float e = oc::max(0.0f, unweight(coarseSlice.data[0 * cplane + i], w));
 			coarseElev.data[i] = e * e;
 			coarseTemp.data[i] = unweight(coarseSlice.data[2 * cplane + i], w);
@@ -880,8 +807,7 @@ namespace Procedural::Diffusion
 			central[2].data[i] = unweight(coarseSlice.data[5 * cplane + i], w);
 		}
 
-		// Regress temperature on elevation over the coarse grid, so the lapse rate can be re-applied to the
-		// much sharper native elevation. This is what puts snow on the peaks the coarse map can't resolve.
+		// Regress temperature on coarse elevation; the lapse rate is then re-applied at native elevation.
 		Grid tSea, beta;
 		localBaselineTemperature(coarseTemp, coarseElev, win, 0.02f, tSea, beta);
 
@@ -937,8 +863,7 @@ namespace Procedural::Diffusion
 		else
 			outClimate.clear();
 
-		// A failed tile is zeros, which would otherwise look like a flat sea-level plain and get cached as
-		// if it were real terrain. Report it instead.
+		// A failed tile is zeros: report it, or it would be cached as flat sea-level terrain.
 		return !m_inferenceFailed;
 	}
 }

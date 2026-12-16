@@ -26,7 +26,7 @@ export namespace Log
 	{
 		inline std::mutex              g_mutex;
 		inline oc::deque<Message>     g_messages;
-		inline uint32                  g_revision = 0;   // incremented on every add
+		inline uint32                  g_revision = 0;
 	}
 
 	// ---- write API ----
@@ -49,7 +49,7 @@ export namespace Log
 
 	// ---- read API (call from UI thread only) ----
 
-	// Returns a snapshot copy and the current revision number.
+	// Bumped on every add and clear.
 	inline uint32 getRevision()
 	{
 		std::lock_guard lock(detail::g_mutex);

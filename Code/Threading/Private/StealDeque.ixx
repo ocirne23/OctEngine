@@ -3,8 +3,8 @@ export module Threading:StealDeque;
 import Core;
 import :Job;
 
-// Chase-Lev work-stealing deque (orderings per Le et al. 2013), fixed capacity: a full push overflows to
-// the shared queues. push refuses at bottom - top >= capacity, so a slot a pending steal reads is never rewritten.
+// Chase-Lev work-stealing deque, fixed capacity. A full push returns false (the caller overflows to the shared queues),
+// so a slot a pending steal reads is never rewritten.
 export class StealDeque final
 {
 public:

@@ -18,11 +18,8 @@ import :Device;   // Linux: InitSeg.h's order as imports - the XR session goes b
 import :Instance;
 #endif
 
-// Minimal OpenXR session wrapper (Milestone 1: lifecycle + a cleared stereo image to the headset).
-// Owns the XrInstance/system/session/reference-space and a single arraySize=2 swapchain that matches
-// the multiview (2-layer) layout the rest of the renderer will grow into. Exposed as the Globals::openXR
-// singleton: Renderer initializes it (only when VR is requested), and Instance/Device query it during
-// their own creation for the runtime's required Vulkan extensions and physical device.
+// OpenXR session (Globals::openXR). Owns the XrInstance, system, session, reference space and a single arraySize=2
+// swapchain (multiview). Instance and Device query it for the runtime's required Vulkan extensions and physical device.
 export class OpenXRSession final : public IVrSession
 {
 public:
@@ -30,9 +27,8 @@ public:
     ~OpenXRSession() { destroy(); }
     OpenXRSession(const OpenXRSession&) = delete;
 
-    // Phase 1: create the XrInstance + system and query graphics requirements. Must run BEFORE the
-    // Vulkan instance/device are created. Returns false if no runtime/HMD is available (caller should
-    // then fall back to a desktop-only session).
+    // Phase 1: XrInstance + system and graphics requirements. Must run BEFORE the Vulkan instance/device.
+    // Returns false if no runtime/HMD is available.
     bool initInstanceAndSystem();
 
     // Vulkan instance/device creation inputs the runtime dictates. Valid after initInstanceAndSystem().
@@ -48,34 +44,24 @@ public:
     // Pump the OpenXR event queue and advance the session state machine. Call once per frame.
     void pollEvents();
 
-    // Per-frame: wait for the runtime's render cadence, begin the XR frame, and locate the head + eye
-    // poses. Returns true if a frame was begun (the caller must then call endFrame to balance it).
-    // No-op returning false when the session isn't running.
+    // Per-frame: wait, begin the XR frame, locate the head and eye poses. Returns true if begun (then endFrame must balance it).
     bool beginFrame();
-    // World-space head view matrix + position for the mono camera. The play-space is the rigid base the
-    // headset pose rides on: T(playSpacePos) * R(baseOrientation) * headLocal. baseOrientation is the
-    // camera's world rotation combined with the play-space yaw. Valid after a successful beginFrame().
+    // World-space head view for the mono camera: T(playSpacePos) * R(baseOrientation) * headLocal. Valid after beginFrame().
     void getHeadView(const glm::vec3& playSpacePos, const glm::quat& baseOrientation, glm::mat4& outViewMatrix, glm::vec3& outPosition) const;
     // Per-eye world view matrix + position (eye 0 = left, 1 = right), same play-space base.
     void getEyeView(uint32 eye, const glm::vec3& playSpacePos, const glm::quat& baseOrientation, glm::mat4& outViewMatrix, glm::vec3& outPosition) const;
-    // Per-eye asymmetric projection from the runtime's FOV, built like glm::perspective (the engine's
-    // convention) so it stays consistent with the mono path. Valid after a successful beginFrame().
+    // Per-eye asymmetric projection from the runtime's FOV, built like glm::perspective. Valid after beginFrame().
     glm::mat4 getEyeProjection(uint32 eye, float nearZ, float farZ) const;
-    // A single head-centred projection whose FOV is the union of both eyes' (slightly margined). Used as the
-    // VR "centre view" for frustum culling + the shared screen-space froxel fog volume, so it covers
-    // everything either eye can see. Valid after a successful beginFrame().
+    // Head-centred projection covering both eyes (the VR centre view). Valid after beginFrame().
     glm::mat4 getCombinedProjection(float nearZ, float farZ) const;
-    // Blit the per-eye rendered images into the eye swapchains and submit to the compositor. Pass null
-    // sources to submit an empty frame (keeps the begin/end pairing balanced when nothing was rendered).
+    // Blit the per-eye images into the eye swapchains and submit. Null sources submit an empty frame (keeps begin/end balanced).
     void endFrame(vk::Image leftSource, vk::Image rightSource, vk::Extent2D sourceExtent, vk::ImageLayout sourceLayout);
 
-    // True once the XR instance + system are up (i.e. VR is active). Instance/Device query this to
-    // decide whether to pull in the runtime's required Vulkan extensions / physical device.
+    // True once the XR instance and system are up (VR active).
     bool isEnabled() const { return m_enabled; }
     bool isSessionRunning() const { return m_sessionRunning; }
     bool exitRequested() const { return m_exitRequested; }
-    // True when the app/world space is STAGE (floor-centred, follows runtime space drag/recenter); false =
-    // LOCAL fallback (head-seeded). Lets the caller seed the play-space start height appropriately.
+    // True when the app space is STAGE (floor-centred); false = LOCAL fallback.
     bool isStageSpace() const { return m_appSpaceIsStage; }
 
     // IVrSession (Core): opaque handles for the decoupled Input lib to build its own controller action set,
@@ -109,9 +95,8 @@ private:
     bool m_frameActive = false;
     bool m_shouldRender = false;
 
-    // One swapchain per eye (arraySize=1): the SteamVR Vulkan runtime does not support array
-    // (arraySize>1) swapchains. Multiview rendering still happens into our own 2-layer array target;
-    // each layer is copied into the matching eye swapchain before submit.
+    // One swapchain per eye (arraySize=1): the SteamVR Vulkan runtime rejects array swapchains. Each layer of the
+    // 2-layer target is copied into its eye swapchain before submit.
     XrSwapchain m_swapchains[VIEW_COUNT] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
     oc::vector<XrSwapchainImageVulkanKHR> m_swapchainImages[VIEW_COUNT];
     XrViewConfigurationView m_viewConfig{ XR_TYPE_VIEW_CONFIGURATION_VIEW };
@@ -138,8 +123,7 @@ private:
 
 export namespace Globals
 {
-    // After the Vulkan device (XCU2) so its teardown (which uses the live VkDevice handle) runs before
-    // the device is destroyed, and before/with the Renderer (XCU3) that drives it.
+    // Global init order: after the Vulkan device (XCU2) so its teardown runs before the device is destroyed.
 OC_INIT_SEG(OC_SEG_VK_RENDERER)
     OpenXRSession openXR;
 }

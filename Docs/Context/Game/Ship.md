@@ -4,8 +4,8 @@ The players' FLYING MAGIC SHIP: its model, kinematic collider and pose, the flig
 grid with stairs, building on the deck (the rail, the deck as road), the player on board and the helm (F), and its save keys.
 Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `GameShip` (`Code/Game/Private/Ship.ixx` / `Ship.cpp`), `StructuresShip.cpp` (`StructureSystem`), `Match.cpp` (`tickShip`),
-`MatchInput.cpp` (`updateLandPlacement`, `onFTap`), `Assets/Entities/Game/airship.pre`, `shipRail.pre`, `gangwayStep.pre`; tweaks "Game/Ship".
+**Code:** `GameShip` (`Code/Game/Private/Ship.ixx` / `Code/Game/Private/Ship.cpp`), `Code/Game/Private/StructuresShip.cpp` (`StructureSystem`), `Code/Game/Private/Match.cpp` (`tickShip`),
+`Code/Game/Private/MatchInput.cpp` (`updateLandPlacement`, `onFTap`), `Assets/Entities/Game/airship.pre`, `shipRail.pre`, `gangwayStep.pre`; tweaks "Game/Ship".
 
 **See also:** [Modes.md](Modes.md) (the start), [Hotbar.md](Hotbar.md) (the keys), [Structures.md](Structures.md) (the rally flag shares F),
 [Carriers.md](Carriers.md) (the road the deck joins), [OceanWake.md](../Procedural/OceanWake.md) (the wake field).
@@ -25,6 +25,8 @@ bases), combat support and progression; cargo, combat and multiplayer sync are n
 * the deck planks (`ShipDeck` / `ShipDeckB`: one plate per 2 m tile column, two alternating tones, so the tile grid reads on the deck);
 * the trim (`ShipTrim`: a dark wale along the hull's sides, a bowsprit 6 m out over the bow, a rudder: a post against the stern and its
   blade out behind it LOW, under the stern entrance's stairs, top at y -2.3).
+
+The deck is 60 x 30 m.
 
 No wheel: the pilot stands at the helm's tile. THE MAGIC: eight light crystals (`gemsGlow`'s `Diamond`, unlit with an `Emissive`, so the
 bloom takes them) half in the hull - out of the second tier's sides, out of the stem and a large one under the keel.

@@ -7,7 +7,7 @@ spatial index and is culled (`CullMode`), and how `World::update` runs the visit
 budget, frame arena, what is safe to write).
 
 **Code:** `Code/Entity/Private/Entity.cpp` (the visit), `Code/Entity/Private/EntityState.ixx`,
-`Code/Entity/Private/World.cpp` + `WorldState.ixx` (the pass).
+`Code/Entity/Private/World.cpp` + `Code/Entity/Private/WorldState.ixx` (the pass).
 
 **See also:**
 
@@ -50,7 +50,7 @@ lock-free — **unless its `CullMode` says otherwise (below).**
   entry at the real place gets one.
 * Headless has no render nodes, so every entry there is a point.
 * Gameplay queries use the Render layer; **the Entity layer is the World's update-selection layer.**
-* Headless still registers and main.cpp calls `commitFrame()` in place of the cull job, so radius
+* Headless still registers and `Code/App/main.cpp` calls `commitFrame()` in place of the cull job, so radius
   queries work server-side.
 
 ### `CullMode`
@@ -89,7 +89,7 @@ Demo: `Entities/Debug/CubeGuy.pre` (RootOnly — one entry for all body parts).
 
 ## The parallel update pass
 
-`World::update(renderer, dt)` ([World.cpp](../../../Code/Entity/Private/World.cpp)). Always on.
+`World::update(renderer, dt)` (`Code/Entity/Private/World.cpp`). Always on.
 
 ### Continuation batches — no level barrier
 

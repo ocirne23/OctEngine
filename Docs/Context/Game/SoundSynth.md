@@ -4,7 +4,7 @@ How the game's sounds are MADE: the synthesizer and its rules, the building bloc
 thunder, light tower, crowd loops), the sound cache file, the `.wav` overrides, and how to LOOK at a sound (`Tools/sndsynth.ps1`,
 `Tools/sndview.ps1`). When and how loud a sound plays is in [Sound.md](Sound.md). Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/SoundSynth.cpp` (all of the synthesis), `Sound.cpp` (`GameSound::load`, `c_soundDefs`), `Sound.ixx`
+**Code:** `Code/Game/Private/SoundSynth.cpp` (all of the synthesis), `Code/Game/Private/Sound.cpp` (`GameSound::load`, `c_soundDefs`), `Code/Game/Private/Sound.ixx`
 (`EGameSound`); `Tools/sndsynth.ps1`, `Tools/sndview.ps1`; `Assets/Local/Sounds/game.snd`, `Assets/Sounds/Game/*.wav`.
 
 All 27 sounds are SYNTHESIZED (`synthGameSound` in `SoundSynth.cpp`, 48 kHz - the engine's rate) and kept in a
@@ -93,6 +93,21 @@ the light tower's swoosh has its own length, peak and colour, and sometimes a se
 ## The single sounds
 
 The alarm is a war drum; "built" is two mallet blows and a soft glow of air.
+
+The other one-shots and loops, in brief:
+
+* Shot (`shot_fired`): a spit, a wet pop with a falling mouth resonance and air after it; variant 1 adds a smaller spit behind it.
+* Lob (`lob_fired`): a mortar: the charge, the puff, the tube that rings.
+* Shot impact (`shot_impact`): a splat: the hit, a few wet drops, a sizzle.
+* Splash impact (`splash_impact`): an explosion: the crack, the body, its weight, debris falling back.
+* Structure placed (`structure_placed`): a mallet on wood; variant 1 is a stone set down.
+* Structure collapse (`structure_collapse`): beams snap, walls come down, stones settle, dust hangs.
+* Player hurt (`player_hurt`): a blow to the body and the breath it knocks out.
+* Owl (`owl_call`): "hoo, hoo-hoo, hooo", low and breathy, in a wood that answers.
+* Wind gust (`wind_gust`): a band that rises and falls with its level, leaves on top, caught unevenly and late.
+* Workshop loop (`loop_works`): three strikes (chisel, mallet), then a saw: push, pull, push, pull.
+* Hearth loop (`loop_fire`): a flickering roar (pink: the roar is air, not rumble), a dry crackle, pops with weight now and then.
+* Night loop (`loop_night`): far crickets, each side its own, that swell and thin, over the night air.
 
 ### The field hum (`LoopHum`)
 

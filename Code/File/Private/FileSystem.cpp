@@ -4,8 +4,6 @@ import Core;
 import Core.Log;
 import Core.Windows;
 import Core.BitPathTrie;
-// The ONLY place these two live now (Core deliberately stops exporting them - see Core.ixx):
-// every other library reaches the disk through the FileSystem API below.
 #ifdef _MSC_VER // Linux: Core's `import std.compat` carries both
 import <filesystem>;
 import <fstream>;
@@ -16,11 +14,9 @@ import :NativeFile;
 import :PackFormat;
 import :PackFile;
 
-// The one place <filesystem>/<fstream> live now: Core no longer exports them, so every other
-// library reaches the disk through the API below.
 namespace
 {
-    std::thread::id g_mainThreadId;          // set by initialize()
+    std::thread::id g_mainThreadId;
     bool g_mainThreadKnown = false;
     thread_local int t_allowMainThreadDepth = 0;
 
@@ -41,10 +37,7 @@ namespace
 
 namespace
 {
-    // A ProfileScope that NO-OPS on threads the profiler does not track. Plain ProfileScope
-    // dereferences the calling thread's track (and asserts), but IO legitimately runs on threads
-    // the engine deliberately leaves unregistered - the transient startup texture-bake pool, for
-    // instance (a track is permanent and 1 MiB, so short-lived pools do not get one).
+    // No-ops on threads the profiler does not track (a plain ProfileScope would dereference a null track).
     struct IoScope final
     {
         oc::optional<ProfileScope> scope;
@@ -73,10 +66,8 @@ namespace
     oc::atomic<bool> g_packsMounted = false; // false = every call is the plain disk path, no lookup at all
 
     oc::string g_rootDir;                  // absolute Assets/, '/' separated, '/'-terminated
-    bool g_assetsFolderIsRoot = false;     // set by initialize()
+    bool g_assetsFolderIsRoot = false;
 
-    // Paths this process wrote / removed / renamed while packs were mounted: lowercase root-relative path hashes,
-    // plus removed folders ('/'-terminated). They are served from the disk from then on.
     std::shared_mutex g_overrideMutex;
     oc::unordered_set<uint64> g_overrides;
     oc::vector<oc::string> g_overriddenDirs;
@@ -109,7 +100,7 @@ namespace
             const oc::string_view root = g_rootDir;
             if (root.empty())
                 return false;
-            const size_t rootLength = root.size() - 1; // without the '/'
+            const size_t rootLength = root.size() - 1;
             if (path.size() < rootLength)
                 return false;
             for (size_t i = 0; i < rootLength; ++i)
@@ -219,8 +210,7 @@ namespace
         oc::string_view packPath; // into the VfsPath
     };
 
-    // The mount that serves the FILE at path. Caller holds g_mountMutex. A disk mount with no pack below it answers
-    // without touching the disk (the disk call itself then reports a miss); one with packs below checks first.
+    // Caller holds g_mountMutex. A disk mount with no packs below it answers without touching the disk.
     EWhere locate(const VfsPath& p, oc::string_view path, Hit& hit)
     {
         if (!p.inRoot)
@@ -324,7 +314,6 @@ namespace
         return true;
     }
 
-    // stat through the mounts, no assert / marker.
     bool statImpl(const oc::string& path, FileSystem::FileStat& out)
     {
         out = {};
@@ -377,7 +366,7 @@ namespace
         std::ofstream file(fsPath, std::ios::out | std::ios::binary | std::ios::trunc);
         if (!file.is_open())
         {
-            // The folder may not exist yet (Local/ next to the exe, on the packs). Only a failed open pays for this.
+            // The folder may not exist yet (Local/ next to the exe).
             std::error_code ec;
             std::filesystem::create_directories(fsPath.parent_path(), ec);
             file.clear();
@@ -403,8 +392,6 @@ bool FileSystem::isMainThread()
 
 void FileSystem::assertIoThread(bool allowMainThread)
 {
-    // Blocking the main thread on the disk is a frame hitch - say so explicitly (AllowMainThreadIO
-    // or the allowMainThread flag) wherever it is intended.
     assert((allowMainThread || t_allowMainThreadDepth > 0 || !isMainThread())
         && "FileSystem: IO on the main thread - wrap it in FileSystem::AllowMainThreadIO, pass "
            "allowMainThread=true, or move the call to a job");
@@ -423,7 +410,6 @@ bool FileSystem::initialize(bool mountExecutablePacks)
 
     constexpr const char* DLL_DIR = "/Dependencies/Dll/";
 
-    // A repo root is a folder holding Assets/.
     auto hasAssets = [&](const std::filesystem::path& dir)
     {
         std::error_code ec;
@@ -444,11 +430,6 @@ bool FileSystem::initialize(bool mountExecutablePacks)
         }
     };
 
-    // The source of the files, first match wins:
-    // 1. the working directory holds Assets/ (or is Assets/): the loose files, a development run
-    // 2. .dat files next to the executable: those, with the executable's folder as the root, whatever repo lies above it
-    // 3. Assets/ above the working directory or the executable: the loose files
-    // 4. nothing: the executable's folder
     const std::filesystem::path currDir = std::filesystem::current_path();
     const std::filesystem::path exeDir = toPath(executableDir());
     std::filesystem::path rootDir;
@@ -481,7 +462,6 @@ bool FileSystem::initialize(bool mountExecutablePacks)
 
     {
         std::unique_lock lock(g_mountMutex);
-        // without Assets/, the packs next to the executable stand in for it (a shipped build)
         g_rootDir = fromPath(haveAssets ? rootDir / "Assets" : exeDir);
         if (g_rootDir.empty() || g_rootDir.back() != '/')
             g_rootDir += '/';
@@ -727,8 +707,7 @@ uint64 FileSystem::removeAll(const oc::string& path, bool allowMainThread)
 {
     assertIoThread(allowMainThread);
     const IoScope profileScope("FileSystem::removeAll");
-    // A recursive delete runs only on a folder strictly inside the root. An empty path, ".", a path that climbs out with
-    // "..", or an absolute path elsewhere would otherwise delete the root itself (all of Assets/) or any folder on the disk.
+    // Recursive delete only inside the root: an empty path, ".", ".." or an absolute path elsewhere would delete Assets/ or any folder.
     const auto withoutTrailingSlash = [](std::filesystem::path p)
     {
         p = p.lexically_normal();

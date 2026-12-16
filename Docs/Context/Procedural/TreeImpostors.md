@@ -3,7 +3,7 @@
 What stands for a tree where its meshes do not: the baked voxel grid that the main pass draws past a distance (far trees, LOD), the crossed
 cards with a mask that cast its shadow and that the rays see, and the mesh <-> voxels fade band.
 
-**Code:** `Code/Procedural/Private/TreeImpostor.cpp` / `.ixx` (the bakes, the layouts), `TreeSystem.cpp` (`buildFarTier`, `uploadSpecies`,
+**Code:** `Code/Procedural/Private/TreeImpostor.cpp` / `Code/Procedural/Private/TreeImpostor.ixx` (the bakes, the layouts), `Code/Procedural/Private/TreeSystem.cpp` (`buildFarTier`, `uploadSpecies`,
 `createBillboardMaterial`, `createVoxelMaterial`, `applyFadeBands`); shaders `Assets/Shaders/Trees/tree_voxel.inc.glsl`, `tree_card.inc.glsl`,
 `tree_fade.inc.glsl`. Tweaks: "Trees" (`Voxel ...`, `Far distance scale`, `Fade width scale`, `Force far`), in
 `Code/Settings/Private/Trees.cpp` (the shading ones in `Code/Settings/Private/Render.cpp`).
@@ -57,7 +57,8 @@ each card's view into its strip of one square texture.
 **The first channel's value** (`encodeMaskLevel`): **its COVER up to `TREE_CARD_BARK`** (0.75, RendererVK Layout.ixx), and from there to 1 -
 solid for certain - WHAT it is: `TREE_CARD_BARK` = leaves only .. 1 = bark only, by the leaf share of its covered subsamples. So leaves are
 the cover, clamped, and bark (opaque: its cover is near 1) is about its cover too: **the value is continuous across the alpha test (0.5)**,
-which the shadow pass runs on a FILTERED tap. Do not store a solid texel's kind from the test up
+which the shadow pass runs on a FILTERED tap. A step at the test (cover 0.51 stored as 1) made the filtered test speckle and flicker as
+the tree moved. Do not store a solid texel's kind from the test up
 ([TreeShading.md](../RendererVK/TreeShading.md), `MATERIAL_FLAG_BILLBOARD`). A ray hit reads the bark share (below).
 
 **The second channel is THE DEPTH**: how far the tree's surface stands off the card's plane, 0..1 of the card's depth range, so the shadow
@@ -174,6 +175,8 @@ variant, ONE level each (no mip chain: every level's bricks sit in the same atla
   brick's REACH**: its distance in bricks (the largest of the three axes) to the nearest stored brick of its level, 1 = a neighbour is stored,
   at most 255; a stored brick's is 0. Every brick nearer than the reach is empty too, so a march jumps that whole cube of air in one step
   (RendererVK `voxelAirSkip`). Two passes over the 26 neighbours per level, exact for this distance.
+  Tried, dropped: 64 occupancy bits per brick beside the slot (cells of 2 voxels, so a march reads no opacity in an empty cell): the view
+  march went 2.4 -> 3.4 ms, the words held across the loop cost more than the skipped cells saved.
 * **Two `.tex` files per variant:** `<species>_treevoxel<v>r<res>_<hash>.tex` (the opacity atlas as its albedo, the surface atlas as its
   normal) and `..._index.tex`, keyed as the shadow masks are plus `TREE_VOXEL_BAKE_VERSION` (bump it when the bake changes). The box is rebuilt
   from the geometry on every load.
@@ -194,7 +197,8 @@ variant, ONE level each (no mip chain: every level's bricks sit in the same atla
 * **The box mesh** (`treeVoxelBoxMesh`: the grid's box, 8 corners; its FIRST quad = the bottom face) has no BLAS. ONE box per variant for three
   draws - the tier that crossfades with the meshes, the far voxel trees and the voxel shadow caster - and each draws its first quad alone, as a
   rectangle around the box ([TreeShading.md](../RendererVK/TreeShading.md), "THE VOXEL TIER": the fragment shader finds the ray's entry
-  itself). The other corners give the mesh its bounds (the culls) and the box (vertex 0).
+  itself). The other corners give the mesh its bounds (the culls) and the box (vertex 0). Keep the first quad first and keep its winding:
+  the shadow pipeline culls front faces (`ShadowMapGraphicsPipeline::buildDepthCasterLayout`).
 * Tried, dropped: the near box's rings FITTED to the tree's profile (9 rings, each as wide as the tree at its height; it left 69 % (Aspen) to
   92 % (Willow) of the box's side view). The pixels it saved cost less than the triangles it added (the TRAM stall of the tier went 54 -> 75 %),
   and a round crown with a low base gained little.

@@ -43,7 +43,6 @@ void Settings::registerSpatial(SpatialSettings& s)
     Tweak::floatVar("Spatial/Culling", "Near radius", &culling.nearRadius, 0.0f, 4096.0f, 1.0f);
     Tweak::floatVar("Spatial/Culling", "Shadow reach (m)", &culling.shadowReach, 0.0f, 2000.0f, 5.0f);
     Tweak::floatVar("Spatial/Culling", "Near requery slack", &culling.nearSlack, 0.0f, 128.0f, 0.5f);
-    // Max dist is not tweaked: it's driven every frame from the render camera's far plane (setCullMaxDist).
     Tweak::floatVar("Spatial/Culling", "Skinned radius scale", &culling.skinnedRadiusScale, 1.0f, 4.0f, 0.01f);
 
     SpatialOcclusionSettings& occlusion = s.occlusion;

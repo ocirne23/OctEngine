@@ -1,9 +1,9 @@
 # Game
 
-The game library (`Code/Game`): its architecture rule, source files, frame, and the index of all Game topic files.
+The game library (`Code/Game/`): its architecture rule, source files, frame, and the index of all Game topic files.
 Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
-**Code:** `Code/Game/Private/Match.ixx` (`GameMatch`), `Structures.ixx` (`StructureSystem`), `Npc.ixx` (`NpcSystem`), `Player.ixx`; every
+**Code:** `Code/Game/Private/Match.ixx` (`GameMatch`), `Code/Game/Private/Structures.ixx` (`StructureSystem`), `Code/Game/Private/Npc.ixx` (`NpcSystem`), `Code/Game/Private/Player.ixx`; every
 Game tweak: `Code/Settings/Public/Game.ixx` + `Code/Settings/Private/Game.cpp`.
 
 **See also:** the game COMPONENTS (`GameUnitComponent` / `GameStructureComponent` / `GameProjectileComponent`)
@@ -97,7 +97,7 @@ these documents keep the code words.** The two tables are `structureNames` (Stru
 
 ## The architecture rule
 
-**Code/Game holds NO entity lists and runs NO world-wide spatial queries.**
+**`Code/Game/` holds NO entity lists and runs NO world-wide spatial queries.**
 
 * `StructureSystem` keeps **a ROSTER of owning `EntityPtr`s**, added at spawn and deregistered
   through `World::setOnRootEntityRemoved` — **the ONE notification every removal path funnels
@@ -245,7 +245,7 @@ The arenas, their rock terrain grid and the GMp event: [Pvp.md](Pvp.md).
 ## Settings
 
 Every Game tweak is a member of `Globals::settings.game` (`GameSettings`, module
-`Settings.Game` in `Code/Settings`): `match` (GameMatch), `camera`, `player`, `structures`
+`Settings.Game` in `Code/Settings/`): `match` (GameMatch), `camera`, `player`, `structures`
 (StructureSystem), `npc` (NpcSystem), plus the component baselines `unitParams` / `structureParams`
 (`GameUnitComponent::params` / `GameStructureComponent::params` are references to them).
 `Settings::registerGame` registers them ONCE at startup, so the values persist across matches. The

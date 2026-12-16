@@ -9,9 +9,7 @@ import RendererVK; // the water's disturbers (disturbWater)
 import Spatial;
 import Threading;
 
-// Buoyancy catch-up bound: the scheduling below owes at most two steps, so a bigger gap means the
-// component was out of the loop entirely (spawned, parked, suspended, or gated off by the SIM LOD
-// tier) and starts fresh instead of firing one huge force.
+// Buoyancy catch-up bound: a bigger gap means the body was out of the loop and starts fresh (no catch-up).
 constexpr uint32 c_maxBuoyancyCatchUpSteps = 4;
 
 void PhysicsComponent::spawn(Entity& entity, const SpawnInfo& info, const Transform& base)
@@ -21,7 +19,7 @@ void PhysicsComponent::spawn(Entity& entity, const SpawnInfo& info, const Transf
     lockRotation = info.lockRotation;
     lastStep = buoyancyStep = uint16(Globals::physics.getStepCount());
 
-    // `base` is parent-local for a prefab child; the ancestor chain is already positioned by now.
+    // base is parent-local; the ancestor chain is already positioned.
     Transform world = base;
     for (const Entity* p = entity.parent; p; p = p->parent)
         world = composeTransform(Transform(p->pos, p->scale, p->rot), world);
@@ -36,7 +34,6 @@ void PhysicsComponent::spawn(Entity& entity, const SpawnInfo& info, const Transf
     desc.userData = &entity;
     desc.lockRotation = info.lockRotation;
     body = Globals::physics.createBody(desc, oc::span(&info.shape, 1));
-    // The exact displaced volume from box3d's mass (the world scale is baked into the shape).
     if (info.bodyType == EPhysicsBodyType::Dynamic && !info.shape.isSensor && info.shape.density > 0.0f && body.isValid())
         buoyancyVolume = body.getMass() / info.shape.density;
 
@@ -46,7 +43,7 @@ void PhysicsComponent::spawn(Entity& entity, const SpawnInfo& info, const Transf
 
 void PhysicsComponent::destroy(Entity& entity, const SpawnInfo& info)
 {
-    body.destroy(); // removes the collider from the box3d world (shapes die with the body)
+    body.destroy();
     occluder.reset();
 }
 
@@ -75,10 +72,7 @@ void PhysicsComponent::unpark(Entity& entity, const glm::vec3& velocity)
         return;
     Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::SetLinearVelocity, velocity);
     Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::SetAngularVelocity, glm::vec3(0.0f));
-    // OVERLAP LIFT: a far-ticked body teleports through everything, so it may wake inside another
-    // dynamic body. Any live one within a metre (or one woken earlier this pass: schedTier left 3,
-    // a racy read that at least one of a waking pair sees) lifts this body 2 m so it lands on top
-    // instead of the solver blasting the two apart.
+    // Overlap lift: a far-ticked body may wake inside another dynamic one; lift it 2 m so it lands on top.
     if (bodyType == EPhysicsBodyType::Dynamic)
     {
         const glm::vec3 pos = body.getPosition();
@@ -106,11 +100,9 @@ void PhysicsComponent::applyBuoyancy(uint32 steps)
     const PhysicsWorld& physics = Globals::physics;
     glm::vec3 lo, hi;
     body.getAABB(lo, hi);
-    // Early out: whole body above the local surface (1m margin covers the wave slope across the AABB).
+    // Early out: above the surface (1 m margin for the wave slope).
     const float waterAtCenter = physics.sampleWaterHeight((lo.x + hi.x) * 0.5f, (lo.z + hi.z) * 0.5f);
-    // IN THE WATER (`wet`, the gate of the per-frame disturbWater): the bottom under the surface, the top not sunk deeper
-    // than the body is tall (the surface shows nothing of such a body). A body that comes down into the water makes a
-    // SPLASH, once, at this edge.
+    // In the water (`wet`): a body coming down into it makes one splash at this edge.
     const bool nowWet = lo.y < waterAtCenter && 2.0f * hi.y - lo.y + 0.5f > waterAtCenter;
     if (nowWet && !wet)
     {
@@ -126,35 +118,30 @@ void PhysicsComponent::applyBuoyancy(uint32 steps)
     if (lo.y > waterAtCenter + 1.0f)
         return;
 
-    // One step consumes the queued force, so the steps this application owes are its scale: the
-    // impulse per second of sim time is then the same whatever the frame rate schedules.
+    // One step consumes the queued force, so the owed steps are its scale.
     const float scale = float(steps);
     const float coveredSec = scale / float(physics.getStepHz());
     const float waterDensity = physics.getWaterDensity();
     const glm::vec3 gravity = physics.getGravity();
-    // Drag is EXPLICIT damping: over the covered time it must not reverse the velocity, which a
-    // body far lighter than the water it displaces otherwise does. The cap is against the FULLY
-    // submerged displaced mass, so it binds only where the step would have been unstable anyway.
+    // Explicit drag, capped so it cannot reverse the velocity over the covered time.
     const float drag = glm::min(physics.getWaterLinearDrag(),
         body.getMass() / glm::max(waterDensity * buoyancyVolume * coveredSec, 1e-6f));
 
     if (lockRotation)
     {
-        // A locked body cannot use a torque, so ONE probe at the centre carrying the whole volume
-        // gives the same net lift and drag as the grid for a fraction of the sampling and queuing.
+        // A locked body has no torque: one probe at the centre carries the whole volume.
         const glm::vec3 probe = (lo + hi) * 0.5f;
         const float submerged = glm::clamp((waterAtCenter - probe.y) / glm::max(hi.y - lo.y, 0.01f) + 0.5f, 0.0f, 1.0f);
         if (submerged <= 0.0f)
             return;
         const float displacedMass = waterDensity * buoyancyVolume * submerged;
-        glm::vec3 force = -gravity * displacedMass; // Archimedes: weight of the displaced water, upward
+        glm::vec3 force = -gravity * displacedMass;
         force -= body.getLinearVelocity() * (displacedMass * drag);
         Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::ApplyForce, force * scale);
         return;
     }
 
-    // Free rotation: a 2x2x2 probe grid, each cell its share of the volume, so the off-centre
-    // forces give righting torque and tumbling damping.
+    // 2x2x2 probes: off-centre forces give righting torque and tumbling damping.
     const float cellVolume = buoyancyVolume * (1.0f / 8.0f);
     const float cellHeight = glm::max((hi.y - lo.y) * 0.5f, 0.01f);
     const glm::vec3 centerOfMass = body.getCenterOfMass();
@@ -168,7 +155,7 @@ void PhysicsComponent::applyBuoyancy(uint32 steps)
         if (submerged <= 0.0f)
             continue;
         const float displacedMass = waterDensity * cellVolume * submerged;
-        glm::vec3 probeForce = -gravity * displacedMass; // Archimedes: weight of the displaced water, upward
+        glm::vec3 probeForce = -gravity * displacedMass;
         probeForce -= body.getPointVelocity(probe) * (displacedMass * drag);
         force += probeForce;
         torque += glm::cross(probe - centerOfMass, probeForce);
@@ -179,9 +166,7 @@ void PhysicsComponent::applyBuoyancy(uint32 steps)
     Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::ApplyTorque, torque * scale);
 }
 
-// THE BODY IN THE WATER as a disturber (Renderer::addDisturber; every frame while `wet`): its world box and velocity with
-// the water surface at its middle, so the wake field makes its waves and the smoke takes its velocity. A character (a
-// locked body) pushes less water than its capsule's column: legs, not a solid. No depression: the water meets the mesh.
+// Water disturber while `wet`: the body's box and velocity, the surface at its middle. No depression.
 void PhysicsComponent::disturbWater() const
 {
     glm::vec3 lo, hi;
@@ -205,8 +190,7 @@ void PhysicsComponent::update(Entity& entity, const Transform& parentWorld)
     {
         body.setEnabled(true);
         suspended = false;
-        // Re-bake the occluder at the body's pose. The triangles live in the spawn recipe and the
-        // scale is the composed world scale, the same value spawn() baked into the shape.
+        // Re-bake the occluder at the body's pose, with the scale spawn() baked into the shape.
         const SpawnInfo* info = bodyType == EPhysicsBodyType::Static ? getPhysicsSpawnInfo(&entity) : nullptr;
         if (info && info->occluders)
             occluder = SpatialOccluder(Globals::occlusionBuffer.addOccluder(info->occluders,
@@ -215,22 +199,15 @@ void PhysicsComponent::update(Entity& entity, const Transform& parentWorld)
 
     if (!enabled)
         return;
-    //ProfileScope profileScope("PhysicsComponent::update", EProfileCategory::Entity);
 
     if (bodyType == EPhysicsBodyType::Dynamic)
     {
-        const uint16 stepCount = uint16(Globals::physics.getStepCount()); // the stamp is modulo 65536
+        const uint16 stepCount = uint16(Globals::physics.getStepCount());
         if (poseHeld)
-            poseHeld = false; // a snap wrote the entity pose; the queued teleport may not have moved the body yet
+            poseHeld = false; // a snap wrote the entity pose; the body has not moved yet
         else
         {
-            // THE POSE BETWEEN TWO STEPS: mix(pose at the previous step, body pose, alpha), from
-            // stored step poses only, so a velocity written between two steps never moves it.
-            //  - One new step: lastPos/lastRot IS the previous step pose.
-            //  - Same step: the entity pose is mix(prev, body, shownAlpha), so moving it toward the
-            //    body by (alpha - shownAlpha) / (1 - shownAlpha) lands exactly on mix(prev, body, alpha).
-            //  - A gap (throttled, parked, resumed): no previous step pose, so ease from the shown
-            //    pose over the rest of this step.
+            // Pose between two steps: mix(previous step pose, body pose, alpha), from stored step poses only.
             const float alpha = Globals::physics.getInterpolationAlpha();
             const uint16 steps = uint16(stepCount - lastStep);
             const glm::vec3 bodyPos = body.getPosition();
@@ -263,36 +240,27 @@ void PhysicsComponent::update(Entity& entity, const Transform& parentWorld)
             const Transform local = parentWorld.inverse() * Transform(pos, parentWorld.scale * entity.scale, rot);
             entity.pos = local.pos;
             if (!lockRotation)
-                entity.rot = local.quat; // a locked body's rot is frozen at spawn - writing it back
-                                         // would stomp script-driven facing (see the player capsule)
+                entity.rot = local.quat; // locked bodies never own entity.rot: it stays free for script facing
         }
 
-        // BUOYANCY, on a frame that did not step (the step frame is the busy one) unless every
-        // frame steps: the queued force lands at the next drain and box3d holds it until the step
-        // consumes it. The pass runs after this frame's physics.update, so `stepCount` is the step
-        // the read follows. That deferral is NOT one application per step — near the step rate a
-        // step frame whose predecessor did not step is skipped, and at 25 fps against the 20 Hz
-        // default that loses one step in four — so the application carries the steps it OWES and
-        // the sim-time impulse comes out the same at any frame rate.
+        // Buoyancy: the application carries the steps it owes, so the sim-time impulse is frame-rate independent.
         if (buoyancyVolume > 0.0f)
         {
             const uint16 owed = uint16(stepCount - buoyancyStep);
             if (!buoyant || owed > c_maxBuoyancyCatchUpSteps)
             {
-                buoyancyStep = stepCount; // gated off by the tier, or back from a gap: no catch-up
-                wet = wet && buoyant;     // the tier's gate is the disturber's too
+                buoyancyStep = stepCount;
+                wet = wet && buoyant;
             }
             else if (owed != 0
                 && (!Globals::jobSystem.frameHasPhysicsStep() || Globals::jobSystem.prevFrameHadPhysicsStep()))
             {
                 buoyancyStep = stepCount;
-                if (Globals::physics.isWaterActive()) // once per step, never per frame: it calls the ocean
+                if (Globals::physics.isWaterActive()) // once per step: it calls the ocean
                     applyBuoyancy(owed);
                 else
                     wet = false;
             }
-            // THE WATER'S DISTURBER, every frame while the last buoyancy read found the body in the water: a body on
-            // land pays nothing for it.
             if (wet)
                 disturbWater();
         }
@@ -314,7 +282,7 @@ void PhysicsComponent::snapPose(Entity& entity, const glm::vec3& pos, const glm:
     entity.pos = local.pos;
     if (!lockRotation)
     {
-        entity.rot = local.quat; // a locked body does not own entity.rot (see update)
+        entity.rot = local.quat;
         lastRot = rot;
     }
     holdPose(pos);
@@ -329,8 +297,7 @@ void PhysicsComponent::snapPose(Entity& entity, const glm::vec3& pos)
 
 void PhysicsComponent::holdPose(const glm::vec3& pos)
 {
-    // The snap is the step pose to interpolate from: the next step mixes from it, and until then
-    // the entity shows the (teleported) body pose.
+    // The next step mixes from this snap pose.
     lastPos = pos;
     lastStep = uint16(Globals::physics.getStepCount());
     shownAlpha = 0xFFFF;

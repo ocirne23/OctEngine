@@ -1,8 +1,6 @@
 export module Audio;
 
-// miniaudio (output device, mixing, decoding) + Steam Audio (HRTF binaural spatialization). Both
-// APIs stay private to this library: buffers and sources are referenced through RAII handles
-// storing opaque pointers.
+// miniaudio and Steam Audio stay private: buffers and sources are RAII handles over opaque uint64 values.
 
 export import :Types;
 export import :Buffer;

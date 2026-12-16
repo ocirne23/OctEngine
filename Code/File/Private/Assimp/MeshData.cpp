@@ -50,7 +50,7 @@ void MeshData::buildBoneInfluences(const Skeleton* pSkeleton)
         const aiBone* pBone = m_pMesh->mBones[b];
         const int32 boneIdx = pSkeleton->findBone(pBone->mName.C_Str());
         if (boneIdx < 0)
-            continue; // bone has no matching skeleton joint (shouldn't happen for valid rigs)
+            continue;
 
         for (uint32 w = 0; w < pBone->mNumWeights; ++w)
         {
@@ -58,8 +58,7 @@ void MeshData::buildBoneInfluences(const Skeleton* pSkeleton)
             if (vw.mWeight <= 0.0f || vw.mVertexId >= numVerts)
                 continue;
 
-            // Keep the four strongest influences per vertex: fill an empty slot, else replace the
-            // smallest weight if this one is larger.
+            // Keeps the four strongest influences per vertex.
             glm::uvec4& idx = m_boneIndices[vw.mVertexId];
             glm::vec4& wgt = m_boneWeights[vw.mVertexId];
             uint32 slot = 4;
@@ -77,7 +76,7 @@ void MeshData::buildBoneInfluences(const Skeleton* pSkeleton)
         }
     }
 
-    // Normalize so the four weights sum to 1 (LimitBoneWeights drops influences, leaving a deficit).
+    // Weights sum to 1 (LimitBoneWeights leaves a deficit).
     for (uint32 v = 0; v < numVerts; ++v)
     {
         glm::vec4& wgt = m_boneWeights[v];
@@ -85,7 +84,7 @@ void MeshData::buildBoneInfluences(const Skeleton* pSkeleton)
         if (sum > 1e-6f)
             wgt /= sum;
         else
-            wgt = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f); // unweighted vertex: bind to bone 0
+            wgt = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f); // unweighted: bone 0
     }
 }
 

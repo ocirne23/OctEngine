@@ -7,14 +7,9 @@ export module Spatial:BlockStore;
 import Core;
 import :Morton;
 
-// Per-level storage of the indexed entries: 8-wide SoA blocks chained per cell (see "Cell blocks" in Spatial CONTEXT.md).
+// Per-level storage of the indexed entries: 8-wide SoA blocks chained per cell. Lane encoding: CellBlocks.md.
 
-// ---- The lane encoding ----
-// Fixed point per level L: a position is uint16 quanta of cellSize / 65536 from the cell's min corner (it decodes to the quantum's
-// centre), a radius int16 quanta of twice that, rounded up. Below the top level an entry's radius is <= cellSize / 2 (the level
-// rule) = 16384 radius quanta; the top level saturates at LaneRadiusMax, and its tests take the clamped-oversize radius instead.
-// With 8 m fine cells the position quantum is 2^(2L - 13) m: 0.12 mm at level 0, 128 m at level 10.
-
+// The top level saturates at this radius.
 constexpr int16 LaneRadiusMax = 32767;
 
 struct LaneScale
@@ -48,8 +43,7 @@ struct LaneCode
 };
 static_assert(sizeof(LaneCode) == 8);
 
-// 192 bytes, three cache lines: the geometry of all 8 lanes (what test8 reads) | poolIdx + layer + the header (the chain walk, the
-// layer test, the stamp) | userData (a query hit).
+// 192 bytes, three cache lines: geometry | poolIdx + layer + header | userData.
 struct alignas(64) CellBlock
 {
     static constexpr uint32 Lanes = 8;
@@ -63,7 +57,7 @@ struct alignas(64) CellBlock
     uint32 count;                                 // lanes handed out (owned + retired)
     uint32 live;                                  // lanes the pool still owns
     uint32 chainBlocks;                           // head block only: blocks in the cell's chain
-    alignas(64) uint64 userData[Lanes];           // a copy of the pool row (it never changes): a query hit reads no pool row
+    alignas(64) uint64 userData[Lanes];           // copy of the pool row's userData; a query hit reads no pool row
 };
 static_assert(sizeof(CellBlock) == 192);
 
@@ -77,7 +71,6 @@ struct BlockStore
     static uint32 blockOf(uint32 slot) { return slot / CellBlock::Lanes; }
     static uint32 laneOf(uint32 slot) { return slot % CellBlock::Lanes; }
 
-    // A block's first two lines into L1: what a test reads (the geometry, the layer + the chain's next).
     void prefetch(uint32 b) const
     {
         const char* p = reinterpret_cast<const char*>(&blocks[b]);
@@ -85,7 +78,7 @@ struct BlockStore
         _mm_prefetch(p + 64, _MM_HINT_T0);
     }
 
-    OC_NOINLINE uint32 allocBlock(uint32 next) // one per 8 inserts at most: kept out of insert's callers
+    OC_NOINLINE uint32 allocBlock(uint32 next)
     {
         uint32 b;
         if (freeHead != UINT32_MAX)
@@ -118,8 +111,7 @@ struct BlockStore
         --numBlocksInUse;
     }
 
-    // Appends into the chain at `head` (a new head block when the head is full or absent) and
-    // returns the slot; `head` is updated in place. Force-inlined: the commit's Move path has no call (allocBlock is out of line).
+    // Appends into the chain at `head` (a new head block when full or absent); returns the slot; `head` is updated in place.
     OC_FORCEINLINE uint32 insert(uint32& head, const LaneCode& code, uint32 layerMask, uint64 userData, uint32 poolIdx)
     {
         if (head == UINT32_MAX || blocks[head].count == CellBlock::Lanes)

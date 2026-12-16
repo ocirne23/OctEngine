@@ -61,9 +61,7 @@ static vk::Bool32 debugCallback(
         return vk::False;
     if (pCallbackData->messageIdNumber == int32_t(0xc81ad50e)) // vkCreateGraphicsPipelines(): pCreateInfos[X].pVertexInputState Vertex attribute at location X not consumed by X shader.
         return vk::False;
-    // The SteamVR OpenXR runtime creates its swapchain images (inside xrCreateSwapchain) with external
-    // D3D11 memory and a PREINITIALIZED initialLayout, which the spec forbids for external-memory images.
-    // It's the runtime's vkCreateImage, not ours, so suppress this known false positive.
+    // SteamVR's OpenXR runtime: external D3D11 images with a PREINITIALIZED layout. Known false positive, not our vkCreateImage.
     if (pCallbackData->pMessageIdName && strstr(pCallbackData->pMessageIdName, "VUID-VkImageCreateInfo-pNext-01443"))
         return vk::False;
     const char* severity = "UNKNOWN";
@@ -112,8 +110,7 @@ bool Instance::initialize(Window& window, bool enableValidationLayers)
         if (ppExtensions[i] && supportsExtension(ppExtensions[i]))
             extensions.push_back(ppExtensions[i]);
 
-    // Instance extensions the OpenXR runtime requires (none when VR is disabled). Kept alive for the
-    // duration of this call; skip any SDL already added.
+    // Instance extensions the OpenXR runtime requires (none without VR). Skips any SDL already added.
     oc::vector<oc::string> xrExtensions;
     if (Globals::openXR.isEnabled())
         xrExtensions = Globals::openXR.getRequiredVulkanInstanceExtensions();
@@ -142,7 +139,6 @@ bool Instance::initialize(Window& window, bool enableValidationLayers)
 
     oc::vector<vk::ValidationFeatureEnableEXT> validationFeaturesList =
     {
-    //    vk::ValidationFeatureEnableEXT::eDebugPrintf
     };
     vk::ValidationFeaturesEXT validationFeatures{
         .pNext = &debugCreateInfo,
@@ -150,14 +146,12 @@ bool Instance::initialize(Window& window, bool enableValidationLayers)
         .pEnabledValidationFeatures = validationFeaturesList.data(),
 	};
 
-    // Debug utils in EVERY build, not only with validation: the object names and command labels are what
-    // Nsight / RenderDoc show (Device::setDebugName, beginDebugLabel). Without a tool attached the calls are
-    // near free.
+    // Debug utils in every build: the names and labels that Nsight / RenderDoc show.
     m_debugUtilsEnabled = supportsExtension(vk::EXTDebugUtilsExtensionName);
     if (m_debugUtilsEnabled)
         extensions.push_back(vk::EXTDebugUtilsExtensionName);
 
-    // What DLSS asks for (none when Streamline is not loaded); a missing one only costs DLSS, not the instance.
+    // DLSS's extensions (none without Streamline). A missing one costs DLSS only.
     oc::vector<const char*> slExtensions;
     Streamline::appendInstanceExtensions(slExtensions);
     for (const char* ext : slExtensions)
@@ -168,8 +162,6 @@ bool Instance::initialize(Window& window, bool enableValidationLayers)
     {
         if (supportsLayer(VK_VALIDATION_LAYER_NAME))
             m_enabledLayers.push_back(VK_VALIDATION_LAYER_NAME);
-        //if (supportsExtension(vk::EXTDebugReportExtensionName))
-        //    extensions.push_back(vk::EXTDebugReportExtensionName);
         createInfo.pNext = &validationFeatures;
     }
     createInfo.enabledLayerCount = (uint32)m_enabledLayers.size();

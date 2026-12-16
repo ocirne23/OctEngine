@@ -6,7 +6,7 @@ shader. Also the forward set's descriptor binding numbers.
 
 **Code:** `Assets/Shaders/GI/gi_sky_map.cs.glsl`, `gi_volume_bake.cs.glsl`, `gi_probe.inc.glsl` (the lookups),
 `Assets/Shaders/Sky/atmosphere.inc.glsl` (the sky map's mapping and layer ids);
-`Code/RendererVK/Private/Pipeline/GIProbePipeline.cpp` / `.ixx`, `StaticMeshGraphicsPipeline`. Tweaks: "GI/Irradiance
+`Code/RendererVK/Private/Pipeline/GIProbePipeline.cpp` / `Code/RendererVK/Private/Pipeline/GIProbePipeline.ixx`, `StaticMeshGraphicsPipeline`. Tweaks: "GI/Irradiance
 volume", "GI/Volume voxels per probe", "GI/Strength".
 
 **See also:** [GI.md](GI.md) (the probes that fill the volume), [Clouds.md](Clouds.md) (the sky clouds composited into the sky

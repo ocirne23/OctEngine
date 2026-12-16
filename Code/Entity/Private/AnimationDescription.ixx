@@ -3,10 +3,7 @@ export module Entity:AnimationDescription;
 import Core;
 import File;
 
-// .anm - one named animation clip descriptor: a source file + which track inside it. The FBX goes through
-// ISceneData::importClipAssets into a ClipAsset (keys by bone name), retargeted when a clip set is built, so a
-// rig and its animations can live in separate files (Mixamo-style). A .clip of the same name wins over it.
-// The clip library that uses these lives in a .apl animator.
+// One .anm Animation entry: a global clip name bound to a source file and track.
 export struct AnimationClipDesc
 {
     oc::string name;     // global clip name (referenced from a .apl's `Clip ... Anim <name>`)
@@ -17,9 +14,7 @@ export struct AnimationClipDesc
     oc::vector<oc::pair<oc::string, float>> events; // notifies: name -> normalized time (0..1)
 };
 
-// .apl - an animator graph: parameters + a clip library + blend spaces + a state machine. Maps 1:1 onto
-// the Animation runtime (AnimationPlayer + AnimStateMachine + BlendSpace1D). Stored as plain data; an
-// AnimatorComponent instantiates the runtime objects against a given skeleton at spawn time.
+// One .apl Animator graph, stored as plain data. AnimatorComponent builds the runtime objects at spawn.
 export struct AnimatorDesc
 {
     enum class ParamType : uint8 { Float, Bool, Trigger };
@@ -54,9 +49,7 @@ export struct AnimatorDesc
         float value = 0.0f;     // Greater / Less threshold
         bool boolValue = false; // Equal target
     };
-    // Playback-rate scaling for a state (or an animator-wide default). Either a constant Speed, or a float
-    // parameter (optionally multiplied by SpeedScale) that warps the clip rate each update - e.g. driving
-    // run playback from the same "speed" parameter that drives the locomotion blend.
+    // Playback rate of a state, or the animator-wide default.
     struct SpeedBinding
     {
         oc::string param;     // float parameter driving playback speed (empty = none)

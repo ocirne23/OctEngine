@@ -1,6 +1,6 @@
 # Entity
 
-> Library documentation for `Code/Entity`.
+> Library documentation for `Code/Entity/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 The ECS, and the widest library in the engine: it links RendererVK, File, Script, Physics, Audio,
@@ -9,8 +9,8 @@ bits, allocation), the `World` (spawn calls, roots, caches, the change queue, he
 the script glue.
 
 **Code:** `Code/Entity/Public/` (the API files, see the source layout below), `Code/Entity/Private/Entity.cpp`,
-`EntityAllocator.cpp`, `World.cpp`, `AssetRegistry.cpp`, `Prefab.cpp`, `ScriptContext.cpp`, `ScriptEventManager.cpp`,
-`Private/Components/`.
+`Code/Entity/Private/EntityAllocator.cpp`, `Code/Entity/Private/World.cpp`, `Code/Entity/Private/AssetRegistry.cpp`, `Code/Entity/Private/Prefab.cpp`, `Code/Entity/Private/ScriptContext.cpp`, `Code/Entity/Private/ScriptEventManager.cpp`,
+`Code/Entity/Private/Components/`.
 
 ## The documentation files — to change X, read Y
 
@@ -21,7 +21,8 @@ the script glue.
 | SIM LOD: the tweaks, focus + zones, the visit set, tiers, per-entity kinds, unstamped visits, force-bubble and buoyancy gates, the delta, dormant and wake edges, known gaps, the selection job | [SimLod.md](SimLod.md) |
 | The component table, the bone models (HumanoidAnimator, the parked SceneAnimator), Light | [Components.md](Components.md) |
 | The Game components (unit, structure, projectile): the unit's tick, model, colour and eyes, sound cues, authoring keys, structure stores and the transport | [GameComponents.md](GameComponents.md) |
-| Multiplayer: ownership model, state layout, roles + thread contract, headless server, wire protocol, snapshots, spawn stream, claims, validation, client correction, remote-owned entities, teleport contract, transfer / steal / arbitration, events, session, testing, player control | [Multiplayer.md](Multiplayer.md) |
+| Multiplayer: ownership model, state layout, roles + thread contract, headless server, snapshots, spawn stream, claims, validation, client correction, remote-owned entities, teleport contract, transfer / steal / arbitration, events, session, testing, player control | [Multiplayer.md](Multiplayer.md) |
+| The byte layout of every network message (channels, Snapshot / Spawn / Claim / Event records) | [WireFormat.md](WireFormat.md) |
 | `PhysicsComponent` (pose, park / suspend, buoyancy, contacts) | [Physics PhysicsComponent.md](../Physics/PhysicsComponent.md) |
 | How units steer and where they ask for lanes | [Nav Steering.md](../Nav/Steering.md), [Nav SeedPaths.md](../Nav/SeedPaths.md) |
 
@@ -39,19 +40,19 @@ the script glue.
 
 The same split as RendererVK's ("The public API split" in [RendererVK SourceLayout.md](../RendererVK/SourceLayout.md)): each
 class used outside the library is an API file in `Public/` over a `<Class>State` base in `Private/` with every data member and
-private helper, all `protected`. The primary interface `Public/EntityModule.ixx` exports `:Entity`, `:Component`, `:World`,
+private helper, all `protected`. The primary interface `Code/Entity/Public/EntityModule.ixx` exports `:Entity`, `:Component`, `:World`,
 `:NetworkManager`, `:AssetRegistry`, `:ScriptEventManager`, `:ScriptContext`, `:Prefab` - NOT `:EntityNames` / `:Allocator`
 (internal).
 
 | API (`Public/`) | State (`Private/`) | Friends of the state |
 |---|---|---|
-| `Entity.ixx`: `Entity`, `EntityPtr`, `EntitySpawnTemplate`, `EntityChange`, `EComponentID`, `EEntityCullMode` | `EntityState.ixx`: the fields, `EEntityFlags`, `EntityUpdateNode`, the per-entity visit, the tree-allocation helpers | World(State), NetworkManager(State), EntityPtr, SceneComponent, Animator / Physics / GameUnit / GameStructure components, EngineScriptContext |
-| `Component.ixx`: the component re-exports, `hasComponent` / `getComponent` / `getSpawnInfo<T>` | `ComponentLayout.ixx`: the inline layout (`inlineSizes`, offsets, `componentTypeName`) | - |
-| `World.ixx` | `WorldState.ixx`: the caches, the template builders, the update pass, the SIM LOD selection | NetworkManager |
-| `NetworkManager.ixx` (+ `ENetRole`) | `NetworkManagerState.ixx`: the session, the wire protocol (described there), the registry, the component-facing calls | Entity, NetworkComponent |
-| `AssetRegistry.ixx` | `AssetRegistryState.ixx`: the tables, the scan, the World-only lookups | World(State) |
-| `ScriptEventManager.ixx` | `ScriptEventManagerState.ixx`: the keys, the listener registry, the change queue | ScriptComponent |
-| `ScriptContext.ixx`, `Prefab.ixx` | (no state) | |
+| `Code/Entity/Public/Entity.ixx`: `Entity`, `EntityPtr`, `EntitySpawnTemplate`, `EntityChange`, `EComponentID`, `EEntityCullMode` | `Code/Entity/Private/EntityState.ixx`: the fields, `EEntityFlags`, `EntityUpdateNode`, the per-entity visit, the tree-allocation helpers | World(State), NetworkManager(State), EntityPtr, SceneComponent, Animator / Physics / GameUnit / GameStructure components, EngineScriptContext |
+| `Code/Entity/Public/Component.ixx`: the component re-exports, `hasComponent` / `getComponent` / `getSpawnInfo<T>` | `Code/Entity/Private/ComponentLayout.ixx`: the inline layout (`inlineSizes`, offsets, `componentTypeName`) | - |
+| `Code/Entity/Public/World.ixx` | `Code/Entity/Private/WorldState.ixx`: the caches, the template builders, the update pass, the SIM LOD selection | NetworkManager |
+| `Code/Entity/Public/NetworkManager.ixx` (+ `ENetRole`) | `Code/Entity/Private/NetworkManagerState.ixx`: the session, the wire protocol (described there), the registry, the component-facing calls | Entity, NetworkComponent |
+| `Code/Entity/Public/AssetRegistry.ixx` | `Code/Entity/Private/AssetRegistryState.ixx`: the tables, the scan, the World-only lookups | World(State) |
+| `Code/Entity/Public/ScriptEventManager.ixx` | `Code/Entity/Private/ScriptEventManagerState.ixx`: the keys, the listener registry, the change queue | ScriptComponent |
+| `Code/Entity/Public/ScriptContext.ixx`, `Code/Entity/Public/Prefab.ixx` | (no state) | |
 
 Rules this library adds to the RendererVK ones (each was an MSVC failure):
 
@@ -66,12 +67,14 @@ Rules this library adds to the RendererVK ones (each was an MSVC failure):
 
 ## `Entity`
 
-[Entity.ixx](../../../Code/Entity/Public/Entity.ixx). Fields (in `EntityState`): `pos` / `scale` / `rot` (the only public data), `parent`,
+`Code/Entity/Public/Entity.ixx`. Fields (in `EntityState`): `pos` / `scale` / `rot` (the only public data), `parent`,
 `spawnTemplate`, `spatialEntry`, `refCount`, `typeBits`, `flags`, `updateCost`, `schedTier` (2 bits), `schedTick` (14 bits). Outside the
 library they are read through `getParent()`, `getSpawnTemplate()`, `getTypeBits()`, `getSpatialEntry()`. `detachFromOwner()` takes an
 entity out of its parent's children (the deletion path).
 
 ### Names
+
+A replaced or erased name's buffer goes to the profiler and stays until its markers leave the frame-history window.
 
 **There is NO name field.** `getName` / `setName` / `hasName` forward to `Globals::entityNames`
 (`EntityNameRegistry`), a pointer-keyed 64-shard mutexed map that owns each name buffer — **but
@@ -120,9 +123,9 @@ Network(8) GameUnit(9) GameStructure(10) GameProjectile(11) HumanoidAnimator(12)
 `getComponent<T>` / `hasComponent<T>` compute byte offsets from compile-time sizes;
 `MaxInlineComponentTypes` is 14 and `ComponentAlignment` 16.
 
-Each type is a partition under `Private/Components/` — struct plus `get*SpawnInfo` /
-`write*SpawnInfo` in the `.ixx`, bodies in the same-named `.cpp`. `Public/Component.ixx` re-exports them all
-and holds the accessors; the layout is `Private/ComponentLayout.ixx`. Every `get*SpawnInfo` is `getSpawnInfo<T>(entity)`: the
+Each type is a partition under `Code/Entity/Private/Components/` — struct plus `get*SpawnInfo` /
+`write*SpawnInfo` in the `.ixx`, bodies in the same-named `.cpp`. `Code/Entity/Public/Component.ixx` re-exports them all
+and holds the accessors; the layout is `Code/Entity/Private/ComponentLayout.ixx`. Every `get*SpawnInfo` is `getSpawnInfo<T>(entity)`: the
 template's `spawnInfos` run in component-bit order, so T's recipe is at the popcount of the bits below it.
 
 > Per-component `.ixx`s must NOT import `:Component` (cycle). Cross-component code goes in the `.cpp`
@@ -131,15 +134,15 @@ template's `spawnInfos` run in component-bit order, so T's recipe is at the popc
 ### Adding a component type
 
 1. New `.ixx`/`.cpp` pair with a `getId()` struct.
-2. `export import` from `Public/Component.ixx`, and an `import` in `Private/ComponentLayout.ixx`.
-3. Entries in `EComponentID` (Entity.ixx), `inlineSizes` and `componentTypeName` (ComponentLayout.ixx).
-4. Create/destroy switches in Entity.cpp.
+2. `export import` from `Code/Entity/Public/Component.ixx`, and an `import` in `Code/Entity/Private/ComponentLayout.ixx`.
+3. Entries in `EComponentID` (`Code/Entity/Public/Entity.ixx`), `inlineSizes` and `componentTypeName` (`Code/Entity/Private/ComponentLayout.ixx`).
+4. Create/destroy switches in `Code/Entity/Private/Entity.cpp`.
 5. Parse branch in `World::buildTemplate`.
-6. Write branch in Prefab.cpp.
+6. Write branch in `Code/Entity/Private/Prefab.cpp`.
 7. **Require-slot fill branch in `ScriptComponent::syncScriptData`** if the DSL can require it — the host reserves
    one pointer slot per required component at the FRONT of ScriptData in ascending bit order, so **a missing
    branch shifts every later slot (a crash).** See [`Docs/Context/Script/CONTEXT.md`](../Script/CONTEXT.md).
-8. Entity.natvis offset entry.
+8. `Code/Entity/Entity.natvis` offset entry.
 9. Bump `MaxInlineComponentTypes`.
 10. An Entity Editor section, if authorable.
 
@@ -185,7 +188,8 @@ The batch calls (`spawnBatch`, `releaseBatch`) are in [Spawning.md](Spawning.md)
 * `spawnAssetFile` = `resolveAssetTemplate(path)` + `spawnTemplate(tmpl, transform, override)`.
   **A caller that spawns the same file every frame holds the template** (NpcSystem's projectile
   shells): a resolve is a lexical path normalization plus two keyed lookups — several heap strings
-  per call. `templateGeneration()` changes on `reloadPrefabs` / `invalidatePrefab`; a holder
+  per call (an absolute path, e.g. an editor drop, takes the `relativePath` route, which touches the filesystem).
+  `templateGeneration()` changes on `reloadPrefabs` / `invalidatePrefab`; a holder
   re-resolves when it sees a new value. Every spawn runs inside a `ProfileScope` named by the
   template's `displayName` (the single route and the batch job alike), so the memory panel
   attributes spawn allocations per prefab.
@@ -205,7 +209,8 @@ Templates (`EntitySpawnTemplate` = archetype plus per-component `SpawnInfo` reci
 import), the retargeted clip sets built from them keyed by skeleton + animator name (each remembers which
 global clip every set entry came from, for `reloadClipAsset`), and audio buffers keyed by path — **each
 source file imported once.** A failed audio load is cached as an invalid buffer so a bad
-path does not retry and re-log every spawn.
+path does not retry and re-log every spawn. A Hull/Mesh physics shape takes its geometry from the collision snapshot that the
+render container's load captures (one import); a container loaded without one is re-imported once (`ensureCollisionSource`).
 
 `reloadPrefabs` / `invalidatePrefab` for editing; retired templates stay alive for live entities
 (`m_retiredTemplates`, plus `keepTemplateAlive` for ad-hoc ones). `m_buildingTemplates` is the
@@ -293,7 +298,8 @@ Scripts tick on workers, every entry point under a `ThreadLocalScope`: **no thun
 
 * `ctx->spawnEntity` queues `EntityChange::SpawnAtPosition` (`ScriptEventManager::addSpawnRequest`) and
   **returns null** — the DSL types `world.spawn` as `Entity?`, so scripts take the miss branch on the spawning frame.
-* `internString` is shared_mutex; script RNG is a `thread_local` `mt19937`.
+* `internString` is shared_mutex and never erases, so a returned pointer lives forever. Script RNG is a `thread_local`
+  `mt19937`, seeded from a fixed base per thread: a run reproduces per thread, not across threads.
 * `spatialQueryRadius` writes straight into the caller's array (no scratch). `worldQueryRadius` hands out a
   generation-tagged handle into a `thread_local` ring of 8 result buffers (queries nest inside `foreach`); a handle
   older than 8 further queries reads as empty, never as another query's results.

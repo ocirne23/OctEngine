@@ -3,7 +3,7 @@
 How a game mode starts and ends: the fullscreen main menu, the co-op / PvP lobby (ready check, map and team picks, the local lobby's
 "Seed world" block), the text chat, the escape menu with the shared game pause, and the way back to the menu.
 
-**Code:** [Session.ixx](../../../Code/App/Session.ixx) (`App.Session`: the flow), `Code/Game/Private/Lobby.ixx` (`LobbySystem`),
+**Code:** `Code/App/Session.ixx` (`App.Session`: the flow), `Code/Game/Private/Lobby.ixx` (`LobbySystem`),
 `Code/Game/Private/Chat.ixx` (`ChatSystem`), `Code/UI/Private/MainMenu/`, `Code/UI/Private/Chat/ChatPanel.ixx`.
 
 **See also:** [UI's Panels.md](../UI/Panels.md) (how the menu, the lobby page and the chat draw), [CONTEXT.md](CONTEXT.md) (where the

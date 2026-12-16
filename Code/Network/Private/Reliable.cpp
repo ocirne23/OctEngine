@@ -159,13 +159,12 @@ bool NetHost::send(NetPeerId id, oc::span<const uint8> data, ENetDelivery delive
         return true;
     }
 
-    // a peer that stays connected but stops ACKING would grow this window forever
+    // A connected peer that stops ACKING would grow this window forever.
     if (sendChannel.window.size() >= m_config.maxQueuedReliablePerChannel)
     {
         if (!peer.sendWindowOverflow)
         {
-            peer.sendWindowOverflow = true; // acted on in update(): freeing a peer here would break
-                                            // sendToAll's loop
+            peer.sendWindowOverflow = true; // acted on in update(): freeing here would break sendToAll's loop
             Log::warning("NetHost: peer " + peer.address.toString() + " reliable backlog over "
                 + oc::to_string(m_config.maxQueuedReliablePerChannel) + " on channel "
                 + oc::to_string(channel) + ", disconnecting");
@@ -238,8 +237,7 @@ void NetHost::update(double deltaSec)
             break;
         ++m_accumPacketsReceived;
         m_accumBytesReceived += size;
-        // global ceiling: per-address limits alone still let one update() run unbounded, since the
-        // socket keeps yielding. Excess stays in the socket buffer for the OS to drop.
+        // Global ceiling: per-address limits alone still let one update() run unbounded. Excess stays in the socket buffer.
         if (++m_packetsThisUpdate > m_config.maxPacketsPerUpdate)
         {
             ++m_accumPacketsDropped;
@@ -543,9 +541,7 @@ void NetHost::handleChallengeResponse(const NetAddress& from, NetPeerId id, NetR
     emitConnected(id);
 }
 
-// Per-source token bucket, before any parsing/decryption/allocation. Unconnected senders included:
-// handshake requests are the cheapest thing to flood. Fixed table - a per-address map would grow
-// with every forged sender.
+// Per-source token bucket, before any parsing or allocation. Unconnected senders included. Fixed table.
 bool NetHost::rateLimitAllows(const NetAddress& from)
 {
     const uint64 key = from.key();
@@ -559,9 +555,7 @@ bool NetHost::rateLimitAllows(const NetAddress& from)
     const float burst = float(oc::max(1u, m_config.packetBurstPerAddress));
     if (bucket.addressKey != key)
     {
-        // unused slots claim immediately (an empty bucket never "refills", so testing it would
-        // reject every new address); occupied ones only yield once their owner has gone quiet long
-        // enough to have refilled, or a flooder could evict an active peer and reset its own budget
+        // Unused slots claim at once. An occupied slot yields only once its owner has refilled, so a flooder cannot evict an active peer.
         if (bucket.addressKey != 0)
         {
             const float refilled = float(m_time - bucket.lastRefill) * float(m_config.maxPacketsPerSecPerAddress);

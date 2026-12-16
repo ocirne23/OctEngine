@@ -4,8 +4,8 @@ The behaviour of the placeable buildings: Searchlight, Bastion, Wall, Gate, Turr
 followers, the rally flag), House, Healer's hut, Solar, the Road paint and auto-crossing, the Bases; store priority; structure health,
 territory drain and the emitters' shell, light and starvation. Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/Structures.cpp`, `StructuresEconomy.cpp`, `StructuresPlacement.cpp`, `Light.cpp` (`publishSearchlights`),
-`Npc.cpp` (beams, spawns), `Match.cpp` (`tickFollowers`, `tickMedicHealing`), `GameStructureComponent` in Entity; tweaks
+**Code:** `Code/Game/Private/Structures.cpp`, `Code/Game/Private/StructuresEconomy.cpp`, `Code/Game/Private/StructuresPlacement.cpp`, `Code/Game/Private/Light.cpp` (`publishSearchlights`),
+`Code/Game/Private/Npc.cpp` (beams, spawns), `Code/Game/Private/Match.cpp` (`tickFollowers`, `tickMedicHealing`), `GameStructureComponent` in Entity; tweaks
 "Game/Friendlies", "Game/Structures", "Game/Economy".
 
 **See also:**
@@ -118,7 +118,8 @@ bubbles share one light, see The emitter glow below).
 
 Selecting an OWN barracks shows a UNIT-TYPE PICKER popup above it (`HudPopup` in `Core.GameHud`, drawn
 by GameHudOverlay; clicks resolve in `updateGameInput` through `popupButtonAtScreenPos` **before** the
-hotbar). Options (`c_barracksMenu`): **Grunt / Warrior / Brute / Runner / Swarm**.
+hotbar). Options (`c_barracksMenu`): **Grunt / Warrior / Brute / Runner / Swarm**. `isBarracksUnitType` (StructureTypes.ixx):
+a request for any other type is refused; a load or a mirror of one becomes Grunt.
 
 **THE SANDBOX WORLD'S PLAY: THE NUMBER KEYS PICK.** The mouse is the camera there, so the popup cannot be clicked:
 aim the crosshair at the barracks and click (the press selects it), then **1 .. 5** pick in the popup's order
@@ -284,6 +285,10 @@ the land around it - see The Base's land in [Economy.md](Economy.md). A second B
 Every structure taps the pressure bake at its position (`sampleBakedField`, no GPU query slot);
 **territory owned by ANY other team's bubble drains health** ("Damage/s in enemy field"; the depth rule is in Structure damage in
 [Pvp.md](Pvp.md)).
+
+**Death sweep order** (`tickAuthority`): `tickDamage` runs BEFORE the constructors, so a repair cannot resurrect a structure
+at 0 hp. Repairs-first made buildings unkillable inside any constructor's range (the heal landed between the killing blow and
+the sweep). A structure at 0 hp or less dies (`alive()` is health > 0); above 0 it can still be healed back.
 
 ### The emitter glow
 

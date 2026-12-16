@@ -10,14 +10,8 @@ import :GraphicsPipeline;
 import :DescriptorSet;
 import :Layout;
 
-// BEAM CARDS: a beam's glow in the air (Renderer::addBeamCard) drawn as ONE camera-facing quad around the beam, in the
-// scene-colour pass right after the fog apply, added to the scene (blend ONE, ONE). Its fragment shader runs the fog
-// apply's column glow (beam_glow.inc.glsl) for that one beam, so a card looks like a column - but a column costs every
-// pixel of the screen and a card only the pixels it covers (Shaders/Sky/beam_card.*.glsl). No depth test: the shader
-// cuts the glow at the scene depth itself, as the columns do.
-// The cards are copied into a mapped per-slot buffer in present() and drawn with ONE indirect call (the vertex count
-// rides in a mapped indirect buffer), so the cached secondary never re-records for a count change. One descriptor set
-// per slot and eye (the depth and the clouds are per eye).
+// ---- Beam cards (Renderer::addBeamCard) ----
+// One descriptor set per slot and eye (the depth and the clouds are per eye).
 export class BeamCardPipeline final
 {
 public:
@@ -26,8 +20,7 @@ public:
     void initialize(vk::RenderPass renderPass, uint32 viewCount);
     void reloadShaders(vk::RenderPass renderPass);
 
-    // The frame's cards into this slot's mapped buffer (call after the slot's fence wait, from present()). Beams with no
-    // length or range are skipped.
+    // Call after the slot's fence wait (from present()).
     void upload(uint32 frameIdx, oc::span<const RendererVKLayout::LightInfo> beams);
     uint32 count(uint32 frameIdx) const { return m_counts[frameIdx]; }
 
@@ -44,7 +37,7 @@ public:
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const RecordParams& params);
 
 private:
-    // One card: the shader's 4 vec4 (beam_card.vs.glsl).
+    // Matches beam_card.vs.glsl (4 vec4).
     struct Card
     {
         glm::vec4 footRadius; // xyz = the beam's start, w = the core radius

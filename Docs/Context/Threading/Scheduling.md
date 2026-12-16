@@ -4,10 +4,10 @@ For a change to the scheduler itself, or to place a pre-emption point in a long 
 order and stealing, idle and wake, `JobGraph`, cost measurement (`JobCost`), the `JobCounter` race invariants, the window helper's
 internals, and the stress harness.
 
-**Code:** [JobSystem.cpp](../../../Code/Threading/Private/JobSystem.cpp),
-[JobSystemState.ixx](../../../Code/Threading/Private/JobSystemState.ixx), [JobGraph.ixx](../../../Code/Threading/Private/JobGraph.ixx) /
-[JobGraph.cpp](../../../Code/Threading/Private/JobGraph.cpp), `StealDeque.ixx`, `MPMCQueue.ixx`, `FreeStack.ixx`,
-[Stress.cpp](../../../Code/Threading/Private/Stress.cpp). Tweaks: `Threading/Stats`, `Threading/Stress`.
+**Code:** `Code/Threading/Private/JobSystem.cpp`,
+`Code/Threading/Private/JobSystemState.ixx`, `Code/Threading/Private/JobGraph.ixx` /
+`Code/Threading/Private/JobGraph.cpp`, `Code/Threading/Private/StealDeque.ixx`, `Code/Threading/Private/MPMCQueue.ixx`, `Code/Threading/Private/FreeStack.ixx`,
+`Code/Threading/Private/Stress.cpp`. Tweaks: `Threading/Stats`, `Threading/Stress`.
 
 **See also:** [CONTEXT.md](CONTEXT.md) (the API and the rules for job code: submit, wait, `parallelFor`, post-update jobs, `ForeignWait`).
 
@@ -104,7 +104,7 @@ a point (main and the window helper legitimately take some).
 Recycling freelists (`Threading:FreeStack`, `TaggedIndexStack`) are **LIFO Treiber stacks with a
 32-bit ABA tag, NOT rings**: a preempted ring popper leaves claimed-but-unpublished cells that make
 the ring look empty to everyone else, which exhausted the job pool in practice. LIFO also hands back
-the cache-hottest slot.
+the cache-hottest slot. The resume and yield rings spin in `pushMust` on a transient full: the preempted popper holds the claimed cell and is running, so the spin is bounded.
 
 ### Idle and wake
 
@@ -126,7 +126,7 @@ the cache-hottest slot.
 **Its own eventcount, deliberately** (what the helper is: "The external helper" in [CONTEXT.md](CONTEXT.md)).
 `m_helperEpoch` / `m_helperSleeping` are separate from the workers' `m_wakeEpoch`. On the workers' eventcount the helper would wake for a
 Normal or Low job it cannot take and eat a wake a real worker needed. Only **High** submits pay the extra check
-(in [JobSystem.cpp](../../../Code/Threading/Private/JobSystem.cpp)).
+(in `Code/Threading/Private/JobSystem.cpp`).
 
 `externalHelperWait(wakeNow, user)`: `wakeNow(user)` is the caller's own wake condition (the window's pump request), **re-checked after the
 sleep is announced** — a wake that landed between the caller's check and the epoch load would otherwise be lost, and main busy-waits on
@@ -197,7 +197,7 @@ impossible by construction**.
 
 `run()` walks the nodes in **reverse index order — which is reverse-topological, since edges only
 point forward** — and computes `rankUs = costEmaUs + max(successor ranks)` from the last run's
-measured costs ([JobGraph.cpp](../../../Code/Threading/Private/JobGraph.cpp)).
+measured costs (`Code/Threading/Private/JobGraph.cpp`).
 
 Nodes in the **top quartile** of the critical path are promoted Normal → High, so the longest chain
 drains first; explicit user priorities are respected. The threshold uses the PREVIOUS run's max rank,
@@ -208,7 +208,7 @@ sorted by rank descending.
 
 ## Stress harness and self test
 
-`JobSystemStress` + `Globals::jobSystemStress`, entirely inside `Private/Stress.cpp` (NOT in Threading's interface),
+`JobSystemStress` + `Globals::jobSystemStress`, entirely inside `Code/Threading/Private/Stress.cpp` (NOT in Threading's interface),
 Threading/Stress tweaks (`ThreadingSettings` = `Globals::settings.threading`, `Settings.Threading`). One measured batch
 per frame in the selected mode: empty-job throughput, `parallelFor`, a 128-job hazard-checked graph, or fiber
 park/resume. Timings and scheduler rates publish under Threading/Stats. **Nothing calls its `update()`** — the tweaks

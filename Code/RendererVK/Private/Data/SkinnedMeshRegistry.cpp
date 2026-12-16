@@ -30,8 +30,7 @@ uint32 SkinnedMeshRegistry::addSources(const oc::vector<RendererVKLayout::Skinne
 
 uint32 SkinnedMeshRegistry::allocatePalette(uint32 boneCount)
 {
-    // The palette store is a bump allocator; freed regions (destroyed containers) are recycled on an
-    // exact boneCount match - same-skeleton respawns, the common case - instead of tracking sub-ranges.
+    // Freed regions are reused on an exact boneCount match (same-skeleton respawns).
     for (size_t i = 0; i < m_freePaletteHandles.size(); ++i)
     {
         const uint32 handle = m_freePaletteHandles[i];
@@ -72,7 +71,7 @@ uint32 SkinnedMeshRegistry::allocateJobRange(uint32 count)
     if (firstJob == UINT32_MAX)
     {
         firstJob = (uint32)m_jobs.size();
-        // Value-initialized: vertexCount/indexCount 0 keeps a slot inert until setInstance fills it.
+        // Zero-initialized: inert until setInstance.
         m_jobs.resize(firstJob + count);
         m_blasBuilds.resize(firstJob + count);
         if ((uint32)m_jobs.size() > m_maxJobs)
@@ -98,8 +97,6 @@ void SkinnedMeshRegistry::setInstance(uint32 jobIdx, uint32 baseVertexOffset, ui
     };
     m_blasBuilds[jobIdx] = AccelerationStructure::SkinnedBlasBuild{
         .meshIdx = meshIdx, .vertexOffset = outVertexOffset, .vertexCount = vertexCount, .firstIndex = firstIndex, .indexCount = indexCount };
-    // No re-record needed: the jobs are uploaded per frame and dispatched indirectly; the skinned BLAS
-    // list is consumed by recordGlobalIllum, which re-records every frame.
 }
 
 uint32 SkinnedMeshRegistry::registerBundle(const Bundle& bundle)
@@ -120,7 +117,7 @@ uint32 SkinnedMeshRegistry::registerBundle(const Bundle& bundle)
         m_pushFrames.ensure(handle); // nor notePush
     }
     m_pushFrames[handle].store(0, oc::memory_order_relaxed);
-    m_skinnedFrames[handle] = UINT32_MAX; // no last frame in its regions yet
+    m_skinnedFrames[handle] = UINT32_MAX;
     return handle;
 }
 
@@ -138,8 +135,7 @@ void SkinnedMeshRegistry::drainParks()
 void SkinnedMeshRegistry::parkBundle(uint32 bundleHandle)
 {
     const Bundle& bundle = m_bundles[bundleHandle];
-    // Park in place: a zero vertexCount makes the skinning dispatch skip the job, a zero indexCount makes
-    // recordBuildSkinnedBlas skip the rebuild. The entries must keep their positions (see Bundle).
+    // Zero vertexCount skips the skin, zero indexCount skips the rebuild. Entries keep their positions.
     for (uint32 k = 0; k < bundle.numMeshes; ++k)
     {
         m_jobs[bundle.firstJob + k].vertexCount = 0;
@@ -163,8 +159,7 @@ uint32 SkinnedMeshRegistry::acquireBundle(uint32 sourceKey)
     {
         const RendererVKLayout::SkinnedMeshSource& src = m_sources[bundle.sourceKey + k];
         m_jobs[bundle.firstJob + k].vertexCount = src.vertexCount;
-        // The bundle's recorded count, NOT src.indexCount: the skinned BLAS was created (and its buffer
-        // sized) for the chain's RT level, which may be coarser than level 0.
+        // The recorded count, not src.indexCount: the BLAS is sized for the RT level, which may be coarser.
         m_blasBuilds[bundle.firstJob + k].indexCount = bundle.blasIndexCounts[k];
     }
     m_pushFrames[bundleHandle].store(0, oc::memory_order_relaxed);
@@ -183,7 +178,7 @@ SkinnedMeshRegistry::FrameUpload SkinnedMeshRegistry::writeFrame(uint32 frame, o
             continue; // a free bundle slot
         if (m_pushFrames[handle].load(oc::memory_order_relaxed) != frame)
         {
-            // Not drawn anywhere this frame (no TLAS instance either): no skin, no BLAS rebuild. Its regions keep an older pose.
+            // Not pushed this frame: no skin, no BLAS rebuild.
             for (uint32 k = 0; k < bundle.numMeshes; ++k)
                 m_frameBlasBuilds[bundle.firstJob + k].indexCount = 0;
             continue;

@@ -17,8 +17,6 @@ namespace Procedural::Diffusion
 			uint32 out32;
 		};
 
-		// One PCG64 step: state = state*MULT + INC (wrapping), output the XSH-RR 64/32 permutation.
-		// Java's >>> on a long is a logical shift, which is plain >> on uint64 here.
 		PcgStep pcg64Next(uint64 state)
 		{
 			state = state * PCG64_MULT + PCG64_INC;
@@ -44,7 +42,6 @@ namespace Procedural::Diffusion
 
 	uint64 tileSeed(uint64 baseSeed, int32 ty, int32 tx)
 	{
-		// Java: (ty & 0xFFFFFFFFL) sign-extends ty to long then keeps the low 32 bits == (uint64)(uint32)ty.
 		uint64 h = baseSeed * 0x9E3779B9ull;
 		h = h + (uint64)(uint32)ty;
 		h = h * 0x9E3779B9ull + (uint64)(uint32)tx;
@@ -65,8 +62,7 @@ namespace Procedural::Diffusion
 			const double v1 = 2.0 * ((double)r1.out32 + 1.0) * INV_2P32 - 1.0;
 			const double v2 = 2.0 * ((double)r2.out32 + 1.0) * INV_2P32 - 1.0;
 			const double s = v1 * v1 + v2 * v2;
-			// Rejection is what keeps the stream aligned with the reference: a rejected pair consumes two
-			// PCG steps and emits nothing.
+			// A rejected pair still consumes two steps and emits nothing; this keeps the stream aligned with the reference.
 			if (s > 0.0 && s < 1.0)
 			{
 				const double f = std::sqrt(-2.0 * std::log(s) / s);
@@ -102,8 +98,7 @@ namespace Procedural::Diffusion
 				if (oy0 >= oy1 || ox0 >= ox1)
 					continue;
 
-				// The whole tile is always generated even when only a sliver is used: the stream is
-				// sequential, so a partial fill would desynchronise every later value in the tile.
+				// Always generate the whole tile: the stream is sequential, a partial fill desynchronises the later values.
 				fillStandardNormal(tileSeed(baseSeed, ty, tx), tile.data(), tileLen);
 
 				for (int32 c = 0; c < channels; c++)

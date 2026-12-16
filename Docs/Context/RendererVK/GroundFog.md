@@ -7,7 +7,7 @@ A fog layer that lies on the terrain: it forms in hollows, flows down into the v
 layer's thickness, so it covers kilometres at a small cost; it has no fog above clear air and none under an overhang. Near the camera it
 is part of the smoke's density, so bodies and gusts part it.
 
-**Code:** `Pipeline/SmokePipeline.ixx` / `.cpp` (`recordGroundFog`; under `Code/RendererVK/Private/`), `RendererState::buildUboSmoke` /
+**Code:** `Code/RendererVK/Private/Pipeline/SmokePipeline.ixx` / `Code/RendererVK/Private/Pipeline/SmokePipeline.cpp` (`recordGroundFog`; under `Code/RendererVK/Private/`), `RendererState::buildUboSmoke` /
 `updateSmokeFrame`; `Assets/Shaders/Sky/`: `ground_fog_sim.cs.glsl`, `ground_fog.inc.glsl`, `smoke_march.cs.glsl`, `smoke_sim.cs.glsl`
 (pass 6), `smoke_ground.cs.glsl`, `smoke_shadow.cs.glsl`. Tweaks: "Smoke/Ground fog", "Smoke/Ground fog/Simulation",
 "Smoke/Ground fog/March".

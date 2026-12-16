@@ -88,8 +88,6 @@ namespace Procedural::Diffusion
 					case 't':  out.push_back('\t'); break;
 					case 'u':
 					{
-						// These config files are ASCII; decode the code unit but only keep the low byte
-						// rather than pretending to do full UTF-16 -> UTF-8. Nothing here needs it.
 						if (m_i + 4 > m_s.size())
 							return fail("truncated \\u escape");
 						uint32 cp = 0;
@@ -131,8 +129,7 @@ namespace Procedural::Diffusion
 				if (m_i == start)
 					return fail("expected number");
 
-				// from_chars is locale-independent, unlike strtod - these files use '.' regardless of the
-				// user's locale, so this must not depend on it.
+				// from_chars is locale-independent (strtod is not): the files use '.' whatever the user's locale.
 				double v = 0.0;
 				const char* first = m_s.data() + start;
 				const char* last = m_s.data() + m_i;
@@ -300,7 +297,7 @@ namespace Procedural::Diffusion
 
 	bool JsonValue::parse(oc::string_view text, JsonValue& out, oc::string& error)
 	{
-		// Tolerate a UTF-8 BOM: HuggingFace-hosted json can carry one and it isn't whitespace.
+		// HuggingFace json can carry a UTF-8 BOM, which is not whitespace.
 		if (text.size() >= 3 && (uint8)text[0] == 0xEF && (uint8)text[1] == 0xBB && (uint8)text[2] == 0xBF)
 			text.remove_prefix(3);
 

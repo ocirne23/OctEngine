@@ -3,12 +3,10 @@ export module Spatial:Types;
 import Core;
 import Core.glm;
 import Core.Frustum;
-export import :SpatialTypes; // the public value types, for every internal partition
+export import :SpatialTypes;
 import :Morton;
 
-// The library's internal types: the stats switch, the stamps, the occlusion test interface and the frustum helpers.
-
-// Spatial/Stats (SpatialStats) is filled only in a build with SPATIAL_STATS=1: the counters sit on the traversal's hottest paths.
+// SPATIAL_STATS=1 only: the counters sit on the traversal's hottest paths.
 #ifndef SPATIAL_STATS
 #define SPATIAL_STATS 0
 #endif

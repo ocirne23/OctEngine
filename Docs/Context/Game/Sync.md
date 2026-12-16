@@ -3,8 +3,8 @@
 What the server sends to clients and what clients may ask for: the game events (GPl, GRm, GSt, GCb, GCf, GAr, GLt, GWv, GDm, GMp, GPz ...),
 the structure mirror, the snapshot game blob, puppet capsules, the `Gq*` requests. Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/MatchNet.cpp` (the events, the join replay, the requests), `StructuresSync.cpp` (the `mirror*` appliers),
-`Player.cpp` (`clientAdopt`), `NetworkManager.cpp` in Entity (`packGameStateBlob`).
+**Code:** `Code/Game/Private/MatchNet.cpp` (the events, the join replay, the requests), `Code/Game/Private/StructuresSync.cpp` (the `mirror*` appliers),
+`Code/Game/Private/Player.cpp` (`clientAdopt`), `Code/Entity/Private/NetworkManager.cpp` in Entity (`packGameStateBlob`).
 
 **See also:** [Entity Multiplayer.md](../Entity/Multiplayer.md) (the protocol, snapshots, claims), [Pvp.md](Pvp.md) (GMp, teams),
 [App Menu.md](../App/Menu.md) (the lobby and the chat), [Network CONTEXT.md](../Network/CONTEXT.md) (the transport).

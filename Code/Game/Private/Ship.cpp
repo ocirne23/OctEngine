@@ -9,15 +9,11 @@ import RendererVK; // the hull as a disturber of the water (disturbWater)
 import Settings;
 import :Ship;
 
-// THE SHIP's flight (see Ship.ixx). The state is GameShip's own; the kinematic body and the entity follow it.
-
 namespace
 {
     constexpr const char* c_shipPrefab = "Entities/Game/airship.pre";
 
-    // THE OUTLINE: the half-width in 2 m tiles per 2 m row, from the bow (z -DeckHalfLength) to the stern. airship.obj's
-    // generator used the same table. A bow that narrows a tile every two rows, the widest beam a little forward of the
-    // middle, then a tile in, and another for a broad flat stern.
+    // Half-width in 2 m tiles per row, bow (z -DeckHalfLength) to stern. The same table airship.obj was generated from.
     constexpr int c_rows[] = { 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4, 3, 3 };
     constexpr int c_rowCount = (int)(sizeof(c_rows) / sizeof(c_rows[0]));
     constexpr float c_tile = 2.0f;
@@ -29,9 +25,7 @@ namespace
     }
     static_assert(c_rowCount == GameShip::DeckRows);
 
-    // THE HULL'S TIERS under the outline (airship.obj's): the deck tier (y 0 .. -2), then two tiers that step in by a
-    // tile each side and start further back at the bow than at the stern (the stem rakes). y = a tier's middle. The keel
-    // (y -6 .. -7) runs under the rows c_keelRows.
+    // Hull tiers under the outline: the deck tier, then two tiers stepping in by a tile each side. y = a tier's middle.
     struct Tier { int shrink, trimBow, trimStern; float y; };
     constexpr Tier c_tiers[] = { { 0, 0, 0, -1.0f }, { 1, 2, 1, -3.0f }, { 2, 5, 2, -5.0f } };
     constexpr int c_keelBowRow = 6, c_keelSternRow = c_rowCount - 4; // the keel's first row, and the row after its last
@@ -39,8 +33,7 @@ namespace
     {
         return row < 0 || row >= c_rowCount || row < t.trimBow || row >= c_rowCount - t.trimStern ? 0 : glm::max(c_rows[row] - t.shrink, 1);
     }
-    // Every RUN of rows of one half-width `h` (> 0) of every tier: fn(tier, first row, last row, h). A run is one box of
-    // the body (makeBody) and one disturber of the water (disturbWater).
+    // Every run of rows of equal half-width h > 0 in every tier: fn(tier, first row, last row, h).
     template <typename Fn>
     void forEachHullRun(Fn&& fn)
     {
@@ -71,8 +64,7 @@ bool GameShip::deckCell(int cx, int cz)
 
 oc::span<const GameShip::Entrance> GameShip::entrances()
 {
-    // Two tiles on each side amidships (z 4 .. 8, behind the Beacon; the widest rows: tiles -5 .. 5), one on each side
-    // forward (z -16 .. -14; tiles -4 .. 4) and one in the middle of the stern (x 0 .. 2, z 26 .. 28).
+    // Two tiles each side amidships, one each side forward, one in the middle of the stern.
     static constexpr Entrance c_entrances[] = {
         { { 5, 2 }, 2, { 1, 0 } }, { { -5, 2 }, 2, { -1, 0 } },
         { { 4, -8 }, 1, { 1, 0 } }, { { -4, -8 }, 1, { -1, 0 } },
@@ -94,7 +86,7 @@ bool GameShip::entranceCell(int cx, int cz)
 
 bool GameShip::helmCell(int cx, int cz)
 {
-    return cx == 0 && cz == 1; // x 0 .. 2, z 2 .. 4: right behind the Beacon (its tiles end at z 2)
+    return cx == 0 && cz == 1;
 }
 
 uint8 GameShip::railSides(int cx, int cz)
@@ -132,7 +124,7 @@ void GameShip::land(const glm::vec3& centre, int quarterTurns)
     m_landTurns = quarterTurns & 3;
     m_land = ELand::Settling;
     m_throttle = 0.0f;
-    m_travelY = glm::max(m_pos.y, centre.y + 12.0f); // a far site: over there at this height first, then down
+    m_travelY = glm::max(m_pos.y, centre.y + 12.0f);
 }
 
 void GameShip::landAt(const glm::vec3& centre, int quarterTurns)
@@ -172,19 +164,15 @@ void GameShip::takeOff()
     m_land = ELand::Flying;
     m_vel = glm::vec2(0.0f);
     m_vy = m_yawRate = m_throttle = 0.0f;
-    // Back up to the height it flew at before it landed (land() keeps m_height); the hull is in the ground, the floor
-    // push lifts it out.
+    // Back to the flight height kept from before the landing; the floor push lifts the hull out of the ground.
     const GameShipSettings& s = Globals::settings.game.ship;
     m_height = glm::clamp(m_height, s.minHeight + 2.0f, glm::max(s.maxHeight, s.minHeight + 2.0f));
 }
 
 void GameShip::makeBody()
 {
-    // FROM THE OUTLINE (c_rows, the same table as airship.obj): per tier, one box per run of equal half-width - the deck
-    // tier (y 0 .. -2), then two tiers that step in by a tile each side and start further back at the bow than at the
-    // stern (the stem rakes) - plus the keel. THE WALL is not the hull's: it is the ShipRail structures on the edge
-    // tiles, whose boxes the body carries while the ship flies (m_structureBoxes, with every other structure on the
-    // deck); landed, they have their own colliders.
+    // One box per run of equal half-width in each tier, plus the keel. The wall is not the hull: the structures on the deck
+    // (ShipRail and the rest) add their boxes through m_structureBoxes while the ship flies.
     const auto box = [](const glm::vec3& half, const glm::vec3& offset)
     {
         PhysicsShape s;
@@ -198,11 +186,11 @@ void GameShip::makeBody()
     oc::vector<PhysicsShape> shapes;
     forEachHullRun([&](const Tier& t, int i, int j, int h)
     {
-        const float hx = h * c_tile + 0.5f * c_tile, za = z0 + i * c_tile, zb = z0 + (j + 1) * c_tile; // the tiles -h .. h
+        const float hx = h * c_tile + 0.5f * c_tile, za = z0 + i * c_tile, zb = z0 + (j + 1) * c_tile;
         shapes.push_back(box(glm::vec3(hx, 1.0f, 0.5f * (zb - za)), glm::vec3(DeckCentreX, t.y, 0.5f * (za + zb))));
     });
     const float keelA = z0 + c_keelBowRow * c_tile, keelB = z0 + c_keelSternRow * c_tile;
-    shapes.push_back(box(glm::vec3(1.0f, 0.5f, 0.5f * (keelB - keelA)), glm::vec3(DeckCentreX, -6.5f, 0.5f * (keelA + keelB))));   // the keel
+    shapes.push_back(box(glm::vec3(1.0f, 0.5f, 0.5f * (keelB - keelA)), glm::vec3(DeckCentreX, -6.5f, 0.5f * (keelA + keelB))));
     for (const Box& b : m_structureBoxes) // the structures on the deck (while it flies)
         shapes.push_back(box(b.half, b.center));
     PhysicsBodyDesc desc;
@@ -270,12 +258,8 @@ bool GameShip::onDeck(const glm::vec3& world, float above) const
     return glm::abs(l.x - DeckCentreX) <= DeckHalfWidth && glm::abs(l.z) <= DeckHalfLength && l.y >= -0.5f && l.y <= above;
 }
 
-// THE FLIGHT. Horizontal: a throttle LEVER (W / S move it, it holds where it is) pushes along the bow against a quadratic
-// drag (so the thrust and the drag meet at the top speed), the sideways slip dies on the keel, and the rudder spins the
-// hull up against its inertia. Vertical: a spring-damper hover toward the wanted height over the HIGHEST ground under
-// the hull and ahead of it along the velocity (it climbs before a hill; a hill it cannot climb in time brakes it).
-// THE SEA: over deep water at the sea level the magic does not hold - it settles on the water and sails, slower; rivers
-// and lakes are shallow or high and do not count. The look: it banks into a turn, pitches with the acceleration, bobs.
+// Flight: the throttle lever pushes along the bow against quadratic drag; the keel kills sideways slip; a spring-damper
+// hovers over the highest ground under and ahead of the hull. Over deep sea the ship settles on the water and sails, slower.
 void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
 {
     if (!exists() || deltaSec <= 0.0f)
@@ -289,7 +273,6 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
         return;
     }
 
-    // ---- the ground and the water under the hull ----
     const glm::vec3 fwd(-std::sin(m_yaw), 0.0f, -std::cos(m_yaw));
     const glm::vec3 right(std::cos(m_yaw), 0.0f, -std::sin(m_yaw));
     const bool waterActive = Globals::physics.isWaterActive();
@@ -300,24 +283,20 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
         Sample r;
         r.ground = ground(at.x, at.z, m_pos.y - KeelDepth - m_height);
         r.water = waterActive ? Globals::physics.sampleWaterHeight(at.x, at.z) : -FLT_MAX;
-        // THE SEA by its BED, not by its surface: waves move the surface (a high crest is far over the sea level), never
-        // the ground. A seabed "Deep water (m)" under the sea level, with water over it, is the sea; a river's or a
-        // lake's bed lies over the sea level.
+        // The sea is judged by its bed (waves move the surface, never the ground); rivers and lakes lie over the sea level.
         r.deep = r.water > r.ground + 1.0f && r.ground < seaLevel - s.deepWater;
         r.dry = r.water < r.ground + 0.5f;
-        r.surface = glm::max(r.ground, r.water); // water that is not deep is a surface to hover over like the ground
+        r.surface = glm::max(r.ground, r.water);
         return r;
     };
-    // UNDER = the highest surface under the hull (deep water under a corner is no surface to lift over), LAND = the
-    // highest DRY ground under it (what lifts a sailing ship out of the water at a shore), AHEAD = UNDER and the two
-    // samples ahead along the velocity.
+    // under: highest surface under the hull; land: highest dry ground under it; ahead: under and two samples along the velocity.
     float under = -FLT_MAX, land = -FLT_MAX, ahead = -FLT_MAX;
     const Sample centre = sample(m_pos);
     {
         under = centre.surface;
         if (centre.dry)
             land = centre.ground;
-        // The bow and the stern tips, the widest beam's front corners (z -12) and the rear's corners (z +22).
+        // Bow and stern tips, the beam's front corners and the rear corners.
         constexpr float c_tipZ = DeckHalfLength - 1.0f, c_beamX = DeckHalfWidth - 1.0f;
         const glm::vec3 corners[] = { fwd * c_tipZ, -fwd * c_tipZ, right * c_beamX + fwd * 12.0f, -right * c_beamX + fwd * 12.0f,
             right * 7.0f - fwd * 22.0f, -right * 7.0f - fwd * 22.0f };
@@ -333,11 +312,10 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
         const Sample a = sample(m_pos + lead), b = sample(m_pos + fwd * (DeckHalfLength - 1.0f) + lead);
         ahead = glm::max(under, glm::max(a.deep ? -FLT_MAX : a.surface, b.deep ? -FLT_MAX : b.surface));
     }
-    // In at once, out only after a second off deep water: a shallow patch or a trough does not throw it into the air.
+    // In at once; out only after a second off deep water.
     m_seaLeave = centre.deep ? 0.0f : m_seaLeave + dt;
     m_sailing = centre.deep || (m_sailing && m_seaLeave < 1.0f);
-    // THE WAVES (sailing): the water surface at the bow, the stern and both sides - the hull floats on them, pitches with
-    // the bow / stern difference and rolls with the side difference.
+    // Sailing: the hull floats on the water at bow, stern and sides.
     float waterMean = centre.water, wavePitch = 0.0f, waveRoll = 0.0f;
     if (m_sailing)
     {
@@ -351,12 +329,10 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
         const float wLeft = waterAt(m_pos - right * c_waveX), wRight = waterAt(m_pos + right * c_waveX);
         waterMean = (wBow + wStern + wLeft + wRight + centre.water) * 0.2f;
         wavePitch = glm::degrees(std::atan2(wBow - wStern, 2.0f * c_waveZ)) * s.waveFollow;   // the bow on a crest: nose up
-        waveRoll = glm::degrees(std::atan2(wRight - wLeft, 2.0f * c_waveX)) * s.waveFollow;    // the left side in a trough: it rolls left
+        waveRoll = glm::degrees(std::atan2(wRight - wLeft, 2.0f * c_waveX)) * s.waveFollow;
     }
 
-    // ---- the lever and the rudder ----
-    // THE BRAKE (X): the lever goes to stop 4x as fast as W / S move it, and the hull brakes at "Brake (m/s2)" (below)
-    // until it stands.
+    // X: the lever goes to stop 4x as fast; the hull brakes at "Brake (m/s2)" until it stands.
     const bool braking = input.piloted && input.brake;
     const float leverTarget = !input.piloted || braking ? 0.0f
         : input.throttle > 0.0f ? 1.0f : input.throttle < 0.0f ? -0.35f : m_throttle;
@@ -365,18 +341,17 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
     const float thrust = s.thrust * (m_throttle >= 0.0f ? m_throttle : m_throttle * (1.0f / 3.0f) / 0.35f);
     float vf = glm::dot(glm::vec3(m_vel.x, 0.0f, m_vel.y), fwd);
     float vs = glm::dot(glm::vec3(m_vel.x, 0.0f, m_vel.y), right);
-    // THE DRAG as a rate on vf (quadratic + a little linear), stepped IMPLICITLY: the explicit step overshoots past zero
-    // and grows when the speed is far over the cap (a lowered "Max speed", the sea's cap) - inf, then NaN in the body.
+    // Drag is stepped implicitly: an explicit step overshoots past zero and goes unstable above the cap.
     const float drag = s.thrust / (cap * cap);
     float dragRate = drag * glm::abs(vf) + 0.05f;
-    // A hill it cannot climb in time: the ground ahead stands over the keel by more than it can rise to -> brake.
+    // Brake when the ground ahead is too high to climb in time.
     const float keel = m_pos.y - KeelDepth;
     const float wall = ahead + s.minHeight * 0.5f - keel;
     if (wall > 6.0f && vf > 0.0f)
         dragRate += glm::min(wall - 6.0f, 6.0f) * 0.6f;
     const float vfBefore = vf;
     vf = (vf + thrust * dt) / (1.0f + dragRate * dt);
-    const float accForward = (vf - vfBefore) / dt; // the look (the pitch) reads it
+    const float accForward = (vf - vfBefore) / dt; // feeds the pitch
     if (braking) // never past zero: it stops, it does not back up
         vf = vf > 0.0f ? glm::max(vf - s.brake * dt, 0.0f) : glm::min(vf + s.brake * dt, 0.0f);
     vs *= std::exp(-s.sideDrag * dt);
@@ -387,7 +362,7 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
         m_yawRate *= std::exp(-s.turnDrag * dt);
     const float yawStep = glm::radians(m_yawRate) * dt;
     m_yaw += yawStep;
-    // The velocity turns with the hull (the keel holds it along the bow): re-express it in the new frame.
+    // The velocity turns with the hull (the keel holds it along the bow).
     const glm::vec3 fwd2(-std::sin(m_yaw), 0.0f, -std::cos(m_yaw));
     const glm::vec3 right2(std::cos(m_yaw), 0.0f, -std::sin(m_yaw));
     const glm::vec3 v3 = fwd2 * vf + right2 * vs;
@@ -400,22 +375,19 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
     else
         m_height = glm::clamp(m_height + glm::clamp(input.piloted ? input.climb : 0.0f, -1.0f, 1.0f) * s.climbRate * dt,
             s.minHeight, glm::max(s.maxHeight, s.minHeight));
-    // The hover bob in the air; at sea the waves themselves move it.
+    // Hover bob; at sea the waves move it.
     const float bob = m_sailing ? 0.0f : std::sin(m_time * glm::two_pi<float>() / glm::max(s.bobPeriod, 0.5f)) * s.bobHeight;
     float targetY = m_sailing ? waterMean + s.freeboard : ahead + m_height + KeelDepth + bob;
     if (m_sailing && land > -1e30f) // its bow over a shore: it lifts out of the water over the DRY land
         targetY = glm::max(targetY, land + s.minHeight + KeelDepth);
-    // Afloat it follows the water far more firmly than it hovers (the water carries the hull).
+    // Afloat, it follows the water more firmly than it hovers.
     const float stiffness = m_sailing ? s.seaStiffness : s.verticalStiffness;
     const float damping = m_sailing ? s.seaDamping : s.verticalDamping;
     const float maxAccY = glm::max(s.maxVerticalAccel * (m_sailing ? 2.0f : 1.0f), 0.1f);
     const float accY = glm::clamp(stiffness * (targetY - m_pos.y) - damping * m_vy, -maxAccY, maxAccY);
     m_vy += accY * dt;
     glm::vec3 next = m_pos + glm::vec3(m_vel.x, m_vy, m_vel.y) * dt;
-    // Never INTO the ground (or deep into the water when sailing): under that floor it is PUSHED up hard - never moved:
-    // a position snap is a teleport (a mode switch or a wave moves the floor by metres in one tick). The push is never
-    // faster than the hover can brake before the wanted height (0.8 of its acceleration): a lift-off from the ground
-    // (the hull deep in it) would otherwise fly far past the height and sink back.
+    // Under the floor the hull is pushed up, never moved (a snap is a teleport). The push is capped at what the hover can brake.
     const float floor = (m_sailing ? waterMean + s.freeboard - 1.5f : under + 0.5f + KeelDepth);
     if (next.y < floor)
     {
@@ -440,11 +412,8 @@ void GameShip::tick(float deltaSec, const Input& input, const GroundFn& ground)
     disturbWater(next, m_sailing ? waterMean : centre.water);
 }
 
-// THE HULL IN THE WATER (Renderer::addDisturber; the wake field, Docs/Context/Procedural/Ocean.md): every run of the hull's
-// tiers and the keel whose bottom is under the water, as a box from the deck top down to that bottom - the water takes the
-// hull's volume (the bow wave, the wake, the foam) and its surface is PRESSED down to the hull, so no wave stands inside
-// it. A run narrower than its neighbour reaches 4 m into it: the boxes then overlap along the hull, and the wake's soft
-// footprints (the largest per texel) have no notch where two runs meet. Yaw only: the pitch and the bank are a few degrees.
+// The hull in the water: each run of tiers and the keel under the water is a disturber box (Renderer::addDisturber).
+// A narrower run overlaps its neighbour by 4 m so the wake has no notch where two runs meet.
 void GameShip::disturbWater(const glm::vec3& deckPos, float water) const
 {
     const float deepest = deckPos.y - KeelDepth;
@@ -472,9 +441,7 @@ void GameShip::disturbWater(const glm::vec3& deckPos, float water) const
     add(1.0f, z0 + c_keelBowRow * c_tile, z0 + c_keelSternRow * c_tile, -KeelDepth);
 }
 
-// LANDING: the settle toward the landed pose (the flight is off), then the pose held. A FAR site first: TRAVEL over to
-// it at the cruise height (m_travelY, raised over the ground under and ahead of the hull), then the set-down. The deck
-// tilts back level and the yaw turns to the quarter turn on the way.
+// Landing: a far site is reached at the cruise height first, then the set-down. The deck levels and the yaw turns on the way.
 void GameShip::tickGrounded(float dt, const GroundFn& ground)
 {
     const float targetYaw = m_yaw + std::remainder(yawOfQuarterTurns(m_landTurns) - m_yaw, glm::two_pi<float>());
@@ -502,9 +469,9 @@ void GameShip::tickGrounded(float dt, const GroundFn& ground)
     }
     else if (m_land == ELand::Settling)
     {
-        constexpr float c_rate = 1.5f;      // 1/s: the gap closes like this (slow at the end: it sets down)
+        constexpr float c_rate = 1.5f;      // 1/s
         constexpr float c_maxSpeed = 10.0f; // m/s
-        constexpr float c_minSpeed = 1.5f;  // m/s, and c_minTurn rad/s: no slow tail - the last metres take no seconds
+        constexpr float c_minSpeed = 1.5f;  // m/s; no slow tail
         constexpr float c_minTurn = 0.15f;
         const float k = 1.0f - std::exp(-c_rate * dt);
         const glm::vec3 gap3 = m_landPos - m_pos;
@@ -538,11 +505,8 @@ void GameShip::tickGrounded(float dt, const GroundFn& ground)
 
 void GameShip::driveBody(const glm::vec3& next, const glm::quat& nextRot, const glm::vec3& velocity, float yawRate)
 {
-    // ---- the body: the ship's OWN velocity, plus a gentle pull onto the pose ----
-    // NOT "the gap over this tick": the physics step can be longer than a frame (several frames, no step, then one), so
-    // a velocity sized to close the gap in one FRAME overshoots by steps/frames and the error grows each step - the
-    // collider swings ever faster (the look follows the state, so it shows nothing) and launches what it touches.
-    // The feed-forward velocity moves it with the state; the pull (c_poseGain per second, capped) only bleeds the drift.
+    // Body velocity is the ship's own state, plus a capped pull onto the pose. Not the gap over one frame: physics steps
+    // can span several frames, so that velocity overshoots and the collider swings ever faster.
     if (m_body.isValid())
     {
         constexpr float c_poseGain = 4.0f;     // 1/s

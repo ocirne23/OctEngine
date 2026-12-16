@@ -14,14 +14,15 @@ frame-rate limit, the in-game HUD's data model, log, math, allocator and the wra
 | `oc::` containers, strings, `oc::format`, the EASTL backing, over-aligned allocations, `small_vector` / `fixed_vector`, bit functions | [OcSTL.md](OcSTL.md) |
 | Profile scopes, GPU timings, the text report, `Tools/profile.ps1`, a performance measurement, the Profiler panel | [Profiling.md](Profiling.md) |
 | The allocation tracker, the Memory panel, the VRAM view | [Memory.md](Memory.md) |
-| The clocks, pause, `Time::beginFrame`, `Timer`, `Globals::gameHud`, `Core.VirtualArray`, `BitRangeAllocator`, `Core.BitPathTrie` | this file |
+| The clocks, pause, `Time::beginFrame`, `Timer`, `Globals::gameHud`, `Core.VirtualArray`, `BitRangeAllocator` | this file |
+| The static path trie: node layout, buckets, case exceptions, keys | [BitPathTrie.md](BitPathTrie.md) |
 | The window thread (`Core.Window`) | [Input's CONTEXT.md](../Input/CONTEXT.md) |
 | Tweaks | [Settings' CONTEXT.md](../Settings/CONTEXT.md) |
 
 ## What Core is
 
 Cross-library utilities and the wrappers for the big third-party headers (glm, SDL, imgui, Windows —
-the Vulkan wrapper is RendererVK-private, `Util/VK.ixx`). **Core links no engine library** (only EASTL,
+the Vulkan wrapper is RendererVK-private, `Code/RendererVK/Private/Util/VK.ixx`). **Core links no engine library** (only EASTL,
 vulkan-1, SDL3, imgui and Windows libs, all PRIVATE).
 
 Core uses DOTTED module names, one module per `.ixx`, and `Core.ixx` re-exports the vocabulary
@@ -43,7 +44,7 @@ thread, which also helps the job system between pumps.
 
 ## `Core.Time` — the two clocks
 
-[Time.ixx](../../../Code/Core/Public/Time.ixx).
+`Code/Core/Public/Time.ixx`.
 
 ### Global pause
 
@@ -106,7 +107,7 @@ duration under 1 ms. `reset(duration)` re-arms. The one-shot `--profile-after` /
 
 ## `Core.GameHud` — the in-game HUD's data
 
-[GameHud.ixx](../../../Code/Core/Public/GameHud.ixx). `Globals::gameHud` — **the in-game HUD's data model. PURE STATE.**
+`Code/Core/Public/GameHud.ixx`. `Globals::gameHud` — **the in-game HUD's data model. PURE STATE.**
 
 Gameplay (script thunks, C++) writes it from **any thread**; the UI's `GameHudOverlay` snapshots and
 draws it once per frame over the viewport (see "Game HUD overlay" in [UI's Panels.md](../UI/Panels.md)).
@@ -143,15 +144,15 @@ destructs last, see InitSeg.h.
 |---|---|
 | `Core.Allocator` | Global `new`/`delete` routed through `Globals::allocator`. Exposes the `g_memoryAllocHook` / `g_memoryFreeHook` atomics the MemoryTracker installs — **null until installed, one relaxed load and a branch of overhead**. Contract: the alloc hook fires AFTER a successful allocation, the free hook BEFORE release, so a recycled address can never race its own map entry, and **hook implementations must never allocate through these paths.** Alignment and block headers: [OcSTL.md](OcSTL.md). |
 | `Core.Log` | 4096-message ring (`MaxMessages`) behind a mutex with a `g_revision` counter; the UI Log panel snapshots it. Levels Verbose / Info / Warning / Error. **`Log` also prints to stdout**, which is what makes an unattended run's output file useful. |
-| `Core.Camera` | `Camera` (position, viewMatrix, near, far) plus `screenToWorld` for viewport picking and `worldToScreen` for the HUD's world labels; `reverseZProjection` rewrites a projection to reversed-Z. |
+| `Core.Camera` | `Camera` (position, viewMatrix, near, far) plus `screenToWorld` for viewport picking and `worldToScreen` for the HUD's world labels. `reverseZProjection` rewrites the z row to reversed-Z: glm builds [-1,1] depth, which Vulkan clips to [0,w], and reversed-Z keeps near-constant relative depth precision at every distance (no z-fighting on planet-scale terrain). |
 | Math | `Transform`, `Frustum`, `AABB`, `Sphere`, `Rect`. |
 | `Core.VirtualArray` | See [below](#corevirtualarray). |
 | Containers | `LPMultiMap`, `LockFreeList`, `ExpiryCache`, `BitRangeAllocator` ([below](#bitrangeallocator)), and `CheckedPtr` / `RefCheckable` (debug-checked non-owning pointers). |
 | `Core.BitPathTrie` | See [below](#corebitpathtrie). |
 | `Core.VrSession` | The `IVrSession` interface — opaque handles, no OpenXR types — implemented by RendererVK's `OpenXRSession` and consumed by Input's `VrInput`, **so Input and RendererVK stay unlinked.** |
 | `Core.glm` / `Core.SDL` / `Core.imgui` / `Core.Windows` | Wrappers for the big third-party headers. |
-| `Core/Private/InitSeg.h` | The single authority on cross-library teardown order — see Style in CLAUDE.md. |
-| `Core/Private/forceinclude.h` | In every TU; pulls in InitSeg.h and compiles `assert` out in non-debug. |
+| `Code/Core/Private/InitSeg.h` | The single authority on cross-library teardown order — see Style in CLAUDE.md. |
+| `Code/Core/Private/forceinclude.h` | In every TU; pulls in InitSeg.h and compiles `assert` out in non-debug. |
 
 ### `Core.VirtualArray`
 
@@ -163,7 +164,7 @@ It bypasses the engine allocator, so it calls the tracker hooks itself: each com
 step's start address, sized by its byte delta) under a `ProfileScope` named by `reserve`'s `name` (a string literal) — a box of that
 name in the Memory panel, nested under whatever scope the growth ran in; the destructor frees every step. At most 64 tracked steps.
 
-The OS calls are in `Private/VirtualArray.cpp` (`Core.Windows` exports `MEM_*` / `PAGE_READWRITE` as typed constants). User:
+The OS calls are in `Code/Core/Private/VirtualArray.cpp` (`Core.Windows` exports `MEM_*` / `PAGE_READWRITE` as typed constants). User:
 Spatial's `RecordPool` (lock-free registration).
 
 ### `BitRangeAllocator`
@@ -181,10 +182,10 @@ longer than one word, and the vertex pool grew at 244 of 384 MB used).
 ### `Core.BitPathTrie`
 
 `oc::BitmapPathTrie` (builder) + `oc::BitmapPathTrieView` (lookup / iteration): a static, case-insensitive path trie with 16-byte
-nodes, laid out to bake to disk and memory-map. Not re-exported from `Core.ixx`. The format notes are at the top of the file.
+nodes, laid out to bake to disk and memory-map. Not re-exported from `Core.ixx`. The format is in [BitPathTrie.md](BitPathTrie.md).
 
 **`OC_PATH_TRIE_IMPLICIT_KEYS`** (defined in the file, on by default): a key is the path's position in symbol order, not a stored id —
-`orderedKeys()` maps keys back to the ids passed to `insert()`.
+`orderedKeys()` maps keys back to the ids passed to `insert()`. See [BitPathTrie.md](BitPathTrie.md#keys).
 
 **Test:** `Core.BitPathTrieTest` (`App.exe --test-path-trie`) — every path found in every case spelling, canonical case, near misses,
 `forEach` / `forEachChild` against brute force; run it after any layout change, in both define modes.

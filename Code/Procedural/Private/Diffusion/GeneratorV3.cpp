@@ -1,12 +1,12 @@
 module;
 
-#include <zstd/zstd.h> // the disk tile cache's compressor; see the tile-cache block below
-#include <immintrin.h> // AVX2: the tile cache's plane decode (decodePlane)
+#include <zstd/zstd.h>
+#include <immintrin.h>
 
 module Procedural;
 
 import Core;
-import File; // disk access goes through FileSystem
+import File;
 import Core.Log;
 import Threading;
 import :GeneratorV3;
@@ -30,10 +30,8 @@ namespace Procedural
 		constexpr int32 HALO = 1; // one pixel each side, so bilinear/gradient never crosses a tile edge
 		constexpr int32 TILE_W = TILE + 2 * HALO;
 
-		// Coarse tile: the COARSE STAGE's own lattice, where one pixel is 256 native pixels. A 64-pixel
-		// coarse tile therefore spans 16,384 native pixels - ~491 km at 30 m/px. That is the whole point of
-		// the coarse path: a wide-area query resolves to one or two of these instead of the thousands of
-		// full-detail tiles the same area would otherwise demand.
+		// Coarse tile: the coarse stage's lattice (256 native pixels per pixel), so 64 pixels span ~491 km at 30 m/px.
+		// A wide-area query resolves to a few of these instead of thousands of full tiles.
 		constexpr int32 CTILE = 64;
 		constexpr int32 CHALO = 1;
 		constexpr int32 CTILE_W = CTILE + 2 * CHALO;
@@ -42,15 +40,8 @@ namespace Procedural
 		struct FieldTile
 		{
 			oc::vector<float> elev;    // metres in the MODEL's frame, SIGNED (seabed stays negative)
-			oc::vector<float> macro;   // the COARSE stage's surface (7.68 km/px), resampled to this tile: the
-			                            // reference the shader measures crag relief against. Identical in
-			                            // meaning on both detail levels, which is the point.
-			// Degrees C AT SEA LEVEL - the same baseline everything else in the engine carries (the baked
-			// terrain-data map, TerrainPoint::temperatureSeaLevel). Temperature at height is baseline +
-			// the one global lapse (cfg.lapseRate) x elevation, applied at sample time. The model's own
-			// temperature-at-elevation and its per-region regressed rate are DERIVATION inputs, undone at
-			// tile build (the model constructed temp as tSea + beta*elev, so tSea is recovered exactly);
-			// carrying them here just made every sample redo that subtraction and cost a whole extra plane.
+			oc::vector<float> macro;   // the COARSE stage's surface (7.68 km/px), resampled to this tile
+			// Degrees C at sea level (TerrainPoint::temperatureSeaLevel). Temperature at height is this + cfg.lapseRate x elevation.
 			oc::vector<float> tempSea;
 			oc::vector<float> precip;  // mm/yr
 			int32 width = 0;            // TILE_W or CTILE_W
@@ -63,36 +54,14 @@ namespace Procedural
 		}
 
 		// -------------------------------------------------------------------------------------------------
-		// Disk tile cache: Local/Diffusion/<seed>/{full|coarse}_x<j>_z<i>.tile (cwd is Assets/). Inference
-		// is deterministic per (seed, precision, tile), so a tile generated once never needs the GPU again -
-		// a cached fetch is a ~0.7 MB read instead of ~1.5 s of diffusion. Per-seed folders make a reseed a
-		// different directory rather than an invalidation, and fp16 gets its own suffix because precision
-		// CHANGES the terrain for a given seed (it is part of the world, not a perf knob - see
-		// TerrainConfigV3::useFp16).
+		// Disk tile cache: Local/Diffusion/<seed>/{full|coarse}_x<j>_z<i>.tile (cwd is Assets/). Inference is deterministic
+		// per (seed, precision, tile): a cached tile is a read, not diffusion. fp16 has its own folder: precision changes the terrain.
 		// -------------------------------------------------------------------------------------------------
 		constexpr uint32 TILE_CACHE_MAGIC = 0x43445456; // 'VTDC'
-		// Bump when FieldTile's layout or ANYTHING in the pipeline that shapes its content changes
-		// (stages, strides, the coarse beta regression, ...): stale files fail the check and regenerate
-		// in place, exactly like the cooked scene cache.
-		// v2: planes are uint16, quantized over a per-plane [min, max] carried in the file - half the
-		// bytes of raw floats, and the worst-case error (range/65535) is centimetres on the steepest
-		// tile, far below the pipeline's own ~6 cm overlap tolerance. Saving ROUNDTRIPS the tile through
-		// the quantizer, so RAM and disk always hold bit-identical values: a tile can never change
-		// across an eviction/reload cycle, which is what keeps chunk borders crack-free.
-		// v3: the quantized plane is then delta-coded (wraparound, row-major linear), byte-SPLIT for the
-		// 16-bit planes (all low bytes, then all high bytes) and zstd-compressed. The transform is what
-		// earns the ratio: deltas of a smooth field are small, so after the split the high-byte half is
-		// almost all zeros and the entropy concentrates in the low bytes. Lossless by construction - the
-		// float values are untouched, only the integer container is recoded - and per plane the STORED
-		// form wins if compression can't beat it, so a file is never larger than its uncompressed self.
-		// v4: one fewer plane and two thinner ones. The beta plane is GONE (the baseline is recovered at
-		// tile build now - see FieldTile::tempSea), and tempSea + precip store 8-bit: the rest of the
-		// engine already encodes them at 8 bits (the baked map's [-25, 50] C channel, the 8-bit humidity),
-		// so 16 bits here was precision no consumer could ever see. Per-tile [min, max] makes the 8-bit
-		// step FINER than the map's fixed-range one on any tile narrower than the full climate range.
-		// 10 B/px -> 6 B/px before zstd even starts.
+		// Bump when FieldTile's layout or anything that shapes its content changes: stale files regenerate in place.
+		// The format is in Generator.md (The tile caches).
 		constexpr uint32 TILE_CACHE_VERSION = 4;
-		constexpr int32 TILE_CACHE_ZSTD_LEVEL = 9; // write-once cache: spend a little more than default
+		constexpr int32 TILE_CACHE_ZSTD_LEVEL = 9; // written once: a little more than default
 
 		enum class EPlaneCodec : uint8
 		{
@@ -123,8 +92,7 @@ namespace Procedural
 			}
 		}
 
-		// 16 wrapping uint16 deltas -> their running sum, continued from `carry` (every element = the total so far), which
-		// it advances. An 8-bit plane runs through here too: its sum mod 256 is the low byte of the 16-bit one.
+		// Running sum of 16 wrapping uint16 deltas, continued from `carry`, which it advances. 8-bit planes use it too.
 		inline __m256i prefixSum16(__m256i x, __m256i& carry)
 		{
 			x = _mm256_add_epi16(x, _mm256_slli_si256(x, 2));
@@ -141,10 +109,8 @@ namespace Procedural
 			return x;
 		}
 
-		// THE ONE DEQUANTIZATION, delta-coded bytes -> floats: the running sum (a 16-bit plane's split bytes re-joined), then
-		// minV + q * step as an explicit FMA, 16 values per step. The loader AND the writer's in-place roundtrip both decode
-		// through here - bit-identical dequantization is what the crack-free guarantee rests on, so there is no second
-		// expression of it to drift.
+		// THE ONE DEQUANTIZATION: delta bytes -> floats. The loader and the writer's roundtrip both decode through here, so RAM and
+		// disk hold bit-identical tiles (the crack-free borders rest on that).
 		void decodePlane(const uint8* in, size_t n, bool eightBit, float minV, float step, float* out)
 		{
 			const __m256 vMin = _mm256_set1_ps(minV), vStep = _mm256_set1_ps(step);
@@ -169,7 +135,7 @@ namespace Procedural
 				      eightBit ? _mm_setzero_si128() : _mm_loadu_si128((const __m128i*)(hiBytes + i)), out + i);
 			if (i < n)
 			{
-				// The tail through the same block (zero-padded), so it decodes exactly like the rest.
+				// Tail: the same block, zero-padded.
 				alignas(16) uint8 lo[16] = {}, hi[16] = {};
 				alignas(32) float tmp[16];
 				const size_t rem = n - i;
@@ -200,8 +166,7 @@ namespace Procedural
 				oc::format("{}_x{}_z{}.tile", coarse ? "coarse" : "full", tj, ti));
 		}
 
-		// The tile cache moved off std::fstream when Core stopped exporting it: the file is read/written
-		// WHOLE through FileSystem (one syscall instead of a dozen small ones) and parsed from memory.
+		// The file is read and written whole through FileSystem and parsed from memory.
 		struct ByteReader
 		{
 			const oc::vector<uint8>& data;
@@ -258,8 +223,7 @@ namespace Procedural
 
 			TileCacheHeader h;
 			f.read(&h, sizeof(h));
-			// A mismatch is not an error, it is a miss: truncated writes, old versions and hand-copied
-			// files from another seed folder all just regenerate and overwrite.
+			// A mismatch is a miss, not an error: the tile regenerates and overwrites the file.
 			if (!f.ok || h.magic != TILE_CACHE_MAGIC || h.version != TILE_CACHE_VERSION
 				|| h.seed != seed || h.ti != ti || h.tj != tj || h.width != expectWidth)
 				return nullptr;
@@ -381,9 +345,7 @@ namespace Procedural
 				decodePlane(raw.data(), plane, ps.eightBit, lo, step, v.data());
 				const size_t n = ZSTD_compress(comp.data(), comp.size(), raw.data(), rawBytes,
 				                               TILE_CACHE_ZSTD_LEVEL);
-				// Per plane, smaller form wins: a plane the transform can't help (it can only expand on
-				// data that is already noise-dense) falls back to stored, so a file never loses to its
-				// uncompressed self.
+				// Per plane the smaller form wins: a file is never larger than stored.
 				if (!ZSTD_isError(n) && n < rawBytes)
 				{
 					const uint8 codec = (uint8)EPlaneCodec::Zstd;
@@ -401,21 +363,18 @@ namespace Procedural
 					f.write(ps.eightBit ? (const void*)q8.data() : (const void*)q16.data(), rawBytes);
 				}
 			}
-			// A write cut short (crash, full disk) leaves a file the loader's size probe rejects, so the
-			// worst case is a regenerate - no tmp+rename dance needed, same contract as the .vsc cache.
+			// A short write fails the loader's size probe, so the worst case is a regenerate.
 			if (!FileSystem::writeFileBytes(path, f.data))
 				Log::warning(oc::format("[Diffusion] tile cache write failed: {}", path));
 		}
 
 		// -------------------------------------------------------------------------------------------------
-		// The process-lifetime runtime: models are 2.28 GB, so they load ONCE and are reseeded, never
-		// rebuilt. Every TerrainGenV3 shares this; constructing a generator is consequently cheap, which
-		// matters because TerrainStreamer::rebuildMaps() makes a fresh one on every tweak change.
+		// The process-lifetime runtime: models load once and are reseeded, never rebuilt. Every TerrainGenV3 shares it.
 		// -------------------------------------------------------------------------------------------------
 		class DiffusionRuntime
 		{
 		public:
-			static DiffusionRuntime& get(); // g_diffusionRuntime below: a namespace-scope global, NOT a function-local static
+			static DiffusionRuntime& get(); // namespace-scope global, not a function-local static (/Zc:threadSafeInit-)
 
 			void beginLoad()
 			{
@@ -429,20 +388,16 @@ namespace Procedural
 				}
 				if (m_loadStarted && !m_cacheOnly.load(oc::memory_order_acquire))
 					return;
-				// A reload after unloadModels(): the thread has exited (unload joined it). Leave the
-				// cache-only state FIRST so samplers see "not ready" until the load lands, instead of
-				// building chunks against a cache with holes.
+				// Leave the cache-only state FIRST: samplers see not-ready until the load lands.
 				if (m_loader.joinable())
 					m_loader.join();
 				m_cacheOnly.store(false, oc::memory_order_release);
 				m_loadStarted = true;
-				// The assets are on disk (shipped with the repo), but getting 2.28 GB of ONNX into DirectML
-				// still takes seconds, so it stays off the main thread.
+				// Loading takes seconds: keep it off the main thread.
 				m_loader = std::thread([this]() { loadWorker(); });
 			}
 
-			// Drops the pipeline (the ONNX sessions = the weights) and serves the tile caches only. See
-			// TerrainGenV3::unloadModels.
+			// Drops the pipeline (the weights) and serves the tile caches only.
 			void unloadModels()
 			{
 				std::lock_guard<std::mutex> lk(m_loadMutex);
@@ -460,10 +415,7 @@ namespace Procedural
 				Log::info("[Diffusion] models unloaded (disk/RAM tile cache only)");
 			}
 
-			// The "Terrain/V3/Load models" switch. Off: loaded models are unloaded, and no later
-			// construction loads them - the caches answer every sample, and a tile that is not on
-			// disk is a null tile (coarse fallback, else sea level). On again: the next construction
-			// (TerrainGenV3's ctor calls beginLoad) loads them through the normal not-ready handover.
+			// The "Load models" switch. Off: unloads and never loads; the caches answer, and a tile not on disk is a null tile.
 			void setLoadEnabled(bool enabled)
 			{
 				bool unload = false;
@@ -481,8 +433,7 @@ namespace Procedural
 					}
 					else if (m_cacheOnly.load(oc::memory_order_acquire))
 					{
-						// Leave the cache-only state HERE, so isReady() is already false for the rebuild that follows:
-						// it waits for the load and swaps the world in, instead of publishing a generator over no pipeline.
+						// Leave the cache-only state here, so isReady() is already false for the rebuild that waits for the load.
 						m_cacheOnly.store(false, oc::memory_order_release);
 						m_loadStarted = false; // the next beginLoad starts it
 					}
@@ -524,20 +475,18 @@ namespace Procedural
 
 			// Blocking on a miss. Serialised through m_pipelineMutex: the tile store is not thread-safe.
 			FieldTilePtr fetchTile(int32 ti, int32 tj);
-			// Whether the full tile's disk-cache file exists for the active seed/precision (a stale file
-			// still counts here; fetchTile regenerates it in place). Disk access.
+			// The full tile's disk-cache file exists for the active seed and precision (a stale file counts). Disk access.
 			bool isTileCached(int32 ti, int32 tj) const
 			{
 				return FileSystem::exists(tileCachePath(m_activeSeed.load(oc::memory_order_relaxed),
 					m_activeFp16.load(oc::memory_order_relaxed), false, ti, tj));
 			}
-			// The coarse-stage counterpart. Also blocking, but a tiny fraction of the cost per unit area.
+			// Coarse-stage counterpart: blocking, but far cheaper per unit area.
 			FieldTilePtr fetchCoarseTile(int32 ti, int32 tj);
 
 			void setSeed(uint64 seed)
 			{
-				// Mirror first, unconditionally (this runs even before isReady): the disk cache builds its
-				// per-seed paths from this without taking the pipeline lock.
+				// Mirror first, before the readiness check: the disk cache builds its paths from it without the pipeline lock.
 				m_activeSeed.store(seed, oc::memory_order_relaxed);
 				if (!isReady())
 					return;
@@ -574,11 +523,7 @@ namespace Procedural
 				evictLocked();
 			}
 
-			// Unlike setSeed, this CANNOT be done in place: precision is a property of the model file, so the
-			// sessions have to be torn down and up to 2.28 GB reloaded. Callers see isReady() drop and come
-			// back, which is the same handover TerrainStreamer already polls for at startup.
-			// Called before beginLoad() on the first construction, so the usual path picks the precision up
-			// without ever paying for a reload.
+			// Unlike setSeed, this reloads the models: precision is a property of the model file. isReady() drops and comes back.
 			void setPrecision(EPrecision p)
 			{
 				std::lock_guard<std::mutex> lk(m_loadMutex);
@@ -587,8 +532,7 @@ namespace Procedural
 					return;
 				if (!m_loadStarted || m_cacheOnly.load(oc::memory_order_acquire))
 				{
-					// Nothing loaded to reload; loadWorker reads it if a load ever starts. The cached
-					// tiles are the OTHER precision's folder, so they go.
+					// Nothing to reload: loadWorker reads the precision when a load starts. The cached tiles are the other precision's folder.
 					m_precision = p;
 					std::lock_guard<std::mutex> ck(m_cacheMutex);
 					m_cache.clear();
@@ -596,10 +540,7 @@ namespace Procedural
 					return;
 				}
 
-				// Join FIRST: the old worker may still be building a pipeline, and m_precision must not
-				// change under it. Blocks the caller for the rest of an in-flight load (seconds, once, only
-				// when the toggle is flipped mid-load); afterwards the thread has already exited and this
-				// returns at once.
+				// Join first: the old worker may still be building a pipeline with the old precision.
 				if (m_loader.joinable())
 					m_loader.join();
 				m_precision = p;
@@ -608,8 +549,7 @@ namespace Procedural
 				m_failed.store(false, oc::memory_order_release);
 				setStatus("Reloading models...");
 				{
-					// Waits out any inference already running. New fetches then see a null pipeline and
-					// return no tile, which the sample path already treats as "not generated yet".
+					// Waits out inference in flight. Fetches then see a null pipeline and return no tile.
 					JobMutex::Scope pk(m_pipelineMutex);
 					m_pipeline.reset();
 				}
@@ -624,7 +564,7 @@ namespace Procedural
 				m_loader = std::thread([this]() { loadWorker(); });
 			}
 
-			// Constructible ONLY as g_diffusionRuntime (the global below); public so that definition compiles.
+			// Constructed only as g_diffusionRuntime.
 			DiffusionRuntime() = default;
 			DiffusionRuntime(const DiffusionRuntime&) = delete;
 			~DiffusionRuntime()
@@ -665,8 +605,7 @@ namespace Procedural
 				m_nativeResolution.store(m_assets.config().nativeResolution, oc::memory_order_relaxed);
 				m_nativePerCoarse.store(32 * m_assets.config().latentCompression, oc::memory_order_relaxed);
 
-				// Read once, without m_loadMutex: setPrecision only ever writes it with no loader running
-				// (it joins first), and starting this thread is the happens-before edge that publishes it.
+				// Read without m_loadMutex: setPrecision writes it only with no loader running (it joins first).
 				const EPrecision precision = m_precision;
 				if (precision == EPrecision::Fp16 && !ModelAssets::hasFp16Models(EAssetSet::Full))
 					Log::warning("[Diffusion] fp16 requested but some *_fp16.onnx models are missing or are "
@@ -683,9 +622,7 @@ namespace Procedural
 				}
 				{
 					JobMutex::Scope lk(m_pipelineMutex);
-					// What the live pipeline was actually built with - the disk cache labels SAVES with this
-					// (readable wherever m_pipeline is non-null under the lock), never with the request-side
-					// mirror, so a precision flip racing a generation can't file a tile under the wrong folder.
+					// The disk cache labels saves with this, not the request-side mirror: a precision flip cannot file a tile under the wrong folder.
 					m_pipelinePrecision = precision;
 					m_pipeline = oc::move(p);
 				}
@@ -693,8 +630,7 @@ namespace Procedural
 				Log::info("[Diffusion] V3 terrain ready");
 			}
 
-			// Access-ordered LRU. Splicing on touch is O(1) and never invalidates the iterators the map
-			// holds. (A deque + oc::find was O(residentTiles) per LOOKUP, and lookups happen per sample.)
+			// Access-ordered LRU: splicing on touch is O(1) and keeps the map's iterators valid.
 			struct Lru
 			{
 				struct Entry
@@ -743,8 +679,7 @@ namespace Procedural
 			void evictLocked()
 			{
 				m_cache.trim((size_t)oc::max(4, m_maxTiles));
-				// Coarse tiles are ~52 KB and each covers hundreds of km, so a small fixed budget is plenty -
-				// and they must never be evicted by full-detail pressure, since they ARE the cheap fallback.
+				// Coarse tiles are ~52 KB and cover hundreds of km: a small fixed budget, never evicted by full-detail pressure.
 				m_coarseCache.trim(64);
 			}
 
@@ -763,17 +698,12 @@ namespace Procedural
 			mutable std::mutex m_statusMutex;
 			oc::string m_status;
 
-			// The pipeline is single-threaded by construction; this lock IS the inference thread.
-			// A JobMutex so a ~1.5s cold-tile wait from a job parks its FIBER instead of a pooled
-			// worker thread (unregistered threads still just block).
+			// The pipeline is single-threaded: this lock IS the inference thread. A JobMutex parks a job's fiber during a cold-tile wait.
 			JobMutex m_pipelineMutex;
 			oc::unique_ptr<WorldPipeline> m_pipeline;
 			EPrecision m_pipelinePrecision = EPrecision::Fp32; // guarded by m_pipelineMutex; see loadWorker
 
-			// Request-side mirrors for building disk-cache paths WITHOUT the pipeline lock (a disk hit must
-			// not queue behind another tile's inference). Guesses, not authority: a load that raced a
-			// reseed/precision flip just misses (the header validates) and falls through to generation,
-			// which labels its save from the pipeline itself.
+			// Request-side mirrors for disk-cache paths, read without the pipeline lock. A load that races a reseed just misses.
 			oc::atomic<uint64> m_activeSeed{ 1337 };
 			oc::atomic<bool> m_activeFp16{ false };
 
@@ -782,8 +712,7 @@ namespace Procedural
 			Lru m_coarseCache;
 			int32 m_maxTiles = 64;
 			oc::atomic<uint64> m_statHits{ 0 }, m_statDiskLoads{ 0 }, m_statGenerated{ 0 }; // full tiles: tileStats
-			// Dedups concurrent requests for the same tile so N callers cause 1 generation, not N;
-			// joiners park on the tile's JobEvent instead of blocking a worker on a shared_future.
+			// Dedups concurrent requests for one tile: joiners park on its JobEvent.
 			struct PendingTile
 			{
 				JobEvent done;
@@ -793,18 +722,13 @@ namespace Procedural
 			std::mutex m_pendingMutex;
 		};
 
-		// THE runtime, in PLAIN static init (.CRT$XCU - see InitSeg.h): constructed before every
-		// numbered section (a defaulted ctor: nothing happens until beginLoad) and therefore destroyed
-		// AFTER all of them, in particular after Globals::terrain (XCUA), whose destructor joins the
-		// chunk pump jobs. As a function-local static it was constructed LATE (at the first terrain
-		// enable, after every global) and so destroyed FIRST at exit - while a pump job could still be
-		// inside fetchTile erasing from m_pending: a crash on any quit during chunk generation.
+		// The runtime, in plain static init (.CRT$XCU, see InitSeg.h): destroyed after Globals::terrain, whose destructor joins
+		// the pump jobs that call fetchTile. Not a function-local static: that would be destroyed first at exit.
 #ifdef _MSC_VER
 		DiffusionRuntime g_diffusionRuntime;
 		DiffusionRuntime& DiffusionRuntime::get() { return g_diffusionRuntime; }
 #else
-		// Linux: trivially destructible storage, so this unit registers no destructor of its own; the runtime's lifetime
-		// is g_diffusionRuntimeLifetime's (GeneratorV3.ixx).
+		// Linux: no destructor here; the lifetime is g_diffusionRuntimeLifetime's (GeneratorV3.ixx).
 		alignas(DiffusionRuntime) unsigned char g_diffusionRuntimeStorage[sizeof(DiffusionRuntime)];
 		DiffusionRuntime& DiffusionRuntime::get() { return *std::launder(reinterpret_cast<DiffusionRuntime*>(g_diffusionRuntimeStorage)); }
 #endif
@@ -837,10 +761,7 @@ namespace Procedural
 				{
 					auto task = oc::make_shared<oc::function<FieldTilePtr()>>([this, ti, tj]() -> FieldTilePtr
 					{
-						// Disk first, WITHOUT the pipeline lock: a cached tile must not queue behind another
-						// tile's ~1.5 s inference. The post-load mirror re-check pins the race where a reseed
-						// lands between path building and here - a changed seed drops the loaded tile and
-						// falls through to generation against the live pipeline.
+						// Disk first, without the pipeline lock. The post-load mirror re-check drops a tile whose seed was changed meanwhile.
 						{
 							const uint64 seed = m_activeSeed.load(oc::memory_order_relaxed);
 							const bool fp16 = m_activeFp16.load(oc::memory_order_relaxed);
@@ -856,11 +777,7 @@ namespace Procedural
 						const int32 i1 = ti * TILE - HALO, i2 = (ti + 1) * TILE + HALO;
 						const int32 j1 = tj * TILE - HALO, j2 = (tj + 1) * TILE + HALO;
 
-						// One inference at a time: the tile store is not thread-safe. The lock covers ONLY
-						// the pipeline call (and the seed/precision it was made with): the plane assembly,
-						// the baseline recovery and the ~1 MB quantised zstd write below are CPU work on
-						// this tile's own buffers, so they run unlocked and the NEXT tile's dispatches
-						// start while they do - otherwise the GPU idles for every tile's tail.
+						// One inference at a time: the tile store is not thread-safe. Only the pipeline call is locked.
 						oc::vector<float> elev, climate, macro;
 						uint64 seed;
 						bool fp16;
@@ -870,8 +787,7 @@ namespace Procedural
 								return nullptr;
 							if (!m_pipeline->get(i1, j1, i2, j2, /*withClimate*/ true, elev, climate, &macro))
 								return nullptr;
-							// Labeled from the pipeline itself - the seed/precision this tile was ACTUALLY
-							// built with - never the mirrors.
+							// Labeled from the pipeline itself, never the mirrors.
 							seed = m_pipeline->seed();
 							fp16 = m_pipelinePrecision == EPrecision::Fp16;
 						}
@@ -883,9 +799,7 @@ namespace Procedural
 						t->macro = oc::move(macro);
 						t->precip.assign(climate.begin() + (ptrdiff_t)(2 * plane),
 						                 climate.begin() + (ptrdiff_t)(3 * plane));
-						// Recover the SEA-LEVEL baseline here, once, instead of storing (temp, beta) and
-						// redoing the subtraction per sample: computeClimate constructed channel 0 as
-						// tSea + beta*max(0, elev), so undoing it with the same elevation is exact.
+						// Recover the sea-level baseline once: computeClimate built temp as tSea + beta*max(0, elev), so this is exact.
 						t->tempSea.resize(plane);
 						const float* temp = climate.data();                     // channel 0
 						const float* beta = climate.data() + (size_t)4 * plane; // channel 4 = lapse rate
@@ -903,14 +817,10 @@ namespace Procedural
 				}
 			}
 
-			// The claimant generates on its own thread; everyone else waits on the future. Callers are
-			// already worker threads that expect to block (the terrain streamer worker, the scatter worker,
-			// the height-map baker's std::async), and m_pipelineMutex is what actually serialises inference -
-			// so a dedicated inference thread would only add a hop and a thread per tile.
+			// The claimant generates; the others wait on the event. A dedicated inference thread would only add a hop per tile.
 			if (!owner)
 			{
-				// Joiners park on the tile's event: a fiber frees its worker to run other jobs, an
-				// unregistered thread blocks - either way one generation serves everyone.
+				// Joiners park on the tile's event.
 				pending->done.wait();
 				return pending->result;
 			}
@@ -919,7 +829,7 @@ namespace Procedural
 
 			if (tile)
 			{
-				// cache first so callers arriving after the pending-erase below hit it immediately
+				// Cache first: late callers hit it.
 				std::lock_guard<std::mutex> ck(m_cacheMutex);
 				m_cache.put(key, tile);
 				evictLocked();
@@ -956,22 +866,14 @@ namespace Procedural
 				}
 			}
 
-			// No pending-dedup here, unlike fetchTile: a coarse tile is a handful of 64x64 model calls, and
-			// cheapness is the entire point of this path. Two threads racing the same tile is a rare, small
-			// waste; the pipeline lock below already serialises them.
-			// PADDED by the regression window: unlike the full path, the coarse tensor carries no lapse
-			// rate (its channels are elev/p5/temp/temp_std/precip/precip_std), so this path has to
-			// regress its own the same way computeClimate does - and localBaselineTemperature crops
-			// (win - 1) from each axis. Fetching CBETA_PAD extra on every side makes its output land
-			// exactly on the tile.
+			// No pending-dedup, unlike fetchTile: a racing pair is a rare, small waste.
+			// Padded by the regression window: the coarse tensor carries no lapse rate, so this path regresses its own.
 			constexpr int32 CBETA_WIN = 15;             // same window computeClimate regresses over
 			constexpr int32 CBETA_PAD = CBETA_WIN / 2;  // 7
 			const int32 i0 = ti * CTILE - CHALO, i1 = (ti + 1) * CTILE + CHALO;
 			const int32 j0 = tj * CTILE - CHALO, j1 = (tj + 1) * CTILE + CHALO;
 
-			// The pipeline lock covers only the slice fetch (and the seed/precision it was made with);
-			// the decode, the regression and the save below are this tile's own CPU work and run
-			// unlocked, the same split as fetchTile.
+			// The pipeline lock covers only the slice fetch; the decode, regression and save run unlocked.
 			FloatTensor slice;
 			uint64 seed;
 			bool fp16;
@@ -998,18 +900,14 @@ namespace Procedural
 				const size_t plane = (size_t)CTILE_W * CTILE_W;
 				assert(slice.data.size() == 7 * pplane);
 
-				// Decode the padded region once: signed elevation for the tile itself, and the
-				// clamped-to-sea-level copy the regression wants (computeClimate clamps for the same reason
-				// - the lapse is only meaningful over land).
+				// Decode the padded region once: signed elevation, and a sea-level-clamped copy for the regression (lapse is for land only).
 				Grid pTemp(pw, pw), pElevLand(pw, pw);
 				oc::vector<float> pElev(pplane), pPrecip(pplane);
 				for (size_t i = 0; i < pplane; i++)
 				{
 					const float w = slice.data[6 * pplane + i];
 					const float inv = (w > 1e-6f) ? 1.0f / w : 0.0f;
-					// Undo the model's signed-sqrt elevation compression, keeping the SIGN: the far cascade
-					// feeds the fog and the ocean, which need the seabed, unlike the pipeline's own climate
-					// path which clamps ocean to zero.
+					// Undo the signed-sqrt compression, keeping the SIGN: the fog and ocean need the seabed.
 					const float e = slice.data[0 * pplane + i] * inv;
 					pElev[i] = (e > 0.0f ? 1.0f : (e < 0.0f ? -1.0f : 0.0f)) * e * e;
 					pTemp.data[i] = slice.data[2 * pplane + i] * inv;
@@ -1034,26 +932,14 @@ namespace Procedural
 						const size_t src = (size_t)(r + CBETA_PAD) * pw + (c + CBETA_PAD);
 						t->elev[dst] = pElev[src];
 						t->precip[dst] = pPrecip[src];
-						// The FITTED baseline, not one derived from the model's raw coarse temperature. The
-						// raw value carries a residual the fit does not - but the full path already threw
-						// exactly that away: computeClimate CONSTRUCTS its temperature as tSea + beta*elev
-						// and never uses the raw coarse temperature at all (keeping the raw value here left
-						// the two levels disagreeing by that residual: measured 1.53 C mean, 8.9 C max).
-						// Fitting both the same way is what actually makes them converge - and since the
-						// full path's tile build now UNDOES that construction to get its baseline back,
-						// this path just stores its fit directly.
+						// The fitted baseline, as the full path's tile build recovers it. The raw coarse temperature disagreed by 1.53 C mean (8.9 C max).
 						t->tempSea[dst] = tSea.at(r, c);
 					}
-				// At 7.68 km per pixel the coarse level IS the macro surface, so macro == elev and this
-				// path's own (elev - macro) is zero - a coarse tile cannot tell a crag from flat ground.
-				// That costs nothing: the shader never subtracts these two. It measures crag as the
-				// full-detail MESH height (which it always has) minus this macro, and the FULL path now
-				// reports this same coarse surface (WorldPipeline::computeCoarseSurface), so both detail
-				// levels hand it the same reference and cannot disagree.
+				// Here macro == elev (the coarse level is the macro surface), so both detail levels hand the shader the same reference.
 				t->macro = t->elev;
 				tile = t;
 
-				// Same contract as fetchTile's save: labeled from the pipeline (captured under its lock).
+				// Labeled from the pipeline, as in fetchTile.
 				saveTileToDisk(tileCachePath(seed, fp16, true, ti, tj), *t, seed, ti, tj);
 			}
 
@@ -1090,9 +976,7 @@ namespace Procedural
 		bool valid = false;
 	};
 
-	// A block of tiles covering a query region, fetched UP FRONT - one shared-cache lock per tile - and
-	// then sampled with no locking at all. This is what sampleGrid buys over per-point fetching: a
-	// 512x512 bake resolves to a couple of dozen tiles, not a quarter-million lock/unlock pairs.
+	// A block of tiles covering a query region, fetched up front (one lock per tile), then sampled without locks.
 	struct TerrainGenV3::TileBlock
 	{
 		oc::vector<FieldTilePtr> tiles; // row-major over [ti0, ti0+th) x [tj0, tj0+tw)
@@ -1100,18 +984,10 @@ namespace Procedural
 		int32 span = 0;                  // lattice pixels per tile (TILE or CTILE)
 		int32 halo = 0;
 		// lattice coordinate = world * scale + offset.
-		// The offset is NOT decoration: the coarse lattice is PIXEL-CENTRED with respect to the native
-		// one. WorldPipeline::computeClimate maps native -> coarse as (native + 0.5)/S - 0.5, i.e. coarse
-		// pixel c is centred at native (c + 0.5)*S. Sampling it as native/S instead shifts the entire
-		// coarse field by HALF A COARSE PIXEL - 128 native pixels, which is 3.8 km at 30 m/px - so the
-		// far cascade's climate lands somewhere else than the near cascade's and the textures disagree
-		// for the same position.
+		// The coarse lattice is pixel-centred: native/S would shift the whole coarse field by half a coarse pixel (3.8 km at 30 m/px).
 		double latticeScale = 0.0;
 		double latticeOffset = 0.0;
-		// The config's world origin (TerrainConfigV3::originX/Z): applied HERE, at the one world -> lattice
-		// mapping every sample goes through, so a point query and a grid fill place the world identically.
-		// The detail and climate noise stay in engine coordinates on purpose - they are seeded noise, not
-		// model data, and nothing else compares them against the tile lattice.
+		// The origin is applied here, at the one world -> lattice mapping. Detail and climate noise stay in engine coordinates.
 		double originX = 0.0;
 		double originZ = 0.0;
 		bool coarse = false;
@@ -1129,11 +1005,7 @@ namespace Procedural
 		}
 	};
 
-	// metersPerPixel is a true world SCALE, not just a horizontal one: it shrinks elevation by the same
-	// factor, so a compressed world keeps the proportions the model drew (same slopes, same shape, just
-	// smaller). heightScale is then a pure vertical exaggeration on top.
-	// Resolves to the static worldScale(float) overload -- one argument, so the const overload is not a
-	// candidate. Same number, computed in one place.
+	// Uniform world scale (see TerrainConfigV3::metersPerPixel).
 	float TerrainGenV3::worldScale() const { return worldScale(m_cfg.metersPerPixel); }
 	// Model metres -> world metres.
 	float TerrainGenV3::vertScale() const { return worldScale() * m_cfg.heightScale; }
@@ -1153,7 +1025,7 @@ namespace Procedural
 
 		if (!coarse)
 		{
-			out.latticeScale = (double)m_invMpp; // world -> native pixels, 1:1 with the tile lattice
+			out.latticeScale = (double)m_invMpp;
 			out.latticeOffset = 0.0;
 		}
 		else
@@ -1187,9 +1059,7 @@ namespace Procedural
 			{
 				if (!coarse && m_cfg.bounded)
 				{
-					// Outside the generated bounds a FULL tile is never fetched (it would be a cold
-					// ~1.5 s inference for terrain past the playable area); the slot stays null and the
-					// sample paths fall back to the coarse stage there.
+					// Outside the generated bounds no full tile is fetched: the slot stays null and samples fall back to the coarse stage.
 					double xx0, zz0, xx1, zz1;
 					fullTileWorldRect(out.ti0 + ti, out.tj0 + tj, xx0, zz0, xx1, zz1);
 					if (xx1 <= (double)m_cfg.boundsMinX || xx0 >= (double)m_cfg.boundsMaxX
@@ -1239,10 +1109,7 @@ namespace Procedural
 		s.tempSea = bilerp(tile->tempSea);
 		s.precip = bilerp(tile->precip);
 
-		// Central differences over the lattice -> WORLD slope. The halo is what lets this work at a tile
-		// edge without a seam. The vertical scaling matters: without it, compressing the world would
-		// silently steepen every slope, which then skews the detail mask and the fog. With it, worldScale
-		// cancels and the slope depends only on heightScale - i.e. proportions hold.
+		// Central differences -> world slope. The vertical scale cancels worldScale, so compressing the world keeps the slopes.
 		const float eL = tile->elev[(size_t)li * w + (lj > 0 ? lj - 1 : lj)];
 		const float eR = tile->elev[(size_t)li * w + lj + 1];
 		const float eU = tile->elev[(size_t)(li > 0 ? li - 1 : li) * w + lj];
@@ -1263,8 +1130,7 @@ namespace Procedural
 		if (!resolveBlock(worldX, worldZ, worldX, worldZ, coarse, b))
 			return Sample{};
 		Sample s = sampleFromBlock(b, worldX, worldZ);
-		// No full tile here (outside the generated bounds, or not in the cache with the models
-		// unloaded): the coarse stage's answer beats a sea-level hole.
+		// No full tile here: the coarse stage's answer beats a sea-level hole.
 		if (!s.valid && !coarse)
 		{
 			TileBlock cb;
@@ -1281,9 +1147,7 @@ namespace Procedural
 		return sf * sf * std::sqrt(sf);
 	}
 
-	// Sub-model-pixel relief, in WORLD metres. Both the wavelengths and the amplitudes ride worldScale,
-	// so a compressed world gets proportionally finer, shallower crags rather than the same absolute
-	// ones. Not affected by heightScale: the detail amplitudes are already direct tweaks in metres.
+	// Sub-model-pixel relief in world metres. Wavelengths and amplitudes ride worldScale; heightScale does not touch them.
 	float TerrainGenV3::detail(double worldX, double worldZ, float slope) const
 	{
 		const float mask = slopeMask(slope);
@@ -1297,14 +1161,9 @@ namespace Procedural
 		return (a * m_cfg.detailAmplitudeA + b * m_cfg.detailAmplitudeB) * mask * scale;
 	}
 
-	// Climate lives in the MODEL's elevation frame and stays there. metersPerPixel and heightScale are
-	// presentation choices - we draw the same planet at a different size, not relocate it - so the
-	// climate rides along unscaled and a shrunk world keeps the snow caps and biome bands of the
-	// full-size one. Only the procedural detail adds relief the model never saw, so it alone earns a
-	// lapse correction (converted back into model metres to stay in that frame).
-	// A slow wander in degrees C. This is what stops every climate boundary from being a contour line:
-	// see TerrainConfigV3::climateNoiseAmplitudeC. A pure function of world position, so the near (Full)
-	// and far (Coarse) terrain-data cascades get identical values and cannot disagree about it.
+	// Climate stays in the model's elevation frame: metersPerPixel and heightScale draw the same planet at another size.
+	// Only the detail layer adds relief the model never saw, so only it earns a lapse correction.
+	// A slow wander in degrees C (see TerrainConfigV3::climateNoiseAmplitudeC). A pure function of world position.
 	float TerrainGenV3::climateWander(double worldX, double worldZ) const
 	{
 		if (m_cfg.climateNoiseAmplitudeC <= 0.0f)
@@ -1314,32 +1173,18 @@ namespace Procedural
 		     * m_cfg.climateNoiseAmplitudeC;
 	}
 
-	// THE lapse rate, C per MODEL metre. One number for the world (see TerrainConfigV3::lapseRate), so
-	// the temperature is an evaluable function of height rather than a field of samples.
+	// The lapse rate, C per model metre: one number for the world (see TerrainConfigV3::lapseRate).
 	float TerrainGenV3::lapseOf() const { return oc::min(m_cfg.lapseRate, 0.0f); }
 
-	// The temperature this point would have AT SEA LEVEL: the baseline the lapse rate is applied to.
-	// This - not a temperature - is what the terrain-data map bakes, so consumers can evaluate at their
-	// own height (see TerrainPoint::temperatureSeaLevel).
-	//
-	// Everything that does not depend on height belongs here, and everything that does belongs in the
-	// lapse. The wander is a property of WHERE you are, not how high, so it rides the baseline; the
-	// snow-line tweak scales with altitude, so it is folded into lapseOf instead.
+	// The sea-level baseline: what the terrain-data map bakes (TerrainPoint::temperatureSeaLevel). Height-independent terms
+	// belong here; the wander rides the baseline, and the snow-line tweak goes into lapseOf.
 	float TerrainGenV3::temperatureSeaLevelFrom(double worldX, double worldZ, const Sample& s) const
 	{
-		// The baseline is recovered at TILE BUILD now (the model's temp = tSea + beta*elev round-trip
-		// is undone there, once per pixel instead of once per sample), so this is just the shaping layer:
-		// the microclimate wander and the planet-wide offset.
+		// The baseline comes from tile build; this is only the shaping layer: the wander and the planet-wide offset.
 		return s.tempSea + climateWander(worldX, worldZ) + m_cfg.temperatureOffset;
 	}
 
-	// Temperature at the point's FULL surface height (model elevation + the procedural detail).
-	//
-	// Literally the baseline evaluated at this height, so it CANNOT disagree with what the map bakes -
-	// which was worth restructuring for. The previous form built the temperature by bolting corrections
-	// onto the model's value, and the detail layer's correction used a hardcoded -0.0065 while the
-	// model's own relief used the regressed beta; the result was not an affine function of the reported
-	// height at all, and the consumer trying to move it off that height was left ~1.5 C short.
+	// Temperature at the point's full surface height: the baseline evaluated at this height, so it matches what the map bakes.
 	float TerrainGenV3::temperatureFrom(double worldX, double worldZ, const Sample& s, float detailWorldM) const
 	{
 		const float elevWithDetail = s.elev + detailWorldM / oc::max(0.01f, vertScale());
@@ -1359,16 +1204,13 @@ namespace Procedural
 			const float t = oc::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
 			return t * t * (3.0f - 2.0f * t);
 		};
-		// Fog needs air close to saturation: mid humidity (a temperate 1200 mm/yr) gets none, only wet climates do.
-		// Hot lowlands rarely cool to the dew point at night, so warm baselines get less of it.
+		// Fog needs air near saturation; warm baselines get less of it.
 		const float wet = step(m_cfg.fogHumidityMin, 1.0f, humidityOf(s)) * (1.0f - 0.6f * step(22.0f, 30.0f, s.tempSea));
 		if (wet <= 0.0f)
 			return 0.0f;
 		const float haze = m_cfg.humidFogAmount * wet * wet;
 
-		// Pooled fog: cold air drains into HOLLOWS (below the macro surface, the ~8 km mean) with a flat floor, plus
-		// low coastal land. Flat ground alone is not enough. The coarse path has macro == elev, so it cannot see a
-		// hollow and takes a mean instead.
+		// Pooled fog: cold air drains into flat-floored hollows below the macro surface, plus low coast. Coarse path: no hollows.
 		const float land = s.elev > 0.0f ? 1.0f : 0.0f;
 		const float depth = oc::max(1.0f, m_cfg.valleyFogDepth);
 		const float hollow = s.macro == s.elev ? 0.15f : step(0.25f * depth, depth, s.macro - s.elev);
@@ -1394,8 +1236,7 @@ namespace Procedural
 		return oc::clamp(1.8f - 1.2f * t01, 0.0f, FOG_FALLOFF_MUL_MAX);
 	}
 
-	// Everything from one field evaluation. `withDetail` is false on the coarse path: sub-model-pixel
-	// noise is meaningless at a far cascade's texel density and would only cost noise lookups.
+	// Everything from one field evaluation. `withDetail` is false on the coarse path: sub-pixel noise is meaningless there.
 	void TerrainGenV3::fill(double worldX, double worldZ, const Sample& s, bool withDetail, TerrainPoint& out) const
 	{
 		if (!s.valid)
@@ -1407,22 +1248,13 @@ namespace Procedural
 		}
 		const float d = withDetail ? detail(worldX, worldZ, s.slope) : 0.0f;
 		const float vs = vertScale();
-		// altitude is the MACRO band, NOT the full surface. The terrain shader's rock layer keys on the
-		// crag relief (height - altitude) to tell a mountain from flat ground at altitude, so reporting
-		// the full elevation here made that difference the detail layer alone (a few metres) and no
-		// slope ever grew rock - mountain tops came out textured as whatever biome the lowland was.
-		// The macro surface, unperturbed. The crag WANDER that stops the rock boundary being a contour
-		// line lives in the terrain shader, not here: it has to be scaled by the local relief (so it can
-		// only modulate relief that exists, never invent rock on a plain), and relief is exactly what
-		// this path cannot supply on the coarse level - macro == elev there, so relief is 0 by
-		// construction and the far cascade would silently get no wander at all while the near one did.
-		// The shader has the full-detail MESH height whichever cascade it reads, so it can always
-		// compute the real relief. See terrainSplat / u_terrainTex_cragWanderAmp.
+		// altitude is the MACRO band, not the full surface: the rock layer keys on (height - altitude).
+		// The macro surface, unperturbed. The crag wander lives in the terrain shader (scaled by the local relief, which the
+		// coarse level lacks); see terrainSplat / u_terrainTex_cragWanderAmp.
 		out.altitude = s.macro * vs;
 		out.height = m_cfg.seaLevel + s.elev * vs + d;
 		out.waterLevel = m_cfg.seaLevel;
-		// What the map bakes. The rate that pairs with it is published once (lapseRatePerMetre), not
-		// per point. Evaluated ONCE (its climate wander is an fbm) and lapsed to the full height as temperatureFrom does.
+		// What the map bakes. The lapse rate is published once (lapseRatePerMetre), not per point.
 		out.temperatureSeaLevel = temperatureSeaLevelFrom(worldX, worldZ, s);
 		out.temperature = out.temperatureSeaLevel + lapseOf() * oc::max(0.0f, s.elev + d / oc::max(0.01f, vs));
 		out.humidity = humidityOf(s);
@@ -1442,8 +1274,7 @@ namespace Procedural
 		m_cfg.metersPerPixel = oc::max(0.5f, cfg.metersPerPixel);
 		m_invMpp = 1.0f / m_cfg.metersPerPixel;
 
-		// Before beginLoad: on the first construction this just records the choice, so the initial load
-		// reads the right weights instead of loading fp32 and immediately reloading.
+		// Before beginLoad: records the choice, so the first load reads the right weights.
 		DiffusionRuntime::get().setPrecision(cfg.useFp16 ? EPrecision::Fp16 : EPrecision::Fp32);
 		DiffusionRuntime::get().beginLoad();
 		DiffusionRuntime::get().setSeed((uint64)cfg.seed);
@@ -1606,8 +1437,7 @@ namespace Procedural
 
 	float TerrainGenV3::sampleAltitude(double worldX, double worldZ) const
 	{
-		// The MACRO band (see fill): the smooth surface the high-frequency residual rides on, which is
-		// what makes height - altitude a meaningful "how craggy is this" measure.
+		// The macro band (see fill): the smooth surface that height - altitude is measured against.
 		const Sample s = sampleField(worldX, worldZ);
 		return s.macro * vertScale();
 	}
@@ -1624,7 +1454,7 @@ namespace Procedural
 	float TerrainGenV3::sampleWaterHeight(double, double) const
 	{
 		// The model's elevation is already relative to sea level, so the sea is exactly seaLevel.
-		// (Elevated water - lakes, rivers - is not modelled yet.)
+		// Rivers and lakes come from the river system (Rivers.md), not from the generator.
 		return m_cfg.seaLevel;
 	}
 
@@ -1694,10 +1524,7 @@ namespace Procedural
 		if (resX == 0 || resZ == 0)
 			return;
 
-		// THE reason this override exists: resolve every tile the grid touches ONCE (one shared-cache lock
-		// each), then fill without taking a lock at all. The base class's per-point loop meant a fetch -
-		// mutex + LRU touch - for every one of the ~262k texels in a cascade, all of it contending with the
-		// mesh worker for a grid that covers only a couple of dozen tiles.
+		// Resolves the grid's tiles once (one lock each), then fills without a lock. The per-point base loop would lock per texel.
 		const bool coarse = (detail == ESampleDetail::Coarse);
 		const double x1 = originX + step * (double)(resX - 1);
 		const double z1 = originZ + step * (double)(resZ - 1);
@@ -1713,9 +1540,7 @@ namespace Procedural
 			return;
 		}
 
-		// Any full tile the grid touches that is not there (outside the generated bounds, or missing
-		// from the cache with the models unloaded) is answered from the coarse stage instead - resolved
-		// ONCE for the grid, like the full block, never per texel.
+		// Absent full tiles are answered from the coarse stage, resolved once per grid.
 		bool anyMissing = false;
 		for (const FieldTilePtr& tile : block.tiles)
 			anyMissing |= tile == nullptr;
@@ -1737,9 +1562,7 @@ namespace Procedural
 				}
 				fill(wx, wz, s, withDetail, out[(size_t)j * resX + i]);
 			}
-			// A ~262k-texel fill on a Low pump or bake job: let higher-priority work through between
-			// rows. No lock is held here (the block is resolved, the fill is lock-free), so a
-			// pre-empting sampler cannot deadlock on m_pipelineMutex. Outside a job this is a no-op.
+			// Lets higher-priority work through between rows. No lock is held here, so a pre-empting sampler cannot deadlock.
 			Globals::jobSystem.preemptionPoint();
 		}
 	}

@@ -12,13 +12,9 @@ import Spatial;
 import :Structures;
 import :Sound;
 
-// GRID PLACEMENT + the spawn/remove seams (see Structures.ixx): the snap, the footprints, the
-// per-cell occupancy hash the derived links and every placement run on, cellsFree / planCrossing
-// (validated at aim AND at apply - the MP seam), and the one spawn path every structure enters
-// through (spawnStructure) with its bookkeeping counterpart (removeStructureBookkeeping).
+// Grid placement and the spawn/remove seams. Every placement is validated at aim AND at apply (the MP seam).
 
-// Per-type PREFABS - the only consumer is spawnStructure (the names/heights tables live in
-// Structures.cpp behind structureTypeName / spawnHeightOf).
+// Per-type prefabs, read only by spawnStructure.
 static constexpr const char* structurePrefabs[] = {
     "Entities/Game/emitter.pre", "Entities/Game/generator.pre",
     "Entities/Game/lumberyard.pre", "Entities/Game/battery.pre", "Entities/Game/fueltank.pre",
@@ -27,23 +23,22 @@ static constexpr const char* structurePrefabs[] = {
     "Entities/Game/turret.pre", "Entities/Game/mineralstorage.pre", "Entities/Game/constructor.pre",
     "Entities/Game/base.pre", "Entities/Game/cablePower.pre", "Entities/Game/cablePipe.pre",
     "Entities/Game/cableConveyor.pre", "Entities/Game/crossing.pre", "Entities/Game/crossing.pre",
-    "Entities/Game/crossing.pre", "Entities/Game/house.pre",   // the three crossings share one
-    "Entities/Game/medic.pre", "Entities/Game/quarry.pre",      // mesh; applyStructureTint hues it
+    "Entities/Game/crossing.pre", "Entities/Game/house.pre",
+    "Entities/Game/medic.pre", "Entities/Game/quarry.pre",
     "Entities/Game/bridge.pre", "Entities/Game/gate.pre", "Entities/Game/lens.pre",
     "Entities/Game/searchlight.pre", "Entities/Game/walkway.pre", "Entities/Game/armory.pre",
     "Entities/Game/magetower.pre", "Entities/Game/shipRail.pre", "Entities/Game/cannon.pre",
     "Entities/Game/ammoWorks.pre", "Entities/Game/ammoStore.pre",
     "Entities/Game/wardResist.pre", "Entities/Game/wardAbsorb.pre", "Entities/Game/wardRetaliate.pre",
     "Entities/Game/watchPost.pre", "Entities/Game/ballista.pre", "Entities/Game/farm.pre",
-    "Entities/Game/areaField.pre", "Entities/Game/areaMine.pre", "Entities/Game/areaTimber.pre" }; // (the areas: a tile's visual, Areas.cpp)
+    "Entities/Game/areaField.pre", "Entities/Game/areaMine.pre", "Entities/Game/areaTimber.pre" };
 static_assert(oc::size(structurePrefabs) == (size_t)EStructureType::Count);
 
 // ---------------------------------------------------------------- grid placement
 
 glm::vec3 StructureSystem::snapToGrid(EStructureType type, const glm::vec3& groundPos)
 {
-    // Odd footprints center on a CELL, even ones on a corner - either way the footprint covers
-    // whole cells exactly.
+    // Odd footprints centre on a cell, even ones on a corner.
     const float offset = (footprintCellsOf(type) & 1) ? GridCellSize * 0.5f : 0.0f;
     const auto snap = [&](float v) { return std::round((v - offset) / GridCellSize) * GridCellSize + offset; };
     return glm::vec3(snap(groundPos.x), 0.0f, snap(groundPos.z));
@@ -53,7 +48,7 @@ glm::ivec2 StructureSystem::footprintExtent(EStructureType t, const glm::quat& r
 {
     if (!isCrossingType(t))
         return glm::ivec2(footprintCellsOf(t));
-    // 1x3 along the facing, quantized to an axis at placement (entity -Z = forward).
+    // A crossing is 1x3 along the facing, quantized to an axis (entity -Z = forward).
     const glm::vec3 forward = rot * glm::vec3(0.0f, 0.0f, -1.0f);
     return glm::abs(forward.x) >= glm::abs(forward.z) ? glm::ivec2(3, 1) : glm::ivec2(1, 3);
 }
@@ -64,27 +59,27 @@ bool StructureSystem::footprintAreaClear(EStructureType type, const glm::vec3& p
     const glm::vec2 half(ext.x * GridCellSize * 0.5f, ext.y * GridCellSize * 0.5f);
     if (m_hasBounds && (p.x - half.x < m_boundsMin.x - 1e-3f || p.x + half.x > m_boundsMax.x + 1e-3f
         || p.z - half.y < m_boundsMin.y - 1e-3f || p.z + half.y > m_boundsMax.y + 1e-3f))
-        return false; // footprints stay fully inside the arena
+        return false;
     for (const glm::vec4& r : m_terrainBlocked) // co-op rock rects (minX, minZ, maxX, maxZ)
         if (p.x + half.x > r.x + 1e-3f && p.x - half.x < r.z - 1e-3f
             && p.z + half.y > r.y + 1e-3f && p.z - half.y < r.w - 1e-3f)
-            return false; // impassable terrain: nothing builds in a rock (unit spawns skip it too)
-    // THE LANDED SHIP's deck: its tiles are the ship's (a placement there aims at the deck: placeShipStructure).
+            return false;
+    // A landed ship's deck belongs to the ship: placements there go through placeShipStructure.
     if (m_shipJoined)
     {
         bool onDeck = false;
         forEachFootprintCell(type, p, rot, [&](int cx, int cz)
         {
-            onDeck = onDeck || worldCellOnDeck(cx, cz) || m_gangwayRoad.find(cellKey(cx, cz)) != m_gangwayRoad.end(); // or its stairs
+            onDeck = onDeck || worldCellOnDeck(cx, cz) || m_gangwayRoad.find(cellKey(cx, cz)) != m_gangwayRoad.end();
         });
         if (onDeck)
             return false;
     }
-    // A resource node (the flat maps) keeps its own ground, 2x2 cells: nothing builds on the deposit.
+    // A resource node keeps 2x2 cells of its own: nothing builds on the deposit.
     constexpr float c_nodeHalf = GridCellSize;
     for (const Node& n : m_nodes)
     {
-        const glm::vec3 q = snapToGrid(EStructureType::Lumberyard, glm::vec3(n.pos.x, 0.0f, n.pos.z)); // an even footprint: a cell corner
+        const glm::vec3 q = snapToGrid(EStructureType::Lumberyard, glm::vec3(n.pos.x, 0.0f, n.pos.z));
         if (glm::abs(p.x - q.x) < half.x + c_nodeHalf - 1e-3f && glm::abs(p.z - q.z) < half.y + c_nodeHalf - 1e-3f)
             return false;
     }
@@ -96,9 +91,7 @@ bool StructureSystem::cellsFree(EStructureType type, const glm::vec3& p, const g
 {
     if (!footprintAreaClear(type, p, rot))
         return false;
-    // PER-CELL occupancy (the hash the derived links run on): buildings refuse ANY occupied cell,
-    // a cable may slot UNDER a crossing's free middle cell, a crossing may bridge OVER exactly one
-    // cable in its middle cell. ignoreCables treats cable cells as open (unit-spawn probe).
+    // Per-cell occupancy: buildings refuse any occupied cell. ignoreCables opens cable cells (unit-spawn probe).
     bool free = true;
     int cellIdx = -1;
     forEachFootprintCell(type, p, rot, [&](int cx, int cz)
@@ -108,7 +101,7 @@ bool StructureSystem::cellsFree(EStructureType type, const glm::vec3& p, const g
             return;
         const auto it = m_cells.find(cellKey(cx, cz));
         if (it == m_cells.end())
-            return; // empty cell
+            return;
         const CellEntry& entry = it->second;
         const int occIdx = structureIndexById(entry.id);
         const EStructureType occ = occIdx >= 0 ? m_frame[occIdx].type : EStructureType::Emitter;
@@ -116,7 +109,7 @@ bool StructureSystem::cellsFree(EStructureType type, const glm::vec3& p, const g
             return; // walk-through pieces do not block a unit spawn point
         if (isCableType(type))
         {
-            // A cable may enter an existing crossing's MIDDLE cell (its center) while it is free.
+            // A cable may enter a crossing's free middle cell.
             if (occIdx >= 0 && isCrossingType(occ) && entry.underId == 0 && isCrossingCenter(occIdx, cx, cz))
                 return;
             free = false;
@@ -124,15 +117,14 @@ bool StructureSystem::cellsFree(EStructureType type, const glm::vec3& p, const g
         }
         if (isCrossingType(type))
         {
-            // The MIDDLE cell (index 1 of the 3) may bridge exactly one plain cable OR another
-            // crossing's END cell (an end counts as cable for bridging); the ends must be free.
+            // The middle cell may bridge one plain cable or another crossing's end; the ends must be free.
             const bool middle = cellIdx == 1;
             if (middle && occIdx >= 0 && entry.underId == 0 && isBridgeable(occIdx, cx, cz))
                 return;
             free = false;
             return;
         }
-        // A GUN may stand ON a road piece (the Road, the Bridge) or a walkway DECK: it rides the cell's underId.
+        // A gun may stand on a road piece or a walkway deck (it rides underId).
         if (isGunType(type) && occIdx >= 0 && entry.underId == 0)
         {
             const Ref& o = m_frame[occIdx];
@@ -140,7 +132,7 @@ bool StructureSystem::cellsFree(EStructureType type, const glm::vec3& p, const g
                 || (o.type == EStructureType::Walkway && o.walkDir < 0))
                 return;
         }
-        free = false; // buildings refuse any occupied cell (cables included - no building on a cable)
+        free = false;
     });
     return free;
 }
@@ -151,15 +143,13 @@ float StructureSystem::groundHeightAt(float x, float z, float fallback, bool coa
 {
     if (!m_terrainGround)
         return 0.0f;
-    // From far above, through any height the generator makes: the terrain layer alone, so trees, structures and
-    // capsules never count as ground.
+    // Ray from above, terrain layer only: trees, structures and capsules never count as ground.
     constexpr float c_rayTop = 6000.0f;
     const PhysicsWorld::RayHit hit = Globals::physics.castRayClosest(glm::vec3(x, c_rayTop, z),
         glm::vec3(0.0f, -2.0f * c_rayTop, 0.0f), PhysicsLayers::bit("Terrain"));
     if (hit.hit)
         return hit.point.y;
-    // No collider there (it exists only around the players and the Base): the coarse terrain height, for a caller that
-    // takes it (a spawn height - never a building's: its ground must be exact).
+    // No collider here: the coarse height, for spawn heights only (never a building's ground).
     return coarse && m_groundSource ? m_groundSource(x, z, fallback) : fallback;
 }
 
@@ -184,11 +174,9 @@ StructureSystem::EGroundFit StructureSystem::groundFit(EStructureType type, cons
             if (ix == 0 && iz == 0)
                 center = h;
         }
-    const bool flatPiece = isCableOrCrossing(type); // a slab on the ground, no box to sink
+    const bool flatPiece = isCableOrCrossing(type);
     outY = flatPiece ? center : low; // set before the refusals too: a red ghost still stands on the ground
-    // WATER over the ground: a refusal - except for the types that stand on water (the Bridge, the Gate, the Walkway). For those the
-    // water SURFACE is the ground from here on: the stand height, the step test (the bed under it does not count) and
-    // the tree / rock box.
+    // Water over the ground refuses, except for the types that stand on water: there the surface is the ground.
     if (Globals::physics.isWaterActive())
     {
         const float water = Globals::physics.sampleWaterHeight(p.x, p.z);
@@ -201,12 +189,10 @@ StructureSystem::EGroundFit StructureSystem::groundFit(EStructureType type, cons
             outY = water;
         }
     }
-    // "Max ground step (m)" 0 = no slope limit (the default): a building stands on its lowest sample and sinks into the
-    // high side.
+    // Max ground step 0 = no slope limit.
     if (m_settings.maxGroundStep > 0.0f && high - low > m_settings.maxGroundStep * (flatPiece ? 2.0f : 1.0f))
         return EGroundFit::Steep;
-    // Trees and rocks (their world colliders): the box from the lowest ground up to the structure's top, a hair
-    // inside the footprint so a trunk just touching the edge of the next cell does not count.
+    // Box from the lowest ground to the top, inset so a trunk touching the next cell does not count.
     const float top = high + glm::max(spawnHeightOf(type) * 2.0f, 0.5f);
     const glm::vec3 boxCenter(p.x, (low + top) * 0.5f, p.z);
     const glm::vec3 boxHalf(inset.x, (top - low) * 0.5f, inset.y);
@@ -229,13 +215,8 @@ const char* StructureSystem::groundFitReason(EGroundFit fit)
 
 bool StructureSystem::actorInFootprint(EStructureType type, const glm::vec3& p)
 {
-    // A UNIT OR A PLAYER standing on the cells blocks the placement: the structure would spawn inside it and the
-    // solver would fling whatever it engulfs (nothing moves a body out of a building afterwards). Checked at aim
-    // (red ghost) AND in placeStructure (the MP seam) - actors move between the two.
-    // Cables/crossings/solars are WALK-THROUGH (their collider ignores bodies), so standing on the
-    // cells never blocks them; a GATE's collider ignores the players, so a player does not block a gate.
-    // The SHIP'S RAIL too: its tile is walked on (a deck tile), and its pieces are thin boxes on the deck's outer edge - the
-    // player who rebuilds its rubble, and the units on the deck beside it, stand on and around that tile.
+    // A unit or player on the cells blocks the placement: the structure would spawn inside it. Checked at aim and in
+    // placeStructure. Walk-through types and the ship's rail never block; a gate ignores players.
     if (isWalkThrough(type) || type == EStructureType::ShipRail)
         return false;
     const bool playersPass = type == EStructureType::Gate;
@@ -287,10 +268,10 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
     ref.onShip = onShip; // before the snow site's invalidation below (the ship's are movers: none)
     ref.state = state;
     ref.type = type;
-    if (isCableType(type) || type == EStructureType::WatchPost) // cache the 4 render-only arm children (see updateArms)
+    if (isCableType(type) || type == EStructureType::WatchPost) // cache the render-only arm children (updateArms)
     {
         static constexpr const char* cableArms[4] = { "ArmPX", "ArmNX", "ArmPZ", "ArmNZ" };
-        static constexpr const char* railArms[4] = { "RailPX", "RailNX", "RailPZ", "RailNZ" }; // the Watch post's railings
+        static constexpr const char* railArms[4] = { "RailPX", "RailNX", "RailPZ", "RailNZ" };
         const char* const* armNames = type == EStructureType::WatchPost ? railArms : cableArms;
         if (const SceneComponent* sc = getComponent<SceneComponent>(entity.get()))
             for (const EntityPtr& child : sc->children)
@@ -309,42 +290,41 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
     m_byId[id] = (int)m_frame.size();
     m_frame.push_back(ref);
     if (insert)
-        insertCells(m_frame.back()); // the occupancy hash the derived links + placement run on
-    invalidateSnowSite(m_frame.back(), /*hide*/ false); // its roof shelters and carries snow once the site map sees it
+        insertCells(m_frame.back());
+    invalidateSnowSite(m_frame.back(), /*hide*/ false);
     markLinksDirty();
-    m_carrierPassTimer = 0.0f; // the walkers' ~1 s pass at once: a new blueprint gets its stone without the wait
-    if (!built) // a blueprint goes down (a load or a join replay spawns built structures: silent)
+    m_carrierPassTimer = 0.0f; // walkers pass at once, so a new blueprint gets its stone without waiting
+    if (!built) // blueprints only: a load or join replay spawns built structures silently
         GameSound::post(EGameSound::StructurePlaced, pos, isCableOrCrossing(type) ? 0.5f : 1.0f);
     return (int)m_frame.size() - 1;
 }
 
-// Deregister + full bookkeeping, WITHOUT touching the world's root list - shared by the game's own
-// removal (destroyStructureAt) and by onWorldRootRemoved for out-of-band deletions.
 void StructureSystem::invalidateSnowSite(const Ref& s, bool hide) const
 {
     if (s.onShip || !s.entity)
         return;
     const glm::ivec2 ext = footprintExtent(s.type, s.entity->rot);
-    const glm::vec2 half = glm::vec2(ext) * (0.5f * GridCellSize) + 1.0f; // + a metre of eaves and props
+    const glm::vec2 half = glm::vec2(ext) * (0.5f * GridCellSize) + 1.0f;
     const glm::vec2 centre(s.entity->pos.x, s.entity->pos.z);
     Globals::rendererVK.invalidateSnowSite(centre - half, centre + half, hide);
 }
 
+// Bookkeeping without touching the world's root list. Shared by destroyStructureAt and onWorldRootRemoved.
 void StructureSystem::removeStructureBookkeeping(size_t index)
 {
     const Ref s = m_frame[index]; // owning copy: the entity stays alive through the bookkeeping
     const uint32 id = s.state->structureId;
     invalidateSnowSite(s, /*hide*/ true);
     GameSound::post(EGameSound::StructureCollapse, s.entity->pos, isCableOrCrossing(s.type) || s.state->blueprint ? 0.3f : 1.0f);
-    if (s.rubbleVisual) // its rubble pile goes with it
+    if (s.rubbleVisual)
         Globals::world.removeRootEntity(s.rubbleVisual.get());
-    if (s.walkPiece) // a Walkway's deck or stairs
+    if (s.walkPiece)
         Globals::world.removeRootEntity(s.walkPiece.get());
-    if (s.walkLegs) // ... and a deck's legs
+    if (s.walkLegs)
         Globals::world.removeRootEntity(s.walkLegs.get());
-    clearWardPieces(s); // the wards' pieces on a wall segment
-    eraseCells(s); // promotes an under-cable back to primary occupant
-    markLinksDirty(); // the transport graph rebuilds before its next tick (roster pointers)
+    clearWardPieces(s);
+    eraseCells(s);
+    markLinksDirty(); // the transport graph rebuilds before its next tick (it holds roster pointers)
     if (s.onShip)
         ++m_shipRevision; // its box leaves the ship's body
     m_frame.erase(m_frame.begin() + index);
@@ -359,12 +339,11 @@ void StructureSystem::destroyStructureAt(size_t index)
 {
     Entity* entity = m_frame[index].entity;
     const EntityPtr keepAlive = m_frame[index].owner; // outlive the roster erase below
-    removeStructureBookkeeping(index); // deregister FIRST: removeRootEntity's callback then no-ops
+    removeStructureBookkeeping(index); // deregister first: removeRootEntity's callback then no-ops
     Globals::world.removeRootEntity(entity);
 }
 
-// Any root leaving the world (editor delete, script destroy request - paths that never reach
-// destroyStructureAt). Ours are deregistered by then, so this only fires for out-of-band removals.
+// Roots removed outside the game's paths (editor delete, script destroy). Ours are already deregistered.
 void StructureSystem::onWorldRootRemoved(const Entity* entity)
 {
     const int index = structureIndexByEntity(entity);
@@ -378,17 +357,16 @@ void StructureSystem::applyDemolishRequest(uint32 id, uint8 team)
     if (index < 0)
         return; // already gone
     if ((m_frame[index].type == EStructureType::Base && !m_frame[index].state->blueprint) || m_frame[index].type == EStructureType::ShipRail)
-        return; // a built Base is not deletable (a blueprint is: a misplaced one), nor is the ship's wall
+        return; // a built Base and the ship's rail cannot be demolished
     if (m_frame[index].state->team != team)
-        return; // only the owning team demolishes its structures
+        return;
     Log::info(oc::string(structureTypeName(m_frame[index].type)) + " demolished");
     destroyStructureAt((size_t)index);
 }
 
 void StructureSystem::spawnBase(const glm::vec3& groundPos, uint8 team)
 {
-    // Same grid snap every placement gets (3x3 = odd footprint -> centered on a CELL): an
-    // unsnapped Base sat half a cell off, so nothing placed next to it could line up flush.
+    // Snapped like every placement: an unsnapped Base sat half a cell off.
     const glm::vec3 pos = snapToGrid(EStructureType::Base, groundPos)
         + glm::vec3(0.0f, groundPos.y + spawnHeightOf(EStructureType::Base), 0.0f);
     const int index = spawnStructure(m_nextStructureId++, EStructureType::Base, pos,
@@ -397,8 +375,7 @@ void StructureSystem::spawnBase(const glm::vec3& groundPos, uint8 team)
         stockBase(m_frame[index]);
 }
 
-// A Base that starts to work (spawned, or a placed one's blueprint is built for the first time): the starting war chest +
-// a FULL shield battery (it drains like any emitter).
+// A Base that starts working: the starting stores and a full shield battery.
 void StructureSystem::stockBase(const Ref& base)
 {
     base.state->store[2] = glm::min(m_settings.startMinerals, m_settings.mineralBaseCapacity);
@@ -447,11 +424,10 @@ void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groun
     const glm::vec3& facing, uint8 team)
 {
     if (!isPlaceableType(type) || isAreaType(type) || (int)team >= GameMaxTeams)
-        return; // (an area is painted: applyAreaOp)
+        return;
     if (baseFit(type, groundPos, team) != EBaseFit::Ok)
-        return; // a second Base, or off the Base's land
-    // Orientation FIRST (a crossing's footprint depends on it), then the grid validation.
-    // Crossings: the facing quantized to an axis (default +X).
+        return;
+    // Orientation first: a crossing's footprint depends on it.
     glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
     if (isCrossingType(type))
     {
@@ -462,17 +438,15 @@ void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groun
             dir = glm::vec2(0.0f, facing.z > 0.0f ? 1.0f : -1.0f);
         rot = glm::angleAxis(std::atan2(-dir.x, -dir.y), glm::vec3(0.0f, 1.0f, 0.0f));
     }
-    // A CANNON faces the given direction, in eighths of a turn (an entity's forward is -Z).
+    // A cannon faces the given direction, quantized to eighths of a turn.
     if (isRotatedPlacement(type) && glm::abs(facing.x) + glm::abs(facing.z) > 1e-4f)
     {
         const float step = glm::quarter_pi<float>();
         const float yaw = glm::round(std::atan2(-facing.x, -facing.z) / step) * step;
         rot = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f));
     }
-    // GRID: every placement snaps and occupied cells
-    // refuse - validated HERE, the MP seam, not just at aim time. A CROSSING goes through
-    // planCrossing instead: its END cells may hold own-medium cables, which it REPLACES (below,
-    // right before the spawn, so the cells are free when insertCells runs).
+    // Snap, then validate the cells here (the MP seam). A crossing goes through planCrossing, which may replace
+    // own-medium cables under its ends.
     const glm::vec3 snappedGround = snapToGrid(type, groundPos);
     CrossingPlan crossing;
     if (isCrossingType(type))
@@ -480,32 +454,29 @@ void StructureSystem::placeStructure(EStructureType type, const glm::vec3& groun
     else
         crossing.valid = cellsFree(type, snappedGround, rot);
     if (!crossing.valid || actorInFootprint(type, snappedGround))
-        return; // overlap raced the ghost - silently refused (it already showed red)
-    // The ground (sandbox world): re-tested here like the cells. With NO collider under it on this instance - a
-    // client building far from the server's camera, outside the server's collider ring - the requester's own height
-    // stands (its aim ran the full test against its own colliders).
+        return; // silently refused: the overlap raced the ghost
+    // Ground re-tested like the cells. With no collider here (a client far from the server's camera), the requester's
+    // height stands.
     float groundY = 0.0f;
     if (isGunType(type) && cannonStandY(snappedGround, groundY))
     {
-        // on a road piece or a walkway deck: it stands on that, whatever the ground under it
+        // On a road piece or a walkway deck: stands on that.
     }
     else if (const EGroundFit fit = groundFit(type, snappedGround, rot, groundY); fit == EGroundFit::NoGround)
         groundY = groundPos.y;
     else if (fit != EGroundFit::Ok)
         return;
     const glm::vec3 pos = snappedGround + glm::vec3(0.0f, groundY + spawnHeightOf(type), 0.0f);
-    // The crossing's END cells give way to it: the own-medium segments they held are redundant
-    // (an end conducts that medium) and would refuse the placement. Their networks re-derive.
+    // Own-medium segments under the crossing's ends give way; their networks re-derive.
     for (const uint32 id : crossing.replace)
         if (id != 0)
             if (const int idx = structureIndexById(id); idx >= 0)
                 destroyStructureAt((size_t)idx);
-    // CHEAT ("Free instant build", Synced - the server's value rules): skip the blueprint phase. THE BASE is always
-    // built at once and free: it starts the base, and nothing else can be built before it (baseFit).
+    // The Base is always built at once; so is everything under "Free instant build".
     const int index = spawnStructure(m_nextStructureId++, type, pos, rot, team,
         /*built*/ m_settings.cheatInstantBuild || type == EStructureType::Base);
     if (index >= 0 && type == EStructureType::Base && !m_frame[index].state->blueprint)
-        stockBase(m_frame[index]); // (instant build: no blueprint phase to end)
+        stockBase(m_frame[index]);
     if (index >= 0 && onStructurePlaced)
         onStructurePlaced(index);
 }
@@ -524,9 +495,7 @@ void StructureSystem::insertCells(const Ref& s)
             entry.id = id;
             return;
         }
-        // Sharing is only ever a crossing's middle over a cable or over another crossing's end
-        // (cellsFree enforced it). Whichever arrives
-        // second, the CROSSING is the primary occupant and the cable rides underId.
+        // Shared cells are a crossing over a cable or over another crossing's end. The crossing is the primary occupant.
         if (isCrossingType(s.type))
         {
             entry.underId = entry.id;
@@ -548,7 +517,7 @@ void StructureSystem::eraseCells(const Ref& s)
         CellEntry& entry = it->second;
         if (entry.id == id)
         {
-            if (entry.underId != 0) // the under-cable becomes the primary occupant again
+            if (entry.underId != 0)
             {
                 entry.id = entry.underId;
                 entry.underId = 0;
@@ -566,8 +535,7 @@ int StructureSystem::cableSegmentAt(int cx, int cz, bool builtOnly) const
     const auto it = m_cells.find(cellKey(cx, cz));
     if (it == m_cells.end())
         return -1;
-    // The under-cable stands in when a crossing bridges the cell - which is also what keeps a
-    // crossing from unioning with the cable passing under it (the crossing itself is not a cable).
+    // The under-cable stands in when a crossing bridges the cell, so a crossing never unions with the cable below it.
     for (const uint32 id : { it->second.id, it->second.underId })
     {
         if (id == 0)
@@ -621,7 +589,7 @@ StructureSystem::CrossingPlan StructureSystem::planCrossing(EStructureType type,
             return;
         const auto it = m_cells.find(cellKey(cx, cz));
         if (it == m_cells.end())
-            return; // empty cell
+            return;
         const CellEntry& entry = it->second;
         const int occIdx = structureIndexById(entry.id);
         if (occIdx < 0 || entry.underId != 0)
@@ -629,13 +597,12 @@ StructureSystem::CrossingPlan StructureSystem::planCrossing(EStructureType type,
             blocked = true; // a stale id, or a cell that already bridges something
             return;
         }
-        if (cellIdx == 1) // the MIDDLE bridges one plain cable or another crossing's END
+        if (cellIdx == 1)
         {
             blocked = !isBridgeable(occIdx, cx, cz);
             return;
         }
-        // An END: only this crossing's OWN medium as a plain cable, own team - that segment is
-        // redundant under the end and gets replaced. Anything else blocks.
+        // An end: only this crossing's own medium, of its own team, is replaced.
         if (cableMediumOf(m_frame[occIdx].type) == medium && m_frame[occIdx].state->team == team)
             plan.replace[replaceCount++] = entry.id;
         else

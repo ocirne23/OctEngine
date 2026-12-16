@@ -4,7 +4,7 @@ Free workers that take a bow or a staff while enemies are near: the alarm, how a
 the stand-down, the Watch post (the walkable stone tower) and the Mage tower (fireballs).
 
 **Code:** `Code/Game/Private/Carriers.cpp` (`armsGuards`, `guardWanted`, `guardPost`, `tickArrowHits`, the `Walker_Guard*` states),
-`Npc.cpp` (`drawBeams`, `fireMageFireball`), `Structures.ixx`. Prefabs `armory.pre`, `guard.pre`, `watchPost.pre`, `magetower.pre`, `mage.pre`,
+`Code/Game/Private/Npc.cpp` (`drawBeams`, `fireMageFireball`), `Code/Game/Private/Structures.ixx`. Prefabs `armory.pre`, `guard.pre`, `watchPost.pre`, `magetower.pre`, `mage.pre`,
 `mageFireball.pre`, `arrow.pre`. Tweaks: "Game/Armory".
 
 **See also:** [Carriers.md](Carriers.md) (the walker, the road), [Economy.md](Economy.md) (defence before the harvest),

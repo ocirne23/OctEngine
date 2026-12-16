@@ -10,18 +10,8 @@ import :Sampler;
 import :Layout;
 import :PushBlock;
 
-// THE SNOW SITE MAP (Snow.md): per texel, straight down from the sky against THIS frame's TLAS (snow_site.cs.glsl) - the top
-// SOLID surface's world Y and the share of the snow the foliage above it lets through (the tree cards alpha-tested, so a
-// crown shelters its own outline, not its card's square). The snow rays cull RT_CULL_SNOW: no movers (a passing unit is no
-// roof) and no bark. A world-snapped TOROIDAL window of SNOW_SITE_RES^2 texels of SNOW_SITE_TEXEL around the scene focus,
-// on a fixed tick: only the texels that scrolled in since the last tick and one row slice in SNOW_SITE_SLICES are traced
-// (the whole window on the first tick or after a jump). Two images, R32F + RG8 (6 MB), made once and OWNED by the
-// TextureManager (adoptImage): every reader samples them through the bindless array, so they sit in
-// SHADER_READ_ONLY_OPTIMAL between the ticks (GENERAL only for the trace). A third, the CLASS (R8UI, 1 MB, ours, always
-// GENERAL: compute only): what the top is (the terrain, an object, a rock) and the INVALIDATION bits - recordInvalidate
-// marks a rectangle STALE (the caps over it go at once) and RETRACE (its texels are traced on the next tick that sees
-// them, not only on their row's slice).
-// The trace pipeline is built at the first activation (it needs ray queries); the invalidation's with the images.
+// Snow site map: per texel, the top solid surface and the foliage shelter above it, traced against this frame's TLAS.
+// Rules: SnowShelter.md. The trace pipeline is built at the first activation (ray queries).
 export class SnowSitePipeline final
 {
 public:
@@ -45,8 +35,7 @@ public:
     // wanted: the snow is on and RT is on. realDeltaSec: the wall clock (the shelters move with the world, not the sim).
     Tick advance(bool wanted, float realDeltaSec, const glm::vec3& focus);
 
-    // Once (initSharedBuffers): cleared to open sky, in SHADER_READ_ONLY_OPTIMAL, adopted into the bindless array; the class
-    // image and the invalidation's pipeline.
+    // Once (initSharedBuffers): also creates the class image and the invalidation's pipeline.
     void createImages();
     uint16 topTexture() const { return m_topTex; }
     uint16 passTexture() const { return m_passTex; }
@@ -88,8 +77,7 @@ public:
         vk::Buffer materials;
         vk::Buffer ubo;          // that slot's frame UBO (the frustum)
     };
-    // Into the primary after the TLAS build's barrier, on a tracing tick only: to GENERAL, the trace, back to read-only.
-    // Commits the tick's window (the next ticks scroll from it).
+    // Into the primary after the TLAS build's barrier, on a tracing tick only. Commits the tick's window.
     void record(vk::CommandBuffer cmd, uint32 frameIdx, const Tick& tick, const RecordParams& params);
 
 private:

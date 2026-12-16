@@ -6,18 +6,12 @@ import RendererVK;
 import Settings;
 import :Effect;
 
-// Runtime particle/decal manager (Globals::particleSystem). Owns effect instances (each holding one
-// renderer emitter slot per emitter in its desc), the .pfx/texture caches, and the aging decal pool.
-// update() runs once per frame on the main thread (after the entity update, before present) and is
-// the only place renderer emitter state is written; ParticleEffect::setTransform/setVelocity only
-// store into the instance's own slot, so they are safe to call from the parallel entity update pass
-// (one writer per instance). create/destroy/burst/spawnDecal are main-thread (serial script prepass,
-// component spawn/destroy, or app code).
+// Runtime particle/decal manager (Globals::particleSystem). update() is the only place renderer emitter state is written.
+// create/destroy/burst/spawnDecal are main thread only.
 
 export class ParticleSystem;
 
-// RAII handle to a spawned effect instance (all its emitters). Move-only, like PhysicsBody/RenderNode;
-// destroying it retires the instance's live particles over the next frames.
+// RAII handle to an effect instance (all its emitters). Destroying it retires the live particles over the next frames.
 export class ParticleEffect final
 {
 public:
@@ -30,7 +24,7 @@ public:
     bool isValid() const { return m_id != 0; }
     void destroy();
 
-    // Safe from the parallel entity update (writes only this instance's slot).
+    // Safe from the parallel entity pass (writes only this instance's slot).
     void setTransform(const glm::vec3& pos, const glm::quat& rot);
     void setVelocity(const glm::vec3& velocity);
 
@@ -48,41 +42,29 @@ export class ParticleSystem final
 {
 public:
     void initialize() {}
-    // Advances rate accumulators/bursts into renderer spawn requests, re-uploads emitter GPU state,
-    // ages + submits decals. Call once per frame from the main loop, after world.update.
+    // Once per frame on the main thread, after world.update.
     void update(Renderer& renderer, float deltaSec);
 
-    // Cached .pfx load (path relative to Assets/); nullptr + log on failure.
+    // Cached .pfx load (path relative to Assets/); nullptr on failure.
     const ParticleEffectDesc* getEffectDesc(const oc::string& path);
     void invalidateEffect(const oc::string& path); // next getEffectDesc reloads from disk
 
-    // Instantiates an effect (by cached .pfx path or an in-code desc, which is copied).
+    // By cached .pfx path or an in-code desc (copied).
     ParticleEffect createEffect(const oc::string& pfxPath, const glm::vec3& pos = glm::vec3(0.0f), const glm::quat& rot = glm::quat(1, 0, 0, 0));
     ParticleEffect createEffect(const ParticleEffectDesc& desc, const glm::vec3& pos = glm::vec3(0.0f), const glm::quat& rot = glm::quat(1, 0, 0, 0));
 
-    // A PARTICLE STREAM: one .pfx look (its FIRST emitter) drawn along ANY NUMBER of lines, on a few emitter slots.
-    // Call it every frame, for every line that flows (main thread, before update): particles spawn at `from`, fly to
-    // `to` at the emitter's Speed and end there, `particlesPerSec` of them. A renderer emitter slot holds ONE place a
-    // frame and there are MAX_PARTICLE_EMITTERS (256) for everything, so a slot per line does not scale. A stream
-    // holds StreamSlots slots and MOVES them: each frame it serves the next StreamSlots lines of the frame's list
-    // with what they are due since their last turn. A particle keeps its own position, velocity and life, so it
-    // does not notice that its emitter slot is at another line a frame later. The slots are made at the first call
-    // and released after ~10 s without one. The .pfx: `Rate 0`, no `Offset` / `Direction`; `Life` is set per line.
+    // Stream: the FIRST emitter's look along any number of lines. Call every frame for every line that flows (main thread,
+    // before update). Particles spawn at `from` and fly to `to`. See CONTEXT.md (Streams).
     void emitStream(const oc::string& pfxPath, const glm::vec3& from, const glm::vec3& to, float particlesPerSec);
 
-    // PUFFS: one-shot bursts of one .pfx look (its FIRST emitter's `Burst` count) at points that ANY THREAD names -
-    // with a HARD CAP, so a crowd of thousands cannot flood the pool. createPuffStream: main thread, once per look;
-    // the id is stable (MaxPuffStreams looks; UINT32_MAX = none left). emitPuff: lock-free, from the parallel entity
-    // pass too - the first MaxPuffRequests of a frame are kept, the rest are dropped. update then takes the ones
-    // within PuffRange of the camera and draws at most PuffSlots of them, spread evenly over the kept list (so one
-    // corner of a crowd does not take every slot). It moves PuffSlots emitter slots from point to point, as a stream.
+    // Puffs: one-shot bursts of the FIRST emitter's Burst count. createPuffStream: main thread, once per look
+    // (UINT32_MAX when none left). emitPuff: lock-free, any thread; the frame's first MaxPuffRequests are kept.
+    // See CONTEXT.md (Puffs).
     uint32 createPuffStream(const oc::string& pfxPath);
     void emitPuff(uint32 stream, const glm::vec3& pos);
 
-    // Projects a decal onto a surface (pos = hit point, normal = surface normal). Fire-and-forget:
-    // it ages out per desc.lifetime (0 = persistent); the returned id can removeDecal early (fades
-    // out over desc.fadeOutTime). The pool caps at MAX_DECALS; the oldest non-persistent decal is
-    // evicted when full. Returns 0 when the spawn was dropped.
+    // Projects a decal (pos = hit point, normal = surface normal). Ages out per desc.lifetime (0 = persistent).
+    // The oldest non-persistent decal is evicted at MAX_DECALS. Returns 0 when the spawn was dropped.
     uint32 spawnDecal(const DecalDesc& desc, const glm::vec3& pos, const glm::vec3& normal);
     void removeDecal(uint32 id);
     void clearDecals();
@@ -157,11 +139,8 @@ private:
     void destroyEffect(uint64 id);
     uint16 getTexture(const oc::string& path, bool sRGB);
 
-    // Parallel entity spawning: effect create/destroy (and the spawn-time setEmitting resolve) run
-    // concurrently from spawn jobs - m_effects growth/erase and the caches serialize here. Held only
-    // for short map/vector work: the .pfx load, texture loads and renderer slot creation all run
-    // OUTSIDE it (no nesting, so a plain mutex). The pass-safe setters (setTransform/setVelocity)
-    // stay lock-free - no create/destroy overlaps the parallel entity pass.
+    // Serializes m_effects and the caches under parallel spawn jobs. Held for short map work only: .pfx loads, texture
+    // loads and slot creation run outside it. setTransform / setVelocity stay lock-free.
     std::mutex m_effectMutex;
     oc::vector<EffectInstance> m_effects;
     oc::vector<DecalInstance> m_decals;
@@ -170,16 +149,11 @@ private:
     uint64 m_nextEffectId = 1;
     uint32 m_nextDecalId = 1;
     uint32 m_rngState = 0x12345678;
-    // The camera of the last update: its vertical speed sets the precipitation inflow through the box top, and a jump
-    // larger than half a box re-seeds the camera-following volumes.
     glm::vec3 m_prevCameraPos{ 0.0f };
     bool m_hasPrevCamera = false;
 
-    // The BUILT-IN ambient effects, each one camera-following volume .pfx instance created/destroyed in
-    // update() by its "Particles/<Name>" toggle, with the "<Name> count / size / alpha" multipliers
-    // applied on top of the .pfx (the emitter table is re-uploaded per frame, so they are live).
-    // Rain and snow also follow THE WEATHER at the camera (Renderer::getWeatherAtCamera): the volume is there while
-    // it falls, its count x how hard; the toggle forces it on at full count.
+    // Built-in ambient volumes, toggled by "Particles/<Name>". Rain and snow also follow the weather at the camera
+    // (Renderer::getWeatherAtCamera). See WeatherVolumes.md.
     struct BuiltinEffect
     {
         const ParticleBuiltinSettings& settings; // Globals::settings.particleSystem
@@ -194,10 +168,8 @@ private:
         { Globals::settings.particleSystem.dust, "Effects/dust.pfx" },
         { Globals::settings.particleSystem.underwater, "Effects/underwater.pfx" },
     };
-    // "Particles/Ocean spray": one Effects/ocean_spray.pfx instance (no CPU spawns) whose emitter slot the
-    // renderer's ocean spray producer spawns into over the particle GPU spawn path.
+    // GPU-spawned producers: the renderer spawns into these instances' first emitter slots (no CPU spawns).
     ParticleEffect m_oceanSprayEffect;
-    // "Particles/River mist": the same for the renderer's river mist producer (rapids and falls; world scale).
     ParticleEffect m_riverMistEffect;
 };
 

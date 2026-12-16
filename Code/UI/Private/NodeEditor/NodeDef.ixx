@@ -10,8 +10,7 @@ export const char INDENT_DOWN = '\x02';
 export const char HOIST = '\x03';
 export const char ENUM_TOKEN = '\x04';
 
-// Data carried on a pin / connection. Exec is control flow; the rest are value types.
-// Wildcard is an unresolved generic pin that adopts the concrete type it gets connected to.
+// Pin data types. Exec is control flow; Wildcard adopts the type of whatever it connects to.
 export enum EDataType : uint8
 {
     Exec,
@@ -63,19 +62,13 @@ export struct PinDef
     EMutableType mutability = EMutableType::Readable; // read/write capability; restricts what may connect here
 };
 
-// A node type the editor can instantiate. `emit` is a C++ template:
-//   $k  -> expression for input pin k (the connected output's expression, else its default literal)
-//   #k  -> the statement block produced by following exec output pin k
-//   ?k  {...} -> conditional block: emit the contents if input pin k is connected, else skip it
-//   @   -> replaced with unique node idx
-// Data nodes (isExec == false) have no exec pins and `emit` is a single value expression for output 0.
-// An exec node that also produces a value (e.g. Conditional) puts that value expression on the data output
-// pin's `expr` (PinDef::expr), since `emit` on an exec node is a statement, not an expression.
+// A node type the editor can instantiate. `emit` template: $k input k, #k exec output k's block, ?k{...} block if
+// input k is connected, @ unique node idx. Data nodes (isExec false) emit a single value expression.
 export struct NodeDef
 {
     oc::string          typeId;       // stable id stored in the file (no spaces)
-    oc::string          displayName;  // shown on the node + palette
-    oc::string          category;     // palette grouping
+    oc::string          displayName;
+    oc::string          category;
     bool                 isExec = false;
     oc::vector<PinDef>  inputs;
     oc::vector<PinDef>  outputs;
@@ -103,34 +96,22 @@ export uint32 dataTypeColor(EDataType type)
     return rgb(200, 200, 200);
 }
 
-// The Script Data node is special: user-defined members instead of static pins (see nodeRegistry / codegen).
+// True for the Script Data node, whose output pins are user-defined members.
 export bool isScriptDataType(oc::string_view typeId) { return typeId == "ScriptData"; }
 
-// The Label node is a resizable comment box (a group). It has no pins and emits no code â€” it only organizes
-// and documents the graph, and drags any nodes inside it along when moved.
+// True for the Label node: a resizable comment box (group) with no pins and no code.
 export bool isLabelType(oc::string_view typeId) { return typeId == "Label"; }
 
-// The Reroute node is a draggable waypoint on a link: one input + one output pin of the carried type, drawn
-// as a small dot. It emits no code â€” codegen passes straight through it (see realSourceOfInput). Created by
-// double-clicking a link, not from the palette.
+// True for the Reroute node: a draggable waypoint on a link. It emits no code; codegen passes through it.
 export bool isRerouteType(oc::string_view typeId) { return typeId == "Reroute"; }
 
-// The On Event node is special like Script Data: user-defined named entries instead of static pins, each one
-// a plain Exec output. Multiple On Event nodes stay in sync (same entry set); codegen dispatches a fired
-// event name to the matching entry's exec chain (see Scene::generateCpp / applyEventEdit).
+// True for the On Event node: its exec output pins are user-named entries.
 export bool isEventEntryType(oc::string_view typeId) { return typeId == "OnEvent"; }
 
-// The Trigger Audio node is special like On Event, but with dynamic exec INPUT pins: one per Sound alias
-// of the target entity's AudioComponent (synced from the selected entity by the UI, serialized as
-// //@audioentry lines). Flow entering an alias pin plays that sound; codegen picks the alias from the
-// entered pin (see emitExecChain's enteredPin).
+// True for the Trigger Audio node: its exec input pins are the entity's sound aliases (//@audioentry lines).
 export bool isTriggerAudioType(oc::string_view typeId) { return typeId == "TriggerAudio"; }
 
-// Function boundary + call nodes. A .scr can define multiple named functions; each is a (Function Input,
-// Function Output) pair sharing a function name. Function Input holds a fixed Exec output plus user-defined
-// typed OUTPUT pins (the parameters); Function Output holds a fixed Exec input plus user-defined typed INPUT
-// pins (the return values). A Function Call node (created by importing a function, hidden from the palette)
-// mirrors that signature and, at codegen, expands to a real C++ function call. See Scene::generateCpp.
+// Function nodes. A (Function Input, Function Output) pair shares a function name; a Function Call mirrors its signature.
 export bool isFunctionInputType(oc::string_view typeId)  { return typeId == "FunctionInput"; }
 export bool isFunctionOutputType(oc::string_view typeId) { return typeId == "FunctionOutput"; }
 export bool isFunctionCallType(oc::string_view typeId)   { return typeId == "FunctionCall"; }
@@ -162,14 +143,9 @@ export EDataType dataTypeFromToken(oc::string_view token)
     return EDataType::Float;
 }
 
-// Value types a Script Data member (persistent per-instance struct field) may have. Deliberately excluded:
-// String (an oc::string can't live in the POD block that crosses the script ABI) and the raw handle types
-// Entity / Pointer - a component/entity handle persisted across frames would dangle once its target is
-// destroyed, so handles must be re-fetched each frame (see entityGetForceComponent), never stored.
+// Script Data member types: POD only. No String, and no Entity/Pointer handles (they would dangle).
 export inline constexpr EDataType memberTypes[] = { EDataType::Int, EDataType::Float, EDataType::Bool, EDataType::Vec3 };
 
-// Enforce that exclusion so a handle can never be persisted: adding Entity/Pointer (or Exec/String) to
-// memberTypes above would let a graph stash a pointer that outlives its target, and fails this build instead.
 constexpr bool memberTypesAreStorablePod()
 {
     for (EDataType t : memberTypes)
@@ -213,8 +189,7 @@ export EDataType memberTypeFromToken(oc::string_view token)
     return EDataType::Float;
 }
 
-// C++ literal used for an unconnected data input of the given type. A String's default is RAW text (no
-// quotes) â€” codegen wraps it into a literal (see emitDataExpr) â€” so its default here is the empty string.
+// C++ literal for an unconnected data input of the given type. A String default is raw text, wrapped at codegen.
 export oc::string defaultValueForType(EDataType type)
 {
     switch (type)
@@ -243,17 +218,13 @@ static bool iequals(oc::string_view a, oc::string_view b)
     return true;
 }
 
-// "default" is a sentinel literal accepted in any inline default box, regardless of the pin's type: it
-// means "use this pin's/type's engine default" and stays valid across a wildcard pin's type changing (see
-// resolveNodeTypes) since it is resolved to a concrete literal only at codegen time (see emitDataExpr).
+// "default" is accepted in any inline default box, whatever the pin's type. It resolves only at codegen.
 export bool isDefaultToken(const oc::string& text)
 {
     return iequals(text, "default");
 }
 
-// Canonical C++ float literal for a value (e.g. 5.0f -> "5.0f"). to_chars omits the decimal point for whole
-// numbers (e.g. "5"), but a bare digit-sequence plus an 'f' suffix isn't a valid C++ floating literal
-// (needs a '.' or exponent), so one is added when missing.
+// Canonical C++ float literal (5.0f -> "5.0f"). Adds ".0" when to_chars omits the decimal point.
 export oc::string formatFloatLiteral(float value)
 {
     char buf[32];
@@ -264,8 +235,7 @@ export oc::string formatFloatLiteral(float value)
     return formatted + "f";
 }
 
-// Parses one float literal token (an optional trailing f/F suffix, otherwise whatever std::from_chars
-// accepts). Used both for a plain Float pin and for each component of a Vec3 pin's literal.
+// Parses one float token with an optional f/F suffix (Float pins, and each Vec3 component).
 export bool parseFloatToken(oc::string_view text, float& outValue)
 {
     if (!text.empty() && (text.back() == 'f' || text.back() == 'F'))
@@ -276,8 +246,7 @@ export bool parseFloatToken(oc::string_view text, float& outValue)
     return result.ec == std::errc() && result.ptr == text.data() + text.size();
 }
 
-// Extracts the x/y/z components out of a Vec3 pin's default text ("glm::vec3{ x, y, z }") for the inline
-// X/Y/Z boxes. Tolerant of the "default" sentinel and anything else that doesn't parse â€” falls back to 0.
+// Reads x/y/z from a Vec3 default ("glm::vec3{ x, y, z }"). Anything unparseable falls back to 0.
 export oc::array<float, 3> parseVec3Literal(const oc::string& text)
 {
     oc::array<float, 3> v{ 0.0f, 0.0f, 0.0f };
@@ -305,9 +274,7 @@ export oc::string formatVec3Literal(const oc::array<float, 3>& v)
     return "glm::vec3{ " + formatFloatLiteral(v[0]) + ", " + formatFloatLiteral(v[1]) + ", " + formatFloatLiteral(v[2]) + " }";
 }
 
-// Validates and reformats text typed into an inline default box into a canonical literal for `type`
-// (e.g. "3" -> "3.0f", "TRUE" -> "true"). Returns nullopt if the text isn't a valid literal for that type,
-// so the caller can reject the edit instead of committing something that breaks codegen.
+// Canonical literal for text typed into an inline default box (e.g. "3" -> "3.0f"). nullopt if invalid for the type.
 export oc::optional<oc::string> formatLiteral(EDataType type, const oc::string& text)
 {
     if (isDefaultToken(text))
@@ -351,12 +318,8 @@ export const oc::vector<NodeDef>& nodeRegistry()
     oc::vector<NodeDef> r;
 
     // ---- organization ----
-    // Comment/label box (isLabelType): a movable, resizable group with an editable caption. Pure annotation,
-    // no pins, no generated code â€” nodes dragged inside it move with it.
     r.push_back({ "Label", "Label", "Debug", false, {}, {}, "" });
 
-    // Reroute waypoint (isRerouteType): pins are added dynamically to match the link it's placed on; created
-    // by double-clicking a link, so it's hidden from the palette.
     r.push_back({ "Reroute", "Reroute", "", false, {}, {}, "" });
 
     // ---- events / control flow ----
@@ -372,15 +335,10 @@ export const oc::vector<NodeDef>& nodeRegistry()
         {}, { { "", D::Exec, "" } },
         "#0" });
 
-    // On Event is special-cased (isEventEntryType): its exec output pins are user-defined named entries,
-    // added/removed/renamed through the editor and fired at runtime by name (ScriptComponent::fireEvent).
     r.push_back({ "OnEvent", "On Event", "Events", true, {}, {}, "" });
 
-    // On Physics Event: a fixed entry point (like OnSpawn/Update, not a named-entry node like On Event) for
-    // this entity's PhysicsComponent contact/sensor begin/end events (dispatchPhysicsContactEvents /
-    // ScriptComponent::firePhysicsEvent). ContactId feeds Get Contact Point for the world-space hit position,
-    // valid only until the next physics step. Pin names ("physOther" etc) must match the parameter names
-    // Scene::generateCpp gives the generated OnPhysicsEvent function.
+    // Pin names must match the parameter names Scene::generateCpp gives OnPhysicsEvent. ContactId is valid
+    // only until the next physics step.
     r.push_back({ "OnPhysicsEvent", "On Physics Event", "Events", true,
         {},
         { { "", D::Exec, "" },
@@ -431,20 +389,12 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { "int", "float", "bool" }});
 
     // ---- functions ----
-    // Function boundary nodes (special-cased in codegen). Function Input is the entry: a fixed Exec output
-    // (pin 0) plus user-added typed parameter outputs. Function Output is the exit: a fixed Exec input (pin 0)
-    // plus user-added typed return inputs. Both carry a function name so one .scr can hold several functions.
     r.push_back({ "FunctionInput",  "Function Input",  "Functions", true, {}, { { "", D::Exec, "" } }, "" });
     r.push_back({ "FunctionOutput", "Function Output", "Functions", true, { { "", D::Exec, "" } }, {}, "" });
 
-    // Function Call: created by importing a function (hidden from the palette, like Reroute). Its pins are
-    // rebuilt from the referenced function's signature; codegen turns it into a C++ call.
     r.push_back({ "FunctionCall", "Function Call", "Functions", true, {}, {}, "" });
 
     // ---- variables ----
-    // Script Data is special-cased everywhere (isScriptDataType): its output pins are user-defined members
-    // edited in the node, and codegen turns them into a persistent `struct ScriptData`. It carries no static
-    // pins here â€” the members are added through the editor and serialized as //@member lines.
     r.push_back({ "ScriptData", "Script Data", "Variables", false, {}, {}, "" });
 
     r.push_back({ "Float", "Var Float", "Variables", false,
@@ -518,7 +468,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "key", D::String, "Space" } }, { { "down", D::Bool, "" } },
         "(ctx->isKeyDown($0) != 0)" });
 
-    // ---- camera (the active render camera, snapshotted once a frame onto ScriptContext) ----
+    // ---- camera ----
     r.push_back({ "GetCamera", "Get Camera", "Rendering", false,
         {},
         { { "Position",  D::Vec3,  "", 0, "ctx->cameraPosition" },
@@ -530,7 +480,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         }, "" });
 
     // ---- math ----
-    // -- mutable math nodes -- 
     r.push_back({ "Set", "Set", "Math", true,
         { { "", D::Exec, "" }, { "a", D::Wildcard, "0.0f", 1, "", EMutableType::ReadWritable}, {"b", D::Wildcard, "0.0f", 1}},
         { { "", D::Exec, "" } },
@@ -556,7 +505,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "", D::Exec, "" } },
         "$1 /= $2;\n#0" });
 
-	// -- immutable math nodes --
     r.push_back({ "Add", "Add", "Math", false,
         { { "a", D::Wildcard, "0.0f", 1 }, { "b", D::Wildcard, "0.0f", 1 } }, { { "res", D::Wildcard, "", 1 } },
         "($0 + $1)" });
@@ -597,8 +545,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "x", D::Float, "", 0, "v@.x" }, { "y", D::Float, "", 0, "v@.y" }, { "z", D::Float, "", 0, "v@.z" } },
         oc::string("glm::vec3 v@ = $0;\n") + HOIST + "v@"});
 
-    // Dot/Normalize are wildcarded (Vec3 or Quat â€” glm::dot/normalize support both); Cross stays Vec3-only
-    // (undefined for quaternions).
+    // Cross is Vec3 only (undefined for quaternions).
     r.push_back({ "DotVec3", "Dot", "Math", false,
         { { "a", D::Wildcard, "glm::vec3{ 0.0f, 0.0f, 0.0f }", 1 }, { "b", D::Wildcard, "glm::vec3{ 0.0f, 0.0f, 0.0f }", 1 } },
         { { "res", D::Float, "" } },
@@ -647,7 +594,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "a", D::Quat, "" }, { "b", D::Quat, "" }, { "t", D::Float, "0.5f" } }, { { "res", D::Quat, "" } },
         "glm::slerp($0, $1, $2)" });
 
-    // ---- generic math (wildcard: works with Float/Int/Vec3, whatever the connected type resolves to) ----
+    // ---- generic math ----
     r.push_back({ "Min", "Min", "Math", false,
         { { "a", D::Wildcard, "0.0f", 1 }, { "b", D::Wildcard, "0.0f", 1 } }, { { "res", D::Wildcard, "", 1 } },
         "glm::min($0, $1)" });
@@ -678,10 +625,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "x", D::Wildcard, "0.0f", 1 } }, { { "res", D::Wildcard, "", 1 } },
         "glm::round($0)" });
 
-    // ---- entity (defaults to the script's owning entity, `self`, but any node reachable through an Entity
-    // pin can be targeted instead) ----
-    // Position/Scale/Rotation read straight off the Entity mirror ($0->pos/scale/rot) instead of going
-    // through the ABI; Rotation/Forward/Right/Up derive from $0->rot with glm:: helpers (see ScriptAPI.h).
+    // ---- entity ----
     r.push_back({ "GetEntity", "Get Entity", "Entity", false,
         { { "Entity", D::Entity, "self" } },
         { { "Position",  D::Vec3,   "", 0, "$0->pos" },
@@ -696,12 +640,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
             { "Bounds R",  D::Float,  "", 0, "ctx->entityGetBoundsRadius($0)" } },
         "" });
 
-    // ---- force component (all via ABI thunks, so they work in a sandboxed script DLL) ----
-    // Get Force Component: resolves the entity's ForceComponent ONCE in the if-condition and branches on it -
-    // true runs when the entity has one (the Component handle is bound and in scope on that chain), break
-    // continues past the if whether or not it was present (like the If node, no else). The handle is a single
-    // lookup shared by every Get/Set Force that reads it, and it is out of scope on the break chain, so it can
-    // only be used where the component is known to exist. Feed the Component pin into Get/Set Force.
+    // ---- force component ----
     r.push_back({ "GetForceComponent", "Get Force Component", "Force", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" } },
         { { "true", D::Exec, "" }, { "break", D::Exec, "" },
@@ -709,10 +648,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "if (void* forceComp@ = ctx->entityGetForceComponent($1))\n{\n"
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n#1" });
 
-    // Get Force: reads the live field values off the Component handle (from Get Force Component). Valid is true
-    // when the handle is non-null (the entity has a ForceComponent); the getters return type defaults for null.
-    // Output/Reach/Focus/Distribution/Width/Team are the authored values; Applied Force/Pressure are the
-    // ~2-frame-old GPU readbacks; Local Direction/Offset are the emitter's entity-space placement.
     r.push_back({ "GetForce", "Get Force", "Force", false,
         { { "Component", D::Pointer, "nullptr" } },
         { { "Valid",         D::Bool,  "", 0, "($0 != nullptr)" },
@@ -729,10 +664,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
             { "Centered",      D::Bool,  "", 0, "(ctx->forceGetCentered($0) != 0)" } },
         "" });
 
-    // Set Force: writes only the fields you actually connect (?k conditional blocks, like Set Entity), through
-    // the Component handle. Output/Reach/Focus/Distribution/Width/Team hit the live emitter; Local Direction/
-    // Offset write the component fields that reposition the emitter relative to the entity next update. A null
-    // handle no-ops. Team clamps a negative to 0; Local Direction is re-normalized host-side.
     r.push_back({ "SetForce", "Set Force", "Force", true,
         { { "", D::Exec, "" },
             { "Component",    D::Pointer, "nullptr" },
@@ -750,10 +681,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "?5{ctx->forceSetDistribution($1, $5);\n}?6{ctx->forceSetWidth($1, $6);\n}?7{ctx->forceSetTeam($1, $7);\n}"
         "?8{ctx->forceSetLocalDirection($1, $8);\n}?9{ctx->forceSetLocalOffset($1, $9);\n}?10{ctx->forceSetCentered($1, $10);\n}#0" });
 
-    // ---- light component (same shape as the force nodes: resolve the handle once, then indexed get/set) ----
-    // Get Light Component: resolves the entity's LightComponent ONCE in the if-condition and branches on it -
-    // true runs when the entity has one, break continues past the if either way. Feed the Component pin into
-    // Get/Set Light; Count is the number of lights on it, the valid Index range for both.
+    // ---- light component ----
     r.push_back({ "GetLightComponent", "Get Light Component", "Light", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" } },
         { { "true", D::Exec, "" }, { "break", D::Exec, "" },
@@ -762,9 +690,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "if (void* lightComp@ = ctx->entityGetLightComponent($1))\n{\n"
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n#1" });
 
-    // Get Light: reads one light (by Index) off the Component handle. Valid is true when the handle is non-null
-    // AND the index is in range; the pins read type defaults otherwise (ocLightAt's contract). Each connected
-    // pin copies the light out and picks its field; Offset/Direction are entity-space.
     r.push_back({ "GetLight", "Get Light", "Light", false,
         { { "Component", D::Pointer, "nullptr" }, { "Index", D::Int, "0" } },
         { { "Valid",     D::Bool,  "", 0, "($1 >= 0 && $1 < ctx->lightGetCount($0))" },
@@ -774,8 +699,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
             { "Range",     D::Float, "", 0, "ocLightAt(ctx, $0, $1).range" },
             { "Offset",    D::Vec3,  "", 0, "ocLightAt(ctx, $0, $1).offset" },
             { "Direction", D::Vec3,  "", 0, "ocLightAt(ctx, $0, $1).direction" },
-            // Shape params -- each read by ONE type (Spot: Cone Angle/Edge Softness; Area: Width/Height/
-            // Rotation; Tube: Width = radius, Length); the others report the stored-but-unused value.
             { "Cone Angle",    D::Float, "", 0, "ocLightAt(ctx, $0, $1).coneAngle" },
             { "Edge Softness", D::Float, "", 0, "ocLightAt(ctx, $0, $1).edgeSoftness" },
             { "Width",         D::Float, "", 0, "ocLightAt(ctx, $0, $1).width" },
@@ -784,9 +707,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
             { "Rotation",      D::Float, "", 0, "ocLightAt(ctx, $0, $1).rotation" } },
         "" });
 
-    // Set Light: copies the light out, overwrites only the fields you actually connect (?k conditional blocks,
-    // like Set Force), and copies it back through lightSetAt -- the one write path, where the host clamps and
-    // re-normalizes. A null handle or out-of-range index no-ops on both sides of the round trip.
     r.push_back({ "SetLight", "Set Light", "Light", true,
         { { "", D::Exec, "" },
             { "Component", D::Pointer, "nullptr" },
@@ -811,8 +731,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "?12{light@.height = $12;\n}?13{light@.length = $13;\n}?14{light@.rotation = $14;\n}"
         "ctx->lightSetAt($1, $2, &light@);\n#0" });
 
-    // Set Entity: writes only the inputs you actually connect (the ?k{...} conditional blocks). Position/
-    // Scale/Rotation assign straight into the Entity mirror; Rotation converts degrees -> quat with glm::.
     r.push_back({ "SetEntity", "Set Entity", "Entity", true,
         { { "", D::Exec, "" },
             { "Entity",   D::Entity, "self" },
@@ -824,9 +742,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "?2{$1->pos = $2;\n}?3{$1->scale = $3;\n}"
         "?4{$1->rot = glm::quat(glm::radians($4));\n}?5{ctx->entitySetEnabled($1, $5);\n}#0" });
 
-    // Spawn Entity: spawns an asset/prefab at a world position immediately and returns it, so it can be used
-    // right away (e.g. AddChild it, or SetEntity its transform) in the same exec chain. Not targeted at an
-    // existing entity, so it has no Entity input.
     r.push_back({ "SpawnEntity", "Spawn Entity", "Entity", true,
         { { "", D::Exec, "" },
             { "asset",    D::String, "Entities/character.pre" },
@@ -834,7 +749,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "", D::Exec, "" }, { "Entity", D::Entity, "", 0, "spawned@" } },
         "Entity* spawned@ = ctx->spawnEntity($1, $2);\n#0" });
 
-    // Destroy Entity: queues the given entity (self by default) for removal.
     r.push_back({ "DestroyEntity", "Destroy Entity", "Entity", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" } },
         { { "", D::Exec, "" } },
@@ -850,10 +764,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "", D::Exec, "" } },
         "ctx->entitySetAnimTrigger($1, $2);\n#0" });
 
-    // ---- scene component (child hierarchy) ----
-    // Get Scene Component: resolves the entity's SceneComponent ONCE in the if-condition and branches on it
-    // (same shape as Get Force Component). The Component handle is a single lookup shared by every child
-    // read/write below, in scope only on the true chain. Feed the Component pin into the child nodes.
+    // ---- scene component ----
     r.push_back({ "GetSceneComponent", "Get Scene Component", "Entity", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" } },
         { { "true", D::Exec, "" }, { "break", D::Exec, "" },
@@ -861,9 +772,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "if (void* sceneComp@ = ctx->entityGetSceneComponent($1))\n{\n"
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n#1" });
 
-    // Get Child Entity: looks up a direct child by name on the given SceneComponent (from Get Scene Component)
-    // and branches on whether it exists; the found child is exposed as an Entity output only valid on the
-    // Found branch (see the emitted `child@` local).
     r.push_back({ "GetChildEntity", "Get Child Entity", "Entity", true,
         { { "", D::Exec, "" }, { "Component", D::Pointer, "nullptr" }, { "Name", D::String, "" } },
         { { "Found", D::Exec, "" }, { "Not Found", D::Exec, "" }, { "Child", D::Entity, "", 0, "child@" } },
@@ -871,29 +779,22 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "if (child@)\n{\n" + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n"
         "else\n{\n" + oc::string(1, INDENT_UP) + "#1" + oc::string(1, INDENT_DOWN) + "}\n" });
 
-    // Add Child: reparents Child under the SceneComponent's owner entity (the parent). Component from Get
-    // Scene Component; Child self by default -- connect a real value before using.
     r.push_back({ "AddChild", "Add Child", "Entity", true,
         { { "", D::Exec, "" }, { "Component", D::Pointer, "nullptr" }, { "Child", D::Entity, "self" } },
         { { "", D::Exec, "" } },
         "ctx->sceneAddChild($1, $2);\n#0" });
 
-    // Remove Child: detaches Child from the SceneComponent's owner, making it a root entity (no-op if Child
-    // isn't parented there).
     r.push_back({ "RemoveChild", "Remove Child", "Entity", true,
         { { "", D::Exec, "" }, { "Component", D::Pointer, "nullptr" }, { "Child", D::Entity, "self" } },
         { { "", D::Exec, "" } },
         "ctx->sceneRemoveChild($1, $2);\n#0" });
 
-    // Remove Child At Index: same as Remove Child, but looks the child up by index on the SceneComponent.
     r.push_back({ "RemoveChildIdx", "Remove Child At Index", "Entity", true,
         { { "", D::Exec, "" }, { "Component", D::Pointer, "nullptr" }, { "Index", D::Int, "0" } },
         { { "", D::Exec, "" } },
         "ctx->sceneRemoveChildAt($1, $2);\n#0" });
 
-    // ---- physics (target the entity's PhysicsComponent body; entities without one no-op / read zero) ----
-    // Get Physics Component: resolves the entity's PhysicsComponent (with a valid body) ONCE and branches on
-    // it (same shape as Get Force Component). Feed the Component pin into the physics read/write nodes.
+    // ---- physics ----
     r.push_back({ "GetPhysicsComponent", "Get Physics Component", "Physics", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" } },
         { { "true", D::Exec, "" }, { "break", D::Exec, "" },
@@ -901,8 +802,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "if (void* physComp@ = ctx->entityGetPhysicsComponent($1))\n{\n"
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n#1" });
 
-    // Get Physics: reads off the PhysicsComponent handle (from Get Physics Component). Valid is true when the
-    // handle is non-null (the entity has a body); the getters return zero for null.
     r.push_back({ "GetPhysics", "Get Physics", "Physics", false,
         { { "Component", D::Pointer, "nullptr" } },
         { { "Valid",    D::Bool,  "", 0, "($0 != nullptr)" },
@@ -921,8 +820,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "", D::Exec, "" } },
         "ctx->physicsApplyImpulse($1, $2);\n#0" });
 
-    // Teleport Body: queues an absolute pose, applied before the next physics step. The only way to move
-    // a body of any type - Set Entity moves the mesh and leaves the collider behind.
+    // Queues an absolute pose, applied before the next physics step. Set Entity leaves the collider behind.
     r.push_back({ "TeleportBody", "Teleport Body", "Physics", true,
         { { "", D::Exec, "" },
             { "Component", D::Pointer, "nullptr" },
@@ -931,7 +829,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "", D::Exec, "" } },
         "ctx->physicsTeleport($1, $2, $3);\n#0" });
 
-    // Ray Cast: closest hit against the physics world; the hit outputs are only valid on the Hit branch.
+    // Hit outputs are valid only on the Hit branch.
     r.push_back({ "RayCast", "Ray Cast", "Physics", true,
         { { "", D::Exec, "" },
             { "origin",    D::Vec3,  "glm::vec3{ 0.0f, 0.0f, 0.0f }" },
@@ -946,8 +844,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\nelse\n{\n"
         + oc::string(1, INDENT_UP) + "#1" + oc::string(1, INDENT_DOWN) + "}\n" });
 
-    // Get Contact Point: resolves an On Physics Event node's ContactId to its world-space hit position/normal
-    // (ctx->physicsContactGetPoint). Hit is false (Point/Normal stay zero) for a stale id or a sensor event.
+    // Hit is false (Point/Normal zero) for a stale ContactId or a sensor event.
     r.push_back({ "GetContactPoint", "Get Contact Point", "Physics", false,
         { { "Contact Id", D::Int, "0" } },
         { { "Hit",    D::Bool, "", 0, "contactHit@" },
@@ -967,7 +864,6 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "Parent", D::Entity, "" } },
         "$0->parent" });
 
-    // Get Child Count / Get Child At Index: read off the SceneComponent handle (from Get Scene Component).
     r.push_back({ "GetChildCount", "Get Child Count", "Entity", false,
         { { "Component", D::Pointer, "nullptr" } },
         { { "Count", D::Int, "" } },
@@ -978,17 +874,15 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "Child", D::Entity, "" } },
         "ctx->sceneGetChildAt($0, $1)" });
 
-    // ---- spatial queries (backed by the SpatialIndex) ----
+    // ---- spatial queries ----
 
-    // Get Nearest Entity: the entity with the nearest origin within Max Radius, skipping Exclude
-    // (self by default, so "the nearest OTHER entity"). Null when nothing is in range.
+    // Nearest entity origin within Max Radius, skipping Exclude. Null when none is in range.
     r.push_back({ "SpatialGetNearest", "Get Nearest Entity", "Spatial", false,
         { { "Position", D::Vec3, "self->pos" }, { "Max Radius", D::Float, "100.0f" }, { "Exclude", D::Entity, "self" } },
         { { "Entity", D::Entity, "" } },
         "ctx->spatialGetNearestEntity($0, $1, $2)" });
 
-    // For Each Entity In Radius: runs Each once per entity whose render bounds intersect the sphere
-    // (up to 64); the Entity output is only valid on the Each branch.
+    // Runs Each once per entity in the sphere (up to 64). The Entity output is valid only on Each.
     r.push_back({ "SpatialForEachInRadius", "For Each Entity In Radius", "Spatial", true,
         { { "", D::Exec, "" },
             { "Position", D::Vec3,  "self->pos" },
@@ -999,9 +893,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
             "for (int spatialIt@ = 0; spatialIt@ < spatialCount@; ++spatialIt@)\n{\n")
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n#1" });
 
-    // ---- audio (target the entity's AudioComponent; entities without one no-op) ----
-    // Get Audio Component: resolves the entity's AudioComponent ONCE and branches on it (same shape as Get
-    // Force Component). Feed the Component pin into Trigger Audio / Stop Audio to skip the per-call lookup.
+    // ---- audio ----
     r.push_back({ "GetAudioComponent", "Get Audio Component", "Audio", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" } },
         { { "true", D::Exec, "" }, { "break", D::Exec, "" },
@@ -1009,12 +901,7 @@ export const oc::vector<NodeDef>& nodeRegistry()
         "if (void* audioComp@ = ctx->entityGetAudioComponent($1))\n{\n"
         + oc::string(1, INDENT_UP) + "#0" + oc::string(1, INDENT_DOWN) + "}\n#1" });
 
-    // Trigger Audio is special-cased (isTriggerAudioType): its exec input pins are the alias entries of the
-    // target entity's AudioComponent â€” flow entering an alias pin plays that sound. Component (from Get Audio
-    // Component) is the resolved AudioComponent; Entity is still needed so a spatial sound can follow it. The
-    // Position/Volume/Pitch inputs override the sound's authored settings only when connected (a connected
-    // Position also pins the sound at that world position instead of following the entity). Codegen is
-    // emitTriggerAudioStmt.
+    // A connected Position/Volume/Pitch overrides the sound's authored setting. A connected Position pins the sound there.
     r.push_back({ "TriggerAudio", "Trigger Audio", "Audio", true,
         { { "Component", D::Pointer, "nullptr" },
             { "Entity",   D::Entity, "self" },
@@ -1024,27 +911,22 @@ export const oc::vector<NodeDef>& nodeRegistry()
         { { "", D::Exec, "" } },
         "" });
 
-    // Stop Audio: stops a playing sound by alias on the AudioComponent handle (looping sounds keep playing
-    // until stopped); an empty alias stops every sound on the component.
+    // An empty alias stops every sound on the component.
     r.push_back({ "StopAudio", "Stop Audio", "Audio", true,
         { { "", D::Exec, "" }, { "Component", D::Pointer, "nullptr" }, { "alias", D::String, "" } },
         { { "", D::Exec, "" } },
         "ctx->audioStop($1, $2);\n#0" });
 
-    // Send Event: fires a named On Event entry on every script listening for it (matched by name at runtime).
     r.push_back({ "SendEvent", "Send Event", "Events", true,
         { { "", D::Exec, "" }, { "Event", D::String, "" } },
         { { "", D::Exec, "" } },
         "ctx->sendEvent($1);\n#0" });
 
-    // Send Event to Entity: same, but delivered only to the given entity's script (self by default).
     r.push_back({ "SendEventToEntity", "Send Event to Entity", "Events", true,
         { { "", D::Exec, "" }, { "Entity", D::Entity, "self" }, { "Event", D::String, "" } },
         { { "", D::Exec, "" } },
         "ctx->sendEventToEntity($1, $2);\n#0" });
 
-    // Send Network Event: fires locally like Send Event AND across the network (server -> all clients,
-    // client -> server which relays to the other clients); in single player it degrades to Send Event.
     r.push_back({ "SendNetworkEvent", "Send Network Event", "Events", true,
         { { "", D::Exec, "" }, { "Event", D::String, "" } },
         { { "", D::Exec, "" } },
@@ -1063,4 +945,4 @@ export const NodeDef* findNodeDef(const oc::string& typeId)
     return nullptr;
 }
 
-} // namespace NodeEditor
+}

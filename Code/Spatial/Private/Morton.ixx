@@ -3,10 +3,6 @@ export module Spatial:Morton;
 import Core;
 import Core.glm;
 
-// A 21-bit-per-axis lattice of fine cells; each level quadruples the cell size. Parent = key >> 6;
-// the low 6 bits select one of the parent's 4x4x4 children.
-
-// 8 m: tried 2 m, dropped because one unit per cell left the 8-lane blocks 2 lanes full.
 #ifndef SPATIAL_FINEST_CELL_SIZE
 #define SPATIAL_FINEST_CELL_SIZE 8.0
 #endif
@@ -35,7 +31,7 @@ export namespace Morton
     inline uint64 quantizeAxis(double v)
     {
         const int64 c = int64(glm::floor(v * InvFineCellSize)) + FineOffset;
-        assert(c >= 0 && c <= FineCoordMax); // outside the +/-8389km world bound (see SPATIAL_FINEST_CELL_SIZE)
+        assert(c >= 0 && c <= FineCoordMax); // outside the +/-8389 km world bound
         return uint64(c < 0 ? 0 : (c > FineCoordMax ? FineCoordMax : c));
     }
 
@@ -44,7 +40,7 @@ export namespace Morton
         return { quantizeAxis(pos.x), quantizeAxis(pos.y), quantizeAxis(pos.z) };
     }
 
-    // encode and levelForRadius are force-inlined: updateEntry (the per-entity hot path) must not call out.
+    // Force-inlined: updateEntry must not call out.
     OC_FORCEINLINE uint64 encode(const CellCoord& c)
     {
         return oc::pdep(c.x, xMask) | oc::pdep(c.y, yMask) | oc::pdep(c.z, zMask);
@@ -76,9 +72,7 @@ export namespace Morton
         return cellMinWorld(key, level) + glm::dvec3(cellSize(level) * 0.5);
     }
 
-    // Smallest level whose cell size fits the bounding sphere (cellSize >= 2*radius), so an entity
-    // extends at most half a cell beyond its own and queries only need half-a-cell loose bounds. Through int64: AVX2 has no
-    // unsigned double -> int conversion (MSVC emits a 2^63 test and two branches). q - (q != 0) maps 0 and 1 to 0 with no branch.
+    // Smallest level whose cell size >= 2*radius.
     OC_FORCEINLINE uint32 levelForRadius(float radius)
     {
         const uint64 q = uint64(int64(glm::ceil(double(radius) * (2.0 * InvFineCellSize))));

@@ -4,10 +4,8 @@ import Core;
 import Core.Log;
 import Core.BitPathTrie;
 
-// Correctness test for Core.BitPathTrie: builds tries and checks that every inserted path is found, in every case
-// spelling, with the right key and canonical case, and that iteration reports every key once. Runs on a generated set
-// (every node kind, case exceptions, escaped bucket counts, split buckets) and on caller supplied paths (App passes the
-// Assets/ file list, --test-path-trie). Logs a size / layout / timing report per set; time it in RelWithDebInfo.
+// Correctness test for Core.BitPathTrie (App.exe --test-path-trie): every path is found in every case spelling, and
+// iteration reports every key once. Runs on a generated set and on caller paths. Time it in RelWithDebInfo.
 
 export bool runBitPathTrieTest(oc::span<const oc::string> extraPaths);
 
@@ -132,9 +130,7 @@ namespace
         return name;
     }
 
-    // Every node kind and bucket layout the trie has: shared directory prefixes, prefix keys (a.txt / a.txt.bin),
-    // inline and tail leaves, buckets up to MaxBucketKeys and past it, long entries that need escaped counts, split
-    // entries, uppercase with and without case exceptions, paths at the length limit.
+    // Covers every node kind and bucket layout, including case exceptions and paths at the length limit.
     oc::vector<oc::string> generatePaths()
     {
         Random random;

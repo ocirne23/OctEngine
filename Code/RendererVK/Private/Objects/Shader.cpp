@@ -118,8 +118,7 @@ static bool isIdentChar(char c)
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-// The frame UBO entries a text names: every u_<name> / UBO_LIVE_<name> token whose name is a registered entry
-// (g_uboEntryStates). Comments and macro bodies count too - a superset only rebuilds more.
+// The frame UBO entries a text names (comments and macro bodies count: a superset only rebuilds more).
 static void collectUboRefs(oc::string_view text, oc::vector<oc::string>& refs)
 {
     const oc::unordered_map<oc::string, uint64>& states = RendererVKLayout::g_uboEntryStates;
@@ -149,8 +148,7 @@ static void collectUboRefs(oc::string_view text, oc::vector<oc::string>& refs)
     }
 }
 
-// The declaration state of the named entries: what a shader that reads only them depends on. A name that is no entry
-// any more hashes differently from every state.
+// The declaration state of the named entries. A name that is no entry any more hashes differently.
 static uint64 uboRefsHash(const oc::vector<oc::string>& refs)
 {
     const oc::unordered_map<oc::string, uint64>& states = RendererVKLayout::g_uboEntryStates;
@@ -167,7 +165,7 @@ static uint64 uboRefsHash(const oc::vector<oc::string>& refs)
 constexpr const char* UBO_DECLARATION_HEADER = "ubo.generated.glsl";
 constexpr const char* PUSH_DECLARATION_HEADER = "push.generated.glsl";
 
-// One include the compile resolved: the SPIR-V cache re-resolves it the same way and compares.
+// One include the compile resolved (the SPIR-V cache re-resolves and compares it).
 struct ShaderIncludeDep
 {
     oc::string header;
@@ -187,7 +185,7 @@ public:
 
     const oc::vector<ShaderIncludeDep>& getDeps() const { return m_deps; }
 
-    // The UBO entries every resolved FILE names (the generated declarations are not scanned: they name everything).
+    // The UBO entries each resolved file names (the generated declarations are not scanned).
     void collectFileUboRefs(oc::vector<oc::string>& refs) const
     {
         for (size_t i = 0; i < m_deps.size(); ++i)
@@ -219,10 +217,10 @@ public:
 private:
     IncludeResult* resolve(const char* headerName, const char* includerName)
     {
-        // The frame UBO's declaration is not a file: it is generated (RendererVKLayout::g_uboDeclaration).
+        // The frame UBO's declaration is generated, not a file.
         if (std::strcmp(headerName, UBO_DECLARATION_HEADER) == 0)
             return store(headerName, includerName, headerName, oc::string(RendererVKLayout::g_uboDeclaration));
-        // The compiling pipeline's push block (PushBlock::declaration): per compile, never a file either.
+        // The compiling pipeline's push block: per compile, never a file.
         if (std::strcmp(headerName, PUSH_DECLARATION_HEADER) == 0)
         {
             assert(!m_pushDeclaration.empty() && "push.generated.glsl included, but the pipeline layout has no pushDeclaration");
@@ -237,14 +235,14 @@ private:
                 candidates.push_back(FileSystem::join(includerDir, headerName));
         }
         candidates.push_back(FileSystem::join(m_rootDir, headerName));
-        // Shaders/ is split into feature folders: a bare include name is found in any of them (names are unique).
+        // Shaders/ has feature folders: a bare include name is found in any of them.
         if (const oc::string* indexed = findInShaderTree(headerName))
             candidates.push_back(*indexed);
 
         for (const oc::string& candidate : candidates)
         {
             const oc::string resolvedPath = FileSystem::normalize(candidate);
-            // Shader compiles run at startup and on F5 (an explicit user action) - main thread.
+            // Main thread: compiles run at startup and on F5.
             oc::string content = FileSystem::readFileStr(resolvedPath, /*allowMainThread*/ true);
             if (content.empty())
                 continue;
@@ -296,8 +294,7 @@ static oc::string buildLayoutPreamble()
     def("NUM_SHADOW_CASCADES", NUM_SHADOW_CASCADES);
     def("GRASS_NEAR_SHADOW_RESOLUTION", GRASS_NEAR_SHADOW_RESOLUTION);
     def("GI_SH_STRIDE", GI_SH_STRIDE);
-    // The LIVE grid shape (the "GI" grid settings): baked so the addressing stays constant-folded;
-    // a change reloads every shader (the Renderer's listener).
+    // Baked so the addressing constant-folds: a change reloads every shader.
     const GiGridConfig& giGrid = Globals::settings.gi.grid;
     def("GI_NUM_CASCADES", giGrid.numCascades);
     def("GI_PROBE_DIM_X", giGrid.dimX());
@@ -305,8 +302,7 @@ static oc::string buildLayoutPreamble()
     def("GI_PROBE_DIM_Z", giGrid.dimZ());
     def("GI_FOCUS_Y_OFFSET", giGrid.focusOffsetY); // float literal (to_string keeps the decimal point)
     def("GI_CASCADE_BASE_SPACING", GI_CASCADE_BASE_SPACING);
-    // The irradiance volume (giGrid.volume / volumeRes, same reload path as the grid shape). GI_VOLUME is
-    // defined only while it is on: the lit shaders then read the volume instead of the probes.
+    // GI_VOLUME is defined only while the irradiance volume is on.
     def("GI_VOLUME_RES", giGrid.volumeRes);
     def("GI_MAX_CASCADES", GI_MAX_CASCADES);
     def("GI_VOLUME_SKY_TEXELS", GI_VOLUME_SKY_TEXELS);
@@ -315,11 +311,11 @@ static oc::string buildLayoutPreamble()
     def("GI_VOLUME_MAX_IMAGES", GI_VOLUME_MAX_IMAGES);
     if (giGrid.volume)
         def("GI_VOLUME", 1);
-    // The cloud toggles (g_cloudShaders, the "Sky/Clouds" bools): each implies the one before it.
+    // Each cloud toggle implies the one before it.
     if (g_cloudShaders.clouds)
     {
         def("CLOUDS", 1);
-        def("CLOUD_DEBUG_MODE", g_cloudShaders.debugMode); // the march / temporal debug views, compiled out at 0
+        def("CLOUD_DEBUG_MODE", g_cloudShaders.debugMode);
         if (g_cloudShaders.powder)
             def("CLOUD_POWDER", 1);
         if (g_cloudShaders.checkerboard)
@@ -345,8 +341,8 @@ static oc::string buildLayoutPreamble()
     def("MATERIAL_FLAG_BC5_NORMAL", MATERIAL_FLAG_BC5_NORMAL, "u");
     def("MATERIAL_FLAG_OCEAN", MATERIAL_FLAG_OCEAN, "u");
     def("MATERIAL_FLAG_BILLBOARD", MATERIAL_FLAG_BILLBOARD, "u");
-    def("TREE_CARD_BARK", TREE_CARD_BARK); // a shadow billboard's mask: where its bark share starts (tree_card.inc.glsl)
-    def("RT_MASK_SCENE", RT_MASK_SCENE, "u"); // the TLAS instance masks and the rays' cull masks
+    def("TREE_CARD_BARK", TREE_CARD_BARK);
+    def("RT_MASK_SCENE", RT_MASK_SCENE, "u");
     def("RT_MASK_TREE_CARD", RT_MASK_TREE_CARD, "u");
     def("RT_MASK_TREE_BARK", RT_MASK_TREE_BARK, "u");
     def("RT_CULL_SCENE", RT_CULL_SCENE, "u");
@@ -357,12 +353,12 @@ static oc::string buildLayoutPreamble()
     def("MATERIAL_FLAG_DISTANCE_FADE", MATERIAL_FLAG_DISTANCE_FADE, "u");
     def("MATERIAL_FLAG_FADE_IN", MATERIAL_FLAG_FADE_IN, "u");
     def("MATERIAL_FLAG_FACTION_TINT", MATERIAL_FLAG_FACTION_TINT, "u");
-    def("PIPELINE_IDX_OCEAN", (uint32)EPipelineIndex::Ocean, "u"); // the cull pads ocean bounds by the displacement
-    def("PIPELINE_IDX_TERRAIN_LIT", (uint32)EPipelineIndex::TerrainLit, "u"); // the cull emits the terrain overlay for these
+    def("PIPELINE_IDX_OCEAN", (uint32)EPipelineIndex::Ocean, "u");
+    def("PIPELINE_IDX_TERRAIN_LIT", (uint32)EPipelineIndex::TerrainLit, "u");
     def("PIPELINE_IDX_TERRAIN_OVERLAY", (uint32)EPipelineIndex::TerrainOverlay, "u");
-    def("PIPELINE_IDX_LIT_ROCK", (uint32)EPipelineIndex::LitRock, "u"); // the culls: a ROCK (a tree-set one: LOD chain, no wind; any: the snow shell's pad)
-    def("PIPELINE_IDX_LIT_TREE_VOXEL", (uint32)EPipelineIndex::LitTreeVoxel, "u"); // the main cull: the trees' voxel tier, its own list
-    def("PIPELINE_TRANSPARENT_MASK", PIPELINE_TRANSPARENT_MASK, "u"); // the cull's sequence routing (Layout.ixx)
+    def("PIPELINE_IDX_LIT_ROCK", (uint32)EPipelineIndex::LitRock, "u");
+    def("PIPELINE_IDX_LIT_TREE_VOXEL", (uint32)EPipelineIndex::LitTreeVoxel, "u");
+    def("PIPELINE_TRANSPARENT_MASK", PIPELINE_TRANSPARENT_MASK, "u");
     def("MOTION_BLUR_TILE", MOTION_BLUR_TILE);
     def("MOTION_BLUR_SUBTILE", MOTION_BLUR_SUBTILE);
     def("MATERIAL_FLAG_TERRAIN", MATERIAL_FLAG_TERRAIN, "u");
@@ -388,14 +384,14 @@ static oc::string buildLayoutPreamble()
     def("SNOW_SITE_RES", SNOW_SITE_RES);
     def("SNOW_SITE_TEXEL", SNOW_SITE_TEXEL);
     def("SNOW_SITE_SLICES", SNOW_SITE_SLICES, "u");
-    def("SNOW_SITE_NO_TOP", SNOW_SITE_NO_TOP); // the cleared top: nothing over the ground
+    def("SNOW_SITE_NO_TOP", SNOW_SITE_NO_TOP);
     def("SNOW_SITE_FOLIAGE_RANGE", SNOW_SITE_FOLIAGE_RANGE);
     def("SNOW_SITE_CLASS_MASK", SNOW_SITE_CLASS_MASK, "u");
     def("SNOW_SITE_CLASS_OBJECT", SNOW_SITE_CLASS_OBJECT, "u");
     def("SNOW_SITE_CLASS_ROCK", SNOW_SITE_CLASS_ROCK, "u");
     def("SNOW_SITE_STALE", SNOW_SITE_STALE, "u");
     def("SNOW_SITE_RETRACE", SNOW_SITE_RETRACE, "u");
-    def("RT_CUSTOM_TREE_BIT", 0x800000u, "u"); // gi_tlas_instances.cs.glsl's RT_CUSTOM_TREE: a tree-set piece's custom index bit
+    def("RT_CUSTOM_TREE_BIT", 0x800000u, "u");
     def("SNOW_CAP_TILE", SNOW_CAP_TILE);
     def("SNOW_CAP_TILES", SNOW_CAP_TILES);
     def("SNOW_CAP_APRON", SNOW_CAP_APRON);
@@ -496,7 +492,7 @@ static oc::string buildLayoutPreamble()
     def("FORCE_FLAG_READBACK", FORCE_FLAG_READBACK, "u");
     def("FORCE_CELL_MAX_EMITTERS", FORCE_CELL_MAX_EMITTERS, "u");
 #ifndef NDEBUG
-    def("SHADER_STATS", 1); // debug builds only: the GPU stats atomics (the cull's LOD pick counts)
+    def("SHADER_STATS", 1); // debug builds only
 #endif
     return s;
 }
@@ -504,9 +500,9 @@ static oc::string buildLayoutPreamble()
 static oc::string buildPreamble(const oc::vector<ShaderDefine>& defines)
 {
     oc::string preamble = "#extension GL_ARB_shading_language_include : require\n";
-    // The generated push blocks are scalar (PushBlock): a shader that includes one needs no extension line of its own.
+    // Generated push blocks are scalar: no extension line needed.
     preamble += "#extension GL_EXT_scalar_block_layout : require\n";
-    // terrain_ray.inc.glsl's table sits behind includes in many shaders (the lit core): an address in the UBO is a uvec2.
+    // An address in the UBO is a uvec2 (the terrain ray table is reached through many includes).
     preamble += "#extension GL_EXT_buffer_reference : require\n";
     preamble += "#extension GL_EXT_buffer_reference_uvec2 : require\n";
     preamble += buildLayoutPreamble();
@@ -520,15 +516,7 @@ static oc::string buildPreamble(const oc::vector<ShaderDefine>& defines)
     return preamble;
 }
 
-// ---- The SPIR-V cache: Local/ShaderCache/<debugFilePath>.<key hash>.spvc ----
-// The KEY is everything the compile reads that is not a file: the cache version, glslang's version, the stage,
-// the file name, the preamble (layout constants, live settings, the variant's defines) and the push block. It is
-// stored whole and compared, the hash only names the file. The FILES - the root source and every resolved include -
-// are checked by content hash, the includes re-resolved the way the compile resolved them. A changed file
-// overwrites its entry; only a new define set adds one.
-// The generated UBO declaration is checked through the entries the shader's files NAME (uboRefs): a lock change
-// misses only the shaders that read the value. A hit then carries the old declaration's text for the other entries
-// in its debug info - those lines are unread, so the code is the same.
+// ---- The SPIR-V cache: Local/ShaderCache/ (Shaders.md, "The SPIR-V cache") ----
 
 constexpr uint32 SPV_CACHE_MAGIC = 0x4350534F; // "OSPC"
 constexpr uint32 SPV_CACHE_VERSION = 2; // bump when the compile options (SpvOptions, env), this format or buildUboDeclaration's form change
@@ -679,7 +667,7 @@ static void writeSpvCache(const oc::string& path, const oc::string& key, uint64 
     const oc::string folder = FileSystem::parentPath(path);
     if (!FileSystem::exists(folder, /*allowMainThread*/ true))
         FileSystem::createDirectories(folder, /*allowMainThread*/ true);
-    // Through a temp file: a reader never sees half an entry.
+    // Through a temp file: no reader sees half an entry.
     const oc::string tempPath = path + ".tmp";
     if (FileSystem::writeFileBytes(tempPath, writer.bytes(), /*allowMainThread*/ true))
         FileSystem::rename(tempPath, path, /*allowMainThread*/ true);
@@ -722,8 +710,7 @@ bool Shader::isCurrent(const ShaderStamp& stamp, vk::ShaderStageFlagBits type, c
 bool Shader::GLSLtoSPV(const vk::ShaderStageFlagBits type, const oc::string& source, oc::vector<unsigned int>& spirv, const oc::string& debugFilePath,
     const oc::vector<ShaderDefine>& defines, const oc::string& pushDeclaration, ShaderStamp* stamp)
 {
-    // The preamble's #extension may precede the file's #version: glslang scans the version from the
-    // shader strings alone. The string must outlive parse().
+    // glslang reads the version from the shader strings alone, so the preamble string must outlive parse().
     const oc::string preamble = buildPreamble(defines);
 
     const oc::string cacheKey = buildCacheKey(type, debugFilePath, preamble, pushDeclaration);
@@ -736,13 +723,12 @@ bool Shader::GLSLtoSPV(const vk::ShaderStageFlagBits type, const oc::string& sou
         if (readSpvCache(cachePath, cacheKey, sourceHash, checkIncluder, spirv, uboRefs))
         {
             fillStamp(stamp, cacheKeyHash, sourceHash, oc::move(uboRefs));
-            ShaderDatabase::registerVariant(spirv, cachePath, debugFilePath); // a GPU crash dump can name it
+            ShaderDatabase::registerVariant(spirv, cachePath, debugFilePath);
             return true;
         }
     }
 
-    // A real compile: refresh the readable copy of the UBO declaration it may include (the includer serves the
-    // string itself), once per declaration change.
+    // A real compile refreshes the readable copy of the UBO declaration it may include.
     if (RendererVKLayout::g_uboDeclarationCopyStale)
     {
         RendererVKLayout::g_uboDeclarationCopyStale = false;
@@ -755,11 +741,7 @@ bool Shader::GLSLtoSPV(const vk::ShaderStageFlagBits type, const oc::string& sou
     if (!FileSystem::exists(spvBinFolder, /*allowMainThread*/ true))
         FileSystem::createDirectories(spvBinFolder, true);
 
-    // ONE parse with the includer, never preprocess() + a re-parse of its output: the debug info then
-    // embeds the original text of the file and of every include, at their true lines. A re-parse
-    // embedded the flattened text, and its "#line N 0" include epilogues kept the LAST include's file
-    // name, so all code after an #include (main included) was attributed to that include - Nsight reads
-    // that as the old glslang "incorrect function definition locations" bug.
+    // ONE parse with the includer, never preprocess() and a re-parse: the debug info needs the original text and file names.
     EShMessages messages = (EShMessages)(EShMsgSpvRules | EShMsgVulkanRules);
     EShLanguage stage = translateShaderStage(type);
     glslang::TShader shader(stage);
@@ -771,8 +753,7 @@ bool Shader::GLSLtoSPV(const vk::ShaderStageFlagBits type, const oc::string& sou
     shader.setSourceFile(debugFilePath.c_str());
     shader.setDebugInfo(true);
 
-    // Target Vulkan 1.3 / SPIR-V 1.6 so modern extensions compile (notably GL_EXT_ray_query, which
-    // needs the RayQueryKHR capability and SPIR-V 1.4+). Without this glslang defaults to SPIR-V 1.0.
+    // Vulkan 1.3 / SPIR-V 1.6: GL_EXT_ray_query needs SPIR-V 1.4+, and glslang defaults to 1.0.
     shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
     shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
     shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
@@ -814,7 +795,7 @@ bool Shader::GLSLtoSPV(const vk::ShaderStageFlagBits type, const oc::string& sou
     glslang::GlslangToSpv(*program.getIntermediate(stage), spirvStd, &spvOptions);
 
     spirv = oc::fromStd(spirvStd);
-    // Through FileSystem, not glslang::OutputSpvBin: that opens the Assets-relative path against the working directory.
+    // Through FileSystem: glslang's OutputSpvBin would open the path against the working directory.
     FileSystem::writeFileBytes(spvBinPath, oc::span<const uint8>(reinterpret_cast<const uint8*>(spirv.data()), spirv.size() * sizeof(uint32)), true);
 
     oc::vector<oc::string> uboRefs;
@@ -823,7 +804,7 @@ bool Shader::GLSLtoSPV(const vk::ShaderStageFlagBits type, const oc::string& sou
     oc::sort(uboRefs.begin(), uboRefs.end());
     uboRefs.erase(oc::unique(uboRefs.begin(), uboRefs.end()), uboRefs.end());
     writeSpvCache(cachePath, cacheKey, sourceHash, includer.getDeps(), uboRefs, spirv);
-    ShaderDatabase::registerVariant(spirv, cachePath, debugFilePath); // a GPU crash dump can name it
+    ShaderDatabase::registerVariant(spirv, cachePath, debugFilePath);
     fillStamp(stamp, cacheKeyHash, sourceHash, oc::move(uboRefs));
 
     return true;

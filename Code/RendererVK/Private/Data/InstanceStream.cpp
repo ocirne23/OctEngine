@@ -38,9 +38,7 @@ void InstanceStream::initialize(uint32 maxUniqueMeshes, oc::function<void()> onG
     createPrevNodeBuffers();
 }
 
-// The two per-render-node buffers. No contents to preserve on a re-create: the generation bump makes
-// every node re-upload its transform at the next push, and the node states are rewritten by every push.
-// TRANSFER_SRC on both: recordPrevCopy copies them into the device-local previous set.
+// Nothing to preserve on re-create: the generation bump re-uploads every node. TRANSFER_SRC: recordPrevCopy reads them.
 void InstanceStream::createNodeBuffers(FrameSlot& s)
 {
     s.transforms.initialize(m_maxRenderNodes * sizeof(RendererVKLayout::RenderNodeTransform),
@@ -54,8 +52,7 @@ void InstanceStream::createNodeBuffers(FrameSlot& s)
     s.mappedNodeStates = s.nodeStates.mapMemory<NodeState>();
 }
 
-// Contents are undefined after a re-create: the cull's push-stamp test then fails (or, 1 in 2^24, passes on
-// garbage) for one frame, and every node draws without motion.
+// Undefined contents after a re-create: for one frame the cull's push-stamp test fails and nodes draw without motion.
 void InstanceStream::createPrevNodeBuffers()
 {
     m_prevTransforms.initialize(m_maxRenderNodes * sizeof(RendererVKLayout::RenderNodeTransform),
@@ -71,7 +68,7 @@ void InstanceStream::recordPrevCopy(vk::CommandBuffer cb, uint32 frameIdx, uint3
     if (numNodes == 0)
         return;
     const FrameSlot& s = m_slots[frameIdx];
-    // This frame's cull has read the previous set (compute) before the copy overwrites it.
+    // The cull reads the previous set before the copy overwrites it.
     const vk::MemoryBarrier2 before{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .dstStageMask = vk::PipelineStageFlagBits2::eCopy,
@@ -81,7 +78,6 @@ void InstanceStream::recordPrevCopy(vk::CommandBuffer cb, uint32 frameIdx, uint3
     cb.copyBuffer(s.transforms.getBuffer(), m_prevTransforms.getBuffer(),
         vk::BufferCopy{ .size = numNodes * sizeof(RendererVKLayout::RenderNodeTransform) });
     cb.copyBuffer(s.nodeStates.getBuffer(), m_prevNodeStates.getBuffer(), vk::BufferCopy{ .size = numNodes * sizeof(NodeState) });
-    // -> next frame's cull.
     const vk::MemoryBarrier2 after{
         .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
         .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
@@ -93,10 +89,7 @@ void InstanceStream::recordPrevCopy(vk::CommandBuffer cb, uint32 frameIdx, uint3
 
 void InstanceStream::createInstanceBuffer(FrameSlot& s)
 {
-    // SEQUENTIAL WRITE: VMA places it in device-local host-visible memory (ReBAR) where the GPU has it - the culls, the
-    // TLAS instance write and every ray-query hit read it each frame; in cached SYSTEM memory (its first version) each
-    // of those reads crossed PCIe. The CPU only memcpys whole blocks in. growInstances still reads the mapping back
-    // to preserve in-flight instances across a resize: uncached, slow, and rare.
+    // ReBAR (sequential write): the GPU reads it every frame. growInstances reads the mapping back to preserve instances (rare).
     s.meshInstances.initialize(m_maxInstances * sizeof(RendererVKLayout::InMeshInstance),
         vk::BufferUsageFlagBits2::eStorageBuffer,
         vk::MemoryPropertyFlagBits::eHostVisible, false, "MeshInstances", BufferHostAccess::eSequentialWrite);
@@ -105,7 +98,6 @@ void InstanceStream::createInstanceBuffer(FrameSlot& s)
 
 void InstanceStream::createFirstInstanceBuffer(FrameSlot& s)
 {
-    // No contents to preserve: first-instance offsets are rewritten every present().
     s.firstInstances.initialize(m_maxUniqueMeshes * sizeof(uint32),
         vk::BufferUsageFlagBits2::eStorageBuffer,
         vk::MemoryPropertyFlagBits::eHostVisible, false, "FirstInstances", BufferHostAccess::eSequentialWrite);
@@ -117,10 +109,7 @@ uint32 InstanceStream::claimInstances(uint32 count)
     const uint32 startIdx = oc::atomic_ref<uint32>(m_instanceCounter).fetch_add(count);
     if (startIdx + count <= m_maxInstances)
         return startIdx;
-    // Doesn't fit this frame. NO rollback - un-bumping a non-top claim corrupts the cursor (later
-    // claims would land above the final counter or leave unwritten gaps below it). The cursor is
-    // monotonic, so no claim after this one can fit either: successful claims stay one contiguous
-    // prefix, and present() clamps the counter to the smallest failed claim recorded here.
+    // No rollback: un-bumping a non-top claim would corrupt the cursor. present() clamps to the smallest failed start.
     oc::atomic_ref<uint32> overflow(m_instanceOverflowStart);
     uint32 curOverflow = overflow.load(oc::memory_order_relaxed);
     while (startIdx < curOverflow && !overflow.compare_exchange_weak(curOverflow, startIdx)) {}
@@ -165,9 +154,7 @@ void InstanceStream::growInstances(uint32 needed, uint32 currentFrameIdx)
     m_maxInstances = growInstanceCapacity(m_maxInstances, needed);
     m_onGpuIdle();
 
-    // present() grows when the LOD buckets expand past the capacity, after this frame's pushes: their instances in the
-    // current slot must survive the re-create. The copy reads the uncached mapping back - slow, and rare. From growToPendingDemand
-    // (beginFrame, before the counter reset) the copy keeps last frame's instances: not needed, but harmless.
+    // The current slot's instances must survive the re-create (the copy reads the uncached mapping back: rare).
     FrameSlot& current = m_slots[currentFrameIdx];
     oc::vector<RendererVKLayout::InMeshInstance> written(current.mappedMeshInstances.begin(),
         current.mappedMeshInstances.begin() + m_instanceCounter);
@@ -175,7 +162,7 @@ void InstanceStream::growInstances(uint32 needed, uint32 currentFrameIdx)
         createInstanceBuffer(s);
     memcpy(current.mappedMeshInstances.data(), written.data(), written.size() * sizeof(RendererVKLayout::InMeshInstance));
 
-    m_onInstanceCapacityGrown(m_maxInstances); // the three cull pipelines' instance buffers
+    m_onInstanceCapacityGrown(m_maxInstances);
     m_onInvalidate();
     printf("Renderer: grew mesh instance capacity to %u\n", m_maxInstances);
 }

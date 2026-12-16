@@ -2,17 +2,15 @@ export module RendererVK:RenderTexture;
 
 import Core;
 
-import :RenderTextureState; // the state
-import :RenderMaterial;     // ETextureEncoding
+import :RenderTextureState;
+import :RenderMaterial;
 
-// RAII owner of a bare bindless texture (move-only, like RenderMesh): its index in the shaders' u_textures. Destroying it retires the image once the GPU has
-// drained. MAIN THREAD. The state is in RenderTextureState.ixx; the multi-line bodies are below the class.
+// RAII owner of a bare bindless texture (move-only): its index in the shaders' u_textures. MAIN THREAD.
 export class RenderTexture final : public RenderTextureState
 {
 public:
 
-    // From the caller's mip chain (level 0 first, each level half the previous; the ground clutter's fern fronds), RGBA8 or the BC
-    // blocks the caller compressed (`encoding`). sRGB, or LINEAR with `sRGB` false (exact bytes: the trees' voxel index).
+    // From the caller's mip chain (level 0 first), RGBA8 or the BC blocks named by `encoding`. sRGB, or LINEAR with `sRGB` false.
     static RenderTexture create(uint32 width, uint32 height, const oc::vector<oc::span<uint8>>& mips, const char* debugName,
                                 RenderMaterial::ETextureEncoding encoding = RenderMaterial::ETextureEncoding::Rgba8, bool sRGB = true);
 

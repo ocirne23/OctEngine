@@ -6,10 +6,7 @@ import RendererVK; // RendererVKLayout::EClutterKind / EFlowerHead
 
 import :RockType;
 
-// One GROUND CLUTTER type, authored as a `.clutter` text asset (Assets/Clutter/; Docs/Context/Procedural/Clutter.md): what it
-// is (the SHAPE - a pebble, a fallen branch, a mushroom, a flower, a cactus) and where it grows (its Placement blocks: the
-// climate, the terrain, and the FOREST FLOOR - canopy, trunks, rocks). Placement is evaluated on the GPU every frame
-// (clutter_cull.cs.glsl); every Placement block is its own GPU type over the same meshes, so their densities ADD.
+// One ground clutter type, from a `.clutter` file. Each Placement block is its own GPU type, so their densities add.
 export namespace Procedural
 {
 	using EClutterKind = RendererVKLayout::EClutterKind;
@@ -48,8 +45,7 @@ export namespace Procedural
 		Pad,    // flat oval pads growing from each other's rims (prickly pear)
 	};
 
-	// One placement rule. The density (per m^2) x the climate fit x each term mix(a, b, measure 0..1). Default
-	// terms (1, 1): the measure does not matter.
+	// One placement rule: density x climate fit x each term mix(a, b, measure 0..1).
 	struct ClutterPlacementDesc
 	{
 		float density = 0.0f;                       // per m^2 at full fit; 0 = the block places nothing
@@ -90,34 +86,19 @@ export namespace Procedural
 		float roughness = 0.8f;
 		int lodTriangles = 160;        // level 0 (pebble, mushroom); each further level about a quarter
 
-		// Pebble: a small RockType (every .rock shape key; Scale / Variants / Sink / Align are the clutter type's).
-		RockTypeDesc rock;
-		// Branch (a fallen stick along mesh X, length 1): radius / length at the thick end, side twigs, bend.
-		float thickness = 0.035f;
+		RockTypeDesc rock;             // pebble: the rock shape keys
+		float thickness = 0.035f;      // branch: radius / length at the thick end
 		int twigs = 2;
 		float bend = 20.0f;            // degrees over the length
-		// Mushroom (height 1 = the tallest of its group): the cap, the stem, a group, the spots.
 		EMushroomCap cap = EMushroomCap::Dome;
 		glm::vec2 capSize{ 0.45f, 0.3f }; // radius, height (x the mushroom's height)
 		float stemRadius = 0.09f;
-		int group = 1;                 // 1..5 mushrooms (cactus columns) per variant, each smaller, around the first
+		int group = 1;                 // 1..5 mushrooms (cactus columns) per variant
 		float spots = 0.0f;            // 0..1: white spots on the cap
-		// Cactus (height 1 = the tallest part): its form, the ribs (`Ribs`: rock.ribCount / ribDepth), its girth (a barrel's
-		// or a column's diameter / a pad's width, x its height / length) and a prickly pear's pad count.
 		ECactusForm cactusForm = ECactusForm::Barrel;
 		float girth = 0.8f;
 		int pads = 5;
-		// Flower (no mesh: built in the vertex shader). A REED head: the petals are long pointed leaves from the root
-		// (PetalWidth x HeadSize wide, Open = their lean out from upright), the head a cattail spike (Color2). A TUFT head:
-		// no stalk, Petals / 2 fine leaves (two slots each: a bend) arching out from one point and drooping (Color).
-		// GRAIN (wild wheat, barley, oat): ONE stalk (Petals ignored; four slots; Color2 = straw) with an ear
-		// (HeadSize long, PetalWidth x HeadSize wide; Color) nodding by Open, and `Awns` (0..1: 0 .. 2 x the ear) beyond it.
-		// FERN: Petals fronds from one crown (the LARGE topology), arching out by Open, HeadSize = the widest pinna (a
-		// side), the frond a generated texture; no stalk. RADIAL / GRAIN are textured too: the petal outline
-		// (`PetalShape`), the ear's spikelets and awns. ROSETTE (dock, plantain): Petals broad leaves
-		// (two slots each) lying round the root, raised by Open, HeadSize long, + the stalk with a seed spike (Color2).
-		// LEAFY (nettle, goosefoot, thistle): Petals leaves in opposite pairs up the stalk, HeadSize long at the bottom and
-		// smaller up, raised by Open, + a top spike (Color2).
+		// Flower layout per head kind: Clutter.md (The grammar).
 		EFlowerHead head = EFlowerHead::Radial;
 		int petals = 6;
 		float open = 10.0f;            // degrees: the petals' tilt up from the head's plane (negative: swept back)
@@ -130,7 +111,6 @@ export namespace Procedural
 		oc::vector<ClutterPlacementDesc> placements; // the blocks with a density
 	};
 
-	// Parses an Assets/Clutter/*.clutter file (AssetParser syntax, a `ClutterType <name>` root). Clamps what would break
-	// the generators. MAIN THREAD under FileSystem::AllowMainThreadIO, or a job.
+	// Parses a .clutter file and clamps values that would break the generators. Main thread under AllowMainThreadIO, or a job.
 	bool loadClutterType(const oc::string& path, ClutterTypeDesc& out, oc::string& outError);
 }

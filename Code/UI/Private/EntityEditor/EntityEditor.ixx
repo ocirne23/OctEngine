@@ -8,8 +8,7 @@ import Entity;
 import RendererVK;
 import :EntityDocument;
 
-// Authors a .pre as a DOCUMENT OF PLAIN DATA (EntityDocNode), beside a preview that draws it into its own image. Nothing of the document is in the live world:
-// opening a prefab spawns nothing, runs no script and creates no physics body. The world only sees a save (and, when asked, a respawn of its live instances).
+// Authors a .pre as plain data (EntityDocNode), beside a preview image. The world only sees a save, and an optional respawn.
 export class EntityEditor
 {
 public:
@@ -33,8 +32,7 @@ public:
 	oc::string takeRevealRequest() { return oc::move(m_revealRequest); }
 	oc::string takeScriptOpenRequest() { return oc::move(m_scriptOpenRequest); }
 
-	// MAIN THREAD (UI::flushMainThreadWork): what the off-main widget pass cannot do, because a template build or a container import creates renderer resources -
-	// the document loads, the dropped prefab children and the containers the document names. Each lands a frame later.
+	// Main thread (UI::flushMainThreadWork): document loads, dropped prefab children, container imports (they create GPU resources).
 	void flushMainThreadWork();
 
 private:
@@ -113,8 +111,7 @@ private:
 	void renderGameProjectileSection(EntityDocNode& node);
 	void renderHumanoidSection(EntityDocNode& node);
 	void renderScriptSection(EntityDocNode& node);
-	// The INITIAL values of the picked script's exposed ScriptData fields -- serialized into the .pre and applied at every spawn, unlike the Properties panel's
-	// live edits of the same fields.
+	// Initial values of the script's exposed fields: written into the .pre and applied at every spawn.
 	void renderScriptDataSection(EntityDocNode& node);
 
 	// ---- The preview (EntityEditorPreview.cpp) ----

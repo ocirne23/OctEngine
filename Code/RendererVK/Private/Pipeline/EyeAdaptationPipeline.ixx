@@ -11,26 +11,18 @@ import :RenderParams;
 import :PushBlock;
 import Settings.fwd;
 
-// Automatic exposure ("eye adaptation"). Two compute passes per frame over the TAA-resolved scene colour:
-//   1. histogram : 256-bin log-luminance histogram of the viewport region (eyeadapt_histogram.cs.glsl);
-//                  from the same read it also writes BLOOM level 0 (BloomPipeline) while bloom is on.
-//   2. reduce    : weighted-average luminance -> target exposure, smoothed over time into a persistent
-//                  exposure buffer (eyeadapt_reduce.cs.glsl).
-// The composite pass reads getExposureBuffer() as its auto-exposure multiplier. The exposure buffer persists
-// across frames (the adaptation state); the cross-frame read/write hazard is harmless (slow, smoothed value).
+// ---- Eye adaptation (auto exposure) ----
+// The exposure buffer persists across frames; its cross-frame read/write hazard is harmless (smoothed value).
 export class EyeAdaptationPipeline final
 {
 public:
     void initialize();
     void reloadShaders();
 
-    // The histogram's lockable push values (bloom threshold / knee, the exposure rule): registered before initialize;
-    // the Renderer bakes the block and calls reloadShaders + re-records after a change.
+    // Lockable push values, registered before initialize. A change needs reloadShaders and a re-record.
     void registerPushFields();
     PushBlock& pushBlock() { return m_histogramBlock; }
 
-    // Geometry that depends on the viewport (baked into the command buffer; recorded once, re-recorded on
-    // resize like the other passes).
     struct RecordParams
     {
         vk::ImageView resolvedView; // TAA-resolved scene colour for this frame
@@ -39,16 +31,13 @@ public:
         vk::Sampler   sampler;
         glm::ivec2 viewportMin;     // viewport rect within the resolved image
         glm::ivec2 viewportSize;
-        // Bloom level 0 (BloomPipeline, GENERAL): the histogram pass writes it from the same read when `bloom`.
-        // Always bound.
+        // Bloom level 0 (GENERAL), written from the same read when `bloom`. Always bound.
         vk::ImageView bloomLevel0View;
         bool bloom = false;
-        // The threshold, the knee and the exposure rule are lockable push values (registerPushFields).
     };
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, const RecordParams& params);
 
-    // The runtime-tunable adaptation values (from PostParams) + delta time are written to a mapped buffer
-    // each frame so the once-recorded command buffer always reads the live values (no per-frame re-record).
+    // Adaptation values + delta time, written each frame so the recorded command buffer reads live values.
     void updateParams(uint32 frameIdx, const PostParams& post, float deltaSeconds);
 
     // Persistent { float avgLuminance; float exposure; } consumed by the composite pass.
@@ -58,14 +47,14 @@ private:
     void buildHistogramLayout(ComputePipelineLayout& layout);
     void buildReduceLayout(ComputePipelineLayout& layout);
 
-    // eyeadapt_histogram.cs.glsl's push block (PushBlock: bound in declaration order, served as push.generated.glsl).
+    // eyeadapt_histogram.cs.glsl's push block, in declaration order.
     struct HistogramPush
     {
         PushGroup g;
         PushValue<glm::ivec2> vpMin = g("vpMin");             // viewport origin in the resolved image
         PushValue<glm::ivec2> vpSize = g("vpSize");           // viewport size (pixels sampled)
         PushValue<int32> bloom = g("bloom");                  // 1 = also write bloom level 0
-        PushValue<float> bloomThreshold = g("bloomThreshold"); // lockable: the soft threshold, in EXPOSED units (1 = display white before the tonemap); 0 = off
+        PushValue<float> bloomThreshold = g("bloomThreshold"); // lockable: soft threshold in exposed units (1 = display white); 0 = off
         PushValue<float> bloomKnee = g("bloomKnee");          // lockable: the knee's half width (exposed units)
         PushValue<float> manualExposure = g("manualExposure"); // lockable: exp2 of the EV tweak (the composite's u_exposure)
         PushValue<int32> autoExposure = g("autoExposure");    // lockable: 1 = times the eye-adaptation exposure (the composite's rule)

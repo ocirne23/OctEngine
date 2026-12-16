@@ -6,12 +6,8 @@ import Core.Rect;
 import Settings.Tweaks;
 import :ChatPanel;
 
-// The game-facing start screen, shown when App.exe launches without a mode (no --game/--server/
-// --connect and not an automated run). Rendered by the widget pass INSTEAD of the editor panels
-// while active (see UI::updateJob); the world renders full-window behind it. The menu itself only
-// records the player's choice - main() polls takeAction() after the post-update join and performs
-// the actual mode start (network host/join, world content, GameMatch), so all side effects stay on
-// the main thread in the pre-kick window.
+// Start screen shown when App.exe launches without a mode. The widget pass only records the choice; main polls
+// takeAction() after the post-update join and performs the mode start.
 export struct MainMenuAction
 {
 	enum class EType : uint8
@@ -30,9 +26,7 @@ export struct MainMenuAction
 };
 
 // ---- Lobby (pre-game screen) ----
-// The local lobby's WORLD block. The preview image is the Procedural terrain preview's output, copied
-// ONCE per generation by main into this UI-side type (UI cannot import Procedural) and shared by
-// pointer - the page re-uploads it into its ImGui texture when the generation changes.
+// Copied by main from the Procedural preview (UI cannot import Procedural).
 export struct LobbyPreviewImage
 {
 	uint32 width = 0;
@@ -51,24 +45,19 @@ export struct LobbyWorldView
 	float previewProgress = 0.0f;       // Generating: rows done / rows
 	oc::string previewStatus;           // LoadingModels / Failed: the generator's status line
 	oc::shared_ptr<const LobbyPreviewImage> image; // null until a preview is ready
-	// The seeded world: Seed world pressed, the playable area's diffusion TILES generate around
-	// the pick (the terrain mesh itself streams live) until settled.
 	bool seeded = false;
 	bool seededSettled = false;
 	float seededProgress = 0.0f;        // tiles done / tiles total
 	oc::string seededStatus;            // "Loading terrain models...", "Tiles 12 / 64 (20 on disk)"
 	glm::vec2 seededPick = glm::vec2(0.5f); // the pick the world was seeded at (the page's marker)
-	// The generated tiles' footprint on the map (normalized 0..1, valid when seededAreaValid): the
-	// square the page draws.
+	// Footprint on the map, normalized 0..1.
 	bool seededAreaValid = false;
 	glm::vec2 seededAreaMin = glm::vec2(0.0f);
 	glm::vec2 seededAreaMax = glm::vec2(0.0f);
 };
 
-// The UI-facing SNAPSHOT of the lobby: Game's LobbySystem (the model - roster, ready flags,
-// countdown, all networked server-authoritatively) rebuilds it every frame on the main thread
-// (setLobbyView, between the widget-pass join and kick); the widget pass only draws it and
-// records a LobbyAction for main to poll - the same sequencing as MainMenuAction.
+// UI-side snapshot of the lobby, rebuilt every frame by main (setLobbyView). The widget pass only draws it and
+// records a LobbyAction.
 export struct LobbyView
 {
 	struct Player
@@ -90,16 +79,14 @@ export struct LobbyView
 	bool allReady = false;
 	bool countdownActive = false;
 	float countdownRemaining = 0.0f;
-	// LOCAL (offline) lobby: no roster, no ready check - Start launches at once - and the page
-	// carries the WORLD block: a terrain seed, its preview map and the "Seed world" pick (below).
+	// Local (offline) lobby: no roster; Start launches at once. Carries the world block.
 	bool local = false;
 	LobbyWorldView world;
 };
 
 export struct LobbyAction
 {
-	// Leave: back to the main menu (main tears the session down - the host's leave ends it for
-	// every client, a client's leave is just its disconnect)
+	// Leave: back to the main menu.
 	enum class EType : uint8
 	{
 		None, ToggleReady, Start, SetTeam, SetNumTeams, SetPvpMap, Leave,
@@ -117,9 +104,7 @@ export struct LobbyAction
 	float areaSizeM = 1024.0f; // SeedWorld: the playable area's side, world metres
 };
 
-// ---- Escape menu (Esc overlay in every RUNNING mode + the lobby; never over the main menu) ----
-// Pause = the escape menu's "Pause game" button (a SHARED game pause - every player sees the paused
-// box); Unpause = the paused box's "Resume" button (any player may press it).
+// ---- Escape menu (Esc overlay in every running mode and the lobby; never over the main menu) ----
 export enum class EscapeMenuAction : uint8 { None, Resume, ExitToMenu, Quit, Pause, Unpause };
 
 export class MainMenu final
@@ -129,8 +114,8 @@ public:
 	void setActive(bool active)
 	{
 		m_active = active;
-		if (active) // (re)activation always lands on the FRONT page - a previous session's stale
-		{           // lobby/settings page must not greet the next one (exit-to-menu reactivates)
+		if (active) // reactivation always lands on the front page
+		{
 			m_settingsOpen = false;
 			m_lobbyOpen = false;
 		}
@@ -138,19 +123,14 @@ public:
 	bool isActive() const { return m_active; }
 	bool isLobbyOpen() const { return m_active && m_lobbyOpen; }
 
-	// Shown in place of the address field while "Host a server" is checked. main seeds it with the
-	// LAN address (netGetLocalAddress() + the launch port) and upgrades it to the EXTERNAL IP once
-	// the background lookup (netGetExternalAddress on its own thread) lands.
+	// Shown in place of the address field while hosting. Main upgrades it to the external IP when the lookup lands.
 	void setHostEndpoint(oc::string endpoint) { m_hostEndpoint = oc::move(endpoint); }
-	// Dim status line under the endpoint: "Resolving external IP...", then the LAN address (or the
-	// lookup failure). Empty = no line.
+	// Dim line under the endpoint. Empty = none.
 	void setHostNote(oc::string note) { m_hostNote = oc::move(note); }
-	// Status line on the FRONT page (e.g. "Disconnected from the server"); cleared by the next
-	// mode pick. Empty = no line.
+	// Front-page status line, cleared by the next mode pick. Empty = none.
 	void setStatus(oc::string status) { m_status = oc::move(status); }
 
-	// Main thread, after the widget-pass join (the action was written by the PREVIOUS frame's
-	// widget pass - same sequencing as every panel queue). Returns None when nothing was clicked.
+	// Main thread, after the widget-pass join. Returns None when nothing was clicked.
 	MainMenuAction takeAction()
 	{
 		MainMenuAction action = oc::move(m_action);
@@ -163,7 +143,7 @@ public:
 	{
 		m_lobbyOpen = true;
 		m_settingsOpen = false;
-		m_terrainSeedEditInit = false; // the world block's widgets start from the session's state
+		m_terrainSeedEditInit = false;
 		m_previewPicked = false;
 		m_mapZoom = 1.0f;
 		m_mapCenter = glm::vec2(0.5f);
@@ -180,12 +160,11 @@ public:
 	}
 
 	// ---- Escape menu ----
-	// State written by MAIN only (Esc toggle, action application); the widget pass renders the
-	// overlay while open and records the button press for main to poll - the usual sequencing.
+	// Written by main only. The widget pass renders the overlay and records the button press.
 	void setEscapeOpen(bool open)
 	{
 		if (open && !m_escapeOpen)
-			m_escapeFocusPending = true; // bring the overlay pair to the front ONCE (see renderEscape)
+			m_escapeFocusPending = true; // focus the overlay once, on the opening frame
 		m_escapeOpen = open;
 	}
 	bool isEscapeOpen() const { return m_escapeOpen; }
@@ -195,27 +174,20 @@ public:
 		m_escapeAction = EscapeMenuAction::None;
 		return action;
 	}
-	// Widget pass, over the docked panels / the game layout / the lobby page. The Editor and Game
-	// layouts add the "Debug panels" and "Pause profiler" checkboxes.
+	// Editor and Game layouts add the "Debug panels" and "Pause profiler" checkboxes.
 	enum class EEscapeLayout : uint8 { Lobby, Editor, Game };
 	void renderEscape(EEscapeLayout layout);
-	// The SHARED GAME PAUSE (main writes both, every frame): offersPause adds the escape menu's
-	// "Pause game" button (a running game only); paused shows the centered PAUSED box with its
-	// "Resume" button over everything (any player may resume - the game syncs the state).
+	// Shared game pause, written by main every frame. offersPause adds the "Pause game" button.
 	void setEscapeOffersPause(bool offers) { m_escapeOffersPause = offers; }
 	void setGamePaused(bool paused) { m_gamePaused = paused; }
 	bool isGamePaused() const { return m_gamePaused; }
-	void renderPausedBox(); // widget pass; no-op unless paused
-	// The escape menu's "Debug panels" checkbox, ONE STATE PER LAYOUT (see UI::updateJob). Written by
-	// the widget pass, read by it. Game (default off): the left-side Tweaks/Profiler/Memory/Log
-	// section. Editor (default on): every docked panel - off leaves only the viewport, full window.
+	void renderPausedBox(); // no-op unless paused
+	// "Debug panels" state, one per layout. Game (default off): the left debug section. Editor (default on): the docked panels.
 	bool debugPanelsEnabled() const { return m_debugPanels; }
 	bool editorPanelsEnabled() const { return m_editorPanels; }
 	void setEditorPanels(bool enabled) { m_editorPanels = enabled; } // main, before the first widget pass (--fullscreen)
 
-	// Widget pass only. fullRect = the whole window (the menu centers itself in it); changed
-	// settings vars are collected into deferredCallbacks (the TweakPanel's
-	// list, flushed on main by UI::flushMainThreadWork).
+	// fullRect: the whole window. Changed settings vars are collected into deferredCallbacks.
 	void render(const Rect& fullRect, oc::vector<const TweakVar*>& deferredCallbacks);
 
 private:
@@ -240,21 +212,17 @@ private:
 	ChatPanel* m_chat = nullptr; // see setChatPanel
 	LobbyView m_lobbyView;
 	LobbyAction m_lobbyAction;
-	// The world block's widgets: the seed field (an edit copy; the view's seed is what was last
-	// previewed), the pick on the map (page-local until Seed world sends it), and which image
-	// generation the ImGui texture currently holds (0 = no texture yet).
+	// World block widget state. The pick stays page-local until Seed world sends it.
 	int m_terrainSeedEdit = 1337;
 	bool m_terrainSeedEditInit = false;
 	bool m_previewPicked = false;
 	glm::vec2 m_previewPick = glm::vec2(0.5f);
 	uint32 m_previewUploadedGeneration = 0;
-	int m_areaSizeIdx = 1; // index into the page's playable-area size table (512 m, 1 km, 2 km, 4 km, 8 km)
-	// The map's view: zoom (1 = the whole image) and the map-space centre; wheel zooms about the
-	// cursor, a left drag pans, a click picks, double-click resets.
+	int m_areaSizeIdx = 1; // index into the page's playable-area size table
 	float m_mapZoom = 1.0f;
 	glm::vec2 m_mapCenter = glm::vec2(0.5f);
 	bool m_mapPressed = false; // left button went down over the map
-	bool m_mapDragged = false; // ...and moved past the drag threshold (so the release is not a pick)
+	bool m_mapDragged = false; // moved past the drag threshold, so the release is not a pick
 	int m_teamsEdit = 2; // host's "Number of teams" slider, committed on release (SetNumTeams)
 	bool m_teamsEditActive = false;
 	bool m_escapeOpen = false;

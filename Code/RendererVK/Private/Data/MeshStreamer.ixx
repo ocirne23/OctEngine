@@ -4,21 +4,11 @@ import Core;
 import :Layout;
 import Settings.fwd;
 #ifndef _MSC_VER
-import :Device;    // Linux: InitSeg.h's order as imports - the data managers go before the device and the GPU allocator
+import :Device;    // Linux: InitSeg.h's order as imports
 import :Allocator;
 #endif
 
-// Mesh data streaming (counterpart of the TextureStreamer): cooked scenes register each source mesh
-// (plus its generated LOD levels - they share the vertex range) as a "mesh set" with the byte ranges
-// its data occupies in the .vsc cache file. Every frame the renderer notes which sets instances
-// referenced; when the resident total exceeds the budget, the least-recently-seen cold sets evict
-// (their MeshInfos get indexCount 0, so draws/TLAS writes become no-ops, and their mega-buffer ranges
-// return to the free list after NUM_FRAMES_IN_FLIGHT). An evicted set referenced again re-streams from
-// the cache on a worker thread and restores its MeshInfos at freshly allocated offsets. Static BLASes
-// stay alive across the cycle - they are snapshots of identical geometry, so no rebuild is needed.
-//
-// Skinned meshes, procedural scenes and directly-imported (non-cooked) scenes never register - their
-// data is pinned for the app's lifetime exactly as before.
+// Mesh data streaming for cooked scenes (see Streaming.md). Skinned, procedural and non-cooked meshes never register.
 export class MeshStreamer final
 {
 public:
@@ -34,7 +24,7 @@ public:
     struct MeshSetDesc
     {
         oc::string_view filePath;         // cooked cache file
-        uint16 memTag = 0;                // the owning container's memory tag (MeshDataManager::memTag): its re-streams count there
+        uint16 memTag = 0;                // the owning container's memory tag (MeshDataManager::memTag)
         uint32 numVertices = 0;
         uint64 vertexByteOffset = 0;       // current allocation in the vertex mega-buffer (all levels share it)
         uint64 srcAttributeOffsets[5] = {};// positions/normals/tangents/bitangents/texCoords (glm::vec3 arrays)
@@ -50,16 +40,12 @@ public:
 
     void registerMeshSet(const MeshSetDesc& desc);
 
-    // ObjectContainer teardown: unregisters every set whose levels' MeshInfos fall in the given global
-    // range. A resident set's CURRENT mega-buffer ranges (re-streams relocate them, so the container's
-    // load-time records are stale) go on the deferred free list; an in-flight re-stream's completion is
-    // discarded. Set slots recycle for later registrations.
+    // ObjectContainer teardown: unregisters the sets whose MeshInfos fall in the range. Resident ranges are freed from
+    // their CURRENT offsets (re-streams move them), not the load-time ones.
     void unregisterSets(uint32 firstMeshInfoIdx, uint32 count);
 
-    // Called per instance from the renderNode paths (and per selected LOD level): keeps the owning set
-    // warm / requests a re-stream when it was evicted. Thread-safe (relaxed atomics);
-    // unregistered/skinned mesh indices are ignored. Load before store: a crowd of one mesh notes the same set
-    // from every worker, and a store each time keeps its cache line moving between the cores.
+    // Per instance (and per selected LOD): keeps the owning set warm. Thread-safe; loads before storing, so a
+    // crowd of one mesh does not bounce the cache line between cores.
     void noteUse(uint16 meshInfoIdx)
     {
         if (meshInfoIdx < m_setForMeshInfo.size())
@@ -73,8 +59,7 @@ public:
         }
     }
 
-    // True when the set owning this MeshInfo has its data resident (or the mesh is unregistered = pinned).
-    // The LOD selector uses it to render the nearest resident level while the desired one streams in.
+    // True when the set has its data resident, or the mesh is unregistered (pinned).
     bool isResident(uint16 meshInfoIdx) const
     {
         if (meshInfoIdx >= m_setForMeshInfo.size())
@@ -83,9 +68,7 @@ public:
         return setIdx == UINT32_MAX || m_sets[setIdx].state == EState::Resident;
     }
 
-    // Once per frame from Renderer::present() BEFORE stagingManager.update() (so restored mesh data
-    // joins this frame's staging batch): drains completions, releases matured frees, issues re-streams
-    // for evicted-but-wanted sets, and evicts cold sets while over budget.
+    // Once per frame from Renderer::present(), BEFORE stagingManager.update() so restored data joins this frame's batch.
     void update();
 
     struct Stats
@@ -122,7 +105,7 @@ private:
     struct StreamInRequest
     {
         uint32 setIdx = 0;
-        oc::unique_ptr<const char[]> filePath; // owned copy (null-terminated); m_files must not be referenced cross-thread
+        oc::unique_ptr<const char[]> filePath; // owned copy: the worker must not touch m_files
         uint32 numVertices = 0;
         uint64 srcAttributeOffsets[5] = {};
         uint32 numLevels = 0;
@@ -133,7 +116,7 @@ private:
     {
         uint32 setIdx = 0;
         bool ok = false;
-        oc::unique_ptr<uint8[]> vertexData; // interleaved RendererVKLayout::MeshVertex
+        oc::unique_ptr<uint8[]> vertexData;
         oc::unique_ptr<uint8[]> indexData[RendererVKLayout::MAX_MESH_LODS];
     };
 
@@ -169,9 +152,9 @@ private:
     std::mutex m_completionMutex;
     oc::deque<StreamInCompletion> m_completions; // guarded by m_completionMutex
     oc::deque<StreamInCompletion> m_completionScratch; // drainCompletions swaps the queue into this (kept)
-    oc::vector<uint32> m_evictCandidates;              // solveEvictions scratch (kept)
+    oc::vector<uint32> m_evictCandidates;
 
-    const MeshStreamingSettings& m_settings; // "Mesh Streaming" (Globals::settings.meshStreaming)
+    const MeshStreamingSettings& m_settings; // "Mesh Streaming" tweaks
 };
 
 export namespace Globals

@@ -32,15 +32,13 @@ static uint32 packLightColor(const glm::vec3& color, float scale = 1.0f)
     return uint32(s.x) | (uint32(s.y) << 8) | (uint32(s.z) << 16) | 0xFF000000u;
 }
 
-// The canonical tangent LightInfo::rotation is measured from (mirrors the convention the renderer's
-// area/tube encoding expects, see InputControls' spawns).
+// The tangent LightInfo::rotation is measured from.
 static glm::vec3 canonicalTangent(const glm::vec3& axis)
 {
     const glm::vec3 ref = glm::abs(axis.y) < 0.999f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
     return glm::normalize(glm::cross(axis, ref));
 }
 
-// Roll of `tangent` around `axis`, measured from that canonical frame.
 static float rollAroundAxis(const glm::vec3& axis, const glm::vec3& tangent)
 {
     const glm::vec3 ref = canonicalTangent(axis);
@@ -73,9 +71,7 @@ static void drawWireSphere(Renderer& renderer, const glm::vec3& center, float ra
     drawCircle(renderer, center, glm::vec3(0, 0, 1), glm::vec3(1, 0, 0), radius, color);
 }
 
-// The light's world-space frame. `axis` is what the light POINTS ALONG (cone axis, quad emission
-// normal, tube axis); `right`/`up` span the plane across it. For an area light these are exactly the
-// quad's width and height axes, which is what the renderer's encoding is built from.
+// World-space frame: `axis` is what the light points along; `right`/`up` span the plane across it (the quad's edges for an area light).
 struct LightFrame
 {
     glm::vec3 pos;
@@ -84,8 +80,6 @@ struct LightFrame
     glm::vec3 up;
 };
 
-// Wireframe of what the light actually covers: the marker sphere in the light's colour, its reach in a
-// dimmed one.
 static void drawLightDebug(Renderer& renderer, const LightComponent::LightDesc& desc, const LightFrame& frame)
 {
     const uint32 color = packLightColor(desc.color);
@@ -149,13 +143,13 @@ static void drawLightDebug(Renderer& renderer, const LightComponent::LightDesc& 
 
 void LightComponent::spawn(Entity& entity, const SpawnInfo& info, const Transform& base)
 {
-    lights = info.lights; // live copy: gameplay retunes these without touching the shared template
+    lights = info.lights; // live copy: gameplay retunes this, not the shared template
     debugDraw = info.debugDraw;
 }
 
 void LightComponent::destroy(Entity& entity, const SpawnInfo&)
 {
-    lights.clear(); // lights are per-frame records; nothing is owned on the renderer side
+    lights.clear();
 }
 
 void LightComponent::update(Entity& entity, Renderer& renderer, const Transform& world)
@@ -168,21 +162,17 @@ void LightComponent::update(Entity& entity, Renderer& renderer, const Transform&
 
         LightFrame frame;
         frame.pos = world.pos + world.quat * (desc.offset * world.scale);
-        // `Direction` always means the direction the light POINTS, for every type.
         frame.axis = glm::normalize(world.quat * normalizedOr(desc.direction, glm::vec3(0.0f, 0.0f, -1.0f)));
 
         if (desc.type == ELightType::Area)
         {
-            // The quad's height axis follows the entity's own up, projected into the quad plane, so
-            // rotating the entity rolls its area light; `rotation` is extra roll about the NORMAL on top.
-            // Degenerate only when the light aims straight along the entity's up - fall back to the
-            // canonical tangent there so the frame stays continuous.
+            // Height axis = the entity's up projected into the quad plane; `rotation` rolls it on top.
             glm::vec3 up = world.quat * glm::vec3(0.0f, 1.0f, 0.0f);
             up -= frame.axis * glm::dot(up, frame.axis);
             up = glm::dot(up, up) > 1e-8f ? glm::normalize(up) : canonicalTangent(frame.axis);
             const float roll = glm::radians(desc.rotation);
             frame.up = glm::normalize(up * cosf(roll) + glm::cross(frame.axis, up) * sinf(roll));
-            frame.right = glm::cross(frame.axis, frame.up); // up x right == axis, the normal the shader rebuilds
+            frame.right = glm::cross(frame.axis, frame.up);
         }
         else
         {
@@ -200,15 +190,12 @@ void LightComponent::update(Entity& entity, Renderer& renderer, const Transform&
                 glm::radians(desc.coneAngle), desc.edgeSoftness));
             break;
         case ELightType::Area:
-            // The renderer encodes an area light as its HEIGHT axis (direction, magnitude = height) plus
-            // the roll of the width axis about it - the emission normal is cross(up, right), rebuilt from
-            // those. So the authored aim goes in through the frame, not through `direction`.
+            // Encoded as the height axis plus the width roll; the aim comes through the frame.
             renderer.addLightInfo(AreaLight(frame.pos, desc.range, desc.color, desc.intensity, frame.up,
                 desc.width, desc.height, rollAroundAxis(frame.up, frame.right)));
             break;
         case ELightType::Beam:
         {
-            // A capsule is radially symmetric, so `rotation` is unused here (the shader never reads it).
             renderer.addLightInfo(BeamLight(frame.pos, desc.range, desc.color, desc.intensity, frame.axis,
                 desc.width, desc.length));
             break;

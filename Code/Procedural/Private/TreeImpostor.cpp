@@ -10,9 +10,8 @@ namespace
 {
 	using namespace Procedural;
 
-	constexpr uint32 SUPERSAMPLE = 2; // per axis; the cover comes from the 2x2 subsamples
-	// Bump when a bake OR the tree generator's geometry changes: the cached masks and voxel grids re-bake (treeBakeHash
-	// names them by their inputs, not by the geometry).
+	constexpr uint32 SUPERSAMPLE = 2; // per axis
+	// Bump when a bake or the tree generator's geometry changes.
 	constexpr uint32 BAKE_VERSION = 27;
 
 	glm::vec3 sampleWrap(const TreeBakeImage& image, glm::vec2 uv, float& outAlpha)
@@ -25,8 +24,6 @@ namespace
 		return glm::vec3(p[0], p[1], p[2]) * (1.0f / 255.0f);
 	}
 
-	// One orthographic view being baked (supersampled): `centre` + right/up/dir basis, `halfExtent` along
-	// right / up mapped onto the width / height. Per subsample the nearest surface: its depth and whether it is a leaf.
 	struct FrameTarget
 	{
 		uint32 width = 0;
@@ -54,9 +51,7 @@ namespace
 
 	float edge(glm::vec2 a, glm::vec2 b, glm::vec2 p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }
 
-	// Rasterizes one mesh into the view: back faces culled against the view direction (every piece mesh is
-	// closed or double-sided), z = distance toward the viewer (larger wins). `leaves`: the mesh is the leaves - `image` is
-	// their atlas, its alpha tested; else the bark (opaque: no image read).
+	// Rasterizes one mesh into the view; back faces culled. `leaves`: the atlas alpha is tested against `image`.
 	void rasterMesh(FrameTarget& target, const TreeMesh& mesh, const ViewBasis& view, const TreeBakeImage& image, bool leaves)
 	{
 		if (leaves && image.size == 0)
@@ -123,12 +118,8 @@ namespace
 
 	uint8 toByte(float v) { return (uint8)(glm::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
-	// Resolves the supersampled view into rows [offsetY, offsetY + its height) of the mask's level 0 (`outWidth` texels
-	// wide): per texel its COVER (the share of its subsamples a surface covers), the LEAF share of the covered ones and
-	// their mean DEPTH, 0..1 of `depthRange` metres: how far the tree's surface stands off the card's plane, toward the
-	// viewer. `back` (the same view from behind, or null): the depth is HALF THE THICKNESS between the two surfaces - a
-	// vertical card is lit from either side, and one value serves both. No `back` (the card seen from above only): the
-	// front surface's own height above the plane, never below it.
+	// Resolves a supersampled view into rows of the mask's level 0: per texel the cover, the leaf share and the mean depth
+	// (0..1 of `depthRange`). A vertical card passes `back`: its depth is half the thickness between the two surfaces.
 	void resolveView(const FrameTarget& target, const FrameTarget* back, float depthRange, oc::vector<float>& outCover, oc::vector<float>& outLeaf,
 		oc::vector<float>& outDepth, uint32 outWidth, uint32 offsetY)
 	{
@@ -159,8 +150,6 @@ namespace
 			}
 	}
 
-	// Spreads a mask level's depth into its EMPTY texels (cover 0), a few texels out and never across a card's strip: a
-	// filtered tap at the crown's edge mixes in its empty neighbours, and a BC block's two ends should not be spent on them.
 	void dilateMaskDepth(oc::vector<float>& depth, const oc::vector<float>& cover, uint32 size, uint32 stripHeight)
 	{
 		constexpr int PASSES = 8;
@@ -207,7 +196,6 @@ namespace
 		}
 	}
 
-	// The share of a mask level's texels that pass the alpha test (0.5) with their cover x `scale`.
 	float maskCoverage(const oc::vector<float>& cover, float scale)
 	{
 		size_t solid = 0;
@@ -216,12 +204,8 @@ namespace
 		return cover.empty() ? 0.0f : (float)solid / (float)cover.size();
 	}
 
-	// A mask level's bytes, two per texel. THE FIRST IS THE (scaled) COVER up to `barkValue` - a texture filter blends it and
-	// the alpha test (0.5) then runs on a continuous cover. From `barkValue` up a texel is solid for certain, and the value
-	// says WHAT it is: `barkValue` = leaves .. 1 = bark. So leaves are the cover clamped (no step at all), and bark - opaque,
-	// its cover near 1 anyway - is about its cover too. A step AT the test (a texel of cover 0.51 stored as 1) made the
-	// filtered test solid over most of the way to a neighbour of cover 0.45: a speckled, too dense caster that flickered as
-	// it moved. THE SECOND IS THE DEPTH (resolveView), spread into the empty texels around the crown.
+	// Two bytes a texel. The first is the cover, kept continuous across the alpha test: a step AT the test made the filtered
+	// test speckle and flicker. The second is the depth (resolveView), spread into the empty texels around the crown.
 	void encodeMaskLevel(const oc::vector<float>& cover, const oc::vector<float>& leaf, oc::vector<float> depth, float scale, float barkValue,
 		uint32 size, uint32 stripHeight, oc::vector<uint8>& out)
 	{
@@ -235,9 +219,7 @@ namespace
 		}
 	}
 
-	// THE INTERIOR of a res^3 grid of optical depths (`tau`: per crossing of `crossing` metres; x fastest, then y, then z):
-	// per voxel the smallest optical depth from it out of the box along the six axis directions (half its own), over the
-	// largest among the voxels a ray can see (an opacity above 2 %) - 0 on the crown's surface, 1 at its core.
+	// The interior: 0 on the crown's surface, 1 at its core (optical depth to the nearest side of the box, over the visible core).
 	void interiorField(const oc::vector<float>& tau, uint32 res, const glm::vec3& voxel, float crossing, oc::vector<float>& out)
 	{
 		const size_t count = (size_t)res * res * res;
@@ -245,7 +227,7 @@ namespace
 		oc::vector<float> best(count, FLT_MAX);
 		for (uint32 axis = 0; axis < 3; ++axis)
 		{
-			const float scale = voxel[(int)axis] / crossing; // tau per crossing -> per voxel length along this axis
+			const float scale = voxel[(int)axis] / crossing;
 			for (uint32 b = 0; b < res; ++b)
 				for (uint32 a = 0; a < res; ++a)
 				{
@@ -254,7 +236,7 @@ namespace
 						return axis == 0 ? index(s, a, b) : axis == 1 ? index(a, s, b) : index(a, b, s);
 					};
 					float sum = 0.0f;
-					for (uint32 s = 0; s < res; ++s) // from the low side
+					for (uint32 s = 0; s < res; ++s)
 					{
 						const size_t idx = at(s);
 						const float own = tau[idx] * scale;
@@ -262,7 +244,7 @@ namespace
 						sum += own;
 					}
 					sum = 0.0f;
-					for (uint32 s = res; s-- > 0; ) // from the high side
+					for (uint32 s = res; s-- > 0; )
 					{
 						const size_t idx = at(s);
 						const float own = tau[idx] * scale;
@@ -308,7 +290,6 @@ namespace Procedural
 				const float area = 0.5f * glm::length(glm::cross(b - a, c - a));
 				if (area <= 0.0f)
 					continue;
-				// A barycentric grid of n(n+1)/2 points, fine enough that every voxel the triangle crosses gets some.
 				const float longest = glm::max(glm::max(glm::length(b - a), glm::length(c - b)), glm::length(a - c));
 				const uint32 n = glm::clamp((uint32)std::ceil(longest / (0.5f * minVoxel)), 1u, 32u);
 				const float share = area * blockPerArea * invVoxelVolume / (float)(n * (n + 1) / 2);
@@ -322,11 +303,7 @@ namespace Procedural
 					}
 			}
 		};
-		// Leaves only: the bark (0.25 per area before) put a trunk's whole surface into one thin column of voxels - a dense
-		// vertical line per tree, darkened by the volume's self-shadow and interior taps: dashed vertical streaks through
-		// the far blobs. A trunk is far below a pixel at the volume's distances.
-		// A piece WITHOUT leaves (a succulent: its leaves are bark blades, `Section`) splats its bark instead, at half a
-		// leaf's weight per area: a closed blade's surface is both its faces.
+		// Leaves only (bark would line a trunk into a dense column of voxels). A piece without leaves splats its bark instead.
 		if (!piece.leaves[0].indices.empty())
 			splat(piece.leaves[0], 0.5f * leafCoverage);
 		else
@@ -341,7 +318,6 @@ namespace Procedural
 		return levels;
 	}
 
-	// A level's sampled span is n - 1 voxels (centre to centre), a brick's TREE_VOXEL_BRICK.
 	uint32 treeVoxelBricks(uint32 n)
 	{
 		return glm::max((n - 1 + TREE_VOXEL_BRICK - 1) / TREE_VOXEL_BRICK, 1u);
@@ -369,11 +345,7 @@ namespace Procedural
 		const size_t count = (size_t)res * res * res;
 		const auto index = [res](uint32 x, uint32 y, uint32 z) { return (size_t)x + res * ((size_t)y + res * (size_t)z); };
 
-		// ---- Level 0: the surfaces splatted by PROJECTED area (a two-sided leaf blocks half its area on average, an opaque
-		// bark surface - closed, but far below a voxel thick - also counts half: a quarter, a convex body's mean, left the
-		// trunks see-through) ----
-		// The leaves and the bark apart: both block the ray (the opacity), but in a voxel with leaves the bark is mostly
-		// hidden behind them (colour below).
+		// ---- Level 0: the surfaces splatted by projected area ----
 		struct Surface
 		{
 			oc::vector<float> area;
@@ -382,7 +354,6 @@ namespace Procedural
 		};
 		Surface leafSurface{ oc::vector<float>(count, 0.0f), oc::vector<glm::vec3>(count, glm::vec3(0.0f)), oc::vector<glm::vec3>(count, glm::vec3(0.0f)) };
 		Surface barkSurface{ oc::vector<float>(count, 0.0f), oc::vector<glm::vec3>(count, glm::vec3(0.0f)), oc::vector<glm::vec3>(count, glm::vec3(0.0f)) };
-		// The leaf normals are turned OUT of the crown (a card's two faces are one surface): from the leaves' centre.
 		glm::vec3 leafMin(FLT_MAX), leafMax(-FLT_MAX);
 		for (const glm::vec3& p : piece.leaves[0].positions)
 		{
@@ -401,9 +372,6 @@ namespace Procedural
 				const float triArea = 0.5f * glm::length(glm::cross(b - a, c - a));
 				if (triArea <= 0.0f)
 					continue;
-				// A barycentric grid fine enough that every voxel the triangle crosses gets points (bakeTreeDensity's). The
-				// limit is for a degenerate triangle only: a trunk triangle of 2 m needs ~120 points an edge at 256 voxels
-				// (at 64 its points stood further apart than a voxel, and the trunk was a net of filled voxels with holes).
 				const float longest = glm::max(glm::max(glm::length(b - a), glm::length(c - b)), glm::length(a - c));
 				const uint32 n = glm::clamp((uint32)std::ceil(longest / (0.5f * minVoxel)), 1u, 1024u);
 				const float share = triArea * projected / (float)(n * (n + 1) / 2);
@@ -435,14 +403,8 @@ namespace Procedural
 		splat(piece.leaves[0], leaves, 0.5f, true, leafSurface);
 		splat(piece.bark[0], bark, 0.5f, false, barkSurface);
 
-		// Opacity over one crossing: tau = sigma x crossing = (projected area / volume) x crossing - leaves and bark alike.
-		// The COLOUR and the NORMAL weight the bark by how much of it the voxel's own leaves leave visible, exp(-their tau):
-		// the branches inside a crown add cover but little colour (by area alone they greyed the crown). A voxel of bark
-		// only (the trunk under the crown) keeps the bark. Then x `Billboard AlbedoScale`.
 		oc::vector<glm::vec3> colour(count, glm::vec3(0.0f)), normal(count, glm::vec3(0.0f));
 		oc::vector<float> opacity(count, 0.0f), tau(count, 0.0f), interior(count, 0.0f);
-		// THE LEAF SHARE of a voxel's seen surface (1 = leaves only, 0 = bark only: the trunk): the shader's leaf-only terms
-		// (the crown's colour patches) take it, so they stay off the bark. An empty voxel counts as leaves (the crown's air).
 		oc::vector<float> leafShare(count, 1.0f);
 		glm::vec3 meanColour(0.0f);
 		float meanWeight = 0.0f;
@@ -461,20 +423,15 @@ namespace Procedural
 			meanColour += c;
 			meanWeight += weight;
 			colour[i] = c / weight * albedoScale;
-			normal[i] = (leafSurface.normal[i] + barkSurface.normal[i] * barkSeen) / weight; // the MEAN normal: shorter where the leaves face every way
+			normal[i] = (leafSurface.normal[i] + barkSurface.normal[i] * barkSeen) / weight;
 			leafShare[i] = leafArea / weight;
 			filled[i] = 1;
 		}
 		meanColour = meanWeight > 0.0f ? meanColour / meanWeight * albedoScale : glm::vec3(0.05f, 0.1f, 0.03f);
 
-		// THE BARK BODIES ARE SOLID. The law above is for a cloud of small surfaces (leaves, twigs below a voxel): one bark
-		// WALL that crosses a whole voxel gets an opacity of ~0.4 from it, so a ray through a trunk - a hollow shell of two
-		// such walls, many voxels apart at a fine grid - passed in ~40 % of the pixels. Where a voxel's bark normals AGREE
-		// (a wall: the body is at least ~2.5 voxels thick; around a thinner twig they cancel), the voxel one step BEHIND
-		// the wall lies inside the body: it becomes opaque, with the wall's colour and normal. The wall voxels keep their
-		// own partial opacity (the silhouette does not grow).
+		// Bark bodies are solid: a bark wall whose normals agree makes the voxel one step behind it opaque.
 		{
-			constexpr float WALL_AGREE = 0.93f; // the mean normal's length: a 60 degree arc of a tube is 0.955, a half tube 0.64
+			constexpr float WALL_AGREE = 0.93f; // mean normal length that counts as a wall
 			const glm::vec3 invVoxel = 1.0f / voxel;
 			for (uint32 z = 0; z < res; ++z)
 				for (uint32 y = 0; y < res; ++y)
@@ -487,7 +444,6 @@ namespace Procedural
 						const glm::vec3 mean = barkSurface.normal[wall] / barkArea;
 						if (glm::dot(mean, mean) < WALL_AGREE * WALL_AGREE)
 							continue;
-						// One voxel inward: the normal in voxel units, its largest component a whole step.
 						const glm::vec3 inVoxels = mean * invVoxel;
 						const float largest = glm::max(glm::max(glm::abs(inVoxels.x), glm::abs(inVoxels.y)), glm::abs(inVoxels.z));
 						const glm::ivec3 behind = glm::ivec3((int)x, (int)y, (int)z) - glm::ivec3(glm::round(inVoxels / largest));
@@ -495,7 +451,7 @@ namespace Procedural
 							continue;
 						const size_t core = index((uint32)behind.x, (uint32)behind.y, (uint32)behind.z);
 						opacity[core] = 1.0f;
-						tau[core] = glm::max(tau[core], 1.0f); // the interior's optical depth: a moderate value, the crown sets its scale
+						tau[core] = glm::max(tau[core], 1.0f);
 						if (!filled[core])
 						{
 							colour[core] = colour[wall];
@@ -508,8 +464,7 @@ namespace Procedural
 		leafSurface = {};
 		barkSurface = {};
 
-		// The colour and the normal DILATED into the empty voxels next to the crown: the filter blends a surface voxel with
-		// its empty neighbours, which would pull its colour toward black. Two rings, then the mean colour.
+		// Colour and normal are dilated two rings into the empty voxels; the rest takes the mean colour.
 		for (uint32 pass = 0; pass < 2; ++pass)
 		{
 			oc::vector<uint8> next = filled;
@@ -550,10 +505,9 @@ namespace Procedural
 			if (!filled[i])
 				colour[i] = meanColour;
 
-		// THE INTERIOR (interiorField): 0 on the crown's surface, 1 at its core.
 		interiorField(tau, res, voxel, crossing, interior);
 
-		// ---- The levels, cut into BRICKS (TreeImpostor.ixx "The VOXEL tier") ----
+		// ---- The levels, cut into bricks ----
 		constexpr uint32 B = TREE_VOXEL_BRICK, S = TREE_VOXEL_BRICK_TEXELS, C = TREE_VOXEL_SURFACE_TEXELS;
 		static_assert(2 * C == S && 4 * C * C == S * S, "the surface atlas is half the opacity atlas each way");
 		constexpr size_t OPACITY_BYTES = (size_t)S * S * S;         // a brick's opacity: [z][y][x]
@@ -573,7 +527,6 @@ namespace Procedural
 		{
 			if (level > 0)
 			{
-				// Halve: the coverage from the transmission through the children along each axis, the rest weighted by opacity.
 				const uint32 m = n / 2;
 				const auto childIdx = [n](uint32 x, uint32 y, uint32 z) { return (size_t)x + n * ((size_t)y + n * (size_t)z); };
 				const size_t coarse = (size_t)m * m * m;
@@ -616,15 +569,13 @@ namespace Procedural
 				leafShare = oc::move(cLeafShare);
 				n = m;
 			}
-			// This level's bricks: brick k stores the voxels k B .. k B + B per axis (beyond the grid: empty), and is kept
-			// only when one of them holds cover.
 			const uint32 D = treeVoxelBricks(n);
 			LevelIndex& levelBricks = levelIndex[level];
 			levelBricks.bricks = D;
 			levelBricks.slots.assign((size_t)D * D * D, 0u);
 			out.bricksTotal += D * D * D;
 			const auto voxelIdx = [n](uint32 x, uint32 y, uint32 z) { return (size_t)x + n * ((size_t)y + n * (size_t)z); };
-			const float spacing = (float)B / (float)(C - 1); // voxels between two surface samples: the tent's radius too
+			const float spacing = (float)B / (float)(C - 1);
 			for (uint32 kz = 0; kz < D; ++kz)
 				for (uint32 ky = 0; ky < D; ++ky)
 					for (uint32 kx = 0; kx < D; ++kx)
@@ -646,9 +597,6 @@ namespace Procedural
 						levelBricks.slots[kx + D * ((size_t)ky + D * (size_t)kz)] = numSlots++;
 						opacityBricks.insert(opacityBricks.end(), block, block + OPACITY_BYTES);
 
-						// THE SURFACE: C samples per axis over the brick's span, each the mean of the voxels under a tent of the
-						// sample spacing, weighted by their opacity (an empty voxel's dilated colour counts only where nothing
-						// else is). A voxel's centre is its index here.
 						uint8 surface[SURFACE_BYTES];
 						for (uint32 jz = 0; jz < C; ++jz)
 							for (uint32 jy = 0; jy < C; ++jy)
@@ -689,14 +637,14 @@ namespace Procedural
 									normalTexel[0] = toByte(meanNormal.x * 0.5f + 0.5f);
 									normalTexel[1] = toByte(meanNormal.y * 0.5f + 0.5f);
 									normalTexel[2] = toByte(meanNormal.z * 0.5f + 0.5f);
-									normalTexel[3] = toByte(leaf * inv); // the leaf share
+									normalTexel[3] = toByte(leaf * inv);
 								}
 						surfaceBricks.insert(surfaceBricks.end(), surface, surface + SURFACE_BYTES);
 					}
 		}
 		out.bricks = numSlots - 1;
 
-		// ---- The atlases: slot s at column s % cols, row s / cols; about square ----
+		// ---- The atlases ----
 		uint32 cols = 2, colsLog2 = 1;
 		while (cols < TREE_VOXEL_MAX_COLS && (size_t)cols * cols * S < numSlots)
 		{
@@ -724,7 +672,7 @@ namespace Procedural
 							surfaceSrc + ((size_t)set * C * C * C + C * (y + C * z)) * 4, (size_t)C * 4);
 		}
 
-		// ---- The index: the header texel, then every level's bricks ----
+		// ---- The index ----
 		uint32 resLog2 = 0;
 		while ((1u << resLog2) < res)
 			++resLog2;
@@ -742,18 +690,14 @@ namespace Procedural
 		for (const LevelIndex& entry : levelIndex)
 		{
 			const uint32 D = entry.bricks;
-			// AN EMPTY BRICK'S REACH (the index's alpha): its Chebyshev distance, in bricks, to the nearest stored brick of its
-			// level (1 = a neighbour is stored; at most 255) - every brick nearer than that is empty too, so a march jumps to
-			// the far side of that cube in ONE step (tree_voxel.inc.glsl voxelBrickSkip) instead of brick by brick: most of a
-			// tree's box is air, and at the fine levels a ray crossed tens of empty bricks before its crown. A stored brick: 0.
-			// Two passes over the 26 neighbours (exact for this distance).
+			// An empty brick's reach (the index's alpha): its Chebyshev distance to the nearest stored brick; a stored brick is 0.
 			reach.assign((size_t)D * D * D, 0);
 			for (size_t i = 0; i < reach.size(); ++i)
 				reach[i] = entry.slots[i] != 0u ? (uint8)0 : (uint8)255;
 			const auto relax = [&](int x, int y, int z, int sign)
 			{
 				uint8& value = reach[(size_t)x + D * ((size_t)y + D * (size_t)z)];
-				// The 13 neighbours this pass has visited already: the whole slice before, the row before, the brick before.
+				// The 13 neighbours already visited in this pass.
 				for (int dz = -1; dz <= 0; ++dz)
 					for (int dy = -1; dy <= (dz < 0 ? 1 : 0); ++dy)
 						for (int dx = -1; dx <= ((dz < 0 || dy < 0) ? 1 : -1); ++dx)
@@ -793,7 +737,6 @@ namespace Procedural
 	void treeVoxelBoxMesh(const TreeBillboardBox& box, TreeMesh& out)
 	{
 		out = {};
-		// TWO RINGS of four corners: the box's 8.
 		constexpr uint32 SLICES = 1;
 		const glm::vec3 size = box.max - box.min;
 		for (uint32 r = 0; r <= SLICES; ++r)
@@ -807,13 +750,8 @@ namespace Procedural
 				out.texCoords.push_back(glm::vec3(0.0f, 0.0f, TREE_VOXEL_BOX_WIND_CODE));
 				out.bones.push_back(0);
 			}
-		// Vertex = ring x 4 + (x | z << 1); vertex 0 is the box's minimum corner (TreeSystem::uploadSpecies reads the grid's box
-		// from it: position - grid coordinate x size).
-		// Counter-clockwise seen from outside (the engine's front faces).
-		// THE FIRST QUAD, the -Y face (6 indices, the box's four bottom corners), IS WHAT EVERY PASS DRAWS: those two triangles
-		// alone, as a rectangle its vertex shader builds from each corner's grid x / z (RendererVK instanced_indirect.vs.glsl
-		// TREE_VOXEL, tree_voxel_far.vs.glsl, tree_shadow_depth.vs.glsl). Keep it first, and keep its winding: the shadow pipeline
-		// culls front faces (ShadowMapGraphicsPipeline::buildDepthCasterLayout).
+		// Vertex = ring * 4 + (x | z << 1); vertex 0 is the box's minimum corner (TreeSystem::uploadSpecies reads the box from it).
+		// The FIRST quad (-Y) is all any pass draws: keep it first and keep its winding (the shadow pipeline culls front faces).
 		const auto vertex = [](uint32 x, uint32 ring, uint32 z) { return ring * 4u + (x | (z << 1)); };
 		const auto quad = [&out](uint32 a, uint32 b, uint32 c, uint32 d) { out.indices.insert(out.indices.end(), { a, b, c, a, c, d }); };
 		quad(vertex(0, 0, 0), vertex(1, 0, 0), vertex(1, 0, 1), vertex(0, 0, 1));                               // -Y
@@ -845,9 +783,7 @@ namespace Procedural
 	{
 		constexpr uint32 NUM_STRIPS = 3;
 		TreeBillboardLayout layout;
-		// The strip height a multiple of the largest power of two p that leaves >= 4 px per strip at mip log2(p): every
-		// strip boundary then falls on a texel boundary at every mip the material gets, so no mip mixes two cards (and a
-		// BC block never spans two). 512 / 3 strips: p = 32, 160 rows each (32 spare rows at the bottom).
+		// Strip boundaries stay on texel boundaries at every mip, so no mip or BC block mixes two cards.
 		const uint32 raw = size / NUM_STRIPS;
 		uint32 p = 1;
 		while (raw / (p * 2) >= 4)
@@ -859,7 +795,6 @@ namespace Procedural
 		return layout;
 	}
 
-	// One card: its centre and basis (image u along `right`, v down along -`up`, `normal` its front) and its half size.
 	struct CardView
 	{
 		glm::vec3 centre;
@@ -869,28 +804,21 @@ namespace Procedural
 		glm::vec2 halfExtent;
 	};
 
-	// The three cards in strip order. The vertical ones' PLANES pass through the trunk axis (x = 0 / z = 0), not through
-	// the box centre, which the crown's spread pushes off the trunk; in-plane they cover the whole box. The bake projects
-	// orthographically along the card normal, so a plane's offset never changes its image.
+	// The vertical cards' planes pass through the trunk axis, not the box centre (the crown's spread pushes the centre off it).
 	static void billboardCards(const TreeBillboardBox& box, float topCardHeight, CardView (&views)[3])
 	{
 		const glm::vec3 centre = (box.min + box.max) * 0.5f;
 		const glm::vec3 half = (box.max - box.min) * 0.5f;
-		// Seen along X: image u along the trunk (+Y), v along +Z.
 		views[0] = { glm::vec3(0.0f, centre.y, centre.z), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
 			glm::vec3(1.0f, 0.0f, 0.0f), glm::vec2(half.y, half.z) };
-		// Seen along Z: image u along the trunk (+Y), v along -X.
 		views[1] = { glm::vec3(centre.x, centre.y, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f),
 			glm::vec3(0.0f, 0.0f, 1.0f), glm::vec2(half.y, half.x) };
-		// The horizontal card, centred ON the axis at `topCardHeight` of the box, seen from above: u along +Z, v along +X.
 		const float maxX = glm::max(-box.min.x, box.max.x), maxZ = glm::max(-box.min.z, box.max.z);
 		views[2] = { glm::vec3(0.0f, glm::mix(box.min.y, box.max.y, topCardHeight), 0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
 			glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec2(maxZ, maxX) };
 	}
 
-	// A card's DEPTH RANGE (m): what the mask's depth channel at 1 stands for, off the card's plane (resolveView). A
-	// vertical card: the box's reach off the trunk axis along its normal (half a crown's thickness never passes it). The
-	// horizontal one: from the card up to the box's top.
+	// A card's depth range (m): what the mask's depth at 1 stands for, off the card's plane.
 	static glm::vec3 billboardDepthRanges(const TreeBillboardBox& box, float topCardHeight)
 	{
 		return glm::max(glm::vec3(glm::max(-box.min.x, box.max.x), glm::max(-box.min.z, box.max.z),
@@ -902,9 +830,8 @@ namespace Procedural
 		CardView views[3];
 		billboardCards(box, topCardHeight, views);
 		const glm::vec3 depthRanges = billboardDepthRanges(box, topCardHeight);
-		const float stripV = (float)billboardLayout(size).stripHeight / (float)size; // one strip in v
-		// THE CROWN SHAPE for a ray hit's normal (tree_card.inc.glsl): its radii = the cards' half extents, in every
-		// vertex's tangent (a card has no normal map). Its centre = the cards' bound centre, on the trunk axis.
+		const float stripV = (float)billboardLayout(size).stripHeight / (float)size;
+		// The crown shape's radii go in every vertex's tangent: a ray hit takes its normal from them (tree_card.inc.glsl).
 		const glm::vec3 crownRadii(glm::max(-box.min.x, box.max.x), (box.max.y - box.min.y) * 0.5f, glm::max(-box.min.z, box.max.z));
 		for (uint32 v = 0; v < 3; ++v)
 		{
@@ -912,11 +839,7 @@ namespace Procedural
 			const glm::vec3 r = view.right * view.halfExtent.x;
 			const glm::vec3 u = view.up * view.halfExtent.y;
 			const glm::vec3 corners[4] = { view.centre - r - u, view.centre + r - u, view.centre + r + u, view.centre - r + u };
-			// Image u along right; image v down from the card's top, into this card's strip of the texture.
 			const glm::vec2 uvs[4] = { { 0.0f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0f }, { 0.0f, 0.0f } };
-			// Both faces read the card's strip with the same u along `right`: the back face shows it through the card.
-			// THE NORMAL'S LENGTH = the card's depth range (shadow_depth.vs.glsl: how far the mask's depth lifts the shadow
-			// caster off the card); a ray hit takes the crown shape's normal, not this one.
 			const glm::vec3 normal = view.normal * depthRanges[(int)v];
 			for (int face = 0; face < 2; ++face)
 			{
@@ -927,7 +850,7 @@ namespace Procedural
 					out.normals.push_back(face == 0 ? normal : -normal);
 					out.tangents.push_back(crownRadii);
 					out.bitangents.push_back(view.up);
-					out.texCoords.push_back(glm::vec3(uvs[k].x, (uvs[k].y + (float)v) * stripV, 0.0f)); // z 0: a plain mesh (no wind payload)
+					out.texCoords.push_back(glm::vec3(uvs[k].x, (uvs[k].y + (float)v) * stripV, 0.0f)); // z 0: no wind payload
 					out.bones.push_back(0);
 				}
 				if (face == 0)
@@ -942,8 +865,6 @@ namespace Procedural
 		oc::vector<oc::vector<uint8>>& outMips)
 	{
 		const TreeBillboardLayout layout = billboardLayout(size);
-		// LEVEL 0: each card's view into its strip (the spare rows below the last strip stay empty). A vertical card is
-		// seen from behind too: its depth is half the thickness between the two views' surfaces.
 		oc::vector<float> cover((size_t)size * size, 0.0f), leaf((size_t)size * size, 0.0f), depth((size_t)size * size, 0.0f);
 		const TreeBillboardBox box = billboardBox(piece);
 		CardView views[3];
@@ -959,7 +880,6 @@ namespace Procedural
 			const bool vertical = v < 2;
 			if (vertical)
 			{
-				// The same image (right / up as they are), the other faces: z = the distance behind the plane.
 				const ViewBasis behind{ view.centre, view.right, view.up, -view.dir, view.halfExtent };
 				back.clear(size * SUPERSAMPLE, layout.stripHeight * SUPERSAMPLE);
 				rasterMesh(back, piece.bark[0], behind, leaves, false);
@@ -968,9 +888,7 @@ namespace Procedural
 			resolveView(target, vertical ? &back : nullptr, depthRanges[(int)v], cover, leaf, depth, size, v * layout.stripHeight);
 		}
 
-		// THE LEVELS: the cover averaged (unscaled: it feeds the next level), the leaf share and the depth by the cover. A
-		// level's test then runs on its cover x a scale that keeps level 0's solid share (binary search), as the leaf
-		// clusters' mips.
+		// Mip levels: the cover is averaged unscaled; the test scale is a binary search that keeps level 0's solid share.
 		outMips.clear();
 		outMips.resize(layout.numMips);
 		const float targetCoverage = maskCoverage(cover, 1.0f);

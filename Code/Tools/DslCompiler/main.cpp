@@ -3,19 +3,9 @@ import File;
 import Script;
 import Entity;
 
-// DslCompiler: command-line DSL -> .dsl compile. See Docs/Context/DslCompiler/CONTEXT.md for usage and the full
-// language reference. Parses DSL text, transpiles it, and writes the dual-purpose .dsl file (generated C++ +
-// "//@"-commented DSL block) -- the exact file the Script Editor's Save produces. Only registerScriptDslBindings
-// runs (pure registration); no engine system is initialized, and main() exits via _Exit because the init_seg
-// global dtors assume the NORMAL engine teardown order (renderer globals touch Vulkan on destruction) and
-// fail-fast without it.
-//
-// Input is either an existing .dsl (detected by a "//@@dsl" line: loaded directly, then re-saved normalized
-// with the C++ regenerated) or RAW DSL text: code lines plain with TAB indentation, directives spelled with a
-// single '@' ("@require ..."/"@data ..."/"@event ..."), no markers. The wrap step inserts "//@" at the start
-// of EVERY line -- which is exactly what turns "@require" into the stored "//@@require" form -- and brackets
-// the result with the "//@@dsl 1"/"//@@end" markers ScriptLoader::load reads. Do not write "@dsl"/"@end"
-// marker lines in raw input; the wrapper owns those.
+// DslCompiler: writes the .dsl file the Script Editor's Save produces. Usage: Docs/Context/DslCompiler/CONTEXT.md.
+// Only registerScriptDslBindings runs. main() exits via _Exit: the engine's global teardown would touch uninitialized state.
+// Input is an existing .dsl, or raw DSL text (tab-indented, directives with a single '@'), which is wrapped in markers.
 static int compileDsl(const oc::string& inputPath, const oc::string& outputPath)
 {
 	registerScriptDslBindings();
@@ -77,7 +67,6 @@ static int compileDsl(const oc::string& inputPath, const oc::string& outputPath)
 		return 1;
 	}
 
-	// load() already ran checkContainerMutations, so save()'s own re-check cannot be what fails here.
 	if (!ScriptLoader::save(document, outputPath, Transpiler::transpile(document, Globals::scriptBindings)))
 	{
 		std::cout << "error: cannot write '" << outputPath << "'\n";
@@ -87,12 +76,7 @@ static int compileDsl(const oc::string& inputPath, const oc::string& outputPath)
 	return 0;
 }
 
-// --compile: run the written .dsl through the REAL ScriptHost pipeline (vcvars64 + cl into
-// Assets/Local/Scripts, then LoadLibrary) -- the exact path F6 takes, so a green result here means the script
-// loads in the engine as-is. cl's own error log prints via Log (stdout in a console build). Side benefit: the
-// produced DLL is the same file the engine would build, mtime-stamped, so the engine can skip recompiling it.
-// A fresh process has no "previous build" to fall back to, which makes a non-empty dllPath the exact
-// "compiled AND exported entry points" signal (see ScriptHost::getOrLoad's failure paths).
+// --compile: the same compile and load as F6. A non-empty dllPath means the script compiled and exports entry points.
 static int compileOutput(const oc::string& outputPath)
 {
 	const ScriptModule* module = Globals::scriptHost.getOrLoad(outputPath, /*forceRecompile*/ true);
@@ -151,7 +135,7 @@ int main(int argc, char* argv[])
 	int code = compileDsl(input, output);
 	if (code == 0 && checkCompile)
 		code = compileOutput(output);
-	// Skip the global dtors entirely -- nothing was initialized (see the comment on compileDsl).
+	// Skip the global dtors: nothing was initialized.
 	std::cout.flush();
 	std::_Exit(code);
 }

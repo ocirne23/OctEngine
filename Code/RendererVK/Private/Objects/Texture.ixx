@@ -17,17 +17,14 @@ public:
     Texture(Texture&& move);
     Texture& operator=(Texture&& move); // destroys the current image, then adopts (slot fill by TextureManager)
 
-    // Destroys the vk image/view and resets to the empty state (slot recycling by TextureManager::free;
-    // the caller guarantees no frame in flight still samples the image). Safe on an empty texture.
+    // Frees the image and view and resets to empty. The caller guarantees no frame in flight samples it.
     void destroy();
 
     bool initialize(const char* filePath, bool generateMips, bool sRGB = false);
-    // sRGB: the pixel data is sRGB-encoded color (albedo/emissive) - sample through an Srgb format so
-    // the hardware linearizes it. Data textures (normals, metal/roughness) must stay Unorm.
-    // minG: a floor on the G channel of DECODED pixel data (the metal-roughness slot's roughness, which the lit
-    // shaders read unguarded); a texture loaded from a DDS path keeps its stored values.
+    // sRGB: albedo and emissive, sampled through an Srgb format. Data textures (normals, metal/roughness) stay Unorm.
+    // minG: a floor on the G channel of decoded data (the roughness the shaders read unguarded). DDS keeps its stored values.
     bool initialize(const ITextureData& textureData, bool generateMips, bool sRGB = false, uint8 minG = 0);
-    // redAsAlpha: the view shows the red channel in all four (a one-channel format as an alpha mask); a two-channel format keeps its green.
+    // redAsAlpha: the view shows red in all four channels (an alpha mask). A two-channel format keeps its green.
     bool initialize(uint32 width, uint32 height, vk::Format format, const oc::vector<oc::span<uint8>>& imageDataMips, bool generateMips, const char* debugName,
         bool redAsAlpha = false);
 
@@ -36,13 +33,10 @@ public:
     vk::Format getFormat() const { return m_format; }
     uint64 getAllocatedBytes() const;
 
-    // Streaming metadata built while parsing the DDS header; TextureManager::upload moves it into the
-    // TextureStreamer. Null for unstreamable textures (procedural/embedded/non-DDS/cubemap/array/3D).
+    // Streaming metadata from the DDS header, moved into the TextureStreamer. Null when unstreamable.
     oc::unique_ptr<StreamedTextureMeta> takeStreamingMeta() { return oc::move(m_pStreamingMeta); }
 
-    // Residency change by the TextureStreamer: take ownership of a replacement image (a different mip
-    // range of the same source) and hand back the old handles, which the streamer destroys once no
-    // frame in flight can still be sampling them.
+    // Residency change: takes a replacement image (another mip range of the same source) and returns the old handles.
     void adoptStreamedImage(vk::Image image, VmaAllocation memory, vk::ImageView view, uint32 numMips,
         vk::Image& outOldImage, VmaAllocation& outOldMemory, vk::ImageView& outOldView)
     {
@@ -55,8 +49,7 @@ public:
         m_numMipLevels = numMips;
     }
 
-    // An image the RENDERER made and writes on the GPU (one mip: the snow site map), owned from here on like any other
-    // (destroy frees it). TextureManager::adoptImage.
+    // Adopts an image the renderer made and writes on the GPU (one mip: the snow site map). destroy frees it.
     void adoptImage(vk::Image image, VmaAllocation memory, vk::ImageView view, vk::Format format, uint32 width, uint32 height)
     {
         m_image = image;
@@ -70,8 +63,7 @@ public:
 
 private:
 
-    // Dims of the live image's mip 0. For streamed textures this is the resident top mip, not the
-    // source's full resolution (that lives in the StreamedTextureMeta).
+    // Dims of the live mip 0: the resident top mip when streamed, not the source size.
     uint32 m_width = 0;
     uint32 m_height = 0;
     uint32 m_numMipLevels = 0;

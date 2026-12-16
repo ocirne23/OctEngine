@@ -4,15 +4,9 @@ import Core;
 import Core.glm;
 import :Layout;
 
-// THE SNOWPACK: the snow depth on the ground (m) per CLIMATE temperature at the shaded height and per CATCH (how much of
-// the snowfall a place keeps: 1 = open flat ground), integrated on the CPU in game time from the weather now - and per
-// cell the STATE of its surface (the grain size, the meltwater, the grime), which the snow's look reads.
-//
-// The weather is ONE global state (precipitation, the air temperature offset, the sun), so every place with the same
-// climate temperature and the same catch has had the same history: this table IS the whole world's pack. Nothing is
-// integrated on the GPU (no R16F rounding, no fixed tick), and there is no window to fill when the camera moves - the
-// near and the far ground read the same function. The renderer copies the depths and the states into this frame slot's
-// buffer (snow.inc.glsl reads them by device address, u_snow_table / u_snow_stateTable). Main thread.
+// The snowpack table (see Snow.md): the snow depth per CLIMATE temperature bin and CATCH bin, and per cell the surface
+// state (grain size, meltwater, grime). Integrated on the CPU in game time. The renderer copies the depths and states
+// into this frame slot's buffer (snow.inc.glsl reads them by device address). Main thread.
 export class SnowPack final
 {
 public:
@@ -57,9 +51,7 @@ public:
     };
     void advance(const Step& step);
     void clear(float freshGrainMm);
-    // THE START SNOW: the pack a world starts with, per climate temperature - over the permanent snow's band (tempNone ..
-    // tempFull) up to coverDepth (the white edge as wide as that band), then over one band's width colder up to
-    // startDepth - x each catch bin's share as fallen snow; fresh, dry, clean.
+    // The start snow, per climate temperature, x each catch bin's share (fresh, dry, clean).
     void seed(float startDepth, float tempFull, float tempNone, float coverDepth, float freshGrainMm, float maxDepth);
 
     oc::span<const float> depths() const { return m_depthOut; }      // [c * TEMP_BINS + t]
@@ -71,11 +63,9 @@ public:
     static float binCatch(uint32 c);
     static float snowFraction(float airC, float snowBelow, float rainAbove);
 
-    // The surface's albedo (linear RGB) at a state: the spherical albedo of a weakly absorbing granular medium. The C++ twin
-    // of snowAlbedo (snow.inc.glsl): the same constants. grimeAbs = grimeAbsorption's (u_snow_grimeAbs).
+    // Linear-RGB albedo of a surface state; the C++ twin of snowAlbedo (snow.inc.glsl). grimeAbs: u_snow_grimeAbs.
     static glm::vec3 surfaceAlbedo(float grainMm, float liquid, float grime, const glm::vec3& grimeAbs);
-    // The grime's absorption per channel at full grime (m^-1; u_snow_grimeAbs): the dust's, x "Grime strength", toward a
-    // neutral grey of the same mean by 1 - "Grime brownness".
+    // Grime absorption per channel at full grime (m^-1), from "Grime strength" and "Grime brownness".
     static glm::vec3 grimeAbsorption(float strength, float brownness);
 
 private:

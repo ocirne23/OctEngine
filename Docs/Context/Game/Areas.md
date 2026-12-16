@@ -4,8 +4,8 @@ How the raw goods are made: the player paints Field / Mine / Timber tiles, and t
 Lumberyard walk to them, work (seed, harvest, mine, chop) and carry the goods home. Painting, the tree and rock survey, the wire, the
 save, regrow and the income limit.
 
-**Code:** `Code/Game/Private/Areas.cpp` (`applyAreaOp`, `tickAreas`, `tickGatherers`), `MatchInput.cpp` (`updateAreaPaint`),
-`Structures.ixx`. Prefabs `areaField.pre` / `areaMine.pre` / `areaTimber.pre`. Tweaks: "Game/Areas".
+**Code:** `Code/Game/Private/Areas.cpp` (`applyAreaOp`, `tickAreas`, `tickGatherers`), `Code/Game/Private/MatchInput.cpp` (`updateAreaPaint`),
+`Code/Game/Private/Structures.ixx`. Prefabs `areaField.pre` / `areaMine.pre` / `areaTimber.pre`. Tweaks: "Game/Areas".
 
 **See also:** [Economy.md](Economy.md) (the Base's land, workers and staffing, food), [Carriers.md](Carriers.md) (the cart that takes
 the goods away), [TreeWorld.md](../Procedural/TreeWorld.md) (the tree records that the survey reads).

@@ -2,8 +2,7 @@ export module Procedural;
 
 export import :Noise;
 export import :TerrainSampler;
-// The terrain generator (Private/Diffusion) is the only public part of it; every other Diffusion partition
-// stays internal so ONNX Runtime and FastNoiseLite never reach this surface.
+// Only GeneratorV3 of Diffusion is public: ONNX Runtime and FastNoiseLite must not reach this surface.
 export import :GeneratorV3;
 export import :TerrainChunk;
 export import :TerrainGenerator;

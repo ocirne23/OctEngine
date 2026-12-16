@@ -54,14 +54,13 @@ OC_NOINLINE uint32 SpatialIndexState::entryLevelTop(float radius)
 
 OC_NOINLINE void SpatialIndexState::queueOp(const PendingOp& op)
 {
-    m_pendingOps.local().push_back(op); // staged per worker - no shared state
+    m_pendingOps.local().push_back(op);
 }
 
 SpatialHandle SpatialIndex::registerEntry(const glm::dvec3& pos, float radius, uint64 userData, uint32 layerMask, bool spawnVisible)
 {
     assert(m_initialized && radius >= 0.0f);
-    // LOCK-FREE: the slot acquire is lock-free and the pool rows never move (RecordPool), and the slot is
-    // this call's alone until the Index op at commit - no traversal reaches an unindexed slot.
+    // Lock-free: the slot is this call's alone until the Index op at commit.
     const uint32 level = entryLevel(radius);
     LaneCode code;
     const uint64 key = locate(pos, level, code);
@@ -81,15 +80,13 @@ SpatialHandle SpatialIndex::registerEntry(const glm::dvec3& pos, float radius, u
 
 void SpatialIndexState::unregisterEntry(SpatialHandle handle)
 {
-    // LOCK-FREE: only this handle's own rows and lane are written (one owner per entry; the pool rows never
-    // move, the blocks change only at commit).
+    // Lock-free: writes only this handle's own rows and lane.
     if (!m_pool.isValidAlive(handle))
         return;
     const uint32 idx = handle.idx;
     if (!(m_pool.flags[idx] & RecordFlag_Unindexed))
     {
-        // tombstone the lane (queries read it lock-free); the counters and the block bookkeeping
-        // wait for the Unindex op at commit (retireLane)
+        // Tombstone now; counters settle at the Unindex op (retireLane).
         const uint32 slot = m_pool.storeIdx[idx];
         m_blocks[m_pool.level[idx]].blocks[BlockStore::blockOf(slot)].radius[BlockStore::laneOf(slot)] = CellBlock::Tombstone;
     }
@@ -119,10 +116,7 @@ void SpatialIndex::commitFrame()
     assert(m_initialized);
     [[maybe_unused]] const auto start = SpatialStatsEnabled ? Clock::now() : Clock::time_point();
     [[maybe_unused]] int cellMoves = 0;
-    // One pass over the staged ops, FIFO within a slot (one visitor per entity per pass keeps a frame's Moves for one entry in one
-    // slot). The Index (the spawning thread) and the first Move of the same entry (the visiting worker) may sit in different slots:
-    // a Move that finds its entry still Unindexed is deferred, in order, and replayed once every Index has run. Every Move is newer
-    // than the Index, so the last Move's position wins.
+    // A Move that finds its entry still Unindexed is deferred and replayed after every Index has run.
     m_pendingOps.forEach([&](oc::vector<PendingOp>& ops) { commitOps(ops, cellMoves); });
     for (const PendingOp& op : m_deferredMoves)
         if (m_pool.gen[op.idx] == op.gen && (m_pool.flags[op.idx] & RecordFlag_Alive))
@@ -159,8 +153,6 @@ void SpatialIndex::commitFrame()
     ++m_frameId;
 }
 
-// One PerWorker slot's ops, in order. A member (not commitFrame's lambda): `this` stays a register, not a closure field that every
-// store into a pool row would make the compiler reload.
 void SpatialIndexState::commitOps(oc::vector<PendingOp>& ops, [[maybe_unused]] int& cellMoves)
 {
     for (const PendingOp& op : ops)
@@ -208,14 +200,9 @@ void SpatialIndexState::indexEntry(const PendingOp& op)
     m_pool.level[idx] = op.newLevel;
     m_pool.flags[idx] = uint8(flags & ~RecordFlag_Unindexed);
     insertLane(idx, op.newLevel, op.newKey, op.newCode, op.layerMask);
-    // Counts as visible for the current stamp generation; the next markVisibleSet (which runs with the
-    // entry actually in the index) decides for real. NOT for NoSpawnGuard entries: with the culling FROZEN
-    // no markVisibleSet ever re-decides, so this write would leak every newly indexed (off-screen-streamed)
-    // entry into the frozen main set. RENDER passes only. The SIM LOD tiers are stamped by the World's
-    // PERIODIC selection job: a "current" tier stamp made here would read as a real tier (tier 0!) for
-    // frames, and the spawn-guard 0 as "in every tier" for ever - they get the INDEXED sentinel instead
-    // (hasStamp false: the World derives the tier from the distance until the job stamps it). The
-    // root-dedupe passes stay 0: a fresh root must not read as held.
+    // Stamp the render passes current, so a fresh entry does not flash. Not for NoSpawnGuard entries: with culling frozen,
+    // nothing would re-decide them. The tier passes get the INDEXED sentinel (the World derives the tier from distance until
+    // its selection job stamps it). The root-dedupe passes stay 0.
     PassStamps& stamps = m_pool.stamps[idx];
     if (!(flags & RecordFlag_NoSpawnGuard))
         for (uint32 p = 0; p < uint32(ESpatialPass::UpdateTier0); ++p)
@@ -226,7 +213,7 @@ void SpatialIndexState::indexEntry(const PendingOp& op)
 
 OC_NOINLINE void SpatialIndexState::setOccupancyBits(uint32 level, uint64 key)
 {
-    // walk up the ancestors, stopping at the first already-set bit (each bit is set once per cell lifetime)
+    // Walk up, stopping at the first set bit.
     for (uint32 lev = level + 1; lev < m_numLevels; ++lev)
     {
         const uint32 bit = Morton::childBit(key);
@@ -277,13 +264,8 @@ OC_NOINLINE void SpatialIndexState::compactCell(uint32 level, CellRecord& rec)
     BlockStore& store = m_blocks[level];
     oc::vector<CompactEntry>& live = m_compactScratch;
     live.clear();
-    // Keep every lane the pool still OWNS, tombstoned or not: an entry unregistered this frame has
-    // its lane tombstoned already but its Unindex op (retireLane, which settles the counters through
-    // storeIdx) may still be queued behind this op - dropping the lane here would strand that slot.
-    // Ownership = a live or pending-free record at THIS level whose storeIdx names this lane (a released
-    // slot has flags 0; a recycled one is Unindexed with storeIdx reset). The level test matters: slots
-    // are numbered per level's BlockStore, so a record that moved to another level can land on the
-    // same slot number there while its retired lane here still names it.
+    // Keep every lane the pool still owns, tombstoned or not: a queued Unindex op still names it through storeIdx.
+    // Owned = a live or pending-free record at this level whose storeIdx names this lane.
     for (uint32 cur = rec.head; cur != UINT32_MAX; cur = store.blocks[cur].next)
     {
         const CellBlock& block = store.blocks[cur];
@@ -296,7 +278,6 @@ OC_NOINLINE void SpatialIndexState::compactCell(uint32 level, CellRecord& rec)
         }
     }
     assert(uint32(live.size()) == rec.count);
-    // refill the chain's blocks from the head, then free the surplus tail
     uint32 cur = rec.head;
     uint32 prev = UINT32_MAX;
     uint32 keptBlocks = 0;
@@ -325,7 +306,7 @@ OC_NOINLINE void SpatialIndexState::compactCell(uint32 level, CellRecord& rec)
     else
     {
         store.blocks[prev].next = UINT32_MAX;
-        store.blocks[rec.head].chainBlocks = keptBlocks; // the head stays the head: refilled first
+        store.blocks[rec.head].chainBlocks = keptBlocks;
     }
     while (cur != UINT32_MAX)
     {

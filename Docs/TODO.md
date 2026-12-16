@@ -97,10 +97,15 @@ See [Entity](Context/Entity/CONTEXT.md).
 * A bad `HumanoidAnimator` limb setup is only a warning; the model is silently absent.
 * SceneAnimatorComponent is PARKED. To revive: the checklist in `SceneAnimatorComponent.ixx`, a DSL surface, an
   editor section.
+* Residual teardown hole: a script OnDestroy that grabs a ref to a sibling tree member mid-teardown can outlive the
+  one-chunk free (Entity.cpp `EntityState::destroy`).
 
 ## Rendering
 
 See [RendererVK](Context/RendererVK/CONTEXT.md).
+
+* OpenXR submit: `vkQueueWaitIdle` after each eye copy serializes the frame; a proper sync is open (OpenXRSession.cpp).
+* `InMeshInstance::pipelineIndex` / `alphaMode` are uint16 and could use fewer bits (Layout.ixx).
 
 **Performance ideas not yet tried**
 
@@ -332,6 +337,7 @@ See [Core](Context/Core/CONTEXT.md).
 * Profile noise is 10-40 %; only ONE `-Tweak` works through `powershell -File`.
 * Memory panel: VRAM mode does not sample churn; a VRAM hover allocates.
 * `setFpsCeiling` never applies in VR.
+* The profiler has no compile-time kill switch; recording is always on (idea: an `#ifdef` to strip the scope markers).
 
 ## Network and multiplayer
 
@@ -359,6 +365,7 @@ See [Script](Context/Script/CONTEXT.md), [DslCompiler](Context/DslCompiler/CONTE
   `Entity` in `@data`, no array exposure; `self.light` cannot grow; `world.spawn` misses on the
   spawn frame; `entitiesInRadius` cannot use `ifexist`.
 * `audioTrigger` always passes `overrideMask` 0.
+* Script: `//@@require` is not enforced against the entity a script is assigned to (assignment-time check).
 
 ## Audio
 

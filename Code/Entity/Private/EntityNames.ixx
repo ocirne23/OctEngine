@@ -4,15 +4,8 @@ import Core;
 
 export class Entity;
 
-// Entity display names live HERE, outside the Entity header: the entity carries no name field, and
-// getName/setName/hasName forward to this registry keyed by the entity pointer. Each entry owns its
-// string; a replaced or destroyed entry transfers its buffer to the profiler until its markers leave
-// the profiler's frame-history window.
-//
-// Thread safety: set/erase run at spawn/rename/destroy time - the parallel spawn/destroy window,
-// where several workers name entities at once - and get runs from the parallel entity pass (script
-// thunks, the per-entity ProfileScope). Pointer-hashed SHARDS with one mutex each keep both paths
-// uncontended; there is no lock-free read because a shard's map may rehash under a concurrent set.
+// Display names keyed by entity pointer: the entity has no name field. Each entry owns its string.
+// Pointer-hashed shards, one mutex each; no lock-free get, since a shard map may rehash.
 export class EntityNameRegistry final
 {
 public:
@@ -41,8 +34,6 @@ private:
 
 export namespace Globals
 {
-    // Plain ".CRT$XCU": constructs before, and destructs after, Globals::world (OC_SEG_WORLD), whose
-    // dying root entities still erase their names. Holds no EntityPtr and calls no other global's
-    // dtor, so it needs no InitSeg.h slot.
+    // Plain XCU: destructs after Globals::world, whose dying roots still erase their names.
     EntityNameRegistry entityNames;
 }

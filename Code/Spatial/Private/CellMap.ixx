@@ -7,15 +7,13 @@ export module Spatial:CellMap;
 import Core;
 import :Morton;
 
-// One record per occupied cell of one level: open addressing, linear probing, backward-shift deletion. A slot holds the key next to
-// its record (32 bytes, two per cache line, never split), so a hit reads one line. Fibonacci hashing: one multiply, the top bits.
-// Grows at half full: a miss (the direct cell path probes empty cells) stays ~2.5 slots, a hit ~1.5.
+// One record per occupied cell of one level. Open addressing, linear probing, backward-shift deletion. Grows at half full.
 
 struct CellRecord
 {
     uint64 childMask = 0;      // occupied 4x4x4 child cells one level down
     uint32 head = UINT32_MAX;  // first CellBlock of the cell's chain, UINT32_MAX = none
-    uint32 count = 0;          // entries owning a lane here (blocks free as soon as they empty, so 0 <=> no chain)
+    uint32 count = 0;          // entries owning a lane here
 };
 
 struct alignas(32) CellSlot
@@ -53,10 +51,9 @@ public:
 
     const CellRecord* find(uint64 key) const { return const_cast<CellMap*>(this)->find(key); }
 
-    // The key's home slot into L1: issued for several keys before their finds, the misses overlap.
     void prefetch(uint64 key) const { _mm_prefetch(reinterpret_cast<const char*>(&m_slots[homeSlot(key)]), _MM_HINT_T0); }
 
-    // Growth invalidates previously returned pointers. Force-inlined: the commit's Move path has no call (grow is out of line).
+    // Growth invalidates previously returned pointers.
     OC_FORCEINLINE CellRecord& getOrCreate(uint64 key, bool& created)
     {
         if (m_size * 2 >= m_capacity)
@@ -100,7 +97,7 @@ public:
             slot = (slot + 1) & mask;
         }
         uint32 hole = slot;
-        while (true) // backward-shift: pull later probe-chain entries into the hole
+        while (true)
         {
             slot = (slot + 1) & mask;
             if (m_slots[slot].key == Morton::InvalidKey)
@@ -142,7 +139,7 @@ private:
         m_shift = 64u - uint32(oc::tzcnt(uint64(capacity)));
     }
 
-    OC_NOINLINE void grow() // rare: kept out of every getOrCreate caller
+    OC_NOINLINE void grow()
     {
         oc::vector<CellSlot> old = oc::move(m_slots);
         setCapacity(m_capacity * 2);

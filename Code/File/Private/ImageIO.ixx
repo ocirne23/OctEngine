@@ -2,9 +2,7 @@ export module File:ImageIO;
 
 import Core;
 
-// Image files for GENERATED content (procedural textures written out once, read back on later runs).
-// stb encodes / decodes in memory; the bytes go through FileSystem - the disk seam - so the same thread
-// rule applies (allowMainThread). Assets the renderer loads directly do not come through here.
+// Image files for GENERATED content. The bytes go through FileSystem (main-thread rule applies).
 export namespace ImageIO
 {
 	// RGBA8, rows top to bottom.

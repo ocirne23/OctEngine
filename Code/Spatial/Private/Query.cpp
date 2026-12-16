@@ -17,19 +17,13 @@ import :BlockStore;
 import :SpatialIndexState;
 import :OcclusionState;
 
-// Shared hierarchical traversal: descend the per-level grids top-down through the occupancy
-// masks, classifying each cell's loose bounds (inflated by half a cell - entities extend at most
-// that far beyond their cell) as outside / intersecting / fully inside. Fully-inside subtrees
-// append their entries without further per-entity tests. A cell's corner is integer on the fine
-// lattice; the tests are float relative to the reference (TraversalRef), exact at planet scale.
+// Hierarchical traversal over the per-level grids. Tests are float relative to the TraversalRef.
 
 namespace
 {
-    // A tester's classify returns the cell's new ACTIVE mask - the bounds it still straddles, 0 =
-    // fully inside - or ClassifyOutside. Only the active bounds are tested further down the subtree.
+    // classify returns the cell's new active mask (bounds still straddled, 0 = fully inside) or ClassifyOutside.
     constexpr uint32 ClassifyOutside = UINT32_MAX;
 
-    // The 8 lane layout of a cell's children in a classify8 batch.
     struct ChildBatch
     {
         alignas(32) float cx[8];
@@ -37,8 +31,7 @@ namespace
         alignas(32) float cz[8];
     };
 
-    // Child bit (the low 6 Morton bits: x0 y0 z0 x1 y1 z1) -> its 4x4x4 grid coordinate, as floats (the classify8 batch) and as an
-    // integer x, y, z, 0 (the child's fine min corner: the parent's plus this shifted by 2 * childLevel).
+    // Child bit -> its 4x4x4 grid coordinate, as float and as the integer fine-corner offset.
     struct ChildOffsets
     {
         float x[64], y[64], z[64];
@@ -68,7 +61,7 @@ namespace
         return { _mm_cvtss_f32(v), _mm_cvtss_f32(_mm_movehdup_ps(v)), _mm_cvtss_f32(_mm_movehl_ps(v, v)) };
     }
 
-    // f(args...) for the traversal's early stop: a void f always goes on (true, folded away), a bool f returns false to stop.
+    // Early stop: a void f always goes on; a bool f returning false stops.
     template <typename F, typename... Args>
     bool goOn(const F& f, const Args&... args)
     {
@@ -89,27 +82,25 @@ namespace
         return { _mm256_cvttpd_epi32(cell), _mm256_cvtpd_ps(_mm256_fnmadd_pd(cell, _mm256_set1_pd(Morton::FineCellSize), lattice)) };
     }
 
-    // A fine-lattice corner relative to the reference, in metres. Two corners inside the world differ by < 2^21 fine cells (exact in
-    // float below 2^24), and the scale is exact too: the FMA is the only rounding.
+    // A fine-lattice corner relative to the reference, in metres. The FMA is the only rounding.
     glm::vec3 relMin(const TraversalRef& ref, __m128i minFine)
     {
         return toVec3(_mm_fmsub_ps(_mm_cvtepi32_ps(_mm_sub_epi32(minFine, ref.fine)), _mm_set1_ps(float(Morton::FineCellSize)), ref.frac));
     }
 
-    // A cell's min corner on the fine lattice from its key (the top level only: below it, children add their offset).
+    // A cell's min corner on the fine lattice from its key (top level only).
     __m128i minFineOf(uint64 key, uint32 level)
     {
         const Morton::CellCoord c = Morton::decode(key);
         return _mm_sll_epi32(_mm_set_epi32(0, int32(c.z), int32(c.y), int32(c.x)), _mm_cvtsi32_si128(int32(2 * level)));
     }
 
-    // Turns a cell's lanes into metres relative to the reference (the lane encoding: BlockStore).
     struct LaneDecode
     {
-        glm::vec3 base;       // the cell's min + half a position quantum: a lane decodes to its quantum's centre
+        glm::vec3 base;       // the cell's min + half a quantum: lanes decode to the quantum's centre
         float posQuantum;
         float radiusQuantum;
-        float oversizeRadius; // the top level only (else 0): a saturated radius tests as the largest clamped-oversize one
+        float oversizeRadius; // top level only (else 0): a saturated radius tests as this
     };
 
     LaneDecode makeLaneDecode(const glm::vec3& cellMin, uint32 level, float oversizeRadius)
@@ -129,8 +120,7 @@ namespace
         return d.oversizeRadius > 0.0f && r == LaneRadiusMax ? d.oversizeRadius : float(r) * d.radiusQuantum;
     }
 
-    // Lanes holding an entry (not tombstoned, not unused past the block's count): the sign bit of each int16 radius is an odd
-    // movemask bit.
+    // Lanes holding an entry: the sign bit of each int16 radius is an odd movemask bit.
     uint32 liveLanes(const CellBlock& block)
     {
         return ~oc::pext(uint32(_mm_movemask_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(block.radius)))), 0xAAAAu) & 0xFFu;
@@ -149,8 +139,7 @@ namespace
             laneActive[oc::tzcnt(laneBits)] |= bit;
     }
 
-    // A block's 8 lane centers relative to the reference, and their radii (negative: a tombstone or an unused lane), in metres. All
-    // four rows are the block's first cache line.
+    // A block's 8 lane centres and radii relative to the reference, in metres.
     struct BlockLanes
     {
         __m256 x, y, z, r;
@@ -187,8 +176,7 @@ namespace
             return glm::dot(farthest, farthest) <= radius * radius ? 0u : 1u;
         }
 
-        // 8 child cells (centers in the batch, one shared half extent) at once; returns the lanes
-        // that are not outside.
+        // 8 child cells at once; returns the lanes not outside.
         uint32 classify8(const ChildBatch& batch, const glm::vec3& halfExtent, uint32, uint32 (&laneActive)[8]) const
         {
             const __m256 zero = _mm256_setzero_ps();
@@ -213,8 +201,7 @@ namespace
         uint32 acceptCell(const glm::vec3&, const glm::vec3&, uint32 active) const { return active; }
         glm::vec3 boundHalf() const { return glm::vec3(radius); } // enables the direct cell path (traverse)
 
-        // 8 spheres at once; mostly pays for mid-size radii (gameplay queries, queryNearest rings)
-        // where partially-covered cells dominate - huge balls take the fully-inside wholesale path.
+        // 8 spheres at once.
         uint32 test8(const LaneDecode& d, const CellBlock& block, uint32 layerMask, uint32) const
         {
             const BlockLanes l = loadLanes(d, block);
@@ -242,7 +229,7 @@ namespace
         uint32 acceptCell(const glm::vec3&, const glm::vec3&, uint32 active) const { return active; }
         glm::vec3 boundHalf() const { return half; }
 
-        // 8 sphere-vs-box tests at once (squared distance from the box to each sphere center).
+        // 8 sphere-vs-box tests at once.
         uint32 test8(const LaneDecode& d, const CellBlock& block, uint32 layerMask, uint32) const
         {
             const __m256 zero = _mm256_setzero_ps();
@@ -301,8 +288,7 @@ namespace
             return result;
         }
 
-        // 8 child cells at once against the ACTIVE bounds: returns the lanes that are not outside, and ORs each lane's still-active
-        // bits, shifted left by `shift`, into laneActive.
+        // 8 child cells against the ACTIVE bounds; ORs each lane's active bits, shifted by `shift`, into laneActive.
         uint32 classify8(const ChildBatch& batch, const glm::vec3& halfExtent, uint32 active, uint32 shift, uint32 (&laneActive)[8]) const
         {
             const __m256 x = _mm256_load_ps(batch.cx);
@@ -339,7 +325,7 @@ namespace
             return ~uint32(_mm256_movemask_ps(outside)) & 0xFFu;
         }
 
-        // The lanes whose spheres are inside the ACTIVE bounds (every lane when none is active). Tombstones are not excluded here.
+        // Lanes inside the ACTIVE bounds. Tombstones are not excluded here.
         __m256 test8(const BlockLanes& l, uint32 active) const
         {
             __m256 ok = _mm256_castsi256_ps(_mm256_set1_epi32(-1));
@@ -397,8 +383,7 @@ namespace
             return !occlusion || occlusion->isVisible(cellCenter, halfExtent) ? active : ClassifyOutside;
         }
 
-        // 8 spheres at once against the ACTIVE planes and band (the cell is inside the rest); lanes
-        // with negative radius (tombstones) or non-matching layers drop out. Returns an 8-bit hit mask.
+        // 8 spheres against the ACTIVE planes and band; tombstones and non-matching layers drop out.
         uint32 test8(const LaneDecode& d, const CellBlock& block, uint32 layerMask, uint32 active) const
         {
             const BlockLanes l = loadLanes(d, block);
@@ -406,10 +391,8 @@ namespace
         }
     };
 
-    // The Main and Shadow stamps in ONE traversal (update()). The Shadow frustum is the Main one with the planes that face against the
-    // sun sweep moved out, and a longer band, so it CONTAINS the Main one: outside Shadow is outside both. A plane the sweep left alone
-    // (`shared`) gives both passes the same answer, so it is tested once. Active bits: 0-6 Main, 7 Main ruled out (outside, or occluded:
-    // the subtree still runs for Shadow), 8-14 Shadow. test8 hits: bits 0-7 Main, 8-15 Shadow. Occlusion prunes Main only.
+    // Main and Shadow stamps in one traversal. The Shadow frustum contains the Main one, so outside Shadow is outside both.
+    // Active bits: 0-6 Main, 7 Main ruled out, 8-14 Shadow. test8 hits: bits 0-7 Main, 8-15 Shadow. Occlusion prunes Main only.
     struct DualFrustumTester
     {
         static constexpr uint32 MainBits = FrustumVolume::AllActive;
@@ -580,8 +563,7 @@ namespace
         return uint64(c < 0 ? 0 : (c > Morton::FineCoordMax ? Morton::FineCoordMax : c));
     }
 
-    // A bounded query touching at most this many cells over all occupied levels addresses them
-    // directly instead of descending the hierarchy from the top (see traverse).
+    // Bounded queries touching at most this many cells use the direct cell path.
     constexpr uint32 DirectCellLimit = 96;
 }
 
@@ -618,7 +600,6 @@ bool SpatialIndexState::forEachChild(const Tester& tester, const TraversalRef& r
     const float childSize = float(Morton::cellSize(childLevel));
     const float childHalf = childSize * 0.5f;
     const __m128i childShift = _mm_cvtsi32_si128(int32(2 * childLevel));
-    // The child's corner: the parent's plus its grid offset on the fine lattice (integer, exact).
     const auto childCorner = [&](uint32 bit, __m128i& childMinFine)
     {
         childMinFine = _mm_add_epi32(minFine, _mm_sll_epi32(_mm_load_si128(reinterpret_cast<const __m128i*>(g_childOffsets.cell[bit])), childShift));
@@ -627,15 +608,12 @@ bool SpatialIndexState::forEachChild(const Tester& tester, const TraversalRef& r
     uint64 childMask = rec.childMask;
     if constexpr (HasClassify8<Tester>)
     {
-        // Survivors only get the hash probe and the exact min corner. The batch centers are the
-        // parent's float min plus the grid offset - a few float roundings off the exact ones, so
-        // the batch tests a box inflated by a bound on that error: still conservative both ways
-        // (outside and fully inside are only claimed when the exact box is too).
+        // Survivors get the hash probe and the exact min corner. The batch uses float centres, so it tests a box inflated by a
+        // bound on their error: outside and fully inside are claimed only when the exact box agrees.
         const BlockStore& childBlocks = m_blocks[childLevel];
         uint32 bits[8];
         const CellRecord* found[8];
-        // A batch's probes all in flight at once: every slot first, then each found record's head block. Without it, a sibling's
-        // probe waits until the subtree of the one before it is done, far past what the out-of-order window can look ahead.
+        // All probes of a batch are prefetched before the finds, so the misses overlap.
         const auto probe = [&](uint32 lanes)
         {
             for (uint32 l = lanes; l; l &= l - 1)
@@ -815,25 +793,19 @@ bool SpatialIndexState::traverseCell(const Tester& tester, const TraversalRef& r
 template <typename Tester, typename EmitFunc>
 void SpatialIndexState::traverse(const Tester& tester, const glm::dvec3& refPos, uint32 layerMask, const EmitFunc& emit) const
 {
-    // Local counters merged once at the end: traversals run concurrently (script queries on worker
-    // threads), so per-test increments on the shared stats would race on the hottest path.
+    // Local counters, merged once: traversals run concurrently.
     TraverseStats stats;
     const TraversalRef ref = makeRef(refPos);
     const uint32 top = m_numLevels - 1;
     bool direct = false;
     if constexpr (HasBound<Tester>)
     {
-        // DIRECT CELL PATH for small bounded queries (the gameplay case: many balls of a few metres):
-        // address the cells the volume overlaps per level straight from the key math, and skip
-        // levels holding no entries at all - instead of descending from the 8 top cells through
-        // every level with a hash probe and a classify per child. The loose bound per level is the
-        // same half cell (top: the clamped-oversize radius) the hierarchy uses, so the result set is
-        // identical. Falls back to the descent when the volume spans too many cells.
+        // Direct cell path: probe the cells the volume overlaps per level. Same loose bounds as the descent.
         const glm::vec3 half = tester.boundHalf();
         const float topLevelMaxRadius = m_topLevelMaxRadius.load(oc::memory_order_relaxed);
         struct LevelRange { uint64 x0, x1, y0, y1, z0, z1; };
         LevelRange ranges[Morton::MaxLevels];
-        uint64 total = 0; // 64-bit: one level's product passes 2^32 for a ball of ~6.5 km at 8 m cells
+        uint64 total = 0; // 64-bit: one level's product can pass 2^32
         for (uint32 level = 0; level < m_numLevels; ++level)
         {
             if (m_levelEntityCount[level] == 0)
@@ -906,13 +878,7 @@ void SpatialIndexState::traverse(const Tester& tester, const glm::dvec3& refPos,
     }
 }
 
-// The markVisible* fan-out. The hierarchy root is a handful of huge top-level cells, so
-// parallelizing over THEM is no parallelism at all - instead the frontier expansion walks the top
-// of the tree serially (classifying cells, emitting the upper cells' own few entries, collecting
-// child cells) until it holds enough independent subtree roots to feed every worker, then
-// parallelFors traverseCell over the roots. Each root's subtree is disjoint, an entry lives in
-// exactly one cell, and the cell maps only mutate in commitFrame - so the only shared writes are
-// the emit itself (thread-safe stamps) and the stats, which accumulate per chunk and merge once.
+// The markVisible* fan-out: a serial frontier expansion until there are enough subtree roots, then a parallelFor over them.
 template <typename Tester, typename EmitFunc, typename PrepareFunc>
 void SpatialIndexState::traverseParallel(const Tester& tester, const glm::dvec3& refPos, uint32 layerMask,
                                     TraverseStats& stats, const EmitFunc& emit, const PrepareFunc& prepareChunks)
@@ -930,11 +896,9 @@ void SpatialIndexState::traverseParallel(const Tester& tester, const glm::dvec3&
             emit(block, lane, decode, passes);
     };
     prepareChunks(1u); // slot 0 exists before the expansion emits
-    // 4x over-partitioned so the shared parallelFor cursor can rebalance around expensive roots
-    // (the cells around the camera hold most of the visible world).
+    // 4x over-partitioned so the parallelFor cursor can rebalance.
     const uint32 target = Globals::jobSystem.getNumWorkers() * 4;
-    // Frontier cells are classified BEFORE they enter the frontier (the top cells here, children by
-    // forEachChild): the expansion and the chunks only emit and descend.
+    // Frontier cells are classified before they enter the frontier.
     m_frontier.clear();
     m_levels[top].forEachCell([&](uint64 key, const CellRecord& rec)
     {
@@ -967,8 +931,7 @@ void SpatialIndexState::traverseParallel(const Tester& tester, const glm::dvec3&
     if (m_frontier.empty())
         return;
 
-    // A chunk-aware emit gets slot 0 for the serial expansion above and 1 + the chunk's first
-    // frontier index for the fan-out: an owner-sliced list per chunk.
+    // Chunk slot 0 = serial expansion; 1 + the chunk's first frontier index = fan-out chunk.
     prepareChunks(uint32(m_frontier.size()) + 1);
     [[maybe_unused]] oc::atomic<int> cellsTested = 0, cellsFullyInside = 0, entityTests = 0, emitted = 0, emittedShadow = 0;
     Globals::jobSystem.parallelFor(0, uint32(m_frontier.size()), 1,
@@ -1011,8 +974,7 @@ void SpatialIndexState::traverseParallel(const Tester& tester, const glm::dvec3&
 uint32 SpatialIndex::querySphere(const glm::dvec3& center, float radius, uint32 layerMask, oc::vector<uint64>& outUserData) const
 {
     outUserData.clear();
-    // No lock: a concurrent registration (parallel entity spawning; a spawner's script OnSpawn queries while
-    // another registers) never moves the pool rows (RecordPool) and the cell maps change only at commit.
+    // Lock-free: concurrent registrations never move pool rows, and cell maps change only at commit.
     traverse(SphereTester{ radius }, center, layerMask,
         [&](const CellBlock& block, uint32 lane, const LaneDecode&, uint32) { outUserData.push_back(block.userData[lane]); });
     return uint32(outUserData.size());
@@ -1096,24 +1058,20 @@ uint64 SpatialIndex::queryNearest(const glm::dvec3& pos, float maxRadius, uint32
     }
     if (found && bestDist2 > searchRadius * searchRadius)
     {
-        // best came from an oversized bound sticking into the search ball; anything with a nearer
-        // center is guaranteed found by searching out to that center distance
+        // best may come from an oversized bound; a nearer centre is found by searching out to its distance.
         traverse(SphereTester{ glm::min(glm::sqrt(bestDist2), maxRadius) }, pos, layerMask, collectNearest);
     }
     return found ? best : 0;
 }
 
-// Both markVisible* run the parallel fan-out (traverseParallel). The stamp is a PURE STORE and
-// thread-safe by structure: an entry lives in exactly one cell, so no two subtree roots ever write
-// the same slot. The visible counts ride TraverseStats (SPATIAL_STATS builds only) - accumulated per
-// chunk and merged once, never a shared per-entry atomic on the emit path.
+// Both markVisible* use traverseParallel. The stamp is a pure store, thread-safe because an entry lives in one cell.
 template <typename Tester>
 void SpatialIndexState::stampFrustum(const Tester& tester, const glm::dvec3& cameraPos, uint32 layerMask, bool collect, TraverseStats& stats)
 {
     PassStamps* stamps = m_pool.stamps;
     const SpatialStamp mainId = m_visibleQueryId[uint32(ESpatialPass::Main)];
     const SpatialStamp shadowId = m_visibleQueryId[uint32(ESpatialPass::Shadow)];
-    // passes: bit 0 Main, bit 1 Shadow (a single-pass tester always emits 1, so the Shadow store folds away)
+    // passes: bit 0 Main, bit 1 Shadow
     const auto stampPasses = [stamps, mainId, shadowId](uint32 idx, uint32 passes)
     {
         if (passes & 1u)
@@ -1128,8 +1086,7 @@ void SpatialIndexState::stampFrustum(const Tester& tester, const glm::dvec3& cam
             [](uint32) {});
         return;
     }
-    // Stamp + collect (see setVisibleCollect): the chunk-aware emit appends the Main hits to its own list of every slot whose layers
-    // the hit carries.
+    // Stamp + collect: the Main hits go to each matching slot's per-chunk list.
     const auto stampCollect = [&](const CellBlock& block, uint32 lane, const LaneDecode&, uint32 passes, uint32 chunk)
     {
         const uint32 idx = block.poolIdx[lane];
@@ -1242,11 +1199,7 @@ void SpatialIndex::advanceStamp(ESpatialPass pass)
     SpatialStamp& id = m_visibleQueryId[uint32(pass)];
     if (++id == SpatialStamp_Indexed) // the sentinel is never a generation
     {
-        // WRAP (every 65k stamps of this pass): every stale value in the row would become "current"
-        // again ~65k generations later - sweep them to the sentinel (0, the spawn guard, stays 0).
-        // One pass over the pool, on the thread advancing the pass (no traversal of this pass runs
-        // then). A concurrent registerEntry may write a fresh slot's stamps meanwhile: both writes mean
-        // "never stamped", so either order is fine, and capacity() never passes the committed rows.
+        // Wrap: stale stamps would read as current again, so sweep them to the sentinel (0 stays 0).
         id = 1;
         const uint32 count = m_pool.capacity();
         for (uint32 idx = 0; idx < count; ++idx)
@@ -1274,8 +1227,7 @@ const oc::vector<oc::vector<uint64>>& SpatialIndex::queryUpdateTiers(const glm::
         tierId[t] = m_visibleQueryId[uint32(g_updateTierPass[t])];
         tierR2[t] = tierRadius[t] > 0.0f ? tierRadius[t] * tierRadius[t] : -1.0f; // -1: no distance is below it
     }
-    // Outside the kick/join window, concurrent with spawning: safe without a lock - a registration never
-    // moves the pool rows (RecordPool) and the cell maps change only at commit.
+    // Lock-free, as queries are.
     const auto stampCollect = [&](const CellBlock& block, uint32 lane, const LaneDecode& decode, uint32, uint32 chunk)
     {
         const glm::vec3 pos = lanePos(decode, block, lane);
@@ -1302,10 +1254,9 @@ void SpatialIndexState::update(const Camera& camera, const Frustum& frustum, con
 {
     ProfileScope updateScope("Spatial", EProfileCategory::Spatial);
 
-    self().commitFrame();   // applies cell moves queued during last frame's entity updates
-    // The SIM LOD tier stamps are NOT made here: the World's selection job stamps them
-    // (queryUpdateTiers), off the frame-critical path.
-    m_culling.maxDist = camera.far; // cull to exactly the view distance, not a fixed cap
+    self().commitFrame();
+    // SIM LOD tiers are stamped by the World's selection job (queryUpdateTiers), not here.
+    m_culling.maxDist = camera.far;
     if (m_culling.mode == int(ESpatialCullMode::Off) || m_culling.freeze)
         return;
 
@@ -1317,8 +1268,7 @@ void SpatialIndexState::update(const Camera& camera, const Frustum& frustum, con
     if (Globals::occlusionBuffer.isEnabled())
     {
         ProfileScope profileScope("Occlusion raster", EProfileCategory::Spatial);
-        // The renderer's projection is REVERSED-Z; flip the z row back to standard orientation
-        // (z' = w - z) so the rasterizer's internal comparisons keep their meaning.
+        // Reversed-Z projection: flip the z row to standard orientation for the rasterizer.
         glm::mat4 standardZ = viewProjRelCamera;
         for (int c = 0; c < 4; ++c)
             standardZ[c][2] = standardZ[c][3] - standardZ[c][2];
@@ -1326,12 +1276,7 @@ void SpatialIndexState::update(const Camera& camera, const Frustum& frustum, con
         occlusion = &Globals::occlusionBuffer;
     }
 
-    // SHADOW pass: a caster shadows the visible ground when it sits UP-SUN of it, so the set that
-    // matters is the view frustum swept toward the sun on the horizontal plane by shadowReach - the
-    // Minkowski sum of the (inflated, camera-relative) frustum with that segment. A convex volume
-    // swept along a segment keeps its face normals; only the planes facing AGAINST the sweep move,
-    // by reach * -(n . s). No occlusion test: a caster hidden behind a wall still casts. The swept
-    // frustum contains the Main one, so both stamp in ONE traversal (DualFrustumTester).
+    // Shadow pass: the frustum swept toward the sun by shadowReach (only the planes facing against the sweep move). No occlusion test.
     const float reach = m_culling.shadowReach;
     const glm::vec3 sunPlanar(sunDirection.x, 0.0f, sunDirection.z);
     const bool shadowOn = reach > 0.0f && glm::dot(sunPlanar, sunPlanar) > 1e-6f;
@@ -1347,9 +1292,7 @@ void SpatialIndexState::update(const Camera& camera, const Frustum& frustum, con
         }
     }
 
-    // Terrain chunks and ocean sectors ride the Main stamp too (both on SpatialLayer_Terrain); they
-    // skip the Near ball and the Shadow pass - main-culled terrain keeps its shadow/GI passes
-    // unconditionally, and the ocean is PASS_MAIN only.
+    // Terrain and ocean ride the Main stamp only.
     {
         ProfileScope profileScope("Mark visible", EProfileCategory::Spatial);
         const float mainMaxDist = m_culling.maxDist + m_culling.margin;
@@ -1357,9 +1300,7 @@ void SpatialIndexState::update(const Camera& camera, const Frustum& frustum, con
             shadowOn ? &shadowFrustum : nullptr, mainMaxDist + reach, SpatialLayer_Render);
     }
 
-    // The Near ball barely changes frame to frame: inflate it by the slack and requery only once the
-    // camera has moved that far. The frame cap keeps off-screen MOVERS from staying unstamped too long
-    // (they can enter the ball without the camera moving).
+    // Near ball: requeried only once the camera moves nearSlack, or every 30 frames (movers can enter it without the camera moving).
     const float nearSlack = m_culling.nearSlack;
     ++m_framesSinceNearQuery;
     if (nearSlack <= 0.0f || glm::distance(m_lastNearQueryPos, cameraPos) > double(nearSlack) || m_framesSinceNearQuery >= 30)
@@ -1375,7 +1316,7 @@ void SpatialIndex::kickUpdateJob(const CullView& view)
     ProfileScope scope("Spatial kick", EProfileCategory::Spatial);
 
     m_updateJobKicked = view.valid;
-    if (!view.valid) // first VR frame: no head view yet - skip this frame's cull (see the declaration)
+    if (!view.valid) // first VR frame: no head view yet
         return;
     m_updateJobCamera = view.camera;
     m_updateJobFrustum = view.frustum;
@@ -1388,5 +1329,5 @@ void SpatialIndex::kickUpdateJob(const CullView& view)
 void SpatialIndex::joinUpdateJob()
 {
     if (m_updateJobKicked)
-        Globals::jobSystem.wait(m_updateJobCounter); // helps; near-zero when the kick-to-join work covered it
+        Globals::jobSystem.wait(m_updateJobCounter);
 }

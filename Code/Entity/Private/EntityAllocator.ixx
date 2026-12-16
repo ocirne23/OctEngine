@@ -2,11 +2,7 @@ export module Entity:Allocator;
 
 import Core;
 
-// Thread-safe, lock-free entity allocator.
-// - allocate/deallocate are callable from any thread/job concurrently
-// - fast path: tag-counted Treiber stack pop per exact size class, else an atomic bump within the active chunk
-// - only the rare chunk-add slow path (once per MB) takes a spinlock
-// Chunks are never freed until destruction, so Chunk*/block pointers stay valid for the allocator's lifetime.
+// Lock-free allocator, callable from any thread. Chunks live until destruction, so block pointers stay valid.
 export class EntityAllocator final
 {
 public:
@@ -22,7 +18,7 @@ private:
 
     static constexpr uint32 ALIGNMENT = 16;
     static constexpr uint32 CHUNK_SIZE = 1u << 20; // 1 MB
-    static constexpr uint32 MAX_BLOCK_SIZE = 65536; // largest recyclable allocation (a whole prefab tree is one block)
+    static constexpr uint32 MAX_BLOCK_SIZE = 65536; // largest recyclable block
     static constexpr uint32 NUM_SIZE_CLASSES = MAX_BLOCK_SIZE / ALIGNMENT;
 
     struct FreeBlock { FreeBlock* next; };
@@ -41,8 +37,8 @@ private:
     Chunk* addChunkLocked(uint32 minSize, Chunk* expectedActive);
 
     oc::atomic<Chunk*> m_activeChunk = nullptr;
-    oc::atomic_flag m_chunkLock;                       // guards m_chunks growth only (C++20 default-clear)
-    oc::vector<Chunk*> m_chunks;                       // chunk headers (allocated in-chunk), freed in the destructor
+    oc::atomic_flag m_chunkLock;                       // guards m_chunks growth only
+    oc::vector<Chunk*> m_chunks;                       // chunk headers, freed in the destructor
     oc::atomic<size_t> m_numChunks = 0;
 
     alignas(64) oc::atomic<uint64> m_freeLists[NUM_SIZE_CLASSES] = {}; // exact size class -> tagged Treiber stack head

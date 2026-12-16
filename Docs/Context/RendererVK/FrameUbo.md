@@ -5,8 +5,8 @@
 How a value gets from a tweak or the CPU into a shader: the registered frame UBO (`u_...` values, live or lockable), the tweak
 locks that bake values into the shaders as constants (and the per-shader reload), and the registered push blocks (`pc_...`).
 
-**Code:** `Code/RendererVK/Private/UboBlock.ixx`, `UboDeclaration.cpp`, `RendererUbo.cpp` (`registerUboValues`,
-`buildFrameUbo`), `RendererUboBake.cpp` (the locks), `PushBlock.ixx/.cpp`; `Assets/Shaders/Common/ubo.inc.glsl`.
+**Code:** `Code/RendererVK/Private/UboBlock.ixx`, `Code/RendererVK/Private/UboDeclaration.cpp`, `Code/RendererVK/Private/RendererUbo.cpp` (`registerUboValues`,
+`buildFrameUbo`), `Code/RendererVK/Private/RendererUboBake.cpp` (the locks), `Code/RendererVK/Private/PushBlock.ixx` / `Code/RendererVK/Private/PushBlock.cpp`; `Assets/Shaders/Common/ubo.inc.glsl`.
 
 **See also:** [Settings](../Settings/CONTEXT.md) (the tweak registry, `TweakLock`), [Shaders.md](Shaders.md) (compile, the
 SPIR-V cache), [ShaderCost.md](ShaderCost.md) (what is hoisted to the UBO and why).

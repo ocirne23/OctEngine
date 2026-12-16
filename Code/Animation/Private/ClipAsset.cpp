@@ -3,23 +3,7 @@ module Animation;
 import Core;
 import Core.glm;
 
-// ---- The text form ----
-//
-// Clip 1
-//     Duration 1.0333
-//     Steps 31                the editor's key grid: the duration in this many equal steps
-//     Loop true
-//     PreviewRig character
-//     Event footstep 0.25
-//     Track "mixamorig:Hips"
-//         Position
-//             0 0 1.02 0              time (s), then x y z
-//             0.5 0 1.04 0 Smooth     an optional Step / Smooth: how the key blends to the next one (default Linear)
-//         Rotation
-//             0 0 0 0 1               time, then the quaternion x y z w
-//         Scale
-//             0 1 1 1
-//
+// ---- The text form ---- (grammar: Docs/Context/Animation/CONTEXT.md, Clips)
 // Indentation is for the reader only: a key line belongs to the last channel keyword, a channel to the last Track.
 
 namespace
@@ -187,7 +171,7 @@ uint32 reduceChannel(oc::vector<KeyT>& keys, float tolerance)
     for (uint32 j = 1; j + 1 < n; ++j)
     {
         bool drop = keys[anchor].interp == KeyInterp::Linear && keys[j].interp == KeyInterp::Linear;
-        // Every key between the anchor and j+1 must sit on the line anchor -> j+1, not only j: the error must not creep along a run of drops.
+        // Every key between the anchor and j+1 must lie on the line anchor -> j+1, so the error cannot creep along a run of drops.
         for (uint32 k = anchor + 1; drop && k <= j; ++k)
         {
             const float span = keys[j + 1].time - keys[anchor].time;

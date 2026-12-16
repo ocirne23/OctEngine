@@ -43,13 +43,12 @@ void ClutterPipeline::buildLayouts(ComputePipelineLayout& cull, ComputePipelineL
     cull.computeShaderText = FileSystem::readFileStr(cull.computeShaderDebugFilePath);
     add(cull, 0, vk::DescriptorType::eUniformBuffer);
     add(cull, 1, vk::DescriptorType::eCombinedImageSampler);
-    for (uint32 binding = 2; binding <= 10; ++binding) // ground table, vertices, frame, types, meshes, flat, keys, counts, bucket counts
+    for (uint32 binding = 2; binding <= 10; ++binding)
         add(cull, binding, vk::DescriptorType::eStorageBuffer);
-    // The bindless texture array LAST (binding 11 = the highest: variable count) - the splat height maps, for the
-    // tessellated relief under each object (clutterRelief).
+    // The bindless texture array LAST: variable count, binding 11 is the highest.
     cull.descriptorSetLayoutBindings.push_back(vk::DescriptorSetLayoutBinding{ .binding = 11, .descriptorType = vk::DescriptorType::eCombinedImageSampler,
         .descriptorCount = m_maxTextures, .stageFlags = CS });
-    // Binding 1 (the terrain-data cascades) is a ping-pong pair rewritten per frame by updateTerrainDescriptor.
+    // Binding 1 is rewritten per frame by updateTerrainDescriptor (ping-pong).
     cull.descriptorBindingFlags.resize(cull.descriptorSetLayoutBindings.size());
     cull.descriptorBindingFlags[1] = vk::DescriptorBindingFlagBits::eUpdateAfterBind;
     cull.descriptorBindingFlags.back() = vk::DescriptorBindingFlagBits::ePartiallyBound | vk::DescriptorBindingFlagBits::eVariableDescriptorCount
@@ -57,12 +56,12 @@ void ClutterPipeline::buildLayouts(ComputePipelineLayout& cull, ComputePipelineL
 
     prefix.computeShaderDebugFilePath = "Shaders/Clutter/clutter_prefix.cs.glsl";
     prefix.computeShaderText = FileSystem::readFileStr(prefix.computeShaderDebugFilePath);
-    for (uint32 binding = 0; binding <= 5; ++binding) // frame, meshes, counts, bucket counts, bucket bases, commands
+    for (uint32 binding = 0; binding <= 5; ++binding)
         add(prefix, binding, vk::DescriptorType::eStorageBuffer);
 
     scatter.computeShaderDebugFilePath = "Shaders/Clutter/clutter_scatter.cs.glsl";
     scatter.computeShaderText = FileSystem::readFileStr(scatter.computeShaderDebugFilePath);
-    for (uint32 binding = 0; binding <= 4; ++binding) // counts, keys, flat, bucket bases, sorted
+    for (uint32 binding = 0; binding <= 4; ++binding)
         add(scatter, binding, vk::DescriptorType::eStorageBuffer);
 }
 
@@ -94,7 +93,7 @@ void ClutterPipeline::initialize(uint32 maxTextures, uint32 numTextureDescriptor
             vk::MemoryPropertyFlagBits::eDeviceLocal, false, "ClutterInstances");
         m_counts[i].initialize(16, vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eIndirectBuffer
             | vk::BufferUsageFlagBits2::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "ClutterCounts");
-        // Bucket counts, bases and draws: per bucket, then per bucket's NEAR CASTERS (the near grass cascade's draws).
+        // Second half of each array: the near casters (CLUTTER_MAX_BUCKETS + bucket).
         m_bucketCounts[i].initialize(2 * CLUTTER_MAX_BUCKETS * sizeof(uint32), vk::BufferUsageFlagBits2::eStorageBuffer
             | vk::BufferUsageFlagBits2::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "ClutterBucketCounts");
         m_bucketBase[i].initialize(2 * CLUTTER_MAX_BUCKETS * sizeof(uint32), vk::BufferUsageFlagBits2::eStorageBuffer,
@@ -115,9 +114,7 @@ void ClutterPipeline::initialize(uint32 maxTextures, uint32 numTextureDescriptor
     buildFlowerIndices();
 }
 
-// The near grass cascade's casters: the rigid / flower VS with CLUTTER_NEAR_SHADOW (the cascade's matrix, a single-view
-// pass), depth only, the shadow pass's depth state, both faces. Its set: the UBO, and for the flowers the vertex mega-buffer
-// at 14 and the terrain noise texture alone at 24 (the flower VS includes grass.inc.glsl: the ground mesh, the value noise).
+// Depth-only near-cascade casters (CLUTTER_NEAR_SHADOW VS). Set: the UBO; the flowers add the vertex buffer at 14 and the noise at 24.
 void ClutterPipeline::buildNearShadowLayout(GraphicsPipelineLayout& layout, bool flowers)
 {
     layout.vertexShader.debugFilePath = flowers ? "Shaders/Clutter/clutter_flower.vs.glsl" : "Shaders/Clutter/clutter.vs.glsl";
@@ -126,7 +123,7 @@ void ClutterPipeline::buildNearShadowLayout(GraphicsPipelineLayout& layout, bool
     layout.depthOnly = true;
     layout.depthCompareOp = vk::CompareOp::eLess;
     layout.depthBiasEnable = true;
-    layout.depthBiasConstantFactor = 1.25f; // as ShadowMapGraphicsPipeline
+    layout.depthBiasConstantFactor = 1.25f;
     layout.depthBiasSlopeFactor = 2.5f;
     layout.cullMode = vk::CullModeFlagBits::eNone;
     layout.indirectBindable = false;
@@ -216,10 +213,7 @@ void ClutterPipeline::setAssets(oc::span<const ClutterTypeGpu> types, oc::span<c
         m_indices.upload(indices.size_bytes(), indices.data());
 }
 
-// The flower topologies, one flower per (topology, LOD) - buckets (textured x TOPOLOGIES + topology) x LODS + LOD: the stem's strip
-// (2 vertices per row, S segments), the petal slots (a quad of 4 vertices each: CLUTTER_FLOWER_PETALS, or the large
-// topology's CLUTTER_FLOWER_BIG_PETALS), the centre quad. The VS builds every vertex from its id (clutter_flower.vs.glsl
-// flowerVertex; it takes the slot count from the head kind).
+// One flower per (topology, LOD): stem strip, petal quads, centre quad. The VS builds each vertex from its id (flowerVertex).
 void ClutterPipeline::buildFlowerIndices()
 {
     oc::vector<uint32> indices;
@@ -235,7 +229,7 @@ void ClutterPipeline::buildFlowerIndices()
             }
             const uint32 stemVerts = 2 * (segments + 1);
             const uint32 slots = topology == 0 ? CLUTTER_FLOWER_PETALS[lod] : CLUTTER_FLOWER_BIG_PETALS[lod];
-            for (uint32 quad = 0; quad <= slots; ++quad) // the petals, then the centre
+            for (uint32 quad = 0; quad <= slots; ++quad)
             {
                 const uint32 b = stemVerts + 4 * quad;
                 indices.insert(indices.end(), { b, b + 1, b + 2, b, b + 2, b + 3 });
@@ -253,15 +247,14 @@ void ClutterPipeline::buildFlowerIndices()
 
 void ClutterPipeline::resizeTextureDescriptors(uint32 numTextureDescriptors)
 {
-    // The GPU is idle (BindlessTextures' capacity change): the variable-count sets are re-allocated; record() writes
-    // every slot again.
+    // GPU idle. record() writes every slot again.
     for (uint32 i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i)
         m_cullSets[i].initialize(m_cullPipeline.getDescriptorSetLayout(), "ClutterCull", numTextureDescriptors);
 }
 
 void ClutterPipeline::updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view)
 {
-    // A streamed texture's slot rewrite (UPDATE_AFTER_BIND: the cached cull is not re-recorded).
+    // UPDATE_AFTER_BIND: the cached cull is not re-recorded.
     vk::DescriptorImageInfo imageInfo{ .sampler = m_textureSampler.getSampler(), .imageView = view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
     vk::WriteDescriptorSet write{ .dstSet = m_cullSets[frameIdx].getDescriptorSet(), .dstBinding = 11, .dstArrayElement = slotIdx, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -289,7 +282,7 @@ ClutterPipeline::Draw ClutterPipeline::getDraw(uint32 frameIdx)
 
 void ClutterPipeline::recordClear(vk::CommandBuffer primary, uint32 frameIdx)
 {
-    // The slot's last draws read these (its fence was waited): no rigid draws, empty flower draws.
+    // Empty draws: the slot's last draws read these, and its fence was waited.
     primary.fillBuffer(m_counts[frameIdx].getBuffer(), 0, 4 * sizeof(uint32), 0u);
     primary.fillBuffer(m_commands[frameIdx].getBuffer(), 0, CLUTTER_FLOWER_BUCKETS * CLUTTER_COMMAND_SIZE, 0u);
     primary.fillBuffer(m_commands[frameIdx].getBuffer(), CLUTTER_MAX_BUCKETS * CLUTTER_COMMAND_SIZE, CLUTTER_FLOWER_BUCKETS * CLUTTER_COMMAND_SIZE, 0u);
@@ -306,7 +299,7 @@ void ClutterPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, cons
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
 
-    // The counts restart at 0; the slot's last draws (which read these buffers) retired with its fence.
+    // The slot's last draws retired with its fence.
     cmd.fillBuffer(m_counts[frameIdx].getBuffer(), 0, 4 * sizeof(uint32), 0u);
     cmd.fillBuffer(m_bucketCounts[frameIdx].getBuffer(), 0, 2 * CLUTTER_MAX_BUCKETS * sizeof(uint32), 0u);
     const vk::MemoryBarrier2 before{
@@ -317,7 +310,7 @@ void ClutterPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, cons
     };
     cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &before });
 
-    // 1. THE CULL: a workgroup per patch slot (the ones past the grid return at once).
+    // Cull: a workgroup per patch slot.
     {
         oc::vector<DescriptorSetUpdateInfo> updates{
             DescriptorSetUpdateInfo{ .binding = 0, .type = vk::DescriptorType::eUniformBuffer,
@@ -334,7 +327,7 @@ void ClutterPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, cons
             storage(9, m_counts[frameIdx]),
             storage(10, m_bucketCounts[frameIdx]),
         };
-        // Every live texture slot (the splat height maps among them); streamed swaps arrive by updateTextureDescriptor.
+        // Every live texture slot; streamed swaps arrive by updateTextureDescriptor.
         DescriptorSetUpdateInfo textures{ .binding = 11, .type = vk::DescriptorType::eCombinedImageSampler };
         for (uint16 texIdx = 0; texIdx < (uint16)Globals::textureManager.getNumTextures(); ++texIdx)
             textures.imageInfos.push_back(vk::DescriptorImageInfo{ .sampler = m_textureSampler.getSampler(),
@@ -349,7 +342,7 @@ void ClutterPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, cons
     }
     computeBarrier(cmd);
 
-    // 2. THE BUCKETS' RANGES and draws: one workgroup.
+    // Prefix: one workgroup.
     {
         oc::array<DescriptorSetUpdateInfo, 6> updates{
             storage(0, m_frames[frameIdx]),
@@ -367,7 +360,7 @@ void ClutterPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, cons
     }
     computeBarrier(cmd);
 
-    // 3. THE RECORDS INTO THEIR BUCKETS: a thread per record slot (past the kept count they return).
+    // Scatter: a thread per record slot.
     {
         oc::array<DescriptorSetUpdateInfo, 5> updates{
             storage(0, m_counts[frameIdx]),
@@ -383,7 +376,6 @@ void ClutterPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, cons
         cmd.dispatch(CLUTTER_MAX_INSTANCES / CLUTTER_SCATTER_GROUP, 1, 1);
     }
 
-    // To the scene pass and the near cascade: the draws (indirect) and the sorted records (instance-rate attributes).
     const vk::MemoryBarrier2 after{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -407,7 +399,7 @@ void ClutterPipeline::recordNearShadow(CommandBuffer& commandBuffer, uint32 fram
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_nearShadowPipeline.getPipelineLayout(), 0, 1, &set, 0, nullptr);
         cmd.bindVertexBuffers(0, { m_vertices.getBuffer(), m_sorted[frameIdx].getBuffer() }, { 0, 0 });
         cmd.bindIndexBuffer(m_indices.getBuffer(), 0, vk::IndexType::eUint32);
-        // The near casters' draws (the second half of the commands): only the objects in the cascade's reach.
+        // The near casters: the second half of the commands.
         cmd.drawIndexedIndirectCount(m_commands[frameIdx].getBuffer(), (CLUTTER_MAX_BUCKETS + CLUTTER_FLOWER_BUCKETS) * CLUTTER_COMMAND_SIZE,
             m_counts[frameIdx].getBuffer(), sizeof(uint32), CLUTTER_MAX_BUCKETS - CLUTTER_FLOWER_BUCKETS, CLUTTER_COMMAND_SIZE);
     }

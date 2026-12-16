@@ -24,15 +24,10 @@ OC_FWD_ATTACH_BEGIN
 constexpr char NODE_PATH_SEPARATOR = '/';
 constexpr char NODE_CHILD_SEPARATOR = ':';
 
-// Meshes named "Col_*" (or sitting on a "Col_*" node) are collision-only proxies: the physics
-// CollisionSource picks them up, rendering skips them (their data is still uploaded so mesh indices
-// stay aligned with the scene, they just never get instanced).
+// Col_* meshes are collision-only: uploaded so mesh indices stay aligned, never instanced.
 static constexpr oc::string_view COLLISION_MESH_PREFIX = "Col_";
 
-// Meshes (or nodes) named "LodN_*" form authored LOD chains: "Lod0_house"/"Lod1_house"/... group under
-// the logical name "house" (a plain "house" mesh may also serve as level 0). Levels above 0 are never
-// instanced directly; the GPU cull redirects instances to them by projected size, and a "Lod0_*" node
-// is also reachable by its logical name in path lookups.
+// LodN_* meshes form an authored LOD chain under the logical name. Levels above 0 are never instanced directly.
 static bool parseLodName(oc::string_view name, uint32& outLevel, oc::string_view& outLogicalName)
 {
     if (name.size() < 5 || (name[0] != 'L' && name[0] != 'l') || (name[1] != 'O' && name[1] != 'o') || (name[2] != 'D' && name[2] != 'd'))
@@ -55,7 +50,7 @@ struct ObjectContainerState::TempInitData
 	oc::vector<oc::pair<RendererVKLayout::EPipelineIndex, RendererVKLayout::EAlphaMode>> pipelineAlphaForMaterialIdx;
     oc::vector<uint16> materialIdxForMeshIdx;
     oc::vector<uint16> textureIdxForMaterialTex;
-    oc::vector<bool> meshIsLodVariant;      // level > 0 member of an authored chain: never instanced
+    oc::vector<bool> meshIsLodVariant;      // level > 0 member of an authored chain
     oc::vector<uint32> lodGroupForMeshIdx;  // per local mesh: Renderer LOD group (UINT32_MAX = none)
 };
 
@@ -76,8 +71,7 @@ bool ObjectContainer::initialize(const ISceneData& sceneData, const MaterialOver
 
 ObjectContainer::~ObjectContainer()
 {
-    // All RenderNodes spawned from this container must be destroyed first (they reference its meshes;
-    // an owner declares the container before the node for exactly this reason).
+    // All RenderNodes spawned from this container must be destroyed first (they reference its meshes).
     Globals::rendererVK.removeObjectContainer(this);
 }
 
@@ -93,8 +87,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
     meshVertexCounts.reserve(numMeshes);
     oc::vector<RendererVKLayout::SkinnedMeshSource> skinnedSources; // registered with the renderer after the loop
 
-    // Authored LOD chains: pre-scan the mesh names so chain membership is known before upload (chain
-    // members are excluded from meshopt generation, level > 0 members from instancing).
+    // Authored LOD chains: the mesh names are pre-scanned so membership is known before upload.
     struct AuthoredLods { uint16 levels[RendererVKLayout::MAX_MESH_LODS]; }; // local mesh idx per level
     oc::unordered_map<oc::string, AuthoredLods> authoredLods;
     oc::unordered_map<oc::string, uint16> meshIdxByName;
@@ -118,7 +111,6 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
     }
     for (auto& [logicalName, lods] : authoredLods)
     {
-        // A plain "house" mesh serves as level 0 when no "Lod0_house" exists.
         if (lods.levels[0] == UINT16_MAX)
             if (auto it = meshIdxByName.find(logicalName); it != meshIdxByName.end())
                 lods.levels[0] = it->second;
@@ -127,8 +119,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
                 inAuthoredChain[idx] = true;
     }
 
-    // meshopt-generated LOD chains: extra index-only MeshInfos over the same vertex ranges, appended
-    // after the source meshes (filled during the upload loop below).
+    // meshopt-generated LOD chains: index-only MeshInfos over the same vertex ranges, appended after the source meshes.
     struct GeneratedChain { uint16 baseMeshIdx; uint16 firstExtraIdx; uint8 numLevels; };
     oc::vector<RendererVKLayout::MeshInfo> generatedLodInfos;
     oc::vector<float> generatedLodErrors;        // parallel to generatedLodInfos: deviation from LOD0, mesh-local units
@@ -142,8 +133,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
     const Skeleton* pSkeleton = sceneData.getSkeleton();
     m_isSkinned = pSkeleton != nullptr;
     m_numSkeletonBones = pSkeleton ? pSkeleton->numBones() : 0;
-    // ISceneData is typically freed right after the container loads, so keep our own copy of the skeleton
-    // (an AnimatorComponent retargets its clips against it at spawn time).
+    // ISceneData is freed after the load, so keep our own copy of the skeleton (animators retarget against it at spawn).
     if (pSkeleton)
         m_skeleton = oc::make_unique<Skeleton>(*pSkeleton);
 
@@ -155,8 +145,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
         m_meshNames.push_back(meshData.getName());
         temp.materialIdxForMeshIdx.push_back((uint16)meshData.getMaterialIndex());
 
-        // Cooked scenes expose the byte ranges each mesh occupies in the cache file; captured here and
-        // registered with the MeshStreamer once global MeshInfo indices exist (below).
+        // Cooked scenes: the cache-file byte ranges of each mesh, registered with the MeshStreamer once MeshInfo indices exist.
         if (!meshData.isSkinned())
             hasStreamSource[meshIdx] = sceneData.getMeshStreamSource(meshIdx, streamSources[meshIdx]);
 
@@ -194,16 +183,14 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
         meshInfo.center       = sphereBounds.pos;
         meshInfo.prevVertexDelta = 0;
 
-        // Stream-set meshes' current ranges are freed by the MeshStreamer at teardown; everything else
-        // (procedural/direct imports, skinned bind poses) is recorded here and freed by the container.
+        // Stream-set meshes are freed by the MeshStreamer at teardown; everything else is freed by the container.
         if (!hasStreamSource[meshIdx])
         {
             m_ownedDataRanges.push_back({ vertexByteOffset, vertexBytes, EOwnedRange::Vertex });
             m_ownedDataRanges.push_back({ indexByteOffset, indexBytes, EOwnedRange::Index });
         }
 
-        // Capture skinning source data. The bind-pose base geometry above stays uploaded (and is what the
-        // skinning compute reads); spawnSkinnedNode allocates per-instance output regions that get drawn.
+        // Capture skinning source data. The bind-pose geometry stays uploaded: the skinning compute reads it.
         if (meshData.isSkinned())
         {
             const uint32 numVerts = meshData.getNumVertices();
@@ -233,9 +220,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
                 .bounds = sphereBounds,
             });
 
-            // Skinned LOD chain, generated from the bind pose (skinned scenes bypass the cooked cache, so
-            // this always runs at load): index-only levels over the source vertex ordering, which every
-            // instance's deformed output region preserves - one chain serves all instances at all levels.
+            // Skinned LOD chain from the bind pose (always generated at load). Index-only: one chain serves all instances.
             if (lodParams.generate && numIndices >= (uint32)lodParams.minIndices)
             {
                 RendererVKLayout::SkinnedMeshSource& skinnedSrc = skinnedSources.back();
@@ -269,10 +254,8 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
             }
         }
 
-        // meshopt-generated LOD chain over the same vertices: each level keeps generateReduction of the
-        // previous level's indices (0.25 pairs naturally with the selector's per-level halving of the
-        // projected diameter, since triangle density scales with area). A cooked scene (see the File
-        // lib's scene cache) carries these levels pre-baked; consume them instead of re-simplifying.
+        // meshopt LOD chain over the same vertices (each level keeps generateReduction of the previous level's indices).
+        // A cooked scene carries these levels pre-baked.
         const bool isColMesh = oc::string_view(m_meshNames[meshIdx]).starts_with(COLLISION_MESH_PREFIX);
         if (const uint32 numBakedLods = meshData.getNumLodLevels(); numBakedLods > 0)
         {
@@ -292,8 +275,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
                 if (level == 0)
                     generatedChains.push_back(GeneratedChain{ (uint16)meshIdx, (uint16)generatedLodInfos.size(), 0 });
                 generatedLodInfos.push_back(lodInfo);
-                // Floor at a tiny epsilon: errors[1] > 0 is what routes the group onto the
-                // screen-space-error selection path.
+                // Floor at a tiny epsilon: errors[1] > 0 routes the group onto the screen-space-error selection path.
                 generatedLodErrors.push_back(oc::max(meshData.getLodError(level), 1e-7f));
                 generatedLodVertexCounts.push_back(meshData.getNumVertices());
                 generatedChains.back().numLevels++;
@@ -347,8 +329,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
     m_baseMeshInfoIdx = (uint16)Globals::rendererVK.addMeshInfos(meshInfos, meshVertexCounts);
     m_numMeshInfos = (uint32)meshInfos.size();
 
-    // Register the LOD chains now that global mesh indices are known; the base mesh's NodeInfo picks
-    // the group up in initializeNodes.
+    // Register the LOD chains now that global mesh indices are known.
     for (const GeneratedChain& chain : generatedChains)
     {
         MeshLodGroup group;
@@ -364,9 +345,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
         temp.lodGroupForMeshIdx[chain.baseMeshIdx] = Globals::rendererVK.addMeshLodGroup(group);
         m_ownedLodGroups.push_back(temp.lodGroupForMeshIdx[chain.baseMeshIdx]);
     }
-    // Register cooked meshes as streamable sets: one set per source mesh - its generated LOD levels
-    // share the vertex range, so they evict and restore as a unit. Authored LodN_ meshes each carry
-    // their own vertices and register as independent sets through the same loop.
+    // Register cooked meshes as streamable sets: one set per source mesh, its generated LOD levels included.
     {
         oc::unordered_map<uint16, const GeneratedChain*> chainForMesh;
         for (const GeneratedChain& chain : generatedChains)
@@ -424,7 +403,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
             if (localIdx != UINT16_MAX)
                 group.meshIdx[group.numLods++] = (uint16)(m_baseMeshInfoIdx + localIdx);
         if (group.numLods < 2)
-            continue; // a lone Lod0_ mesh is just a regular mesh
+            continue; // a lone Lod0_ mesh
         group.center = m_boundsForMeshIdx[lods.levels[0]].pos;
         group.radius = m_boundsForMeshIdx[lods.levels[0]].radius;
         temp.lodGroupForMeshIdx[lods.levels[0]] = Globals::rendererVK.addMeshLodGroup(group);
@@ -434,9 +413,7 @@ void ObjectContainerState::initializeMeshes(const ISceneData& sceneData, TempIni
     {
         m_numSkinnedMeshes = (uint32)skinnedSources.size();
         m_baseSkinnedMeshIdx = Globals::rendererVK.addSkinnedMeshSources(skinnedSources);
-        // One shared identity per-mesh offset for all skinned instances of this container: skinned
-        // vertices are produced in armature/model space already, so only the node (root) transform places
-        // them in the world. Registered at load time so spawnSkinnedNode stays re-record-free.
+        // One identity per-mesh offset for all skinned instances: skinned vertices are already in model space.
         m_skinnedIdentityOffsetIdx = Globals::rendererVK.addMeshInstanceOffsets({ RendererVKLayout::MeshInstanceOffset{} });
     }
 }
@@ -465,8 +442,7 @@ void ObjectContainerState::initializeMaterials(const ISceneData& sceneData, Temp
     materialInfos.reserve(numMaterials);
     m_materialNames.reserve(numMaterials);
 
-    // Loose texture files are referenced relative to the scene file; record its folder on each texture so
-    // the loader resolves them next to the .fbx/.glb first, then falls back to the asset root.
+    // Loose texture files resolve next to the scene file first, then the asset root.
     const oc::string rootFolder = FileSystem::parentPath(sceneData.getFilePath());
     for (uint32 texIdx = 0; texIdx < sceneData.getNumTextures(); texIdx++)
         const_cast<ITextureData*>(sceneData.getTexture(texIdx))->setRootFolder(rootFolder);
@@ -476,21 +452,13 @@ void ObjectContainerState::initializeMaterials(const ISceneData& sceneData, Temp
         const IMaterialData& materialData = *sceneData.getMaterial(materialIdx);
         RendererVKLayout::MaterialInfo& material = materialInfos.emplace_back();
 
-        //material.baseColor     = materialData.getBaseColor();
-        //material.roughness     = materialData.getRoughnessFactor();
-        //material.specularColor = materialData.getSpecularColor();
-        //material.metalness     = materialData.getMetalnessFactor();
-        //material.emissiveColor = materialData.getEmissiveColor() * materialData.getEmissiveIntensity();
         material.diffuseTexIdx = RendererVKLayout::FALLBACK_DIFFUSE_TEX_IDX;
 		material.normalTexIdx  = RendererVKLayout::FALLBACK_NORMAL_TEX_IDX;
         material.metalRoughnessTexIdx = UINT16_MAX;
 
         const IMaterialData::EAlphaMode alphaMode = materialData.getAlphaMode();
 		const float opacity    = materialData.getOpacity();
-		//const float opacity    = materialInfos.size() % 2 == 0 ? 0.5f : 1.0f; // testing blend mode by forcing every other material to be blended
-		// Trust the resolved alpha mode: glTF reports it explicitly (and per spec an OPAQUE material ignores
-		// its base-color alpha), while getAlphaMode() already infers Blend from opacity for formats that
-		// don't. Don't re-derive blend from opacity here, or explicit-OPAQUE glTF materials render transparent.
+		// Trust the resolved alpha mode. Don't re-derive blend from opacity here: explicit-OPAQUE glTF materials would render transparent.
 		const bool isBlend     = alphaMode == IMaterialData::EAlphaMode::Blend;
 
 		if (isBlend)
@@ -566,7 +534,7 @@ void ObjectContainerState::initializeMaterials(const ISceneData& sceneData, Temp
                 uint16& idx = temp.textureIdxForMaterialTex[metalRoughnessTexIdx];
                 if (idx == UINT16_MAX)
                 {
-                    // Roughness (G) >= 3/255: the lit shaders read it unguarded (GGX alpha >= 0.01); the cook floors its DDS.
+                    // Roughness (G) >= 3/255: the lit shaders read it unguarded.
                     idx = Globals::textureManager.upload(*sceneData.getTexture(metalRoughnessTexIdx), false, false, 3);
                     if (idx != UINT16_MAX)
                         m_ownedTextures.push_back(idx);
@@ -575,8 +543,7 @@ void ObjectContainerState::initializeMaterials(const ISceneData& sceneData, Temp
             }
         }
 
-        // BC5 normal maps store only X/Y, so the shader must reconstruct Z. Flag it from the actual
-        // uploaded format so RGB(A) normal maps keep using their stored Z (works for either convention).
+        // BC5 normal maps store only X/Y: flag it from the uploaded format, so the shader reconstructs Z.
         if (material.normalTexIdx != UINT16_MAX)
         {
             const vk::Format normalFormat = Globals::textureManager.getTexture(material.normalTexIdx).getFormat();
@@ -628,8 +595,6 @@ void ObjectContainerState::initializeNodes(const ISceneData& sceneData, TempInit
 			oc::string msg = oc::format("Scene: node '{}' in '{}' has non-uniform scale ({}, {}, {}), which is not supported and may cause visual artifacts", pStackNode->getName(), m_filePath, scale.x, scale.y, scale.z);
             Log::warning(msg);
         }
-        //assert(nonUniformScaleAmount < 0.0001f && "Non-uniform scaling is not supported");
-        //(void)(nonUniformScaleAmount);
 
         const uint32 numChildren = pStackNode->getNumChildren();
         const uint32 nodeIdx = (uint32)initialStateNodes.size();
@@ -663,7 +628,6 @@ void ObjectContainerState::initializeNodes(const ISceneData& sceneData, TempInit
             node.meshInfoIdx = (uint16)visibleMeshes[0];
             node.materialInfoIdx = temp.materialIdxForMeshIdx[node.meshInfoIdx];
 
-            // If the node has more than 1 mesh, add the remaining meshes as children of the current node
             if (visibleMeshes.size() > 1)
                 node.numChildren += (uint16)(visibleMeshes.size() - 1);
 
@@ -699,7 +663,7 @@ void ObjectContainerState::initializeNodes(const ISceneData& sceneData, TempInit
     m_nodeMeshRanges.resize(numNodes);
     m_rebasedOffsetBaseForIdx.assign(numNodes, UINT32_MAX);
 
-    // A "Lod0_X" leaf is also reachable as "X" (spawnables/prefabs reference the logical name).
+    // A Lod0_X leaf is also found by its logical name X.
     auto registerPathWithLodAlias = [this](const oc::string& path, uint16 nodeIdx)
     {
         m_nodePathIdxLookup.emplace(path, nodeIdx);
@@ -730,10 +694,8 @@ void ObjectContainerState::initializeNodes(const ISceneData& sceneData, TempInit
             meshBounds.pos = meshBounds.pos * nodeWS.quat;
             meshBounds.pos += nodeWS.pos;
 
-            // Ranges index the mesh-instance arrays (m_nodeInfos / m_meshInstanceOffsets), which hold ONLY
-            // mesh-bearing nodes in DFS order. A subtree's mesh nodes are contiguous there, so a range covers
-            // exactly them; a node-index range would instead pull in interleaved mesh-less nodes (whose
-            // meshInfoIdx is UINT16_MAX), producing a bogus mesh index.
+            // Ranges index the mesh-only arrays (m_nodeInfos / m_meshInstanceOffsets), not node indices: a node range
+            // would pull in mesh-less nodes (meshInfoIdx UINT16_MAX).
             const uint16 meshInstanceIdx = (uint16)m_meshInstanceOffsets.size();
             if (m_nodeMeshRanges[i].startIdx == UINT16_MAX)
             {
@@ -780,19 +742,14 @@ void ObjectContainerState::initializeNodes(const ISceneData& sceneData, TempInit
 RenderNode ObjectContainer::spawnNodeForIdx(NodeSpawnIdx idx, const Transform& transform)
 {
     assert(idx < m_nodeMeshRanges.size() && "Invalid NodeSpawnIdx");
-    // PARALLEL ENTITY SPAWNING: no whole-body lock - everything below reads immutable container
-    // data or calls renderer allocators that are lock-free (addRenderNodeTransform) or lock internally
-    // (addMeshInstanceOffsets, allocateLodStateRange). Only the FIRST spawn of a sub-node takes the
-    // spawn mutex (the rebased-offset cache fill, double-checked), so two concurrent spawns fill it once.
+    // PARALLEL ENTITY SPAWNING: no whole-body lock. Only the first spawn of a sub-node takes the spawn mutex (the offset cache fill).
     const NodeMeshRange& range = m_nodeMeshRanges[idx];
 
     RenderNode node;
     node.m_transformIdx = Globals::rendererVK.addRenderNodeTransform(transform);
 
-    // The baked per-instance offsets are relative to the container ROOT, so a sub-node spawned by path
-    // carries its whole ancestor chain (e.g. a Blender group's transform). Rebase those offsets (and the
-    // node bounds) into the node's own space so `transform` places the node's pivot itself, not
-    // pivot * ancestors. ROOT spawns want the container-relative offsets, so they're left untouched.
+    // Baked offsets are relative to the container root. A sub-node spawned by path rebases them (and its bounds) into its own
+    // space, so `transform` places its pivot, not pivot * ancestors. Root spawns keep them.
     const bool rebase = idx != NodeSpawnIdx_ROOT;
     const Transform invNode = rebase ? m_nodeRootTransforms[idx].inverse() : Transform();
 
@@ -803,14 +760,10 @@ RenderNode ObjectContainer::spawnNodeForIdx(NodeSpawnIdx idx, const Transform& t
         node.m_bounds.radius *= invNode.scale;
     }
 
-    // Rebased offsets are uploaded once per idx and shared by every instance (see m_rebasedOffsetBaseForIdx).
     uint32 rebasedOffsetBase = 0;
     if (rebase)
     {
-        // Double-checked: a filled cache slot is read lock-free (acquire pairs with the release store
-        // below, so the uploaded offsets' base is complete). Only the first spawn of an idx takes the
-        // recursive spawn mutex, so two concurrent first spawns fill it once (the nested
-        // addMeshInstanceOffsets re-locks it).
+        // Double-checked: a filled slot is read lock-free (acquire pairs with the release store below).
         oc::atomic_ref<uint32> cachedBase(m_rebasedOffsetBaseForIdx[idx]);
         rebasedOffsetBase = cachedBase.load(oc::memory_order_acquire);
         if (rebasedOffsetBase == UINT32_MAX)
@@ -862,15 +815,11 @@ RenderNode ObjectContainer::spawnSkinnedNode(const Transform& transform)
     Sphere combinedBounds{ glm::vec3(0.0f), 0.0f };
     bool hasLodChain = false;
 
-    // PARALLEL ENTITY SPAWNING: unlike spawnNodeForIdx this holds the spawn mutex over the bundle work
-    // (recursive - the nested allocator calls re-lock): the fresh-bundle build and the instance fill read
-    // registry tables (getSkinnedMeshSource, getSkinnedBundle, getRtMeshAlias, the inline addMeshLodGroup)
-    // that another spawn's growth would reallocate under it. The lock-free allocators (transform slot,
-    // LOD state) and the allocations stay outside it.
+    // PARALLEL ENTITY SPAWNING: holds the (recursive) spawn mutex over the bundle work, because the registry tables
+    // it reads may grow under another spawn. The lock-free allocators stay outside it.
     std::unique_lock lock(renderer.m_spawnMutex);
 
-    // A parked bundle from a destroyed skinned node of this container has everything still valid and
-    // identical (MeshInfos, output vertex regions, palette region, skinning jobs), so reuse is free.
+    // A parked bundle from a destroyed skinned node is reused as is.
     uint32 bundleHandle = renderer.acquireSkinnedBundle(m_baseSkinnedMeshIdx);
     if (bundleHandle == UINT32_MAX)
     {
@@ -880,8 +829,7 @@ RenderNode ObjectContainer::spawnSkinnedNode(const Transform& transform)
         const uint32 paletteHandle = renderer.allocateSkinningPalette(m_numSkeletonBones);
 
         // Reserve a unique output vertex region per skinned mesh and register a MeshInfo pointing at it.
-        // Level 0 MeshInfos come first (so bundle.baseMeshIdx + k indexing holds), the meshes' LOD-level
-        // infos are appended after: index-only ranges over the SAME per-instance output region.
+        // Level 0 MeshInfos first (bundle.baseMeshIdx + k), then the LOD levels: index-only over the same output region.
         oc::vector<RendererVKLayout::MeshInfo> meshInfos;
         oc::vector<RendererVKLayout::MeshInfo> lodLevelInfos;
         oc::vector<uint32> meshVertexCounts;
@@ -923,8 +871,7 @@ RenderNode ObjectContainer::spawnSkinnedNode(const Transform& transform)
         meshVertexCounts.insert(meshVertexCounts.end(), lodLevelVertexCounts.begin(), lodLevelVertexCounts.end());
         const uint32 baseMeshIdx = renderer.addMeshInfos(meshInfos, meshVertexCounts, true /*skinnedOutputs*/);
 
-        // LOD groups per instance mesh (each instance has its own MeshInfos). addMeshLodGroup also aliases
-        // every level onto the chain's RT level, whose index range the per-frame skinned BLAS then uses.
+        // LOD groups per instance mesh. addMeshLodGroup aliases every level onto the chain's RT level.
         oc::vector<uint32> lodGroupForMesh(m_numSkinnedMeshes, UINT32_MAX);
         for (uint32 k = 0; k < m_numSkinnedMeshes; ++k)
         {
@@ -952,8 +899,7 @@ RenderNode ObjectContainer::spawnSkinnedNode(const Transform& transform)
             const RendererVKLayout::SkinnedMeshSource& src = renderer.getSkinnedMeshSource(m_baseSkinnedMeshIdx + k);
             const uint16 meshIdx = (uint16)(baseMeshIdx + k);
             assert(meshIdx < UINT16_MAX);
-            // The per-frame skinned BLAS builds at the chain's RT level (cheaper rebuild); hit shaders
-            // fetch geometry through the aliased RT meshIdx the TLAS writer packs into sbtOffset.
+            // The skinned BLAS builds at the RT level; hit shaders fetch geometry through the aliased RT meshIdx.
             const uint16 rtMeshIdx = renderer.getRtMeshAlias(meshIdx);
             uint32 blasFirstIndex = src.firstIndex;
             uint32 blasIndexCount = src.indexCount;
@@ -1031,7 +977,6 @@ Sphere ObjectContainer::appendPreviewMeshes(NodeSpawnIdx idx, bool skinned, cons
         idx = NodeSpawnIdx_ROOT;
     if (m_nodeMeshRanges.empty())
         return Sphere{ world.pos, 0.0f };
-    // The same rebase as spawnNodeForIdx: a sub-node's baked offsets are relative to the container root.
     const bool rebase = idx != NodeSpawnIdx_ROOT;
     const Transform invNode = rebase ? m_nodeRootTransforms[idx].inverse() : Transform();
     const NodeMeshRange& range = m_nodeMeshRanges[idx];

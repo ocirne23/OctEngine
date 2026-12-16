@@ -2,11 +2,7 @@ export module Procedural:Diffusion.Json;
 
 import Core;
 
-// Minimal JSON reader, just enough for the two model config files the diffusion pipeline ships
-// (world_pipeline_config.json, pipeline_data.json). It replaces the reference's Gson dependency.
-//
-// Deliberately small: the engine's own asset format (File:AssetParser) can't be used because these files
-// come verbatim from the pinned HuggingFace revision and are hash-verified, so they must be read as-is.
+// Minimal JSON reader for the two pinned model config files. Not File:AssetParser: these are hash-verified and read as-is.
 export namespace Procedural::Diffusion
 {
 	class JsonValue
@@ -27,14 +23,12 @@ export namespace Procedural::Diffusion
 		double number = 0.0;
 		oc::string str;
 		oc::vector<JsonValue> arr;
-		// Insertion-ordered; these objects have a handful of keys so a linear find is the right call.
+		// Insertion-ordered; find() is linear.
 		oc::vector<oc::pair<oc::string, JsonValue>> obj;
 
 		bool isNull() const { return type == EType::Null; }
 
-		// Object member lookup, nullptr when absent. Note a present-but-null member returns a non-null
-		// JsonValue with type Null - config files here use that (histogram_raw: null), and the two cases
-		// mean different things.
+		// Member lookup, nullptr when absent. A present-but-null member returns a non-null Null-typed value: the two cases differ.
 		const JsonValue* find(oc::string_view key) const;
 
 		double asNumber(double fallback = 0.0) const { return type == EType::Number ? number : fallback; }

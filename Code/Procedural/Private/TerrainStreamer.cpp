@@ -26,14 +26,8 @@ import :SnowRelief;
 
 namespace
 {
-	// Chebyshev distance (in BASE chunk units) from the camera to the NEAREST EDGE of a quadtree node's footprint -
-	// 0 while the camera stands inside/on it. Distance to the edge, not to the center: a neighbour's near boundary
-	// can be a whole chunk away when the camera sits centered, or right underfoot at the boundary, and the LOD
-	// should follow that continuously instead of stepping per camera-chunk crossing. `cam` is the SNAPPED camera
-	// (see update()) so every caller sees the same value.
-	//
-	// MIRRORED BIT FOR BIT by terrainNodeEdgeDist in instanced_indirect_terrain.vs.glsl (edge stitching), like
-	// ringLodAt and Ring::leafLodAt: the same float operations in the same order (every int -> float exact).
+	// Chebyshev distance (BASE chunks) from the SNAPPED camera to the nearest edge of a node footprint; 0 while inside.
+	// MIRRORED BIT FOR BIT by terrainNodeEdgeDist in the terrain VS: keep the float operations identical.
 	float nodeEdgeDist(glm::vec2 cam, glm::ivec2 coord, uint32 lod)
 	{
 		const int span = 1 << lod;
@@ -44,20 +38,11 @@ namespace
 		return glm::max(dx, dz);
 	}
 
-	// GEOMETRIC LOD bands over edge distance: lod = floor(log2(1 + d/lodStep)) - lodStep chunks of LOD0,
-	// then 2*lodStep of LOD1, 4*lodStep of LOD2, ... capped at maxLod. Each LOD halves mesh density while
-	// a feature's screen size halves per distance DOUBLING, so doubling band widths keeps the on-screen
-	// triangle density roughly constant (linear bands over-detailed the mid rings). The quadtree splits a node
-	// while this is below its lod (Ring::leafLodAt).
-	//
-	// MIRRORED BIT FOR BIT by terrainRingLod in instanced_indirect_terrain.vs.glsl (edge stitching): the same float
-	// operations in the same order - so no log2 - since both sides of every node edge must agree on its LOD.
-	// lod >= l + 1 exactly when k >= (2^(l+1) - 1) * lodStep; the threshold doubles plus lodStep per level (the * 2
-	// is exact, so an FMA contraction cannot change it).
+	// Geometric LOD bands over edge distance (TerrainStreamer.md). MIRRORED BIT FOR BIT by terrainRingLod in the terrain VS:
+	// same float operations, no log2, so both sides of every node edge agree on its LOD.
 	uint32 ringLodAt(float edgeDist, float fullRes, float lodStep, uint32 maxLod)
 	{
-		// Everything whose edge is within fullRes chunks is unconditionally LOD0 - without it a chunk
-		// whose boundary you are standing on could already be a level down.
+		// Within fullRes chunks of the edge: always LOD0.
 		const float k = glm::max(edgeDist - fullRes, 0.0f);
 		const float step = glm::max(lodStep, 0.01f);
 		float threshold = step;
@@ -70,8 +55,7 @@ namespace
 		return lod;
 	}
 
-	// Pack a node coordinate (at its lod) + the LOD into a stable 64-bit key. 28 bits each for X/Z covers +-134M nodes.
-	// A BASE chunk's key (m_nodeGenerated).
+	// Stable 64-bit node key (28-bit X and Z, LOD in the low byte). baseKey: a BASE chunk's key (m_nodeGenerated).
 	uint64 baseKey(int32 x, int32 z) { return (uint64)(uint32)x | ((uint64)(uint32)z << 32); }
 
 	uint64 chunkKey(glm::ivec2 coord, uint32 lod)
@@ -82,7 +66,6 @@ namespace
 	}
 	glm::ivec2 keyCoord(uint64 key)
 	{
-		// Sign-extend the 28-bit fields.
 		const int32 x = (int32)((uint32)(key >> 36) << 4) >> 4;
 		const int32 z = (int32)((uint32)((key >> 8) & 0xFFFFFFFull) << 4) >> 4;
 		return glm::ivec2(x, z);
@@ -90,27 +73,11 @@ namespace
 	uint32 keyLod(uint64 key) { return (uint32)(key & 0xFFu); }
 
 	// --- Terrain splat texture sources -----------------------------------------------------------------
-	// THERE ARE NO BIOMES HERE. Climate picks textures directly: every Ground and Rock entry declares the
-	// CLIMATE BOX it covers in real units (mean annual temperature C, annual precipitation mm/yr), and the
-	// shader blends the two best matches per pixel - weight 1 inside the box, Gaussian falloff outside.
-	// Leaving an axis at its full range means "this entry does not care about it": alpine bedrock is cold
-	// at ANY humidity and simply says so. The old point attractors could not express that, which is why
-	// every cold entry used to have to claim one fictional humidity and sit in a hand-tuned ladder.
-	//
-	// The bands come off the Whittaker diagram (the standard mean-temperature/mean-precipitation plot of
-	// what actually grows where). That is also why the hot entries sit at HIGHER precipitation than cold
-	// ones covering similar vegetation: 1000 mm on a 25 C plain is seasonal savanna, on a 0 C plain it is
-	// boreal forest. Evaporation is not modelled - it is baked into where the bands sit.
-	//
-	// Beach and Snow are NOT climate entries; they are overlays the shader composites on top (see
-	// terrainSplat). Snow especially must not be a ground entry: the rock layer paints over the ground, so
-	// a "snow ground type" is overwritten on exactly the peaks it exists for, and they come out gray.
-	//
-	// Sources are the CC0 sets under Assets/Textures/Terrain (see Assets/THIRD_PARTY_ASSETS.md); they bake
-	// once into Assets/Local/TerrainTex as BC .dds so they mip-stream like cooked scene textures.
+	// Climate picks the textures: each Ground and Rock entry has a climate box (TerrainMaterial.md). Beach and Snow are overlays,
+	// not climate entries; Snow must not be a ground entry, since the rock layer paints over ground.
+	// Sources: CC0 sets under Assets/Textures/Terrain (Assets/THIRD_PARTY_ASSETS.md), baked to Local/TerrainTex as BC .dds.
 	enum class ESourceKind : uint8 { Ground, Rock, Beach, Snow };
-	// Sentinels for "this axis does not constrain the entry" - past the encodable climate range, so they
-	// clamp to a full-width 0..1 box and contribute no distance on that axis.
+	// Sentinels for an axis the entry does not constrain (past the encodable range: a full-width box).
 	constexpr float ANY_COLD = -1000.0f, ANY_HOT = 1000.0f, ANY_DRY = 0.0f, ANY_WET = 100000.0f;
 	struct TerrainTexSource
 	{
@@ -118,34 +85,26 @@ namespace
 		// Climate box in REAL units; ignored for Beach/Snow.
 		float tempMinC = ANY_COLD, tempMaxC = ANY_HOT;
 		float precipMinMm = ANY_DRY, precipMaxMm = ANY_WET;
-		// Texture set name under Assets/Textures/Terrain/. Sources default to the Poly Haven layout,
-		// <stem>/<stem>_{diff,nor_gl,arm}_2k.jpg + <stem>_disp_2k.png, and bake to
-		// Local/TerrainTex/<stem>_{diff,nor,arm,disp}.dds - so the cache is keyed by the texture, and
-		// swapping one here can never read a stale bake.
+		// Texture set under Assets/Textures/Terrain/ (Poly Haven layout unless overridden); the bakes are keyed by stem.
 		const char* stem;
 		// Only for sets that name their files differently (the ambientCG ones). Relative to Assets/.
 		const char* diffSrc = nullptr;
 		const char* norSrc = nullptr;
 		const char* armSrc = nullptr;
 		const char* dispSrc = nullptr;
-		// How much GRASS grows where this texture shows (0..1, RendererVK "Procedural grass"): ground entries only.
+		// Grass density where this texture shows (0..1; ground only).
 		float grass = 0.0f;
-		// Scales the baked HEIGHT about 0.5 (the mesh): the relief of the parallax, the height blend and the tessellated
-		// displacement for this set only. < 1 for a disp source too strong next to the others. Part of the cache name.
+		// Scales the baked height about 0.5 (< 1 for a disp source too strong next to the others).
 		float heightScale = 1.0f;
-		// A generated set with no ARM map (the snow's relief): the roughness alpha is a constant (the shaders take the snow
-		// state's) and the AO 1.
+		// No ARM map (generated snow relief): roughness and AO are constants.
 		bool noArm = false;
 	};
 	const TerrainTexSource TERRAIN_TEX_SOURCES[] =
 	{
 		// --- Ground: what the climate grows.
-		// The boxes ABUT with only a narrow overlap. That is deliberate and is the one thing to preserve
-		// when editing: a point inside two boxes scores a perfect 1.0 on both, so a wide overlap is not a
-		// wide blend - it is a permanent 50/50 mush in which neither texture ever appears on its own. The
-		// blend comes from the Gaussian tails just outside the edges, so entries should MEET, not straddle.
+		// The boxes ABUT with only a narrow overlap: a wide overlap is a permanent 50/50 mix. Entries should MEET, not straddle.
 		//                temperature C           precipitation mm/yr
-		{ .tempMinC = ANY_COLD, .tempMaxC = -4.0f,   .precipMinMm = ANY_DRY,  .precipMaxMm = ANY_WET, .stem = "gravel_ground_01" },        // polar/alpine scree: frost-shattered rubble. The substrate beside (and under) the snow, at ANY humidity - above the snow line there is no vegetation left for humidity to decide
+		{ .tempMinC = ANY_COLD, .tempMaxC = -4.0f,   .precipMinMm = ANY_DRY,  .precipMaxMm = ANY_WET, .stem = "gravel_ground_01" },        // polar/alpine scree: frost-shattered rubble
 		{ .tempMinC = -5.0f,    .tempMaxC = 0.0f,    .precipMinMm = 250.0f,   .precipMaxMm = ANY_WET, .stem = "rocky_trail", },             // tundra: moss and lichen over stony ground
 		{ .tempMinC = -1.0f,    .tempMaxC = 5.0f,    .precipMinMm = 300.0f,   .precipMaxMm = 1500.0f, .stem = "forest_ground_04", .grass = 0.3f },         // taiga / boreal forest floor: needle litter
 		{ .tempMinC = 4.0f,     .tempMaxC = 19.0f,   .precipMinMm = ANY_DRY,  .precipMaxMm = 400.0f,  .stem = "dry_ground_01" },                          // cold desert / dry steppe: cracked earth, no grass
@@ -157,23 +116,21 @@ namespace
 		  .diffSrc = "Textures/Terrain/Moss002/Moss002_2K-JPG_Color.jpg", .norSrc = "Textures/Terrain/Moss002/Moss002_2K-JPG_NormalGL.jpg", .armSrc = "Textures/Terrain/Moss002/Moss002_arm_2k.jpg",
 		  .dispSrc = "Textures/Terrain/Moss002/Moss002_2K-JPG_Displacement.jpg", .grass = 0.7f, .heightScale = 0.25f },
 		{ .tempMinC = 20.0f,    .tempMaxC = ANY_HOT, .precipMinMm = ANY_DRY,  .precipMaxMm = 300.0f,  .stem = "sand_01" },                 // subtropical desert: dune sand
-		{ .tempMinC = 19.0f,    .tempMaxC = ANY_HOT, .precipMinMm = 450.0f,   .precipMaxMm = 1300.0f, .stem = "red_laterite_soil_stones", .grass = 0.25f },// savanna / dry tropics: iron-red laterite. 450 floor: at 250 this box bridged the steppe|sand seam and drew a red isotherm sliver across every desert
+		{ .tempMinC = 19.0f,    .tempMaxC = ANY_HOT, .precipMinMm = 450.0f,   .precipMaxMm = 1300.0f, .stem = "red_laterite_soil_stones", .grass = 0.25f },// savanna / dry tropics: iron-red laterite
 		{ .tempMinC = 18.0f,    .tempMaxC = ANY_HOT, .precipMinMm = 1300.0f,  .precipMaxMm = 2100.0f, .stem = "leaves_forest_ground", .grass = 0.5f },    // tropical forest floor: leaf litter
 		{ .tempMinC = 16.0f,    .tempMaxC = ANY_HOT, .precipMinMm = 2000.0f,  .precipMaxMm = ANY_WET, .stem = "mud_forest", .grass = 0.4f },              // wetland / swamp: saturated mud
 
-		// --- Rock: the bedrock the slope/crag layer exposes. Climate still selects the TYPE - weathering
-		// is a climate process - but the cold entry spans all humidity for the same reason the scree does.
-		{ .kind = ESourceKind::Rock, .tempMinC = ANY_COLD, .tempMaxC = 1.0f,    .precipMinMm = ANY_DRY, .precipMaxMm = ANY_WET, .stem = "gray_rocks" },           // alpine/polar granite: the rock the snow caps sit on and the faces it slides off
+		// --- Rock: the bedrock the slope/crag layer exposes; climate selects the type.
+		{ .kind = ESourceKind::Rock, .tempMinC = ANY_COLD, .tempMaxC = 1.0f,    .precipMinMm = ANY_DRY, .precipMaxMm = ANY_WET, .stem = "gray_rocks" },           // alpine/polar granite
 		{ .kind = ESourceKind::Rock, .tempMinC = 0.0f,     .tempMaxC = 13.0f,   .precipMinMm = 1100.0f, .precipMaxMm = ANY_WET, .stem = "rock_pitted_mossy" },    // cool + wet: lichened, moss-pitted
 		{ .kind = ESourceKind::Rock, .tempMinC = 0.0f,     .tempMaxC = 16.0f,   .precipMinMm = 250.0f,  .precipMaxMm = 1100.0f, .stem = "rock_3" },               // temperate: plain weathered stone
 		{ .kind = ESourceKind::Rock, .tempMinC = 15.0f,    .tempMaxC = 24.0f,   .precipMinMm = 200.0f,  .precipMaxMm = 900.0f,  .stem = "worn_rock_natural_01" }, // warm + dry: wind-worn sandstone
 		{ .kind = ESourceKind::Rock, .tempMinC = 23.0f,    .tempMaxC = ANY_HOT, .precipMinMm = ANY_DRY, .precipMaxMm = 450.0f,  .stem = "terrain_red_01" },       // hot + arid: oxidised red rock
 		{ .kind = ESourceKind::Rock, .tempMinC = 15.0f,    .tempMaxC = ANY_HOT, .precipMinMm = 400.0f,  .precipMaxMm = 800.0f,  .stem = "dark_rock" },            // warm + wet: dark basalt
 
-		// --- Overlays, in composite order. Both are climate-independent; their boxes are never read.
+		// --- Overlays, in composite order (climate-independent).
 		{ .kind = ESourceKind::Beach, .stem = "coast_sand_01" },
-		// The snow's relief is GENERATED (SnowRelief: lumps, wind ripples, sastrugi, grain); its colour and gloss are the snow
-		// state's (snow.inc.glsl), so it has no ARM map and a flat albedo.
+		// Generated relief (SnowRelief); colour and gloss come from the snow state.
 		{ .kind = ESourceKind::Snow, .stem = Procedural::SnowRelief::STEM, .diffSrc = Procedural::SnowRelief::DIFF_PATH,
 		  .norSrc = Procedural::SnowRelief::NOR_PATH, .dispSrc = Procedural::SnowRelief::DISP_PATH,
 		  .heightScale = Procedural::SnowRelief::HEIGHT_SCALE, .noArm = true },
@@ -183,9 +140,9 @@ namespace
 		"the splat table outgrew the UBO's climate array - raise MAX_TERRAIN_SPLAT_MATERIALS");
 
 	constexpr const char* TERRAIN_TEX_CACHE_DIR = "Local/TerrainTex/";
-	constexpr uint8 TERRAIN_ROUGHNESS_FLOOR = 3; // /255, the diffr alpha (GGX alpha >= 0.01 with fp16 margin)
+	constexpr uint8 TERRAIN_ROUGHNESS_FLOOR = 3; // /255: floor of the diffr alpha (TerrainDataMap.md)
 
-	// Poly Haven layout; the two ambientCG sets override it per map. map: "diff", "nor_gl", "arm", "disp".
+	// Poly Haven layout; the two ambientCG sets override it per map.
 	oc::string terrainTexSrcPath(const TerrainTexSource& src, const char* map)
 	{
 		const oc::string_view m = map;
@@ -195,12 +152,9 @@ namespace
 		return oc::format("Textures/Terrain/{}/{}_{}_2k.{}", src.stem, src.stem, map, m == "disp" ? "png" : "jpg");
 	}
 
-	// The height + AO bake keeps at most this many texels per axis (the 2k sources lose their top mip): the height blend, the
-	// parallax and the AO hold up at half the albedo's resolution, and it saves 4 MB of VRAM per material.
+	// Texel cap of the height + AO bake (TerrainDataMap.md).
 	constexpr uint32 TERRAIN_HAO_MAX_SIZE = 1024;
 
-	// The hao name carries its parameters, so a change re-bakes and never reads a stale file: a scaled height
-	// (_h50 = heightScale 0.5) and the size cap (_s1024).
 	oc::string terrainHaoCachePath(const TerrainTexSource& src, uint32 maxSize)
 	{
 		const oc::string scale = src.heightScale != 1.0f ? oc::format("_h{}", (int)(src.heightScale * 100.0f + 0.5f)) : oc::string();
@@ -212,17 +166,12 @@ namespace
 	{
 		if (oc::string_view(map) == "hao")
 			return terrainHaoCachePath(src, TERRAIN_HAO_MAX_SIZE);
-		// The roughness floor is part of the diffr name (diffr_f3 = alpha >= 3/255): a changed floor re-bakes.
 		if (oc::string_view(map) == "diffr")
 			return oc::format("{}{}_diffr_f{}.dds", TERRAIN_TEX_CACHE_DIR, src.stem, (int)TERRAIN_ROUGHNESS_FLOOR);
 		return oc::format("{}{}_{}.dds", TERRAIN_TEX_CACHE_DIR, src.stem, map);
 	}
 
-	// The entry's climate box as TerrainSplatMaterial::climate takes it: temperature normalized to t01,
-	// precipitation left in mm/yr. The renderer divides that by the GENERATOR'S live mm-per-full-humidity
-	// scale ("Terrain/V3/Precip for full humidity") rather than the shared constant: V3 exposes it as a tweak,
-	// and if the two ever drift the whole table slides along the humidity axis while still looking
-	// perfectly reasonable in this file.
+	// Climate box as TerrainSplatMaterial::climate takes it (t01 temperature, mm/yr precipitation; TerrainMaterial.md).
 	glm::vec4 terrainSplatClimate(const TerrainTexSource& src)
 	{
 		return glm::vec4(Procedural::temperatureTo01(src.tempMinC), Procedural::temperatureTo01(src.tempMaxC),
@@ -240,19 +189,15 @@ namespace
 		return srcTime == 0 || srcTime <= outTime;
 	}
 
-	// Bakes every stale terrain texture into the DDS cache. Runs on a background jthread at startup;
-	// one conversion is seconds of CPU (mips + BC compression), so stale entries fan out over a small
-	// thread pool and the stop token is checked between files (app shutdown mid-first-bake).
+	// Bakes stale terrain textures into the DDS cache on a startup background thread. Checks the stop token between files.
 	void bakeTerrainTexCache(const oc::atomic<bool>& stopRequested)
 	{
-		// THREE textures per material (one texture fetch fewer per splat layer than the sources' four; the fetch
-		// latency is the Static meshes range's top stall): the ARM source is split over the other two.
+		// Three textures per material (one fetch fewer per splat layer); the ARM source is split over the other two.
 		//   diffr = albedo (sRGB) + ROUGHNESS in the alpha (the ARM's G), BC3
 		//   nor   = the normal, BC5
 		//   hao   = HEIGHT (the disp's R; 0.5 = flat without a disp source) + AO (the ARM's R), BC5
 		// Metalness is dropped: terrain is never metallic, the splat uses 0.
 		struct BakeTask { const TerrainTexSource* src; int map; }; // map: 0 = diffr, 1 = nor, 2 = hao
-		// The generated sources first (a no-op once written).
 		if (!Procedural::SnowRelief::ensureSources(stopRequested))
 			Log::warning("Terrain: the snow relief's sources could not be written");
 		if (stopRequested.load(oc::memory_order_relaxed))
@@ -275,7 +220,7 @@ namespace
 		FileSystem::createDirectories(TERRAIN_TEX_CACHE_DIR);
 
 		const auto bakeStart = std::chrono::steady_clock::now();
-		// grain 1: each conversion is a whole image load + BC compress, seconds apart in cost
+		// grain 1: each conversion is seconds of CPU
 		Globals::jobSystem.parallelFor(0, (uint32)tasks.size(), 1, { "Terrain tex bake", EProfileCategory::Procedural },
 			[&](uint32 begin, uint32 end)
 		{
@@ -291,7 +236,7 @@ namespace
 				case 0:
 				{
 					const oc::string diff = terrainTexSrcPath(src, "diff");
-					// The roughness alpha keeps >= 3/255 (GGX alpha 0.0118) in every mip: the splat shader has no floor of its own.
+					// Roughness alpha floored to 3/255 in every mip (the splat shader has no floor of its own).
 					const TextureConvert::PackChannel channels[4] = { { diff.c_str(), 0 }, { diff.c_str(), 1 }, { diff.c_str(), 2 },
 						src.noArm ? TextureConvert::PackChannel{ nullptr, 0, 153 } : TextureConvert::PackChannel{ arm.c_str(), 1, 0, 1.0f, TERRAIN_ROUGHNESS_FLOOR } };
 					ok = TextureConvert::convertChannelsToDds(channels, TextureConvert::EUsage::ColorAlpha, terrainTexCachePath(src, "diffr").c_str());
@@ -335,7 +280,7 @@ namespace Procedural
 		m_texBakeStop.store(true, oc::memory_order_relaxed);
 		Globals::jobSystem.wait(m_pumpCounter);   // main thread helps while waiting
 		Globals::jobSystem.wait(m_texBakeCounter);
-		clearResidents(); // main thread: free RenderNodes/containers while the renderer is still alive (joins the upload job)
+		clearResidents(); // main thread: the renderer must still be alive (joins the upload job)
 	}
 
 	void TerrainStreamer::initialize()
@@ -343,12 +288,10 @@ namespace Procedural
 		ProfileScope scope("TerrainStreamer::initialize", EProfileCategory::Procedural);
 		auto dirty = [this]() { m_configDirty = true; };
 
-		// The cull job's Main stamp hands over the main-visible chunks AND ocean sectors as userData
-		// values (see render), so neither push walks its whole set.
+		// Main-stamped chunks and ocean sectors arrive as userData (see render).
 		Globals::spatialIndex.setVisibleCollect(SpatialLayer_Terrain, 1, SpatialIndex::ECollect::UserData);
 
-		// The generator config (Settings::registerTerrain): a change rebuilds the maps. Enabled included: enabling is
-		// what kicks the V3 model load (disabled terrain never loads the 2.28 GB of models onto the GPU).
+		// Generator config (Settings::registerTerrain): a change rebuilds the maps. Enabled also kicks the V3 model load.
 		const TerrainSettings& s = m_settings;
 		Tweak::onChange(s.enabled, this, dirty);
 		Tweak::onChange(s.v3LoadModels, this, dirty);
@@ -380,8 +323,7 @@ namespace Procedural
 		Tweak::onChange(s.v3ValleyFogDepth, this, dirty);
 		Tweak::onChange(s.v3FogCoverage, this, dirty);
 		Tweak::onChange(s.v3MaxTiles, this, dirty);
-		// The rivers are part of the sampler (RiverTerrain): every row that shapes them rebuilds. Not the preview /
-		// debug rows.
+		// River rows shape the sampler (RiverTerrain) and rebuild the maps; preview and debug rows do not.
 		Tweak::onChange(s.riverEnabled, this, dirty);
 		Tweak::onChange(s.riverCoarseDomain, this, dirty);
 		Tweak::onChange(s.riverSeaDepth, this, dirty);
@@ -485,10 +427,7 @@ namespace Procedural
 		return false;
 	}
 
-	// Bake the biome splat textures to the DDS cache in the background (no-op when fresh); chunks
-	// render with the flat-color fallback until updateTerrainTextures registers the finished set.
-	// ONLY while the terrain is enabled - a game whose terrain is off must not touch ~19 source
-	// image sets at startup - and once: enabling later kicks it from updateTerrainTextures.
+	// Bakes the splat textures in the background (no-op when fresh). Only while enabled, and once: enabling later kicks it.
 	void TerrainStreamer::kickTexBake()
 	{
 		if (!m_settings.enabled || m_texBakeKicked)
@@ -505,18 +444,10 @@ namespace Procedural
 	{
         ProfileScope profileScope("updateTerrainTextures", EProfileCategory::Procedural);
 
-		// The crag thresholds are the ONE shader parameter denominated in the same units the generator's
-		// elevation is, so they alone have to follow V3's uniform world scale. Crag relief is a height
-		// difference, so it shrinks with "Meters per pixel" exactly like everything else: the same mountain
-		// measures ~15 m of relief at mpp=30 and ~1.5 m at mpp=3. Left absolute, a 12 m start is unreachable
-		// below mpp≈25 and the near field simply never grows rock (measured: mean crag 1.5 m, rock weight
-		// 0.019 at mpp=3). Scaling keeps the tweak meaning "metres at the model's true scale", which is the same
-		// convention the detail wavelengths already use. The renderer reads every other terrain texture / water
-		// setting straight from Globals::settings.terrain.
+		// Crag thresholds are in generator units, so they scale with "Meters per pixel" (left absolute, the near field never grows rock).
 		renderer.setTerrainCragScale(TerrainGenV3::worldScale(m_settings.v3MetersPerPixel));
 
-		// Until the bake finishes, chunks draw with the flat-color fallback. A bake with nothing usable
-		// leaves the set unregistered; registerTerrainTextures' warnings say what.
+		// Chunks draw flat-colored until the bake finishes; a bake with nothing usable leaves the set unregistered.
 		if (!m_texSetRegistered)
 		{
 			kickTexBake(); // terrain enabled after startup: the bake starts here, once
@@ -525,61 +456,11 @@ namespace Procedural
 		}
 	}
 
-	// Hands the baked DDS set to the renderer as [ground][rock][beach?][snow?], the slot order
-	// Renderer::setTerrainSplatMaterials expects (NOT the composite order). Built in four passes over the table
-	// rather than trusting its declaration order, so entries stay grouped however reads best there.
-	// --
-	// Renderer::setTerrainSplatMaterials docs
-	// Registers the terrain splat set - textures AND climate boxes - as ONE contiguous material range.
-	// counts must describe the whole span.
-	//
-	//   SLOT ORDER - mats[i] is material base + i
-	//
-	//   0                   numGround           numGround+numRock
-	//   v                   v                   v
-	//   +-------------------+-------------------+---------+---------+
-	//   | GROUND            | ROCK              | BEACH   | SNOW    |
-	//   | numGround entries | numRock entries   | 0 or 1  | 0 or 1  |
-	//   | climate-picked    | climate-picked    | overlay | overlay |
-	//   | world-XZ UV       | triplanar UV      | XZ UV   | XZ UV   |
-	//   +-------------------+-------------------+---------+---------+
-	//
-	//   DRAW ORDER - terrainSplat composites bottom-up; this is NOT the slot order
-	//
-	//   4  SNOW     over everything cold enough; slides off steep slopes
-	//   3  ROCK     steep slope or crag; covers the beach
-	//   2  BEACH    band just above the waterline
-	//   1  GROUND   the base layer
-	//
-	//   TEXTURES PER MATERIAL
-	//
-	//   field        -> index (UBO, per slot)  space    channels                        fallback *
-	//   diffuseDds   -> terrainSplatTex        sRGB     RGB albedo, A roughness (BC3)  white, rough 0.9
-	//   normalDds    -> terrainSplatTex        linear   tangent normal (BC5 **)        flat normal
-	//   heightDds    -> terrainSplatHeightTex  linear   R height, G AO (BC5)           flat (0.5) + AO 1: no
-	//                                                                                  parallax, linear blend
-	//   Metalness is always 0 (terrain is never metallic).
-	//
-	//   *  on an empty path or a failed upload
-	//   ** a BC5 file sets MATERIAL_FLAG_BC5_NORMAL; the shader rebuilds Z
-	//
-	//   CLIMATE BOX PER MATERIAL (ground and rock only; beach and snow ignore it)
-	//
-	//   component    range of        units
-	//   climate.xy   temperature     t01, normalized by the caller
-	//   climate.zw   precipitation   mm/yr; buildUboTerrain divides it by Globals::settings.terrain.v3PrecipFullHumidity
-	//                                every frame, so that live tweak needs no re-register
-	//
-	//   Weight is 1 inside the box and a Gaussian falloff outside it; a full-width axis means "this axis
-	//   does not matter" for the entry.
-	//
-	// Re-registering frees the old textures but leaks the old material slots - a config refresh, not a
-	// per-frame path.
+	// Hands the baked DDS set to the renderer in slot order [ground][rock][beach?][snow?] (TerrainMaterial.md; the draw order differs).
+	// Re-registering leaks the old material slots: a config refresh, not a per-frame path.
 	void TerrainStreamer::registerTerrainTextures(Renderer& renderer)
 	{
-		// One-shot (the F10 pattern): setTerrainSplatMaterials uploads the DDS set, and the texture
-		// upload reads each file on THIS thread. Covered by main's startup scope when terrain starts
-		// enabled; a runtime enable (the tweak panel, the sandbox's override) needs its own.
+		// The texture upload reads each file on this thread (main's startup scope covers it when terrain starts enabled).
 		FileSystem::AllowMainThreadIO registerIo;
 
 		auto tryBuildMat = [](const TerrainTexSource& src) -> oc::optional<Renderer::TerrainSplatMaterial>
@@ -593,10 +474,7 @@ namespace Procedural
 			if (!FileSystem::exists(mat.diffuseDds, /*allowMainThread*/ true) || !FileSystem::exists(mat.normalDds, true)
 				|| !FileSystem::exists(mat.heightDds, true))
 			{
-				// Source images missing / bake failed: drop the entry. A ground or rock entry just leaves
-				// its climate to the neighbouring boxes; a missing beach or snow entry disables that
-				// overlay outright, which is worth saying out loud - a world with no snow layer looks like
-				// a climate bug rather than a missing file.
+				// Drop the entry. A missing beach or snow entry disables its overlay, which looks like a climate bug.
 				Log::warning(oc::format("Terrain: splat set '{}' incomplete, skipping", src.stem));
 				return oc::nullopt;
 			}
@@ -640,15 +518,10 @@ namespace Procedural
 	void TerrainStreamer::rebuildMaps()
 	{
         ProfileScope profileScope("rebuildMaps", EProfileCategory::Procedural);
-		// A one-shot on a config change (the F10 pattern): constructing the generator below probes its
-		// model assets on this thread before the background load starts. At startup main's own scope
-		// covers it; a runtime enable (the tweak panel, the sandbox's override) needs this one.
+		// Constructing the generator probes its model assets on this thread, so the IO scope covers it.
 		FileSystem::AllowMainThreadIO rebuildIo;
 
-		// Disabled = no generator and, crucially, NO MODEL KICK: constructing TerrainGenV3 (even the throwaway
-		// "kick" below) is what starts the 2.28 GB GPU load, so a disabled terrain must never reach it. The
-		// Enabled tweak is registered dirty, so flipping it on lands back here and starts the load then.
-		// There is no unload API - models loaded during an earlier enabled stretch stay resident.
+		// Disabled: no generator and NO MODEL KICK (constructing TerrainGenV3 starts the 2.28 GB GPU load). There is no unload API.
 		if (!m_settings.enabled)
 		{
 			m_v3AwaitingModels = false;
@@ -661,10 +534,7 @@ namespace Procedural
 			return;
 		}
 
-		// The generator can't sample anything until its models are resident. Constructing it is what kicks
-		// the download/load off, so do that unconditionally, but only PUBLISH it once ready - otherwise
-		// every chunk built in the meantime would bake a flat sea-level world into the resident cache and
-		// never be revisited.
+		// Construct the generator to kick the model load, but publish it only once ready: else chunks bake a flat sea-level world.
 		TerrainConfigV3 cfg;
 		cfg.seed = (uint32)m_settings.seed;
 		cfg.seaLevel = m_settings.seaLevel;
@@ -699,13 +569,8 @@ namespace Procedural
 		cfg.maxResidentTiles = m_settings.v3MaxTiles;
 		cfg.useFp16 = m_settings.v3Fp16;
 
-		// BEFORE the isReady() check, not inside the generator: switching precision reloads the models
-		// and drops isReady(), so a check taken before it would publish a generator whose pipeline is
-		// being torn down underneath it - and every chunk built meanwhile would bake a flat sea-level
-		// world into the resident cache and never be revisited.
-		// "Load models" off with no full tile of this seed on disk: nothing could generate, so load them anyway. Decided
-		// once per seed + precision, or the tiles this load writes would unload the models at the next rebuild. The
-		// tweak turned on and off again wins: it clears the decision, and the same key does not make it again.
+		// Set precision before the isReady() check: switching it reloads the models and drops isReady().
+		// Auto-load the models when "Load models" is off and no full tile of this seed exists; decided once per seed + precision.
 		const uint64 tileFolderKey = ((uint64)cfg.seed << 1) | (cfg.useFp16 ? 1u : 0u);
 		const bool tileFolderChanged = tileFolderKey != m_v3TileFolderKey;
 		m_v3TileFolderKey = tileFolderKey;
@@ -737,7 +602,6 @@ namespace Procedural
 		}
 		else
 		{
-			// Cheap: the ctor only registers interest and starts the background load.
 			const TerrainGenV3 kick(cfg);
 			m_v3AwaitingModels = !TerrainGenV3::hasFailed();
 			if (TerrainGenV3::hasFailed())
@@ -790,8 +654,7 @@ namespace Procedural
 
 	// ---- The quadtree (see Ring in the header) ----
 
-	// The LOD of the quadtree leaf over a base chunk: from maxLod down, the first node over it whose band reaches its
-	// lod. MIRRORED BIT FOR BIT by terrainLeafLod in instanced_indirect_terrain.vs.glsl (edge stitching).
+	// Quadtree leaf LOD over a base chunk. MIRRORED BIT FOR BIT by terrainLeafLod in the terrain VS.
 	uint32 TerrainStreamer::Ring::leafLodAt(glm::ivec2 base) const
 	{
 		for (uint32 lod = maxLod; lod > 0; --lod)
@@ -824,8 +687,7 @@ namespace Procedural
 		return x0 + size > m_boundsMin.x && x0 < m_boundsMax.x && z0 + size > m_boundsMin.y && z0 < m_boundsMax.y;
 	}
 
-	// The wanted leaves of m_ring: from the maxLod nodes over the ring, split while the band asks for finer (the same
-	// descent as leafLodAt), keeping the leaves that touch the ring and the generated bounds.
+	// Wanted leaves of m_ring: the leafLodAt descent over the ring, clipped to the generated bounds.
 	void TerrainStreamer::rebuildWanted()
 	{
 		m_wanted.clear();
@@ -896,13 +758,9 @@ namespace Procedural
 		m_readyBacklog.clear();
 	}
 
-	// Culling registration: nodes live in the SpatialIndex like entity render components, but on their own layer (the
-	// userData is the node's Resident*, NOT an Entity* - gameplay queries must not see them - so the hand-over push
-	// needs no lookup and reaches the node AND its vegetation; the Resident is heap-held and retired, never freed,
-	// while a list may still name it), registered ONCE (nodes never move), and WITHOUT the spawn-visibility guard
-	// (nodes stream in off-screen constantly; the guard would pin each one in the main pass until it first enters the
-	// frustum). The sphere also holds the node's vegetation: a plant stands up to VEG_HEIGHT above the ground and its
-	// crown reaches up to VEG_OVERHANG past the node's edge (its piece sorts by its centre).
+	// Culling entry on SpatialLayer_Terrain, userData = the Resident* (not an Entity*, so gameplay queries skip it). The Resident is
+	// heap-held and only retired, never freed, while a list may name it. Registered once, WITHOUT the spawn-visibility guard
+	// (nodes stream in off-screen). The sphere covers the vegetation: VEG_HEIGHT up, VEG_OVERHANG past the node's edge.
 	void TerrainStreamer::registerResident(Resident& resident)
 	{
 		constexpr float VEG_HEIGHT = 64.0f, VEG_OVERHANG = 16.0f;
@@ -913,9 +771,8 @@ namespace Procedural
 		resident.registeredAt = Globals::spatialIndex.visibleCollectGeneration();
 	}
 
-	// Everything that draws is released NOW (the node - which the hand-over push then skips -, the
-	// mesh, the culling entry); only the Resident's memory waits for the next real stamp, because the
-	// current hand-over list may still hold &node.
+	// Releases the draw now (node, mesh, culling entry). The Resident's memory waits for the next stamp:
+	// the current hand-over list may still hold &node.
 	void TerrainStreamer::retireResident(oc::unique_ptr<Resident> resident)
 	{
 		resident->spatialEntry.reset();
@@ -926,9 +783,7 @@ namespace Procedural
 
 	void TerrainStreamer::kickPump(size_t numNew)
 	{
-		// Top the pump pool up to min(cap, active + new work): each CAS claims one slot. Spawning
-		// more pumps than requests is impossible this way; a pump finding the pool already drained
-		// just exits through its recheck.
+		// Tops the pump pool up to min(cap, active + new): each CAS claims one slot. A pump that finds the pool drained just exits.
 		const int32 cap = glm::clamp(m_settings.maxGenJobs, 1, 16);
 		for (size_t spawned = 0; spawned < numNew; )
 		{
@@ -948,8 +803,7 @@ namespace Procedural
 		for (;;)
 		{
 			ProfileScope profileScope("TerrainStreamer::pumpJob", EProfileCategory::Procedural);
-			// Between chunks (the finer points sit inside generateChunk / sampleGrid): a Low pump
-			// that has a queue of chunks ahead of it must not hold a worker against High work.
+			// Yield between chunks: a Low pump must not hold a worker against High work.
 			Globals::jobSystem.preemptionPoint();
 
 			Request req;
@@ -958,22 +812,9 @@ namespace Procedural
 			{
 				std::lock_guard<std::mutex> lk(m_mutex);
 				hook = m_nodeHook;
-				// Take the request NEAREST THE CAMERA, re-measured against the ring state as it is RIGHT NOW.
-				// Deliberately not a queue: FIFO order is enqueue TIME, which stops matching distance the
-				// moment the camera moves. Chunks arrive over many frames, and a chunk whose LOD band
-				// changes has its queued request invalidated and re-appended - landing BEHIND the far
-				// leading-edge chunks queued on earlier frames. The ground under the camera then arrives
-				// after the horizon does, which at V3's seconds-per-chunk is impossible to miss.
-				// Sorting each batch on the way in cannot fix that: it only orders WITHIN a batch, and the
-				// camera has moved by the time the next one is picked up. Only choosing at dequeue, against
-				// the live camera, is order-independent.
-				//
-				// Lazy staleness rides along in the same pass: requests that fell out of the ring are
-				// dropped HERE - the main thread never rewrites the queue - and bounce back as an EMPTY
-				// result so it releases its pending key (m_pending is main-thread-owned).
-				//
-				// O(queue) per generated chunk. The queue is a few hundred entries and a chunk costs
-				// milliseconds to seconds, so the scan does not register.
+				// Take the request NEAREST the camera, measured against the live ring at dequeue (not FIFO: enqueue time stops matching distance).
+				// Stale requests are dropped here (the main thread never rewrites the queue) and return an EMPTY result, releasing
+				// their pending key. O(queue) per chunk is fine: a chunk costs milliseconds to seconds.
 				size_t best = SIZE_MAX;
 				float bestDist = FLT_MAX;
 				size_t keep = 0;
@@ -990,7 +831,6 @@ namespace Procedural
 						m_results.push_back(oc::move(drop)); // empty mesh = dropped
 						continue;                             // not carried into the kept prefix
 					}
-					// The node's nearest edge: the ground under the camera first, a far node (a big one) by its near side.
 					const float dist = m_pumpRing.edgeDist(r.params.coord, r.params.lod);
 					if (dist < bestDist)
 					{
@@ -1004,8 +844,7 @@ namespace Procedural
 				m_requests.resize(keep);
 				if (best != SIZE_MAX)
 				{
-					// Queue ORDER carries no meaning now (every dequeue rescans the lot), so the winner can
-					// come out in O(1) by swapping it to the front rather than erasing from the middle.
+					// Queue order is irrelevant (every dequeue rescans): swap the winner to the front for O(1) removal.
 					if (best != 0)
 						oc::swap(m_requests[best], m_requests[0]);
 					req = oc::move(m_requests.front());
@@ -1015,9 +854,7 @@ namespace Procedural
 			}
 			if (!haveWork)
 			{
-				// The pool drained (or held only stale entries, dropped above). Release the slot,
-				// then re-check: an append racing between our scan and the release either sees the
-				// slot still held (we re-claim below) or its kick spawns a fresh pump itself.
+				// Pool drained: release the slot, then re-check. A racing append either sees it held or spawns its own pump.
 				m_numPumps.fetch_sub(1, oc::memory_order_release);
 				{
 					std::lock_guard<std::mutex> lk(m_mutex);
@@ -1043,16 +880,13 @@ namespace Procedural
 			res.lod = req.params.lod;
 			if (req.maps)
 			{
-				// generateChunk can fiber-park inside (V3 sampler JobMutex / per-tile JobEvent) - safe
-				// to scope since the JobSystem migrates the open-scope stack with the fiber; the
-				// timeline shows the on-thread segments, parked time is not counted.
+				// generateChunk may fiber-park; the scope stays valid (the JobSystem migrates the open-scope stack with the fiber).
 				ProfileScope genScope("TerrainStreamer::generateChunk", EProfileCategory::Procedural);
 				TerrainChunkMesh mesh;
 				oc::vector<TerrainPoint> field; // a LOD0 node's sample grid, for the node hook
 				generateChunk(*req.maps, req.params, mesh, hook && req.params.lod == 0 ? &field : nullptr);
 				genScope.stop();
-				// THE NODE HOOK (TreeWorld places the tree chunks under this node while its tiles are hot): the node's base chunks
-				// are recorded FIRST (nodeGenerated), so a consumer that misses this call sees them recorded.
+				// Node hook (TreeWorld): the base chunks are recorded BEFORE the hook runs, so a consumer that misses the call still sees them.
 				const int32 span = 1 << req.params.lod;
 				const glm::ivec2 firstBase = req.params.coord * span;
 				{
@@ -1090,13 +924,8 @@ namespace Procedural
 		}
 	}
 
-	// Shared terrain-data map: TERRAIN_DATA_CASCADES camera-centered snapshots (HeightMapBaker, sampled
-	// from the SAME sampler the chunks render from) - a near cascade over m_settings.terrainMapRange meters at
-	// fine texels and a far cascade over m_settings.terrainMapFarRange at the same resolution (coarse texels are
-	// fine at those distances, so long-range data costs no extra memory). Per texel: height, water level,
-	// packed fog|flow|temp|hum, macro altitude (the CPU copy; the GPU gets the bake's compact block, packTerrainDataGpu).
-	// Consumers: the volumetric fog's terrain follow + regional thickness, the ocean's shore-map fallback, and the
-	// TERRAIN pipeline's coloring.
+	// Shared terrain-data map: camera-centred near and far cascades, baked by HeightMapBaker from the chunks' sampler
+	// (TerrainDataMap.md). Per texel: height, water level, packed fog|flow|temp|hum, macro altitude (CPU copy).
 	void TerrainStreamer::updateTerrainDataMap(Renderer& renderer, const Camera& camera, const oc::shared_ptr<const ITerrainSampler>& maps, float farRange)
 	{
         ProfileScope profileScope("updateTerrainDataMap", EProfileCategory::Procedural);
@@ -1104,9 +933,7 @@ namespace Procedural
 		const bool active = m_settings.terrainMapEnabled && maps != nullptr;
 		HeightMapBaker::Baked baked;
 		const WaterReach* reach = m_settings.waterReachEnabled ? &m_settings.waterReach : nullptr;
-		// The far range a WHOLE number of near ranges (same texel count): a far texel is then a whole number of near texels,
-		// so the shared centre - snapped to the far lattice (HeightMapBaker) - lands on the near lattice too, and BOTH cascades
-		// re-sample the same world points bake after bake.
+		// The far range is a whole number of near ranges, so both cascades re-sample the same world points bake after bake.
 		const float nearRange = glm::max(m_settings.terrainMapRange, 256.0f);
 		farRange = std::ceil(glm::max(farRange, nearRange) / nearRange) * nearRange;
 		if (m_terrainMapBaker.update(baked, active, maps, glm::vec2(camera.position.x, camera.position.z),
@@ -1114,9 +941,7 @@ namespace Procedural
 			RendererVKLayout::TERRAIN_DATA_RES, RendererVKLayout::TERRAIN_DATA_CASCADES, 4, // RGBA: height, water level, fog|flow|temp|hum, altitude
 			reach, activeFlowField()))
 		{
-			// Decode what actually went into the packed climate channel, per cascade, exactly as
-			// terrain_height.inc.glsl does. The bake is the one link in the chain nothing else can see: a
-			// wrong sampler, a wrong pack and a wrong upload all look identical from the shader.
+			// Debug log: decode the packed climate channel per cascade, as terrain_height.inc.glsl does.
 			if (m_settings.terrainMapDebugLog)
 			{
 				const uint32 res = RendererVKLayout::TERRAIN_DATA_RES;
@@ -1144,8 +969,7 @@ namespace Procedural
 			}
 			static_assert(TERRAIN_GPU_LAYERS == RendererVKLayout::TERRAIN_DATA_LAYERS, "the bake's GPU block and the renderer's image");
 			renderer.setTerrainDataMap(baked.gpuTexels, baked.center, baked.ranges, maps->seaLevel(), baked.gpuDecode);
-			// Keep the shipped texels as the CPU copy (activeTerrainData): the ocean samples them for
-			// buoyancy and wind steering. A NEW object per bake - consumers' shared_ptrs stay coherent.
+			// CPU copy for the ocean (buoyancy, wind steering). A NEW object per bake keeps consumers' shared_ptrs coherent.
 			m_terrainMapData = oc::make_shared<const BakedTerrainData>(BakedTerrainData{
 				oc::move(baked.texels), baked.center, baked.ranges,
 				RendererVKLayout::TERRAIN_DATA_RES, RendererVKLayout::TERRAIN_DATA_CASCADES });
@@ -1170,9 +994,7 @@ namespace Procedural
 		if (!m_residents.empty() || !m_pending.empty())
 			clearResidents();
 
-		// Starve the pumps and drop late results (a V3 chunk is seconds of work, so chunks keep landing
-		// for a while after the disable). Read the pump count BEFORE the drain: a pump only pushes while
-		// it holds its slot, so "no pumps, then results drained" is final - nothing can appear after.
+		// Starve the pumps and drop late results. Read the pump count BEFORE the drain: a pump pushes only while it holds its slot.
 		const bool pumpsIdle = m_numPumps.load(oc::memory_order_acquire) == 0;
 		{
 			std::lock_guard<std::mutex> lk(m_mutex);
@@ -1190,36 +1012,12 @@ namespace Procedural
 		m_disabledIdle = pumpsIdle && !m_terrainMapBaker.inFlight() && !m_terrainMapUploaded;
 	}
 
-	// Push resident chunks through the spatial culling gate, WITHOUT walking every resident (the ring
-	// holds thousands of chunks; a handful are on screen):
-	//  1. Main-visible chunks come straight from the cull job's Main stamp, which collects the
-	//     SpatialLayer_Terrain userData values for us (setVisibleCollect slot 1, installed in
-	//     initialize). Every value is a RenderNode* (an ocean sector's tagged with
-	//     SpatialTerrainTag_Ocean), so the job's ONE walk pushes chunks and sectors alike, each with
-	//     its own node pass mask (chunks PASS_ALL, sectors PASS_MAIN or 0 when dry) - no lookup, no
-	//     routing. These chunks feed every pass.
-	//  2. Main-culled chunks keep their shadow/GI passes - terrain is the ground everywhere, and
-	//     dropping the ground behind the camera from the TLAS/shadow maps visibly breaks GI and
-	//     long sun shadows - but only within the range those GPU consumers actually read: the
-	//     TLAS range bound, and the sun cascades' maxDistance plus the up-sun casterPad, both
-	//     measured from the scene focus. A sphere query of that radius replaces the full walk;
-	//     the GPU shadow cull and the TLAS range bound would have dropped anything past it.
-	//     Past that, the terrain sun march shades from the baked height map, chunk-free.
-	//     MainOnly debug mode drops main-culled chunks entirely, like entities.
-	// A chunk in both sets is pushed once: the sphere pass skips main-stamped entries. Every chunk
-	// registers with spawnVisible = false, so a fresh chunk simply waits one stamp for its main
-	// pass and rides the sphere pass meanwhile. A node that died between the stamp and this push
-	// (an evicted chunk, a rebuilt ocean grid) is still addressable - its owner retires the memory
-	// until the next real stamp - and renderNode skips it, being destroyed. Culling Off (or headless:
-	// no stamps, empty hand-over) keeps the plain walk, so nothing is ever culled there; the ocean then
-	// pushes its own sectors.
-	//
-	// The walk and the pushes run on WORKERS (renderNode is lock-free from any job between
-	// beginFrame and present, for different nodes): the list fans out over a parallelFor and the sphere
-	// query runs beside it, the two sets disjoint. The list holds VALUES and holds until the next spatial kick.
-	// main.cpp joins m_renderCounter right before present, and update/clearResidents join it before touching
-	// m_residents (nothing mutates it until then). The ocean's sectors, their pass masks and transforms hold until its
-	// next update, which follows that same join.
+	// Pushes resident chunks through the culling gate without walking every resident (TerrainStreamer.md, "The render push"):
+	// main-visible ones come from the cull job's Main stamp (collect slot 1, userData = RenderNode*); main-culled ones keep
+	// shadow and GI inside the sphere of reach (the TLAS and sun-cascade range). MainOnly drops the latter.
+	// A chunk in both sets is pushed once (the sphere skips main-stamped entries). A node evicted between the stamp and the
+	// push is destroyed, so renderNode skips it. Culling Off keeps the plain walk over every resident.
+	// The walk runs on workers; main.cpp joins m_renderCounter right before present, and update/clearResidents join it first.
 	void TerrainStreamer::render(Renderer& renderer, OceanGenerator& ocean)
 	{
 		const SpatialCullingConfig& culling = Globals::spatialIndex.getCullingConfig();
@@ -1274,12 +1072,9 @@ namespace Procedural
 					}, SpatialPassBit_Main); // main-stamped: pushed by the fan-out
 				}, { "terrainRenderPushSphere", EProfileCategory::Procedural }, EJobPriority::High, &sphereCounter);
 			}
-			// The ONE walk of the hand-over (zeros dropped at collect): an ocean sector's
-			// tagged RenderNode*, or a chunk's Resident* (its node and its vegetation). Every entry is a
-			// different node, so the list fans out.
+			// The ONE walk of the hand-over: sector RenderNode* or chunk Resident* (zeros dropped at collect).
 			const oc::vector<uint64>& visible = Globals::spatialIndex.visibleUserData(1);
-			// THE RIVERS' WATER rides the same culling: every main-drawn chunk (a live one: a destroyed node is skipped by
-			// renderNode, and its rivers with it) is listed, and RiverSystem pushes the water tiles over them at the end.
+			// River water rides the same culling: every main-drawn chunk is listed for RiverSystem::drawChunks.
 			const bool rivers = chunks; // update ran enabled: the rivers are current
 			m_riverChunks.resize(visible.size());
 			m_riverChunkCount.store(0, oc::memory_order_relaxed);
@@ -1309,8 +1104,7 @@ namespace Procedural
 		}, { "terrainRenderPush", EProfileCategory::Procedural }, EJobPriority::High, &m_renderCounter);
 	}
 
-	// The walk's pushes (on several workers): a node's vegetation, merged per vegetation chunk (a swap pushes
-	// the old and the new resident of one coordinate - the trees must not draw twice).
+	// Merges a node's vegetation per chunk: a swap's old and new resident must not draw the trees twice.
 	void TerrainStreamer::noteVegetation(const Resident& resident, uint32 passMask)
 	{
 		if (!m_vegRouted || !resident.vegetation || resident.vegetationCount.load(oc::memory_order_relaxed) == 0)
@@ -1348,7 +1142,6 @@ namespace Procedural
 		resident.vegetationCount.store(count, oc::memory_order_relaxed);
 	}
 
-	// The walk's end, after its pushes joined.
 	void TerrainStreamer::flushVegetation()
 	{
 		if (!m_vegRouted) // the owner submits its vegetation itself this frame
@@ -1421,9 +1214,7 @@ namespace Procedural
 		}
 		if (!m_settings.enabled)
 		{
-			// Disabled: no profile scope, no per-frame work. The transition (and any tweak that
-			// re-dirties the config while parked, e.g. sea level) drains through updateDisabled
-			// until nothing is left in flight.
+			// Disabled: no profile scope, no per-frame work. Transitions drain through updateDisabled.
 			if (m_configDirty)
 				m_disabledIdle = false;
 			if (!m_disabledIdle)
@@ -1442,7 +1233,6 @@ namespace Procedural
 				t.resident, t.maxResident, (double)t.resident * 1.07, t.hits, t.diskLoads, t.generated,
 				t.hits + misses > 0 ? 100.0 * (double)misses / (double)(t.hits + misses) : 0.0));
 		}
-		//m_settings.terrainMapFarRange = camera.far;
 		if (m_configDirty)
 		{
 			m_configDirty = false;
@@ -1450,8 +1240,7 @@ namespace Procedural
 			clearResidents(); // geometry/climate changed: regenerate everything against the new config
 		}
 
-		// V3's 2.28 GB of models load on a background thread; poll for the handover. Until then m_maps is
-		// null and nothing is generated, so the world stays empty rather than flat.
+		// V3 models load on a background thread; m_maps stays null (an empty world, not a flat one) until the handover.
 		if (m_v3AwaitingModels)
 		{
 			if (TerrainGenV3::isReady() || TerrainGenV3::hasFailed())
@@ -1481,15 +1270,11 @@ namespace Procedural
 		const float lodStep = glm::max(0.01f, m_settings.lodStep);
 		const float fullRes = glm::max(0.0f, m_settings.fullResDist);
 		const uint32 maxLod = (uint32)glm::max(0, m_settings.maxLod);
-		// Camera position in chunk units, SNAPPED to a quarter-chunk lattice: edge-distance LOD makes the
-		// wanted set a function of the camera POSITION, not just its chunk, and the snap both bounds how
-		// often the scan re-runs and gives the worker one exact value to judge staleness against.
+		// Camera in chunk units, snapped to a quarter-chunk lattice: bounds how often the wanted scan re-runs.
 		const glm::vec2 camChunks(std::floor(camera.position.x / chunkSize * 4.0f) * 0.25f,
 		                          std::floor(camera.position.z / chunkSize * 4.0f) * 0.25f);
 
-		// Chunk mesh coverage: chunks span +-R around the camera's chunk, so a disk of R*chunkSize around
-		// the camera is guaranteed resident whatever its position within its own chunk - the fence for
-		// the ocean's buried-under-land vertex cull. Also carries the live sea level (terrain coloring).
+		// A disk of R*chunkSize around the camera is always resident (the ocean's buried-land cull fence); also the live sea level.
 		oc::shared_ptr<const ITerrainSampler> maps;
 		uint32 generation;
 		{
@@ -1498,12 +1283,8 @@ namespace Procedural
 			generation = m_generation;
 		}
 
-		// The generator's lapse rate, converted to C per WORLD metre for the shaders (it publishes in its
-		// own vertical frame). This is how terrainTemperatureAt turns the map's baked SEA-LEVEL baseline
-		// into a temperature at any height, so it must be the rate the generator ACTUALLY used - hence read
-		// from the sampler rather than from the tweak beside it. 0 with no terrain, and 0 from a generator
-		// that folds its own lapse into the temperature it reports: there the baseline IS the temperature
-		// and lapsing it again would double-count.
+		// Lapse rate in C per WORLD metre, read from the sampler (the rate it actually used). 0 with no terrain, and 0 for a
+		// generator that folds its lapse into the temperature it reports (lapsing again would double-count).
 		float lapsePerWorldM = 0.0f;
 		if (maps)
 		{
@@ -1511,9 +1292,7 @@ namespace Procedural
 			lapsePerWorldM = maps->lapseRatePerMetre() / glm::max(vertScale, 1e-4f);
 		}
 		renderer.setTerrainParams((float)R * chunkSize, m_settings.seaLevel, lapsePerWorldM);
-		// The ground under the camera (the near grass shadow cascade's placement, the far-tree volume's cell layout). The sample
-		// may read the tile under the camera from the disk cache once (a cold start or a jump): one tile, which the chunks
-		// there need anyway.
+		// Ground under the camera (grass shadow and far-tree placement). May read one tile from disk on a cold start or a jump.
 		{
 			const FileSystem::AllowMainThreadIO cameraGroundIo;
 			renderer.setCameraGround(maps ? maps->sampleHeight(camera.position.x, camera.position.z) : std::numeric_limits<float>::quiet_NaN());
@@ -1521,14 +1300,12 @@ namespace Procedural
 			renderer.setCameraTemperature(maps ? maps->sampleTemperature(camera.position.x, camera.position.z) : std::numeric_limits<float>::quiet_NaN());
 		}
 
-		// --- THE RING (the quadtree's wanted leaves around the camera; see Ring). Rebuilt when it moves: ~100-200 nodes,
-		// so on main, no job.
+		// --- THE RING (the quadtree's wanted leaves around the camera; see Ring). Rebuilt on main when it moves.
 		const Ring ring{ camChunks, glm::ivec2(camCX, camCZ), R, fullRes, lodStep, maxLod, true };
 		const bool ringMoved = !(ring == m_ring);
 		if (ring.camChunk != m_nodeGeneratedCam)
 		{
-			// nodeGenerated's record: past the ring and a whole maxLod node (a big node sticks out of the ring by its size) no
-			// consumer asks.
+			// Forget nodeGenerated entries past the ring plus one maxLod node.
 			m_nodeGeneratedCam = ring.camChunk;
 			const int32 keep = R + (1 << maxLod);
 			std::lock_guard<std::mutex> lk(m_mutex);
@@ -1550,23 +1327,16 @@ namespace Procedural
 		if (!m_drawCam.valid)
 			m_drawCam = ring; // nothing drawn (start, or after a clear): no invariant to keep
 
-		// The far cascade must cover the whole resident mesh, else terrain past its edge reads clamp-to-edge
-		// (frozen altitude/temperature -> distant inland looks uniformly cold/snowy, ignoring the inland
-		// rise). The map is a centered square of side = range, so range must be at least twice the mesh's reach.
-		// THE REACH IS THE BOUND FOR THESE SETTINGS, NOT THIS FRAME'S WANTED SET: a leaf touching the ring (edge distance
-		// <= R, so its LOD <= ringLodAt(R)) sticks out past the ring by up to its own span, and how far it does changes with
-		// every chunk the camera crosses. A range that followed the wanted set changed every second in fast flight - each
-		// change a new far texel size and lattice, so every bake re-sampled the far climate at new points and the distant
-		// biome borders shifted. (+ a chunk: the camera stands anywhere in its chunk.) Keep the tweak as a floor.
+		// The far cascade must cover the whole resident mesh. Size it by the ring's reach, NOT this frame's wanted set: a range that
+		// followed the wanted set changed every chunk, re-sampled the far climate at new points and shifted distant biome borders.
+		// (+ a chunk: the camera stands anywhere in its chunk.) The tweak is a floor.
 		const uint32 edgeLod = ringLodAt((float)R, fullRes, lodStep, maxLod);
 		const float meshHalfExtent = ((float)R + (float)(1u << edgeLod) + 1.0f) * chunkSize;
 		const float farRange = glm::max(m_settings.terrainMapFarRange, 2.0f * meshHalfExtent);
 		updateTerrainDataMap(renderer, camera, maps, farRange);
 
-		// --- Request every wanted leaf neither resident nor in flight (when the ring moved, or a request ended without a
-		// resident). The queue is an unordered POOL, not a queue: the worker rescans it on every dequeue and takes the
-		// node nearest the camera at that moment, and drops the ones no longer wanted in the same pass. What it DOES
-		// owe the worker is the ring to judge against, published under the same lock before any of its requests.
+		// --- Request every wanted leaf neither resident nor pending. The queue is an unordered pool (the worker takes the nearest at
+		// dequeue); m_pumpRing is published under the same lock before the requests.
 		if (m_wantedDirty)
 		{
 			m_wantedDirty = false;
@@ -1608,9 +1378,7 @@ namespace Procedural
 		}
 
         {
-            // --- Adopt LAST frame's upload batch (the job ran through present and the frame-pacing wait
-            // and was joined before this frame's kicks): only the node spawn and the culling
-            // registration are left, both cheap.
+            // --- Adopt last frame's upload batch (joined before this frame's kicks): only node spawn and culling registration remain.
             ProfileScope profileScope2("adoptUploads", EProfileCategory::Procedural);
             size_t kept = 0;
             for (Upload& upload : m_uploads)
@@ -1632,9 +1400,7 @@ namespace Procedural
                     continue;             // failed / stale / no longer wanted: the mesh frees here, on main
                 }
 
-                // ONE mesh per node (no ObjectContainer: no per-node material, names or node tables) on the
-                // terrain pipeline variant (procedural height/slope albedo), with the material every node
-                // shares. No LOD chain: the quadtree IS the LOD.
+                // One mesh per node, no ObjectContainer; the quadtree is the LOD.
                 if (!m_material.isValid())
                     m_material = RenderMaterial::createForMesh(RendererVKLayout::EPipelineIndex::TerrainLit, true);
                 auto resident = oc::make_unique<Resident>();
@@ -1653,8 +1419,7 @@ namespace Procedural
             m_uploads.resize(kept);
         }
         {
-            // --- Pick THIS frame's upload batch (kickUploads, after present). The picks stay "pending"
-            // until they are adopted, so they are not requested again.
+            // --- Pick this frame's upload batch (kickUploads, after present). Picks stay pending until adopted.
             ProfileScope profileScope2("processResult", EProfileCategory::Procedural);
             const size_t maxBytes = (size_t)(glm::max(m_settings.maxUploadMBPerFrame, 1.0f) * 1024.0f * 1024.0f);
             size_t batchBytes = 0;
@@ -1706,9 +1471,7 @@ namespace Procedural
 
 		m_renderReady = true; // the chunk push is render()'s (after the ocean's update)
 
-		// The GRASS and the GROUND CLUTTER stand on these nodes (Renderer::setGrassGround): they read the mesh vertices, per
-		// BASE chunk. Only the base chunks within their range - a lookup per LOD each, not a walk. A base chunk inside a
-		// bigger node is that node's sub-grid (lod0Res >> lod cells, the node's row stride); the finest drawn node wins.
+		// Grass and clutter stand on these meshes (Renderer::setGrassGround), per base chunk in range; the finest drawn node wins.
 		{
 			const float groundRange = renderer.groundRange();
 			const float grassRange = groundRange + 16.0f; // + the largest patch
@@ -1749,12 +1512,8 @@ namespace Procedural
 
 	// ---- Residency: what draws, per frame, on main (the node counts are small) ----
 
-	// `key` (a wanted leaf) is drawn and can take over from a node being replaced: registered, and - with the culling
-	// gate - main-visible, or CULLED by a Main stamp since its registration (it is off screen: no hole can show there;
-	// one old node is replaced by many leaves, and the off-screen ones are never main-visible), or the old node is not
-	// on screen either. A freshly registered node is not stamped until the next markVisibleSet, so swapping on
-	// residency alone opened a one-frame hole on every in-view swap (and while the culling is FROZEN no stamp comes -
-	// the old node just stays).
+	// A wanted leaf can take over from the node it replaces once registered and, with the culling gate, main-visible or culled
+	// by a Main stamp since its registration. Stamps lag one frame: swapping on residency alone opens a one-frame hole.
 	bool TerrainStreamer::drawnReady(uint64 key, bool oldVisible, bool gate) const
 	{
 		const auto it = m_residents.find(key);
@@ -1767,9 +1526,7 @@ namespace Procedural
 			|| Globals::spatialIndex.visibleCollectGeneration() != leaf.registeredAt;
 	}
 
-	// A resident that is no longer a wanted leaf can go once its whole area is drawn by wanted ones: its wanted
-	// ANCESTOR (a coarsening), or every wanted leaf under it (a refinement, down several levels if the bands say so).
-	// Parts of it outside the ring or the generated bounds need no cover.
+	// A resident no longer wanted goes once wanted ones draw its whole area: a wanted ancestor, or every wanted leaf under it.
 	bool TerrainStreamer::coveredFor(const Resident& old, bool oldVisible, bool gate) const
 	{
 		const Ring& ring = m_ring;
@@ -1804,11 +1561,8 @@ namespace Procedural
 		return true;
 	}
 
-	// Per frame: (1) retire the residents whose area wanted ones draw; (2) move the draw camera (edge stitching) as far
-	// toward the ring camera as the drawn residents allow; (3) register (draw) the wanted residents the draw camera
-	// allows - a refinement's leaves all at once, when the last of them landed, so the old node and its replacements
-	// never overlap for longer than the one-frame stamp latency. Registrations go LAST: they draw in the main pass from
-	// next frame on, when the UBO carries this draw camera too (the begin-frame job that builds it runs before update).
+	// Per frame: (1) retire covered residents; (2) move the draw camera toward the ring camera; (3) register the wanted leaves
+	// the draw camera allows. Registration goes last: it draws from next frame, when the UBO carries this draw camera too.
 	void TerrainStreamer::updateResidency(bool gate)
 	{
 		ProfileScope profileScope("Terrain residency", EProfileCategory::Procedural);
@@ -1834,8 +1588,7 @@ namespace Procedural
 			}
 		}
 
-		// (2) The draw camera: DRAW_CAM_STEPS points from it to the ring camera (the last IS it), on the quarter-chunk
-		// lattice, with the ring's bands; the farthest at which every drawn resident lies inside a leaf of that tree.
+		// (2) Draw camera: the farthest of DRAW_CAM_STEPS points toward the ring camera that keeps every drawn resident in its tree.
 		if (!(m_drawCam == m_ring))
 		{
 			Ring cams[DRAW_CAM_STEPS];
@@ -1864,8 +1617,7 @@ namespace Procedural
 				m_drawCam = cams[31 - oc::lzcnt(feasible)];
 		}
 
-		// (3) Register. A held wanted leaf under a drawn, unwanted ancestor (a refinement) waits for its whole group: every
-		// wanted leaf under that ancestor resident and allowed by the draw camera.
+		// (3) Register. A held leaf under a drawn ancestor (a refinement) waits until its whole group is resident and allowed.
 		const auto allowed = [&](const Resident& r) { return r.lod <= m_drawCam.leafLodAt(r.firstBase()); };
 		const float chunkSize = (float)m_settings.chunkSize;
 		for (const uint64 key : m_wantedList)

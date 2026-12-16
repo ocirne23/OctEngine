@@ -7,13 +7,8 @@ import Core.Transform;
 import Entity;
 import File;
 import Physics;
-import RendererVK; // the workers' tracks in the snow, the debug lines
+import RendererVK;
 import :Structures;
-
-// THE AREAS AND THE HARVEST (see Structures.ixx): the painted tiles (Field / Mine / Timber) and the workers of the
-// harvest buildings (Farm / Quarry / Lumberyard) that walk to them. The tiles exist on every instance (the authority
-// applies the paint ops and sends them; a mirror applies them as given). The workers are the authority's alone, like the
-// carriers: the stores they fill mirror to clients through GSt.
 
 namespace
 {
@@ -21,19 +16,18 @@ namespace
         "Entities/Game/areaTimber.pre" };
     constexpr const char* c_gathererPrefab = "Entities/Game/carrier.pre";
     constexpr float c_noGround = -1.0e30f;
-    constexpr float c_nodeAreaRadius = 14.0f; // the flat maps: a Mine / Timber tile lies this near a deposit of its kind
-    // A tile that regrows shows a small dark plate (World::spawnTemplate takes no scale from the caller: a prefab of its own).
+    constexpr float c_nodeAreaRadius = 14.0f;
     constexpr const char* c_areaUsedPrefabs[AreaKindCount] = { "Entities/Game/areaFieldUsed.pre", "Entities/Game/areaMineUsed.pre",
         "Entities/Game/areaTimberUsed.pre" };
-    constexpr const char* c_areaBarePrefab = "Entities/Game/areaFieldBare.pre"; // a field that waits for seed: bare soil
-    constexpr float c_lookSeconds = 1.0f;    // a worker at home with no free tile (or a full store) looks again this often
+    constexpr const char* c_areaBarePrefab = "Entities/Game/areaFieldBare.pre";
+    constexpr float c_lookSeconds = 1.0f;
 
     enum EGatherState : uint8
     {
-        Gather_Home, // at its building: waits for room in the store and a free tile
-        Gather_Out,  // walking to its tile
-        Gather_Work, // on the tile
-        Gather_Back, // walking back with the load
+        Gather_Home,
+        Gather_Out,
+        Gather_Work,
+        Gather_Back,
     };
 }
 
@@ -47,7 +41,7 @@ bool StructureSystem::surveyRecords(const glm::vec2& centre, float radius, oc::v
     const auto add = [](void* user, float x, float z, float wood, float stone, float weight)
     {
         const SurveyRecord record{ glm::vec2(x, z), weight > 0.0f ? glm::max(wood, 0.0f) : 0.0f, glm::max(stone, 0.0f) };
-        if (record.wood > 0.0f || record.stone > 0.0f) // (a bush, a cactus: nothing)
+        if (record.wood > 0.0f || record.stone > 0.0f)
             static_cast<oc::vector<SurveyRecord>*>(user)->push_back(record);
     };
     return m_harvestSource(centre.x, centre.y, radius, add, &out);
@@ -94,7 +88,6 @@ StructureSystem::EAreaFit StructureSystem::areaCellFit(EAreaKind kind, int cx, i
         return EAreaFit::Painted;
     }
     const glm::vec3 centre = cellCentre(cx, cz);
-    // A structure's cell, the arena's bounds and rock, a deposit's own ground, the landed ship's deck: no tile.
     if (m_cells.find(key) != m_cells.end()
         || !footprintAreaClear(areaTypeOf(kind), centre, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)))
         return EAreaFit::Occupied;
@@ -113,7 +106,6 @@ StructureSystem::EAreaFit StructureSystem::areaCellFit(EAreaKind kind, int cx, i
         if (!baseKnown || glm::dot(d, d) > m_settings.baseBuildRadius * m_settings.baseBuildRadius)
             return EAreaFit::OffLand;
     }
-    // THE KIND'S RULE. The flat maps have no trees or rocks: a deposit of the kind stands in for them.
     const glm::vec2 here(centre.x, centre.z);
     const float reach = glm::max(m_settings.areaReach[(int)kind], 0.0f);
     if (!m_harvestSource)
@@ -129,9 +121,9 @@ StructureSystem::EAreaFit StructureSystem::areaCellFit(EAreaKind kind, int cx, i
         const float distSq = glm::dot(d, d);
         if (kind == EAreaKind::Field)
         {
-            const float clear = reach + r.stone * 0.5f; // a rock's own half size on top
+            const float clear = reach + r.stone * 0.5f;
             if (distSq < clear * clear)
-                return EAreaFit::Rule; // a tree or a rock on the field
+                return EAreaFit::Rule;
         }
         else if (kind == EAreaKind::Mine)
             near = near || (r.stone > 0.0f && distSq <= (reach + r.stone * 0.5f) * (reach + r.stone * 0.5f));
@@ -151,7 +143,6 @@ void StructureSystem::poseAreaTile(int cx, int cz, AreaTile& tile)
     tile.exact = y > c_noGround * 0.5f;
     if (tile.exact && m_terrainGround)
     {
-        // THE TILE TILTS to the ground: the slope from two more samples inside the cell.
         constexpr float c_step = 0.9f;
         const float dx = (groundHeightAt(centre.x + c_step, centre.z, y) - y) / c_step;
         const float dz = (groundHeightAt(centre.x, centre.z + c_step, y) - y) / c_step;
@@ -160,7 +151,7 @@ void StructureSystem::poseAreaTile(int cx, int cz, AreaTile& tile)
         if (const float len = glm::length(axis); len > 1e-4f)
             rot = glm::angleAxis(std::asin(glm::min(len, 1.0f)), axis / len);
     }
-    else if (!tile.exact) // no collider here (far from every camera): the coarse ground, refined later (tickAreas)
+    else if (!tile.exact)
     {
         glm::vec3 base(0.0f);
         teamBase(tile.team, base);
@@ -168,9 +159,7 @@ void StructureSystem::poseAreaTile(int cx, int cz, AreaTile& tile)
         m_areaInexact.push_back(cellKey(cx, cz));
     }
     tile.y = y;
-    dropAreaVisual(tile); // a static entity: placed again, not moved
-    // ONE ROOT for every tile (terrainroot.pre: Scene only, Global, at the origin - a child's world pose is its local
-    // one): the World's root list, which every unit sweep walks, does not grow with the painted tiles.
+    dropAreaVisual(tile);
     if (!m_areaRoot)
     {
         m_areaRoot = Globals::world.spawnAssetFile("Entities/Game/terrainroot.pre", Transform(), true);
@@ -196,7 +185,7 @@ void StructureSystem::dropAreaVisual(AreaTile& tile)
         return;
     SceneComponent* scene = m_areaRoot ? getComponent<SceneComponent>(m_areaRoot.get()) : nullptr;
     if (!scene || !scene->removeChild(tile.visual.get()))
-        Globals::world.removeRootEntity(tile.visual.get()); // (no root: it is a World root itself)
+        Globals::world.removeRootEntity(tile.visual.get());
     tile.visual = {};
 }
 
@@ -207,16 +196,13 @@ void StructureSystem::paintAreaTile(int cx, int cz, EAreaKind kind, uint8 team)
         return;
     tile.kind = kind;
     tile.team = team;
-    tile.claim = 0; // (a worker on a tile that changed its kind finds its claim gone)
-    // A NEW FIELD IS BARE: a Farm's worker seeds it, then the crop grows. A new Mine or Timber tile is full: the rock and
-    // the trees stand there already.
+    tile.claim = 0;
     tile.bare = kind == EAreaKind::Field;
     tile.regrowing = false;
     poseAreaTile(cx, cz, tile);
     ++m_areaVersion;
 }
 
-// The tile starts to grow: a field that was seeded, a mine or timber tile that gave its load.
 void StructureSystem::startAreaRegrow(int cx, int cz)
 {
     const uint64 key = cellKey(cx, cz);
@@ -235,14 +221,13 @@ void StructureSystem::startAreaRegrow(int cx, int cz)
         poseAreaTile(cx, cz, tile);
 }
 
-// A field gave its load: bare soil again, until a worker seeds it.
 void StructureSystem::setAreaBare(int cx, int cz)
 {
     const auto it = m_areas.find(cellKey(cx, cz));
     if (it == m_areas.end() || it->second.kind != EAreaKind::Field || (it->second.bare && !it->second.regrowing))
         return;
     it->second.bare = true;
-    it->second.regrowing = false; // (its entry in m_areaRegrowing only goes: tickAreas)
+    it->second.regrowing = false; // its m_areaRegrowing entry is dropped by tickAreas
     poseAreaTile(cx, cz, it->second);
 }
 
@@ -258,7 +243,7 @@ void StructureSystem::eraseAreaTile(int cx, int cz)
 
 void StructureSystem::clearAreas(bool notify)
 {
-    if (m_areaRoot) // every tile's visual goes with the root
+    if (m_areaRoot)
     {
         Globals::world.removeRootEntity(m_areaRoot.get());
         m_areaRoot = {};
@@ -284,7 +269,7 @@ void StructureSystem::applyAreaOp(const AreaOp& op, bool validate)
     const int cells = (int)op.w * (int)op.h;
     if (cells <= 0 || op.w > AreaMaxSide || op.h > AreaMaxSide || op.team >= GameMaxTeams || (int)op.kind >= AreaKindCount
         || (!op.erase && (int)op.mask.size() * 8 < cells))
-        return; // garbage
+        return;
     AreaOp applied = op;
     if (validate && !op.erase)
         for (uint8& byte : applied.mask)
@@ -309,7 +294,7 @@ void StructureSystem::applyAreaOp(const AreaOp& op, bool validate)
             }
             if (!op.bit(x, z))
                 continue;
-            if (validate) // the MP seam: the structures and the land (WHICH cells fit the kind is the requester's survey)
+            if (validate) // MP seam: the structures and the land are checked here, the kind's fit by the requester
             {
                 if (m_cells.find(key) != m_cells.end())
                     continue;
@@ -328,11 +313,10 @@ void StructureSystem::applyAreaOp(const AreaOp& op, bool validate)
 
 namespace
 {
-    // state: 0 a tile with a load, 1 it grows (`remain` s left), 2 a bare field (it waits for seed).
+    // state: 0 loaded, 1 regrowing (`remain` s left), 2 bare field.
     struct AreaRun { uint8 team, kind; int cz, cx, count; uint8 state; int remain; };
 
-    // Every tile as runs along X (same team, kind and row - and, with `clock` (a save), the same state and whole seconds
-    // left to grow), at most `maxRun` long, in a fixed order. No clock (the join replay): the tiles alone, state 0.
+    // Tiles as runs along X, at most `maxRun` long, in a fixed order.
     template <typename Tiles>
     oc::vector<AreaRun> areaRuns(const Tiles& tiles, int maxRun, const double* clock = nullptr)
     {
@@ -388,7 +372,6 @@ void StructureSystem::collectAreaOps(oc::vector<AreaOp>& out) const
 
 void StructureSystem::saveAreas(AssetNode& root) const
 {
-    // Area <kind> <team> <cx> <cz> <cells along X> <state> <s left to grow> (the state: see AreaRun)
     for (const AreaRun& run : areaRuns(m_areas, 1 << 20, &m_areaClock))
     {
         AssetNode& n = root.addChild("Area");
@@ -410,7 +393,6 @@ void StructureSystem::loadAreas(const AssetNode& root)
             const uint64 key = cellKey(cx + i, cz);
             if (m_cells.find(key) != m_cells.end())
                 continue;
-            // The tile with its saved state (set before the one pose): a load, growing with its time left, or bare.
             AreaTile& tile = m_areas[key];
             dropAreaVisual(tile);
             tile.kind = (EAreaKind)kind;
@@ -434,8 +416,7 @@ void StructureSystem::tickAreas(float deltaSec)
     const bool pass = m_areaCountTimer <= 0.0f;
     if (pass)
         m_areaCountTimer = 0.5f;
-    // THE REGROW: a tile whose time is over is ready again (its full size). The list may hold a tile twice or a tile that
-    // is gone (an erase, a paint over it): those entries only go.
+    // m_areaRegrowing may hold a tile twice, or a tile that is gone: those entries are just dropped.
     if (pass)
         for (size_t i = 0; i < m_areaRegrowing.size(); ++i)
         {
@@ -451,8 +432,6 @@ void StructureSystem::tickAreas(float deltaSec)
             m_areaRegrowing[i--] = m_areaRegrowing.back();
             m_areaRegrowing.pop_back();
         }
-    // THE HEIGHTS: a tile painted where this instance had no terrain collider stands on the coarse ground. A few of them
-    // are probed again each pass; with the collider there now, the tile goes onto the real ground.
     if (pass && !m_areaInexact.empty())
     {
         constexpr int c_probes = 16;
@@ -473,8 +452,6 @@ void StructureSystem::tickAreas(float deltaSec)
         }
         m_areaInexact.insert(m_areaInexact.begin(), again.begin(), again.end()); // the others first
     }
-    // THE TILES IN REACH of each harvest building (the badge, and whether it sends a worker out at all): counted again
-    // when a tile or a structure came or went, and every few passes (the range is a tweak).
     constexpr int c_recountPasses = 6;
     if (pass)
         ++m_areaPass;
@@ -523,14 +500,11 @@ void StructureSystem::tickGatherers(float deltaSec)
         if (const int home = structureIndexById(g.homeId); home >= 0)
             m_frame[home].gatherers = (uint8)glm::min((int)m_frame[home].gatherers + 1, 255);
 
-    // How many workers a harvest building has out: its jobs x the team's staffing. None as a blueprint or rubble, with
-    // no tile in reach, or on the flying ship.
     const auto wanted = [&](const Ref& ref)
     {
         if (!isHarvestType(ref.type) || ref.state->blueprint || ref.state->team >= GameMaxTeams || ref.areaTiles == 0
             || (ref.onShip && !m_shipJoined))
             return 0;
-        // (x the share of the harvest jobs the defence leaves: under an alarm the workers go to the guns and the posts.)
         return (int)glm::round((float)glm::max(workersNeeded(ref.type), 0) * staffing((uint8)ref.state->team) * (1.0f - m_harvestCut[ref.state->team]));
     };
     for (int i = 0; i < (int)m_frame.size(); ++i) // one new worker per building a tick
@@ -544,7 +518,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         if (!g.entity)
             continue;
         Globals::world.addRootEntity(g.entity);
-        if (const SceneComponent* scene = getComponent<SceneComponent>(g.entity.get())) // no load, no cart (carrier.pre's children)
+        if (const SceneComponent* scene = getComponent<SceneComponent>(g.entity.get()))
             for (size_t c = 1; c < scene->children.size(); ++c)
                 scene->children[c]->setEnabled(false);
         g.id = m_nextGathererId++;
@@ -576,7 +550,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         };
         if (home < 0 || !isHarvestType(m_frame[home].type) || m_frame[home].state->blueprint)
         {
-            remove(); // its building is gone, or rubble
+            remove();
             continue;
         }
         Ref& ref = m_frame[home];
@@ -595,7 +569,7 @@ void StructureSystem::tickGatherers(float deltaSec)
 
         if (g.state == Gather_Home)
         {
-            if ((int)ref.gatherers > wanted(ref)) // production took the worker, or the tiles are gone
+            if ((int)ref.gatherers > wanted(ref))
             {
                 remove();
                 continue;
@@ -604,7 +578,7 @@ void StructureSystem::tickGatherers(float deltaSec)
             if (g.timer > 0.0f)
                 continue;
             g.timer = c_lookSeconds;
-            if (g.load > 0.0f) // what the full store did not take: it waits here with it
+            if (g.load > 0.0f)
             {
                 const float give = glm::clamp(s.capacity[g.good] - s.store[g.good], 0.0f, g.load);
                 s.store[g.good] += give;
@@ -617,8 +591,6 @@ void StructureSystem::tickGatherers(float deltaSec)
                 if (g.load > 0.0f)
                     continue;
             }
-            // The nearest free tile of the area in the workers' range: one with a load (not while the store is full: the
-            // cart must take it away first), or a bare field to seed.
             const bool full = s.store[g.good] >= s.capacity[g.good] - 1e-3f;
             float bestSq = rangeSq;
             uint64 bestKey = 0;
@@ -646,7 +618,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         }
         if (g.state == Gather_Work)
         {
-            if (!tileHeld) // the tile was erased, repainted or built over: back with nothing
+            if (!tileHeld)
             {
                 g.load = 0.0f;
                 walk(g.to, homePos, Gather_Back);
@@ -656,8 +628,6 @@ void StructureSystem::tickGatherers(float deltaSec)
             if (g.timer > 0.0f)
                 continue;
             {
-                // A BARE FIELD: the worker seeded it, it grows, and the worker goes back with nothing. A tile with a load:
-                // the worker takes it; a field is bare again (seed it), a mine or timber tile regrows by itself.
                 const int cx = (int)(int32)(uint32)(g.tile >> 32), cz = (int)(int32)(uint32)(g.tile & 0xFFFFFFFFull);
                 const bool seeded = tileIt->second.bare;
                 const bool bareNow = !seeded && kind == EAreaKind::Field;
@@ -666,8 +636,6 @@ void StructureSystem::tickGatherers(float deltaSec)
                 bareNow ? setAreaBare(cx, cz) : startAreaRegrow(cx, cz);
                 if (onAreaState)
                     onAreaState(cx, cz, bareNow);
-                // AFTER A SEEDING IT GOES ON: to the bare field nearest to where it stands (in its building's range), with
-                // no walk home between. None left: home.
                 if (seeded)
                 {
                     float bestSq = FLT_MAX;
@@ -699,14 +667,13 @@ void StructureSystem::tickGatherers(float deltaSec)
             walk(g.to, homePos, Gather_Back);
             continue;
         }
-        if (g.state == Gather_Out && !tileHeld) // it lost its tile on the way: back from where it stands
+        if (g.state == Gather_Out && !tileHeld)
         {
             g.load = 0.0f;
             walk(g.entity ? glm::vec3(g.entity->pos) : g.from, homePos, Gather_Back);
             continue;
         }
 
-        // Walking (out or back): straight over the land, on the ground.
         const glm::vec3 span = g.to - g.from;
         const float length = glm::max(glm::length(glm::vec2(span.x, span.z)), 1e-3f);
         g.along = glm::min(g.along + speed * deltaSec, length);
@@ -715,7 +682,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         pos.y = groundHeightAt(pos.x, pos.z, pos.y, /*coarse*/ true);
         if (g.entity)
         {
-            constexpr float c_footRadius = 0.3f; // its track in the snow
+            constexpr float c_footRadius = 0.3f;
             if (const float moved = glm::distance(glm::vec3(g.entity->pos), pos); moved > 0.0f && moved < 6.0f)
                 Globals::rendererVK.addSnowTrack(g.entity->pos, pos, c_footRadius);
             g.entity->pos = pos;
@@ -733,7 +700,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         }
         else // back home: the load goes into the building's store
         {
-            g.state = Gather_Home; // (the home state puts the load into the store, as much as it has room for)
+            g.state = Gather_Home;
             g.timer = 0.0f;
         }
     }

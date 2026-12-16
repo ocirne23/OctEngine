@@ -2,9 +2,8 @@ export module File:NativeFile;
 
 import Core;
 
-// A raw Win32 file handle with POSITIONAL reads and writes (no shared file pointer, so concurrent readAt calls on one
-// handle are safe) plus a read-only memory mapping. The pack reader, the pack builder and FileReader's disk path sit
-// on it; Windows.h stays in NativeFile.cpp. No main-thread assert here: the callers own the policy.
+// A raw file handle with POSITIONAL reads and writes (concurrent reads on one handle are safe) plus a read-only mapping.
+// No main-thread assert here: the callers own the policy.
 export class NativeFile final
 {
 public:

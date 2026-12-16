@@ -3,7 +3,7 @@
 How every unit (demon, barracks soldier) simulates, picks targets, takes damage, walks while far away and spawns parked; and the player
 capsule: movement, melee aura, the shield battery, healing, respawn. Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/Npc.ixx` / `Npc.cpp` (`NpcSystem`), `Player.ixx` / `Player.cpp` (`GamePlayer`), `Match.cpp` (`gatherNavFeed`,
+**Code:** `Code/Game/Private/Npc.ixx` / `Code/Game/Private/Npc.cpp` (`NpcSystem`), `Code/Game/Private/Player.ixx` / `Code/Game/Private/Player.cpp` (`GamePlayer`), `Code/Game/Private/Match.cpp` (`gatherNavFeed`,
 `tickPlayerMelee`, `tickBaseHealing`), `GameUnitComponent` in Entity; tweaks "Game/Enemies", "Game/Friendlies", "Game/Player", "Game/Nav".
 
 **See also:**

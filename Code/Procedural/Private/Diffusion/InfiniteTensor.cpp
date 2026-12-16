@@ -33,9 +33,7 @@ namespace Procedural::Diffusion
 
 	void InfiniteTensor::ensureComputedRanges(const oc::vector<oc::vector<Range>>& pixelRanges)
 	{
-		// --- Phase 1: collect the windows we still need, deduped but INSERTION-ORDERED.
-		// Order is not cosmetic: it decides how computeBatched groups windows into ONNX batches. A hash set
-		// here would silently reshuffle every batch.
+		// --- Phase 1: collect the windows still needed, deduped, insertion-ordered (the order decides the batch grouping).
 		oc::vector<WindowKey> pending;
 		oc::unordered_set<WindowKey, WindowKeyHash> seen;
 		oc::vector<int32> lo((size_t)m_ndim), hi((size_t)m_ndim);
@@ -70,9 +68,7 @@ namespace Procedural::Diffusion
 			m_deps[i]->ensureComputedRanges(depRanges);
 		}
 
-		// --- Phase 3: evaluate. Every pending window of THIS stage runs before any caller descends to the
-		// next stage. That stage-major order is what makes model offloading affordable - interleaving
-		// stages per tile would rebuild an ONNX session per tile.
+		// --- Phase 3: evaluate. Stage-major: every pending window of this stage runs before callers descend, so model offloading stays affordable.
 		if (m_batchSize > 0 && m_batchFn)
 			computeBatched(pending);
 		else
@@ -125,8 +121,7 @@ namespace Procedural::Diffusion
 			const size_t to = oc::min(from + (size_t)m_batchSize, pending.size());
 			const oc::span<const WindowKey> batch(pending.data() + from, to - from);
 
-			// Dep-major: args[depIdx][batchIdx]. The final batch may be smaller than m_batchSize, which is
-			// why the models need a dynamic batch dimension.
+			// Dep-major: args[depIdx][batchIdx]. The final batch may be smaller, so the models need a dynamic batch dimension.
 			oc::vector<oc::vector<FloatTensor>> args(m_deps.size());
 			oc::vector<bool> inputFailed(batch.size(), false); // a dependency slice misses a failed window
 			for (size_t i = 0; i < m_deps.size(); i++)
@@ -192,19 +187,17 @@ namespace Procedural::Diffusion
 				const int32 s = oc::max(pixelRange[d].start, wBounds[d].start);
 				const int32 e = oc::min(pixelRange[d].stop, wBounds[d].stop);
 				if (s >= e)
-					return; // this window doesn't actually touch the request
+					return;
 				srcRegion[d] = { s - wBounds[d].start, e - wBounds[d].start };
 				dstRegion[d] = { s - pixelRange[d].start, e - pixelRange[d].start };
 			}
 
-			const FloatTensor* cached = m_store->getCachedWindow(m_id, toKey(wi)); // promotes
-			// The reference silently contributes nothing here. That would be invisible: a missing window
-			// drops out of BOTH the data and weight sums, and the /w normalisation hides it as an average
-			// over the surviving tiles. Phase 1 guarantees it's present unless its inference failed just now,
-			// and then the pipeline reports the whole request as failed: assert rather than paper over it.
+			const FloatTensor* cached = m_store->getCachedWindow(m_id, toKey(wi));
+			// A missing window would drop out of both sums and be hidden by the /w normalisation. Phase 1 guarantees it is present
+			// unless its inference failed just now, when the request is reported failed: assert rather than paper over it.
 			assert(cached != nullptr || m_windowFailed);
 			if (cached)
-				output.addFrom(*cached, dstRegion, srcRegion); // ACCUMULATE: this is the blend
+				output.addFrom(*cached, dstRegion, srcRegion);
 		});
 
 		m_store->evictIfNeeded(m_id, m_cacheLimitBytes);
@@ -225,7 +218,6 @@ namespace Procedural::Diffusion
 		if (it != m_byId.end())
 			return it->second;
 
-		// Same construction path as the batched form, then swap in the single-window function.
 		InfiniteTensor* t = getOrCreateBatched(id, ndim, BatchTensorFn{}, outputWindow, deps, depWindows,
 		                                       cacheLimitBytes, 0);
 		t->m_fn = oc::move(fn);
@@ -291,8 +283,7 @@ namespace Procedural::Diffusion
 		auto mi = c.map.find(key);
 		if (mi != c.map.end())
 		{
-			// Already present: keep the incumbent and promote it, discarding the fresh result (reference
-			// behaviour). Unreachable in the current flow - phase 1 only ever enqueues uncached windows.
+			// Already present: keep and promote the incumbent (reference behaviour). Phase 1 never enqueues cached windows.
 			c.lru.splice(c.lru.end(), c.lru, mi->second);
 			return;
 		}
@@ -311,8 +302,7 @@ namespace Procedural::Diffusion
 		if (ci == m_caches.end())
 			return;
 		Cache& c = ci->second;
-		// Soft limit, checked only at the end of a getSlice: a single slice can overshoot arbitrarily
-		// before anything is evicted. Peak is not the limit. Always keeps at least one entry.
+		// Soft limit, checked at the end of getSlice: a single slice can overshoot. Always keeps one entry.
 		while (c.bytes > limitBytes && c.lru.size() > 1)
 		{
 			Entry& e = c.lru.front();
@@ -330,7 +320,6 @@ namespace Procedural::Diffusion
 			c.map.clear();
 			c.bytes = 0;
 		}
-		// m_totalComputedWindowCount is a lifetime stat and deliberately survives.
 	}
 
 	size_t MemoryTileStore::getResidentBytes() const

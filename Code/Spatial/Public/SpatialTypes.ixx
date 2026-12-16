@@ -6,8 +6,6 @@ import Core.Frustum;
 export import Settings.Spatial; // ESpatialCullMode / SpatialCullingConfig: getCullingConfig's type
 import :Morton;
 
-// The value types of the spatial index's API (SpatialIndex.ixx).
-
 // ---- Handles ----
 
 export struct SpatialHandle
@@ -49,7 +47,7 @@ export constexpr uint32 SpatialLayer_Terrain = 1u << 2; // terrain chunks + ocea
 export constexpr uint32 SpatialLayer_Entity = 1u << 3;  // every non-global entity (userData = Entity*)
 static_assert((SpatialLayer_Render | SpatialLayer_Stress | SpatialLayer_Terrain | SpatialLayer_Entity) < 256, "a pending Index op carries the layer mask in a byte");
 
-// SpatialLayer_Terrain userData bit (above the user-mode address range): set on ocean sectors.
+// SpatialLayer_Terrain userData tag (above the user-mode address range): set on ocean sectors.
 export constexpr uint64 SpatialTerrainTag_Ocean = 1ull << 63;
 
 // ---- Passes ----
@@ -85,7 +83,7 @@ static_assert(uint32(ESpatialPass::Main) == 0 && uint32(ESpatialPass::Near) == 1
 
 // ---- Queries and setup ----
 
-// World-space frustum to camera-relative (in double): dot(n, p) + w == dot(n, p - camPos) + (w + dot(n, camPos)).
+// World-space frustum to camera-relative, computed in double.
 export inline Frustum rebaseFrustum(const Frustum& world, const glm::dvec3& cameraPos)
 {
     Frustum out = world;

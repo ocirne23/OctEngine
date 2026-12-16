@@ -8,7 +8,7 @@ import Settings.Tweaks;
 static void registerMatch(GameMatchSettings& s)
 {
     const Tweak::ScopedFlags scoped(ETweakFlags::Synced);
-    // THE WAVES: wave k of night n = "Wave budget" x "Night growth (x)"^n x (1 + "Wave growth per wave" x k), +- "Wave variation".
+    // THE WAVES (CoopWaves.md, "Wave size").
     Tweak::boolean("Game/Coop", "Spawn enemies", &s.coopEnemies);
     Tweak::intVar("Game/Coop", "Wave budget", &s.waveBudget, 1, 5000, 10);
     Tweak::floatVar("Game/Coop", "Night growth (x)", &s.nightGrowth, 1.0f, 20.0f, 0.1f);
@@ -81,7 +81,7 @@ static void registerMatch(GameMatchSettings& s)
     Tweak::floatVar("Game/Beacon", "Beam height (m)", &s.beaconBeamHeight, 50.0f, 80000.0f, 50.0f);
     Tweak::floatVar("Game/Beacon", "Beam top fade", &s.beaconBeamTipFade, 0.0f, 1.0f, 0.01f);
     Tweak::floatVar("Game/Beacon", "Beam light intensity", &s.beaconLightIntensity, 0.0f, 1000.0f, 0.1f);
-    Tweak::floatVar("Game/Beacon", "Beam light range (m)", &s.beaconLightRange, 1.0f, 150.0f, 1.0f); // the glow in the air
+    Tweak::floatVar("Game/Beacon", "Beam light range (m)", &s.beaconLightRange, 1.0f, 150.0f, 1.0f);
     Tweak::floatVar("Game/Beacon", "Beam radius (m)", &s.beaconBeamRadius, 0.05f, 20.0f, 0.05f);
     Tweak::floatVar("Game/Beacon", "Beam light on clouds", &s.beaconCloudLight, 0.0f, 100.0f, 0.01f);
     Tweak::boolean("Game/Lightning", "Enabled", &s.lightningEnabled);
@@ -134,10 +134,9 @@ static void registerCamera(GameCameraSettings& s)
 
 static void registerPlayer(GamePlayerSettings& s)
 {
-    // View preferences like Game/Camera: OUTSIDE the Synced scope, so the server never pushes its own value onto a
-    // client that is flying around.
+    // View preferences: OUTSIDE the Synced scope, so the server never pushes its value onto a client that is flying around.
     Tweak::boolean("Game/Player", "Detach camera (free fly)", &s.detachCamera);
-    Tweak::boolean("Game/Player", "Detach focus point", &s.detachFocus); // only matters with the camera detached
+    Tweak::boolean("Game/Player", "Detach focus point", &s.detachFocus);
     const Tweak::ScopedFlags scoped(ETweakFlags::Synced);
     Tweak::floatVar("Game/Player", "Move speed", &s.moveSpeed, 0.5f, 30.0f, 0.1f);
     Tweak::floatVar("Game/Player", "Accel", &s.accel, 1.0f, 200.0f, 0.5f);
@@ -190,12 +189,7 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Economy", "Base stone/s", &s.baseIncome, 0.0f, 10.0f, 0.05f);
     Tweak::floatVar("Game/Economy", "Emitter cost", &s.costs[0], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Generator cost", &s.costs[1], 0.0f, 500.0f, 1.0f);
-    // The indices are EStructureType's (Game:StructureTypes): Emitter 0, Generator 1, Lumberyard 2, Battery 3, FuelTank 4,
-    // Solar 5, Fabricator 6, Bastion 7, Barracks 8, Wall 9, Turret 10, MineralSilo 11, Constructor 12, Base 13,
-    // CablePower 14, CablePipe 15, CableConveyor 16, CrossingPower 17, CrossingPipe 18, CrossingConveyor 19, House 20,
-    // MedicStation 21, Quarry 22, Bridge 23, Gate 24, Lens 25, Searchlight 26, Walkway 27, Armory 28, MageTower 29, ShipRail 30,
-    // Cannon 31, AmmoWorks 32, AmmoStore 33, WardResist 34, WardAbsorb 35, WardRetaliate 36, WatchPost 37, Ballista 38,
-    // Farm 39, AreaField 40, AreaMine 41, AreaTimber 42 (the three areas are painted tiles: no cost).
+    // The indices are EStructureType's (Game:StructureTypes). The three areas are painted tiles: no cost.
     Tweak::floatVar("Game/Economy", "Farm cost", &s.costs[39], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Beacon cost", &s.costs[13], 0.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Ship rail repair cost", &s.costs[30], 0.0f, 100.0f, 0.5f);
@@ -486,7 +480,7 @@ static void registerNpc(GameNpcSettings& s, GameUnitParams& up)
 static void registerFaction(GameFactionSettings& s)
 {
     Tweak::boolean("Game/Faction", "Enabled", &s.enabled);
-    Tweak::floatVar("Game/Faction", "Cell size (m)", &s.cellSize, 1.0f, 32.0f, 0.5f); // read when the grid is made (the match start)
+    Tweak::floatVar("Game/Faction", "Cell size (m)", &s.cellSize, 1.0f, 32.0f, 0.5f); // read when the grid is made
     Tweak::floatVar("Game/Faction", "Sweep time (s)", &s.sweepSeconds, 0.05f, 30.0f, 0.05f);
     Tweak::floatVar("Game/Faction", "Source time (s)", &s.sourceSeconds, 0.5f, 3600.0f, 0.5f);
     Tweak::floatVar("Game/Faction", "Diffusion (1/s)", &s.diffusion, 0.0f, 1.0f, 0.001f);
@@ -524,7 +518,7 @@ static void registerSound(GameSoundSettings& s)
     Tweak::floatVar("Game/Sound/Crowd", "Battle focus", &s.battleFocus, 0.0f, 3.0f, 0.05f);
     Tweak::floatVar("Game/Sound/Crowd", "Units for a full horde bed", &s.hordeFull, 1.0f, 5000.0f, 1.0f);
     Tweak::floatVar("Game/Sound/Crowd", "Horde radius (m)", &s.hordeRadius, 5.0f, 300.0f, 1.0f);
-    // In EGameSound's order (Game:Sound), after "-": the pick plays that sound once. Every pick is another variant.
+    // Index order: EGameSound's (Game:Sound), after "-". Each pick is a variant.
     static constexpr oc::string_view SOUND_NAMES[] = { "-", "Melee hit", "Unit reveal", "Unit death", "Shot fired", "Lob fired",
         "Shot impact", "Splash impact", "Turret fire", "Structure placed", "Structure built", "Structure collapse",
         "Bird song", "Cricket bout", "Owl call", "Wind gust", "Thunder", "Thunder crack",

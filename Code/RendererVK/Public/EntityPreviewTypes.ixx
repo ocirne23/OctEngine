@@ -4,7 +4,7 @@ import Core;
 import Core.glm;
 import Core.Transform;
 
-// The editor previews (Renderer::submitEntityPreview): plain data, NOTHING of it is in the live scene. Each panel draws into a target of its own.
+// Editor preview data (Renderer::submitEntityPreview). Nothing here is in the live scene. Each panel draws into a target of its own.
 export enum class EPreviewTarget : uint8 { EntityEditor, AnimationEditor };
 export constexpr uint32 PREVIEW_TARGET_COUNT = 2;
 
@@ -14,14 +14,12 @@ export struct EntityPreviewMesh
     glm::vec3 tint{ -1.0f };       // x >= 0: a flat colour instead of the material's
     bool highlighted = false;      // the selected node: a rim light
     uint16 materialIdx = 0;
-    // A static mesh names its MeshInfo (it may stream: read at record time). A skinned one draws its bind pose from the
-    // source ranges directly (meshIdx = UINT16_MAX).
+    // Static: the MeshInfo, read at record time. Skinned: UINT16_MAX, the bind pose from the source ranges.
     uint16 meshIdx = UINT16_MAX;
     uint32 indexCount = 0;
     uint32 firstIndex = 0;
     int32 vertexOffset = 0;
-    // A skinned source: its influences (SkinningVertex units). With a paletteOffset (into the frame's palette, in bones) the vertex shader skins it with that
-    // palette; UINT32_MAX = the bind pose.
+    // Skinned: its influences (SkinningVertex units). paletteOffset (bones, into the frame's palette); UINT32_MAX = the bind pose.
     uint32 skinVertexOffset = UINT32_MAX;
     uint32 paletteOffset = UINT32_MAX;
 };

@@ -12,11 +12,11 @@ import :TextureManager;
 
 using namespace RendererVKLayout;
 
-static constexpr vk::Format c_colorFormat = vk::Format::eR8G8B8A8Unorm; // the fragment shader tone maps and encodes: ImGui shows it as it is
+static constexpr vk::Format c_colorFormat = vk::Format::eR8G8B8A8Unorm; // tone mapped and encoded in the fragment shader
 static constexpr vk::Format c_depthFormat = vk::Format::eD32Sfloat;
 static constexpr uint32 c_initialFrameVec4s = 1 + 4 * 256; // the camera + a 256-bone palette
 
-// The descriptor bindings, mirrored in Shaders/Editor/entity_preview.*.glsl. The texture array is the highest binding: its count is variable.
+// Mirrored in Shaders/Editor/entity_preview.*.glsl. The texture array is the highest binding (variable count).
 static constexpr uint32 c_bindingMaterials = 0;
 static constexpr uint32 c_bindingSkinning = 1;
 static constexpr uint32 c_bindingFrame = 2;
@@ -96,7 +96,7 @@ void EntityPreviewPipeline::createRenderPass()
         .pDepthStencilAttachment = &depthRef,
     };
     const oc::array<vk::SubpassDependency2, 2> dependencies{
-        vk::SubpassDependency2{ // the previous frame's sampled read and this target's own last use -> this pass
+        vk::SubpassDependency2{
             .srcSubpass = vk::SubpassExternal,
             .dstSubpass = 0,
             .srcStageMask = vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eLateFragmentTests,
@@ -104,7 +104,7 @@ void EntityPreviewPipeline::createRenderPass()
             .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
             .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentRead,
         },
-        vk::SubpassDependency2{ // writes -> the ImGui draw's sampled read, later in the swapchain batch
+        vk::SubpassDependency2{
             .srcSubpass = 0,
             .dstSubpass = vk::SubpassExternal,
             .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
@@ -199,7 +199,7 @@ void EntityPreviewPipeline::buildMeshLayout(GraphicsPipelineLayout& layout, uint
     layout.vertexShader.text = FileSystem::readFileStr(layout.vertexShader.debugFilePath);
     layout.fragmentShader.text = FileSystem::readFileStr(layout.fragmentShader.debugFilePath);
     layout.indirectBindable = false;
-    layout.cullMode = vk::CullModeFlagBits::eNone; // the shader flips the normal: an asset's open back faces show
+    layout.cullMode = vk::CullModeFlagBits::eNone; // the shader flips the normal, so open back faces show
     layout.depthCompareOp = vk::CompareOp::eGreater; // reversed-Z, like the main view
 
     layout.vertexLayoutInfo.bindingDescriptions.push_back(vk::VertexInputBindingDescription{
@@ -351,7 +351,7 @@ void EntityPreviewPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
     const uint32 frameVec4s = writeFrameData(target, frameIdx, frame);
     const uint32 paletteBones = (uint32)frame.palette.size();
 
-    // The material table's and the skinning buffer's handles can change when they grow, and textures join the array without a capacity change.
+    // Handles change when the material or skinning buffers grow; textures join the array without a capacity change.
     const uint32 numTextures = (uint32)Globals::textureManager.getNumTextures();
     const bool writeTextures = target.writtenTextures[frameIdx] != numTextures;
     oc::array<DescriptorSetUpdateInfo, 4> updates{
@@ -412,14 +412,14 @@ void EntityPreviewPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
             {
                 if (mesh.meshIdx >= meshInfos.size())
                     continue;
-                const MeshInfo& info = meshInfos[mesh.meshIdx]; // a streamed-out mesh has indexCount 0: nothing until it is back
+                const MeshInfo& info = meshInfos[mesh.meshIdx]; // a streamed-out mesh has indexCount 0
                 indexCount = info.indexCount;
                 firstIndex = info.firstIndex;
                 meshVertexOffset = info.vertexOffset;
             }
             if (indexCount == 0)
                 continue;
-            // Skinned only with influences and a palette in range: otherwise the bind pose, like before skinning existed here.
+            // Skinned only with influences and a palette in range; otherwise the bind pose.
             const bool skinned = mesh.skinVertexOffset != UINT32_MAX && mesh.paletteOffset != UINT32_MAX && mesh.paletteOffset < paletteBones;
             const MeshPush push{
                 .viewProj = frame.viewProj,

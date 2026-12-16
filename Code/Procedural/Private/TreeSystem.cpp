@@ -29,9 +29,7 @@ namespace
 {
 	using namespace Procedural;
 
-	// `raytraced`: whether RT (GI, RT shadows, RTAO, reflections) sees it - a BLAS only then (TreeSystem::uploadSpecies:
-	// the trees' shadow billboards; bushes never).
-	// `memTag`: its box in the VRAM view's mesh pools ("Trees/<species>/<part>").
+	// `raytraced`: builds a BLAS (RT sees it). `memTag`: its box in the VRAM view's mesh pools.
 	RenderMesh uploadTreeMesh(Renderer& renderer, const TreeMesh& mesh, oc::string_view memTag, bool raytraced)
 	{
 		if (mesh.indices.empty())
@@ -53,25 +51,19 @@ namespace
 
 	size_t numTriangles(const TreeMesh& mesh) { return mesh.indices.size() / 3; }
 
-	// Uploads LEVEL 0 only, no GPU LOD chain (a one-level RenderMesh): trees switch representation through their own tiers
-	// (the voxels, the far volume), and the mesh LOD steps underneath popped visibly (fewer, larger leaf cards per
-	// level, no crossfade). The generator still builds every level (the bakes read level 0); outMeshes[1..] stay empty.
+	// Uploads LEVEL 0 only (no GPU LOD chain): trees switch through their own tiers, not mesh LODs.
 	void uploadLevelZero(Renderer& renderer, const TreeMesh (&levels)[TREE_PIECE_LODS], RenderMesh (&outMeshes)[TREE_PIECE_LODS], oc::string_view memTag,
 		bool raytraced)
 	{
 		outMeshes[0] = uploadTreeMesh(renderer, levels[0], memTag, raytraced);
 	}
 
-	// Species textures are generated ONCE into Assets/Local/Trees/Textures (TREE_TEXTURE_DIR: <species>_bark.tex,
-	// _leaves.tex, the shadow masks, the voxel grids) in their UPLOAD encoding (MeshCache's CachedTexture) and read back on later loads.
-	// Generated output: not in git.
 
 	constexpr uint32 TREE_TEXTURE_SIZE = 1024;
-	constexpr uint32 TREE_DENSITY_RES = 32; // the far-tree volume's per-variant extinction grid (bakeTreeDensity)
-	constexpr uint32 SHADOW_MASK_VERSION = 5; // in the shadow masks' cache key: bump when bakeBillboardMask's output changes
+	constexpr uint32 TREE_DENSITY_RES = 32; // the far-tree volume's per-variant extinction grid
+	constexpr uint32 SHADOW_MASK_VERSION = 5; // in the mask cache key: bump when bakeBillboardMask's output changes
 
-	// A bush's `Climate` may list several names (space-separated): it grows around the trees of ANY of them (case-
-	// insensitive). A tree's climate is one name.
+	// A bush's `Climate` may list several space-separated names; matching is case-insensitive.
 	bool bushClimateMatches(const oc::string& bushClimates, const oc::string& treeClimate)
 	{
 		size_t i = 0;
@@ -95,8 +87,7 @@ namespace
 		return false;
 	}
 
-	// The LINEAR mean albedo of an RGBA8 leaf image, alpha-weighted: albedo textures upload as sRGB, so each texel
-	// is decoded before the sum (the far-tree volume's leaf colour must match what the meshes show).
+	// Linear alpha-weighted mean of an sRGB RGBA8 leaf image (texels decoded before the sum).
 	glm::vec3 meanLeafAlbedo(const oc::vector<uint8>& rgba, const glm::vec3& fallback)
 	{
 		auto decode = [](uint8 v)
@@ -115,8 +106,7 @@ namespace
 		return weight > 0.0f ? sum / weight : fallback;
 	}
 
-	// "Trees/Compress textures": an RGBA8 mip chain (levels halving from width x height) as BC blocks, one buffer per
-	// level, every level's block rows spread over the job system.
+	// RGBA8 mip chain -> BC blocks, one buffer per level; block rows run as jobs.
 	void encodeChain(const oc::vector<oc::vector<uint8>>& rgba, uint32 width, uint32 height, TextureConvert::EBlockFormat format,
 		oc::vector<oc::vector<uint8>>& out)
 	{
@@ -152,8 +142,7 @@ namespace
 		}
 	}
 
-	// A generated pair of RGBA8 mip chains into its UPLOAD encoding (the .tex cache's content): BC in each map's format when
-	// `compress`, else the RGBA8 chains as they are (moved out of `albedo` / `normal`).
+	// RGBA8 mip chain pair -> upload encoding: BC when `compress`, else the chains moved as they are.
 	void encodeTexture(bool compress, uint32 width, uint32 height, oc::vector<oc::vector<uint8>>& albedo, TextureConvert::EBlockFormat albedoFormat,
 		oc::vector<oc::vector<uint8>>& normal, TextureConvert::EBlockFormat normalFormat, CachedTexture& out)
 	{
@@ -172,8 +161,7 @@ namespace
 		out.normalEncoding = textureEncoding(normalFormat);
 	}
 
-	// A SHADOW BILLBOARD's mask (bakeBillboardMask's two-channel levels, taken: the cover / bark share, the depth) into its
-	// UPLOAD encoding: BC5 when `compress`, else RG8.
+	// Shadow billboard mask (two channels) -> upload encoding: BC5 when `compress`, else RG8.
 	void encodeMask(bool compress, uint32 size, oc::vector<oc::vector<uint8>>& levels, CachedTexture& out)
 	{
 		out = {};
@@ -202,9 +190,7 @@ namespace
 		out.albedoEncoding = RenderMaterial::ETextureEncoding::BC5;
 	}
 
-	// The VOXEL tier's bake (TreeImpostor.ixx) into its UPLOAD encoding, two .tex files: `atlases` = the opacity atlas (the
-	// albedo: BC4, else R8) and the surface atlas (the normal: BC3, else RGBA8 - half the opacity atlas each way), `index` =
-	// the index texture (RGBA8: its bytes are exact). Takes the bake's images.
+	// Voxel tier bake -> upload encoding: `atlases` (opacity BC4 / R8, surface BC3 / RGBA8), `index` (RGBA8, exact bytes).
 	void encodeVoxelTextures(bool compress, TreeVoxelBake& bake, CachedTexture& atlases, CachedTexture& index)
 	{
 		atlases = {};
@@ -270,9 +256,8 @@ namespace
 		return RenderMaterial::createTextured(desc);
 	}
 
-	// A SHADOW BILLBOARD's material (RendererVK MATERIAL_FLAG_BILLBOARD): its mask in the albedo slot, alpha-tested at the
-	// mask's own threshold; its two colours for the rays (linear: the bark's, the leaves') as a 2 x 1 texture in the normal
-	// slot, stored as their square roots (tree_card.inc.glsl squares the tap).
+	// Shadow billboard material: mask in the albedo slot; the bark and leaf colours as a 2 x 1 texture in the normal slot,
+	// stored as square roots (tree_card.inc.glsl squares the tap).
 	RenderMaterial createBillboardMaterial(CachedTexture& mask, const glm::vec3& barkColour, const glm::vec3& leafColour, const char* debugName)
 	{
 		oc::vector<oc::span<uint8>> maskMips, colourMips;
@@ -301,18 +286,15 @@ namespace
 		return RenderMaterial::createTextured(desc);
 	}
 
-	// The VOXEL tier's material (the opacity atlas in the albedo slot, the surface atlas in the normal slot) and its index
-	// texture (`outIndex`, linear: exact bytes). The opacity atlas's HEADER - slot 0, no brick: its first two 4 x 4 blocks -
-	// takes the index texture's bindless id, low byte then high: the main pass and the shadow casters, which get the opacity
-	// atlas alone, both find the index through it (tree_voxel.inc.glsl voxelGrid).
+	// Voxel material. The opacity atlas's header holds the index texture's bindless id (low byte, then high), so the main
+	// pass and the shadow casters find the index through it (tree_voxel.inc.glsl voxelGrid).
 	RenderMaterial createVoxelMaterial(CachedTexture& atlases, CachedTexture& index, RenderTexture& outIndex, const char* debugName, uint32 extraFlags)
 	{
 		oc::vector<oc::span<uint8>> indexMips, opacityMips, surfaceMips;
 		indexMips.push_back(oc::span<uint8>(index.albedo[0].data(), index.albedo[0].size()));
 		outIndex = RenderTexture::create(index.width, index.height, indexMips, oc::format("{}/index", debugName).c_str(),
 			RenderMaterial::ETextureEncoding::Rgba8, false);
-		// A failed upload has no slot: its id (UINT16_MAX) in the header would send every voxel pixel of the variant to a
-		// descriptor past the arrays. The variant then has no voxel tier.
+		// A failed upload has no slot: its id in the header would index past the descriptor arrays.
 		if (!outIndex.isValid())
 		{
 			Log::error(oc::format("Trees: '{}' - the voxel index texture failed to upload: no voxel tier", debugName));
@@ -322,7 +304,6 @@ namespace
 		oc::vector<uint8>& opacity = atlases.albedo[0];
 		if (atlases.albedoEncoding == RenderMaterial::ETextureEncoding::BC4)
 		{
-			// A BC4 block of two equal endpoints whose selectors are all 0 decodes to exactly that value.
 			const uint8 blocks[16] = { lo, lo, 0, 0, 0, 0, 0, 0, hi, hi, 0, 0, 0, 0, 0, 0 };
 			memcpy(opacity.data(), blocks, sizeof(blocks));
 		}
@@ -355,9 +336,7 @@ namespace
 		return material;
 	}
 
-	// A tree species' UNDERGROWTH: x = its bushes per tree, y = how far out they go (m, at least the trunk's 1.5 m). The
-	// species' `Undergrowth` block, else "Bushes per tree" and DEFAULT_BUSH_RADIUS. The world expansion and the far
-	// volume's record types (TreeRecordTypeGpu, per type) both read it.
+	// Undergrowth: x = bushes per tree, y = their radius (m). Read by the world expansion and the far volume's record types.
 	constexpr float DEFAULT_BUSH_RADIUS = 8.25f;
 	glm::vec2 bushUndergrowth(const TreeSpeciesDesc& desc, const TreeSettings& settings)
 	{
@@ -371,8 +350,7 @@ namespace Procedural
 {
 	TreeSystem::~TreeSystem()
 	{
-		// Globals::terrain may be gone already (the procedural globals' order is undefined): its walk ended with the
-		// frame loop and never calls the sink again.
+		// Globals::terrain may be gone already: its walk never calls the sink again.
 		m_vegHooked = false;
 		stopExpansion();
 		clearAll();
@@ -380,27 +358,26 @@ namespace Procedural
 
 	void TreeSystem::clearAll()
 	{
-		stopLoad(); // its jobs write only their slots: joined before the species they upload into go
+		stopLoad(); // joined before the species it uploads into go
 		destroyTreeSet();
-		m_species.clear(); // the meshes and the materials (Species: the derived ones before their sources)
-		m_leafTextures.clear(); // after the species: their fade-out leaf materials are derived from these
+		m_species.clear();
+		m_leafTextures.clear(); // after the species: their fade-out leaf materials derive from these
 	}
 
 	void TreeSystem::destroyTreeSet()
 	{
 		stopExpansion();
-		m_near.clear(); // the collider bodies first: they use the rock meshes below
+		m_near.clear(); // the collider bodies first (they use the rock meshes below)
 		m_colliderBodies = 0;
 		m_rockColliderMeshes.clear();
 		m_expandContext = nullptr;
-		// Without the world set the far volume has no record types (it ignores the records).
 		if (m_recordTypesSet)
 		{
 			m_world.joinPool(); // the pool job writes the same record pool
 			Globals::rendererVK.setTreeRecordTypes({}, 256.0f, 1, RenderTreeSet());
 		}
 		m_recordTypesSet = false;
-		// Unhook from the terrain first: setVegetation joins its walk, the last caller of the sink.
+		// Unhook first: setVegetation joins the terrain walk that calls the sink.
 		if (m_vegHooked)
 			Globals::terrain.setVegetation({}, {}, 0);
 		m_vegHooked = false;
@@ -419,7 +396,7 @@ namespace Procedural
 		{
 			if (!species.barkFadeMaterial.isValid())
 				continue;
-			// Sets a material's fade band, keeping its other flags; an invalid material (none) is skipped.
+			// Keeps the material's other flags; an invalid material is skipped.
 			auto setFade = [&](RenderMaterial& material, uint32 fade)
 			{
 				if (material.isValid())
@@ -443,8 +420,7 @@ namespace Procedural
 		return glm::clamp(species.desc.billboardFadeWidth * m_settings.fadeWidthScale, 1.0f, 1023.0f); // the material packs 10 bits
 	}
 
-	// "Voxel start (m)" puts a TREE's band start there in metres: unscaled, so the scale the culls and the fade bands apply
-	// lands it back on that start (a "Far distance scale" change respawns then, initialize).
+	// With "Voxel start", a tree's band start is stored unscaled, so the distance scale lands it back on that start.
 	float TreeSystem::farDistance(const Species& species) const
 	{
 		if (!species.desc.bush && m_settings.voxelStart > 0.0f && m_settings.farDistanceScale > 0.0f)
@@ -454,17 +430,14 @@ namespace Procedural
 
 	void TreeSystem::initialize()
 	{
-		// The "Trees" buttons and respawn / reload triggers are the settings' own (Settings::registerTrees); the fade
-		// bands are this system's.
 		const auto fadeBandsDirty = [this]() { m_fadeBandsDirty = true; };
-		// With "Voxel start" the trees' distances are stored unscaled for the scale of their spawn: a new scale respawns.
+		// With "Voxel start" the distances are stored unscaled for the spawn's scale: a new scale respawns.
 		Tweak::onChange(m_settings.farDistanceScale, this, [this]() { m_fadeBandsDirty = true; if (m_settings.voxelStart > 0.0f) m_settings.respawn = true; });
 		Tweak::onChange(m_settings.fadeWidthScale, this, fadeBandsDirty);
 		Tweak::onChange(m_settings.voxelStart, this, fadeBandsDirty);
 		Tweak::onChange(m_settings.forceFar, this, fadeBandsDirty);
 		m_world.initialize();
-		// The world set draws RockSystem's meshes (spawnWorld): before RockSystem frees them (a reload, a disable), the
-		// set goes - the next update spawns it again, without them until they are back.
+		// The world set draws RockSystem's meshes: it goes before RockSystem frees them.
 		Globals::rocks.setMeshUser([this]()
 		{
 			if (!m_setHasRocks)
@@ -476,7 +449,7 @@ namespace Procedural
 
 	void TreeSystem::update(Renderer& renderer, const Camera& camera, const oc::shared_ptr<const ITerrainSampler>& maps)
 	{
-		// The world's ROCK records (RockSystem's "Rocks/World" tweaks; a change is a new TreeWorld generation).
+		// World rock records (a change is a new TreeWorld generation).
 		m_world.setRocks(Globals::rocks.worldEnabled(), Globals::rocks.worldRules(), Globals::rocks.typesRevision());
 		m_world.update(renderer, camera, maps);
 		if (!m_settings.enabled)
@@ -500,7 +473,6 @@ namespace Procedural
 			m_loaded = false;
 			m_spawned = false;
 		}
-		// The species load on its jobs: each finished species uploads here; nothing spawns until all are in.
 		if (m_loading)
 		{
 			if (!pumpLoad(renderer))
@@ -512,18 +484,13 @@ namespace Procedural
 		// The terrain's chunk size changed: the set's chunks are the old size.
 		if (m_vegHooked && m_vegChunkSize != Globals::terrain.chunkSize())
 			m_settings.respawn = true;
-		// WORLD MODE: TreeWorld's records on the terrain; without either nothing draws. Switching, or new records (a
-		// TreeWorld restart), respawns.
 		const bool worldMode = m_world.enabled() && maps != nullptr;
 		m_world.requireKeepRadius(worldMode ? m_settings.nearRadius + 1 : 0);
 		if (worldMode != m_worldMode || (worldMode && m_world.generation() != m_worldGeneration))
 			m_settings.respawn = true;
-		// The rock meshes arrived, changed or went (RockSystem loads in the background): the set's types are fixed, so a
-		// new set.
 		if (worldMode && Globals::rocks.worldGeneration() != m_rockGeneration)
 			m_settings.respawn = true;
-		// A respawn hooks the new set into the terrain AFTER this frame's walk (setVegetation joins it): this frame
-		// draws every chunk itself.
+		// A respawn hooks the new set after this frame's walk, so this frame draws every chunk itself.
 		const bool respawned = !m_spawned || m_settings.respawn;
 		if (!m_spawned || m_settings.respawn)
 		{
@@ -542,8 +509,7 @@ namespace Procedural
 			applyFadeBands(renderer);
 		}
 
-		// The culls decide per tree (tree_cull.inc.glsl). The terrain's walk lists the chunks (the sink, hookTerrain);
-		// without it - no walk this frame, or the frame of a respawn - every chunk draws.
+		// The culls decide per tree. Without the terrain walk's chunk list (none this frame, or a respawn), every chunk draws.
 		m_sinkDistanceScale.store(m_settings.farDistanceScale, oc::memory_order_relaxed);
 		m_sinkForceFar.store(m_settings.forceFar, oc::memory_order_relaxed);
 		if (m_treeSet.isValid())
@@ -574,7 +540,6 @@ namespace Procedural
 		settings.compressTextures = m_settings.compressTextures;
 		settings.regenerateTextures = m_settings.regenerateTextures;
 		settings.voxelRes = m_settings.voxelImpostors ? 32u << glm::clamp(m_settings.voxelResolution, 0, 3) : 0u;
-		// Every species file is PARSED here (a small text each): the leaf textures follow from all of them.
 		for (const FileSystem::DirEntry& entry : entries)
 		{
 			if (entry.isDirectory || entry.extension != ".tree")
@@ -591,8 +556,7 @@ namespace Procedural
 			m_loadSlots.push_back(oc::move(slot));
 		}
 
-		// THE LEAF TEXTURES: a cluster species draws its own `Leaves` block's, or - `Leaves Texture <species>` - that
-		// species'. One per `Leaves` block that is drawn, whatever the number of species on it.
+		// The leaf textures: one per drawn `Leaves` block (a cluster species' own, or its `Leaves Texture` species').
 		const auto sameName = [](const oc::string& a, const oc::string& b)
 		{
 			if (a.size() != b.size())
@@ -654,13 +618,11 @@ namespace Procedural
 	bool TreeSystem::pumpLoad(Renderer& renderer)
 	{
 		bool all = true;
-		// The leaf textures first: a species' leaf material is its leaf texture's.
 		for (size_t i = 0; i < m_leafLoadSlots.size(); ++i)
 		{
 			LeafLoadSlot& slot = *m_leafLoadSlots[i];
 			if (slot.uploaded || !slot.done.load(oc::memory_order_acquire))
 				continue;
-			// LEAF: the sun shines through the cluster cards (LitTree's leaf terms).
 			m_leafTextures[i].material = createTreeMaterial(slot.texture, TREE_LEAF_ALPHA_CUTOFF, oc::format("TreeLeafCluster/{}", slot.name).c_str(),
 				RendererVKLayout::MATERIAL_FLAG_LEAF);
 			m_leafTextures[i].sums = slot.texture.leafSums;
@@ -709,14 +671,14 @@ namespace Procedural
 		m_loading = false;
 	}
 
-	// On a JOB: a leaf texture's .tex, loaded or generated. Reads only `out.shape` / `out.name` and `settings`.
+	// On a JOB: loads or generates a leaf texture's .tex.
 	void TreeSystem::loadLeafTexture(const LoadSettings& settings, LeafLoadSlot& out)
 	{
 		const uint64 textureHash = textureCacheHash(meshCacheHash(FileSystem::readFileStr(out.shape.path)), settings.compressTextures, TREE_TEXTURE_SIZE);
 		const oc::string path = oc::format("{}/{}_leaves.tex", TREE_TEXTURE_DIR, out.name);
 		if (!settings.regenerateTextures && loadCachedTexture(path, textureHash, out.texture))
 			return;
-		// One generation draws both: the normal map must match the leaves drawn in the atlas.
+		// One generation: the normal map must match the atlas' leaves.
 		oc::vector<uint8> image, normalImage;
 		generateLeafClusterImage(out.shape, TREE_TEXTURE_SIZE, image, normalImage);
 		TreeLeafTexture albedoChain;
@@ -724,8 +686,7 @@ namespace Procedural
 		oc::vector<oc::vector<uint8>> normalChain;
 		buildLeafNormalMips(normalImage, TREE_TEXTURE_SIZE, normalChain);
 		out.texture = {};
-		// Both BC3: the atlas for its cover, the normal map for its A - the RIM (0 at the midrib .. 1 at the edge: the
-		// transmission's leaf thickness).
+		// Both BC3: the normal map's A is the leaf rim (transmission thickness).
 		encodeTexture(settings.compressTextures, TREE_TEXTURE_SIZE, TREE_TEXTURE_SIZE, albedoChain.mips, TextureConvert::EBlockFormat::BC3,
 			normalChain, TextureConvert::EBlockFormat::BC3, out.texture);
 		out.texture.leafSums = leafClusterSums(image, normalImage);
@@ -734,8 +695,7 @@ namespace Procedural
 		FileSystem::remove(oc::format("{}/{}_leaves_normal.png", TREE_TEXTURE_DIR, out.name));
 	}
 
-	// On a JOB: everything of the species but its GPU objects (uploadSpecies). Reads only `out`, its leaf texture's shape
-	// (fixed) and `settings`.
+	// On a JOB: everything of the species but its GPU objects (uploadSpecies).
 	void TreeSystem::loadSpecies(const LoadSettings& settings, SpeciesLoad& out)
 	{
 		if (!out.parsed)
@@ -743,10 +703,7 @@ namespace Procedural
 		const oc::string& name = out.name;
 		const TreeSpeciesDesc& desc = out.desc;
 
-		// THE MESH CACHE (MeshCache): the baked variants and their far-volume grids, keyed by the species file's text. A
-		// miss generates the piece library, bakes the variants from it and writes the file; the library is not kept. Main
-		// frees the variants once uploaded (and baked into the far tier below): nothing reads them after - a few hundred MB
-		// over all species.
+		// Mesh cache: baked variants and their far-volume grids, keyed by the species text. A miss generates and writes them.
 		const float leafCoverage = desc.leafType == ETreeLeafType::Cluster ? 0.5f : 1.0f; // cluster cards ~half opaque
 		const uint64 textHash = meshCacheHash(FileSystem::readFileStr(out.path)); // the mesh and texture caches' key
 		{
@@ -760,7 +717,6 @@ namespace Procedural
 				out.variants.resize((size_t)desc.variantCount);
 				for (int v = 0; v < desc.variantCount; ++v)
 					bakeTreeVariant(desc, library, treeHash(desc.seed, 5000u + (uint32)v), out.variants[(size_t)v]);
-				// The far-tree volume's view of every baked tree (RendererVK TreeVolumePipeline).
 				out.density.resize(out.variants.size());
 				for (size_t v = 0; v < out.variants.size(); ++v)
 				{
@@ -772,7 +728,6 @@ namespace Procedural
 				saveTreeMeshes(meshPath, meshHash, out.variants, out.density);
 			}
 		}
-		// Each variant's bounds: the sphere around its box (the culls' band test, the RT range).
 		out.variantBounds.resize(out.variants.size());
 		for (size_t v = 0; v < out.variants.size(); ++v)
 		{
@@ -780,8 +735,7 @@ namespace Procedural
 			out.variantBounds[v] = glm::vec4((box.min + box.max) * 0.5f, glm::length(box.max - box.min) * 0.5f);
 		}
 
-		// Level-0 images for the far tier's bakes: only those generated here (a .tex holds no RGBA8 level 0), so
-		// buildFarTier generates any it lacks when a bake misses.
+		// Level-0 images for the far tier's bakes: only those generated here (a .tex holds none).
 		oc::vector<uint8> barkAlbedo, leafImage;
 		uint32 barkSize = 0, leafSize = 0;
 		const uint64 textureHash = textureCacheHash(textHash, settings.compressTextures, TREE_TEXTURE_SIZE);
@@ -800,7 +754,6 @@ namespace Procedural
 					bark.normalMips, TextureConvert::EBlockFormat::BC5, texture);
 				texture.mean = meanLeafAlbedo(barkAlbedo, desc.barkColor);
 				saveTexture(path, textureHash, texture);
-				// The level-0 PNGs this file replaces.
 				FileSystem::remove(oc::format("{}/{}_bark.png", TREE_TEXTURE_DIR, name));
 				FileSystem::remove(oc::format("{}/{}_bark_normal.png", TREE_TEXTURE_DIR, name));
 			}
@@ -808,14 +761,12 @@ namespace Procedural
 		}
 		if (desc.leafType == ETreeLeafType::Cluster)
 		{
-			// The LEAF TEXTURE loads on its own job (loadLeafTexture), and the bakes below draw their coloured copy of it on a
-			// miss. A species on ANOTHER species' texture has no file of its own: a stale one goes.
+			// A species on another species' leaf texture has no file of its own: a stale one goes.
 			if (out.leafShape && out.leafShape->path != desc.path)
 				FileSystem::remove(oc::format("{}/{}_leaves.tex", TREE_TEXTURE_DIR, name));
 		}
 		else
 		{
-			// Single leaves are solid-coloured: the bake samples a 1x1 opaque image of that colour.
 			leafSize = 1;
 			leafImage = { (uint8)(glm::clamp(desc.leafColor.x, 0.0f, 1.0f) * 255.0f + 0.5f),
 				(uint8)(glm::clamp(desc.leafColor.y, 0.0f, 1.0f) * 255.0f + 0.5f),
@@ -834,29 +785,25 @@ namespace Procedural
 	{
 		species.desc = oc::move(load.desc);
 		const oc::string& name = load.name;
-		// THE LEAVES' MEAN COLOUR (linear). A cluster species: its leaf texture's statistics in its own colours.
+		// Leaf mean colour (linear). A cluster species: from its leaf texture, in its own colours.
 		glm::vec3 leafMean = load.leafMean;
 		if (load.leafTexture >= 0)
 		{
 			species.leafPalette = treeLeafPalette(species.desc);
 			leafMean = leafClusterMean(m_leafTextures[(size_t)load.leafTexture].sums, species.leafPalette);
 		}
-		// The far volume's colour: `Color Far` (sRGB, decoded) overrides the mean; x `Billboard FarAlbedoScale`. A species
-		// WITHOUT leaves (a succulent: bark blades) shows in the volume as its bark (bakeTreeDensity splats it): the bark's mean.
+		// Far-volume colour: `Color Far` overrides the leaf mean. A leafless species shows as its bark mean.
 		const glm::vec3 far = species.desc.farColor;
 		species.volumeAlbedo = (far.x >= 0.0f ? glm::pow(far, glm::vec3(2.2f)) : load.leafless ? load.barkMean : leafMean) * species.desc.farAlbedoScale;
 		// What a ray sees of the shadow billboard's leaves (a leafless species: its bark).
 		const glm::vec3 billboardLeafColour = (load.leafless ? load.barkMean : leafMean) * species.desc.billboardAlbedoScale;
 
 		size_t barkTris[TREE_PIECE_LODS] = {}, leafTris[TREE_PIECE_LODS] = {};
-		// RT sees the MESHES only of a species with no shadow billboard (`Billboard Distance` 0: its meshes cast and stand
-		// in the TLAS); else the billboard is the tree's only RT representation. Bushes never: too small to matter to GI /
-		// RT shadows, and too many for the TLAS.
+		// RT sees the meshes only without a shadow billboard. Bushes never (too many for the TLAS).
 		const bool meshesRaytraced = !load.farTier && !species.desc.bush;
-		// THE BARK of a tree always has a BLAS: near the scene focus it stands in the TLAS beside the billboard, for RTAO's
-		// rays only (RendererVK tree_cull.inc.glsl treeCullAoPiece) - the contact occlusion at the trunk and in the forks.
+		// A tree's bark always has a BLAS, for RTAO's contact occlusion only.
 		const bool barkRaytraced = !species.desc.bush;
-		// The baked whole trees only: the piece library (its trunks and modules) is the bakes' input, never drawn.
+		// Baked variants only: the piece library is the bakes' input, never drawn.
 		species.variantMeshes.resize(load.variants.size());
 		const oc::string barkTag = oc::format("Trees/{}/Bark", name), leavesTag = oc::format("Trees/{}/Leaves", name);
 		for (size_t v = 0; v < load.variants.size(); ++v)
@@ -887,7 +834,7 @@ namespace Procedural
 		species.barkMaterial = species.ownBarkMaterial.index();
 		if (load.leafTexture >= 0)
 		{
-			// Its leaf texture's material (pumpLoad made it), in this species' colours (leafPalette -> its piece types).
+			// Its leaf texture's material, in this species' colours.
 			species.leafMaterial = m_leafTextures[(size_t)load.leafTexture].material.index();
 			species.leafPipeline = RendererVKLayout::EPipelineIndex::LitTree;
 			// The rays read a material's texture as its colour, and this one holds none.
@@ -899,7 +846,7 @@ namespace Procedural
 
 		if (load.farTier)
 		{
-			// The SHADOW BILLBOARDS. "TreeBillboard/<variant>": one box per billboard in the VRAM view.
+			// Shadow billboards: one VRAM box each.
 			for (size_t v = 0; v < load.variantBillboards.size() && v < species.variantMeshes.size(); ++v)
 			{
 				VariantBillboard& billboard = load.variantBillboards[v];
@@ -909,7 +856,7 @@ namespace Procedural
 				// RT: never a bush's.
 				meshes.billboard = uploadTreeMesh(renderer, billboard.cards, oc::format("Trees/{}/Billboard", name), !species.desc.bush);
 			}
-			// The VOXEL tier (main pass only: no BLAS). LEAF: the leaf terms (transmission, the N.V bend, the sky wrap).
+			// Voxel tier: main pass only (no BLAS).
 			for (size_t v = 0; v < load.voxelTextures.size() && v < species.variantMeshes.size(); ++v)
 			{
 				if (load.voxelTextures[v].albedo.empty() || v >= load.voxelBoxes.size() || v >= load.voxelIndex.size() || load.voxelIndex[v].albedo.empty())
@@ -918,9 +865,7 @@ namespace Procedural
 				meshes.voxelMaterial = createVoxelMaterial(load.voxelTextures[v], load.voxelIndex[v], meshes.voxelIndex,
 					oc::format("TreeVoxel/{}_{}", name, v).c_str(), RendererVKLayout::MATERIAL_FLAG_LEAF);
 				meshes.voxelBox = uploadTreeMesh(renderer, load.voxelBoxes[v], oc::format("Trees/{}/Voxel box", name), false);
-				// THE GRID AS THE MESH LEAVES FIND IT (buildGpuTypes -> RenderTreeSet::Type's leaf grid): its box, from the box
-				// mesh (treeVoxelBoxMesh: a vertex's normal = its grid corner, its tangent = the box size), and the index
-				// texture's header texel (log2 of the resolution, the levels, log2 of the bricks per atlas row).
+				// The grid as the mesh leaves find it (their sun self-shadow): box from the box mesh, sizes from the index header.
 				const TreeMesh& box = load.voxelBoxes[v];
 				const oc::vector<uint8>& header = load.voxelIndex[v].albedo[0];
 				if (!box.positions.empty() && header.size() >= 4)
@@ -932,7 +877,7 @@ namespace Procedural
 					meshes.voxelGridLog2Cols = header[2];
 				}
 			}
-			// The crossfade's fade-out copies of the bark and the leaf material (bands set by applyFadeBands).
+			// Fade-out copies of the bark and leaf materials (bands: applyFadeBands).
 			species.barkFadeMaterial = RenderMaterial::derive(species.barkMaterial, 0);
 			species.leafFadeMaterial = RenderMaterial::derive(species.leafMaterial, 0);
 		}
@@ -948,9 +893,8 @@ namespace Procedural
 		const TreeSpeciesDesc& desc = out.desc;
 		const oc::vector<TreePiece>& variants = out.variants;
 		const oc::string& name = out.name;
-		// The bakes' inputs, generated on the first miss when their .tex was loaded (the same images: the generators are
-		// deterministic).
-		// A cluster species' LEAF image: its leaf texture's atlas (drawn as for the .tex) in this species' colours.
+		// Bake inputs, generated on a miss when their .tex was loaded (the generators are deterministic).
+		// Cluster leaf image: the leaf texture's atlas in this species' colours.
 		const auto leafInput = [&]()
 		{
 			if (!leafImage.empty() || !out.leafShape)
@@ -974,9 +918,7 @@ namespace Procedural
 
 		oc::vector<FileSystem::DirEntry> existing;
 		FileSystem::listDirectory(TREE_TEXTURE_DIR, existing);
-		// The cache key's source: the species file's text (every piece's geometry comes from it and the generator code,
-		// which BAKE_VERSION covers) - and, on another species' leaf texture, that species' text too (its leaves are the
-		// bakes' input).
+		// Cache key: the species text, and the leaf texture's species text when it is another's.
 		uint32 speciesHash = 2166136261u;
 		for (const char c : FileSystem::readFileStr(desc.path))
 			speciesHash = (speciesHash ^ (uint8)c) * 16777619u;
@@ -984,9 +926,7 @@ namespace Procedural
 			for (const char c : FileSystem::readFileStr(out.leafShape->path))
 				speciesHash = (speciesHash ^ (uint8)c) * 16777619u;
 
-		// THE SHADOW BILLBOARDS: per baked variant its MASK (bakeBillboardMask: two channels, a level per mip) in
-		// "<species>_shadowmask<v>_<hash>.tex", and its three cards. The cache: the bake's inputs in the name, a variant's
-		// stale files removed.
+		// Shadow billboards: per variant a mask .tex keyed by its bake inputs (stale files removed), and its three cards.
 		const uint32 numMips = billboardLayout(size).numMips;
 		out.variantBillboards.resize(variants.size());
 		for (size_t v = 0; v < variants.size(); ++v)
@@ -1003,7 +943,7 @@ namespace Procedural
 				for (const FileSystem::DirEntry& entry : existing)
 					if (entry.name.rfind(prefix.c_str(), 0) == 0)
 						FileSystem::remove(entry.path);
-				// The leaf atlas alone (its alpha): the bark is opaque, and the mask holds no colour.
+				// The mask comes from the leaf atlas' alpha alone.
 				leafInput();
 				oc::vector<oc::vector<uint8>> levels;
 				bakeBillboardMask(variants[v], TreeBakeImage{ leafImage, leafSize }, size, RendererVKLayout::TREE_CARD_BARK,
@@ -1014,11 +954,7 @@ namespace Procedural
 			billboardMesh(billboardBox(variants[v]), size, desc.billboardTopCardHeight, billboard.cards);
 		}
 
-		// THE VOXEL TIER: per baked variant its prefiltered voxel grid as SPARSE BRICKS (bakeTreeVoxels): the opacity +
-		// surface atlases in "<species>_treevoxel<v>r<res>_<hash>.tex" and the index in "..._index.tex" beside the masks,
-		// keyed as they are plus TREE_VOXEL_BAKE_VERSION. Its box comes from the geometry on every load (treeVoxelBox). A
-		// BUSH takes a quarter of the resolution (at least 32): it is about a metre, and its band starts a few tens of
-		// metres out - a voxel of the full grid would be far under a pixel there.
+		// Voxel tier: per variant a sparse-brick grid (bakeTreeVoxels). A bush takes a quarter of the resolution (at least 32).
 		if (settings.voxelRes > 0)
 		{
 			const uint32 res = desc.bush ? glm::max(settings.voxelRes / 4u, 32u) : settings.voxelRes;
@@ -1046,7 +982,7 @@ namespace Procedural
 					bakeTreeVoxels(variants[v], TreeBakeImage{ barkAlbedo, barkSize }, TreeBakeImage{ leafImage, leafSize }, res,
 						desc.billboardAlbedoScale, bake);
 					const uint32 bricks = bake.bricks, bricksTotal = bake.bricksTotal;
-					// BC4 / BC3: a brick's tiles are whole blocks (8 x 8 opacity, 4 x 4 surface), so no block mixes two slices.
+					// BC4 / BC3 bricks are whole blocks, so no block mixes two slices.
 					encodeVoxelTextures(settings.compressTextures, bake, texture, index);
 					saveTexture(path, textureHash, texture);
 					saveCachedTexture(indexPath, textureHash, index);
@@ -1070,14 +1006,12 @@ namespace Procedural
 				const RenderMesh* leaves = meshes.leaves[0].isValid() ? &meshes.leaves[0] : nullptr;
 				type.bark = { bark, species.barkMaterial, RendererVKLayout::EPipelineIndex::LitOpaque };
 				type.leaves = { leaves, species.leafMaterial, species.leafPipeline };
-				// A cluster species' colours for its leaf texture, which holds none (a Single species: unused, 0).
+				// Cluster leaf colours (the leaf texture holds none).
 				type.leafColour = species.leafPalette.leaf;
 				type.leafTone = species.leafPalette.tone;
 				type.leafAccent = species.leafPalette.accent;
 				type.leafTwig = species.leafPalette.twig;
-				// THE VARIANT'S VOXEL GRID, in its type: the voxel tier's fragment shader takes the box from it, and the mesh
-				// leaves of a cluster-leaf species (MATERIAL_FLAG_LEAF) march it toward the sun for their self-shadow
-				// (RendererVK tree_leaf_sun.inc.glsl). A variant without a grid has none.
+				// The variant's voxel grid (also marched by the mesh leaves for their sun self-shadow).
 				if (meshes.voxelMaterial.isValid() && meshes.voxelIndex.isValid())
 				{
 					type.voxelGridMin = meshes.voxelGridMin;
@@ -1096,10 +1030,10 @@ namespace Procedural
 					type.densityMax = meshes.densityMax;
 					type.albedo = species.volumeAlbedo;
 				}
-				// The SHADOW BILLBOARD: the shadow passes and the rays only (its pipeline is not read).
+				// The shadow billboard: shadow passes and rays only.
 				if (meshes.billboard.isValid() && meshes.billboardMaterial.isValid())
 					type.shadowBillboard = { &meshes.billboard, meshes.billboardMaterial.index(), RendererVKLayout::EPipelineIndex::LitOpaque };
-				// The VOXEL tier past the species' band, the meshes fading out over it on their derived materials.
+				// Voxel tier past the species' band; the meshes fade out over it.
 				if (meshes.voxelBox.isValid() && meshes.voxelMaterial.isValid() && species.barkFadeMaterial.isValid() && species.leafFadeMaterial.isValid())
 				{
 					type.voxel = { &meshes.voxelBox, meshes.voxelMaterial.index(), RendererVKLayout::EPipelineIndex::LitTreeVoxel };
@@ -1150,9 +1084,7 @@ namespace Procedural
 		buildGpuTypes(gpuTypes, typeOf);
 
 		auto context = oc::make_shared<ExpandContext>();
-		// THE ROCK TYPES (RockSystem's loaded types, once their meshes are up): a GPU type per variant - ONE mesh, the
-		// LOD chain's level 0 in the bark slot, on LitRock (the culls pick its level; no billboard, no fade) - and the
-		// record types they answer to, by name among TreeWorld's rock types.
+		// Rock types: one GPU type per variant (LOD 0 in the bark slot, LitRock), matched by name to TreeWorld's rock types.
 		if (Globals::rocks.worldEnabled())
 		{
 			const oc::span<const RockSystem::WorldType> rockTypes = Globals::rocks.worldTypes();
@@ -1170,9 +1102,7 @@ namespace Procedural
 					type.bark = { variant.mesh, rockType.material, RendererVKLayout::EPipelineIndex::LitRock };
 					if (variant.density)
 					{
-						// The FAR VOLUME's view (R5): the occupancy over its box, a SOLID. The volume stands a piece on the
-						// ground: the sink goes into the box. The lean is left out - kilometres away. Dead wood keeps its
-						// own colour (not the climate's bedrock).
+						// Far volume: the occupancy over its box, as a solid. The sink goes into the box; no lean.
 						const glm::vec3 sink(0.0f, rockType.sink * variant.height, 0.0f);
 						type.density = variant.density;
 						type.densityRes = ROCK_DENSITY_RES;
@@ -1182,7 +1112,7 @@ namespace Procedural
 						type.solidOwnColour = rockType.ownColour;
 						type.albedo = rockType.ownAlbedo;
 					}
-					// The COLLIDER: a BVH of the LOD chain's last level (its own copy: RockSystem may free its meshes first).
+					// Collider: BVH of the LOD chain's last level (a copy: RockSystem may free its meshes first).
 					int32 colliderMesh = -1;
 					if (!variant.collisionIndices.empty())
 						if (PhysicsMesh mesh = Globals::physics.createCollisionMesh(variant.collisionPositions, variant.collisionIndices); mesh.isValid())
@@ -1214,8 +1144,7 @@ namespace Procedural
 		context->sizeVariation = m_settings.sizeVariation;
 		context->bushRadius = 1.5f;
 		context->riverClear = Globals::settings.terrain.riverVegetationClear;
-		// Every loaded species (its baked variants; a tree its undergrowth), then per TREE species the bushes of its climate
-		// (case-insensitive, each `Weight` times; a tree whose climate no bush shares takes every bush).
+		// Per tree species: the bushes of its climate (each `Weight` times); a tree whose climate no bush shares takes every bush.
 		oc::vector<uint32> bushes;
 		for (const Species& species : m_species)
 		{
@@ -1233,7 +1162,7 @@ namespace Procedural
 				out.bushRadius = undergrowth.y;
 				if (undergrowth.x > 0.0f)
 					context->bushRadius = glm::max(context->bushRadius, undergrowth.y);
-				// The COLLIDER: the trunk as an 8-sided cylinder at scale 1, from just under the ground to its mean height.
+				// Collider: the trunk as an 8-sided cylinder at scale 1.
 				const float radius = species.desc.trunkRadius * (1.0f + 0.5f * species.desc.trunkFlare);
 				const float height = 0.5f * (species.desc.trunkHeight.x + species.desc.trunkHeight.y);
 				if (radius > 0.0f && height > 0.0f)
@@ -1256,8 +1185,7 @@ namespace Procedural
 			if (context->species[s].bushes.empty())
 				context->species[s].bushes = bushes;
 		}
-		// The record types are TreeWorld's (its name-sorted .tree list): matched by name. A bush's record (a bush placed on
-		// its own) expands to the bush alone: it has no undergrowth.
+		// Record types: TreeWorld's name-sorted list, matched by name.
 		for (uint32 type = 0; type < 256; ++type)
 		{
 			const oc::string_view name = m_world.typeName(type);
@@ -1274,11 +1202,8 @@ namespace Procedural
 
 		m_treeSet = RenderTreeSet::create(gpuTypes, (uint32)glm::max(m_settings.worldCapacity, 1));
 
-		// The far volume's view of the RECORDS (RendererVK TreeRecordTypeGpu), per record type (TreeWorld's name-sorted
-		// species, bushes too): how a record EXPANDS - the same rules as expandChunk (its variants as this set's types,
-		// the scale range, the size variation, a tree's bushes in expandChunk's order) - and, for the mass far out, per
-		// variant its extinction's integral at scale 1, plus the species' profile over height (the variants' mean at
-		// the mean of its Scale range), crown radius (scale 1) and leaf colour.
+		// Far volume's view of the records: per record type, how a record expands (the same rules as expandChunk), and its
+		// mass and profile for the far field.
 		oc::vector<int32> recordTypeOfSpecies(m_species.size(), -1);
 		oc::vector<int32> speciesOfType;
 		for (uint32 type = 0; type < 256; ++type)
@@ -1341,7 +1266,7 @@ namespace Procedural
 				++variants;
 				const uint32 res = TREE_DENSITY_RES;
 				const glm::vec3 voxel = (meshes.densityMax - meshes.densityMin) / (float)res;
-				// Extinction (1/m) in tree space -> world: / scale; the voxel's volume x scale^3: the mass grows with scale^2.
+				// Extinction (1/m) in tree space -> world: / scale. The mass grows with scale^2.
 				const double voxelVolume = (double)voxel.x * voxel.y * voxel.z;
 				double variantMass = 0.0;
 				for (uint32 z = 0; z < res; ++z)
@@ -1369,11 +1294,7 @@ namespace Procedural
 			for (uint32 b = 0; b < TREE_RECORD_PROFILE_BINS; ++b)
 				out.shape[b] = (float)(profile[b] / (double)variants / (mass * binH));
 		}
-		// The ROCK record types (RendererVK "Far-tree volume" ROCKS): a record expands as placeRock - its variant and
-		// yaw from the same hashes, its scale rockRecordScale (the tree rule without size variation) - into the set's rock
-		// types (the occupancy, the sink in the box, no lean). A SOLID (albedo.w 0): the volume gives it "Far rock
-		// extinction" at any size, so its mass grows with scale^3 (variantMass = its occupied volume at scale 1), and its
-		// colour is the climate's bedrock. The profile as a tree's, over the sunk box.
+		// Rock records: a solid whose mass grows with scale^3 (variantMass = its occupied volume at scale 1).
 		if (m_setHasRocks)
 		{
 			const oc::span<const RockSystem::WorldType> rockTypes = Globals::rocks.worldTypes();
@@ -1454,8 +1375,7 @@ namespace Procedural
 		hookTerrain(side * side * 2u);
 	}
 
-	// WORLD MODE, every frame: drop the chunks that left the near radius (+1 of hysteresis), start the expansion of the
-	// ones inside it that TreeWorld holds records for, and add up to "Expand per frame" finished ones to the set.
+	// World mode, every frame: drop chunks that left the near radius, start expansions inside it, add up to "Expand per frame" finished ones.
 	void TreeSystem::updateWorld(Renderer& renderer, const Camera& camera)
 	{
 		if (!m_expandContext || !m_treeSet.isValid())
@@ -1483,7 +1403,7 @@ namespace Procedural
 			it = m_near.erase(it); // a pending one: its result finds no entry
 		}
 
-		// The finished expansions (this generation's, still wanted), nearest first is the jobs' order already.
+		// Finished expansions (this generation's, still wanted).
 		oc::vector<ExpandResult> results;
 		{
 			std::lock_guard<std::mutex> lk(m_expandMutex);
@@ -1542,10 +1462,8 @@ namespace Procedural
 						break;
 				}
 
-		// The chunks the set draws: the renderer's far voxel trees expand every OTHER record chunk (RendererVK Scene.md). Only
-		// the ones the set held LAST frame too: the terrain walk that lists the set's drawn chunks was kicked before this
-		// update, so a chunk added now draws from the next frame on - excluded at once, its trees vanished for a frame (a
-		// dark flash at the near radius). Drawn twice for that frame instead (the same voxels).
+		// Far voxel trees skip only the chunks the set held last frame too: a chunk added now draws from the next frame on,
+		// so excluding it at once would flash it dark for a frame.
 		oc::vector<uint64> keys;
 		keys.reserve(m_vegChunkOf.size());
 		for (const auto& [k, setChunk] : m_vegChunkOf)
@@ -1586,7 +1504,7 @@ namespace Procedural
 		ProfileScope scope("Tree colliders", EProfileCategory::Procedural);
 		const float radius = m_settings.colliderRadius;
 		const float out2 = (radius * 1.1f) * (radius * 1.1f), in2 = radius * radius;
-		// The focus points (setColliderFocus), or the camera with none. A distance is the one to the NEAREST focus.
+		// Focus points (setColliderFocus), or the camera with none. Distance: to the nearest focus.
 		glm::vec2 focus[MaxColliderFocus];
 		int focusCount = m_colliderFocusCount;
 		for (int i = 0; i < focusCount; ++i)
@@ -1669,10 +1587,8 @@ namespace Procedural
 		}
 	}
 
-	// One chunk's trees + bushes from its records: a BAKED variant per plant - variant, scale and yaw from its seed (the
-	// record's for the tree) - on the ground from one Full grid at 2 m (the terrain's LOD 0 spacing) over the chunk plus
-	// the bushes' reach. MIRRORED on the GPU by the far volume (tree_volume_splat.cs, tree_volume_records.cs) and the far
-	// voxel trees (tree_voxel_far.cs) - keep the hashes and the order of the choices in step.
+	// One chunk's trees and bushes from its records, on the ground from a 2 m grid. MIRRORED on the GPU by the far volume
+	// (tree_volume_splat.cs, tree_volume_records.cs) and tree_voxel_far.cs: keep the hashes and the order of the choices in step.
 	void TreeSystem::expandChunk(const ExpandContext& context, glm::ivec2 coord, const oc::vector<TreeRecord>& records,
 		oc::vector<RenderTreeSet::Piece>& out, oc::vector<ExpandCollider>& outColliders)
 	{
@@ -1697,9 +1613,7 @@ namespace Procedural
 			const float h01 = field[(size_t)(i0.y + 1) * res + i0.x].height, h11 = field[(size_t)(i0.y + 1) * res + i0.x + 1].height;
 			return glm::mix(glm::mix(h00, h10, f.x), glm::mix(h01, h11, f.x), f.y);
 		};
-		// A bush lands anywhere around its tree: not in WATER - under a river's / lake's surface or the sea, or in a river's
-		// bed past "Vegetation clear" (the trees' own rule, TreeWorld) - at the nearest grid point. The far volume's GPU
-		// mirror has no water data and keeps them (kilometres away).
+		// A bush is never placed in water (the trees' rule); the far volume's GPU mirror has no water data and keeps them.
 		auto inWater = [&](glm::vec2 p)
 		{
 			const glm::uvec2 i = glm::uvec2(glm::clamp((p - origin) / STEP + 0.5f, glm::vec2(0.0f), glm::vec2((float)(res - 1))));
@@ -1707,13 +1621,13 @@ namespace Procedural
 			return t.waterKind == ETerrainWater::River || t.waterKind == ETerrainWater::Lake || t.height < t.waterLevel
 				|| t.river > context.riverClear;
 		};
-		// `collider`: the species index of a TREE (its trunk cylinder, when it has one); -1 = a bush (no collider).
+		// `collider`: the species index of a tree (its trunk cylinder); -1 = a bush (no collider).
 		auto placeVariant = [&](const ExpandSpecies& species, uint32 seed, glm::vec2 p, int32 collider)
 		{
 			if (species.variants.empty())
 				return;
 			const ExpandVariant& variant = species.variants[treeHash(seed, 102u) % (uint32)species.variants.size()];
-			// The species' own range, then "Size variation": x 2^(+-v), log-uniform, so halving and doubling are as likely.
+			// The species' scale range, then "Size variation" (log-uniform).
 			const float scale = glm::mix(species.scale.x, species.scale.y, treeHash01(treeHash(seed, 103u)))
 				* std::exp2(context.sizeVariation * (treeHash01(treeHash(seed, 105u)) * 2.0f - 1.0f));
 			const glm::quat yaw = glm::angleAxis(treeHash01(treeHash(seed, 104u)) * 6.28318531f, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -1726,9 +1640,7 @@ namespace Procedural
 				outColliders.push_back({ piece.transform, -1, (uint32)collider });
 		};
 
-		// A ROCK record: one piece. The variant and the yaw from the seed as a tree's, the scale from rockRecordScale
-		// (TreeWorld's placement keeps the trees out of the same footprint). It lies on the ground under its footprint,
-		// turned to the ground's normal by `align`: RockSystem::groundTransform, the rule the preview uses too.
+		// A rock record: one piece on the ground (RockSystem::groundTransform).
 		auto placeRock = [&](const ExpandRock& rock, uint32 seed, glm::vec2 p)
 		{
 			if (rock.variants.empty())
@@ -1764,8 +1676,7 @@ namespace Procedural
 				continue;
 			const ExpandSpecies& tree = context.species[(size_t)s];
 			placeVariant(tree, seed, p, s); // a bush placed on its own has no collider points: none
-			// The species' undergrowth (bushUndergrowth): the whole part always, the fraction by chance, out of the trunk's
-			// way (1.5 m) to its bush radius (area-uniform), a bush species of its climate by weight.
+			// Undergrowth: the whole part always, the fraction by chance, out of the trunk's way (1.5 m) to its radius.
 			if (tree.bushes.empty() || tree.bushesPerTree <= 0.0f)
 				continue;
 			const float whole = std::floor(tree.bushesPerTree);

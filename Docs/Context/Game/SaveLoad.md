@@ -4,8 +4,8 @@ The F9 / F10 game save (`Assets/Local/gamesave.txt`): what is in it for structur
 "only non-default keys" rule, no save compatibility, and how `--scenario` loads a save for a profiling run.
 Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/MatchSave.cpp` (`saveGame`, `loadGame`, `runScenario`), `StructuresSync.cpp` (`saveTo`, `loadFrom`), `Npc.cpp`
-(`saveUnits`, `loadUnits`), `MatchCoop.cpp` (`saveTrickle`, `loadTrickle`); files in `Assets/Scenarios/`.
+**Code:** `Code/Game/Private/MatchSave.cpp` (`saveGame`, `loadGame`, `runScenario`), `Code/Game/Private/StructuresSync.cpp` (`saveTo`, `loadFrom`), `Code/Game/Private/Npc.cpp`
+(`saveUnits`, `loadUnits`), `Code/Game/Private/MatchCoop.cpp` (`saveTrickle`, `loadTrickle`); files in `Assets/Scenarios/`.
 
 **See also:** [Ship.md](Ship.md) (the ship's save keys), [CoopEvents.md](CoopEvents.md) (the faction layer after a load).
 

@@ -32,9 +32,7 @@ namespace
         uint32 tileX;
         uint32 tileY;
     };
-    // x = the front's along-light coordinate, y = mean extinction, z = whole optical depth (cloud_shadow.inc.glsl). HALF
-    // floats: x is at most a few km where it matters (a low sun averages the map away), ~1 m steps at 2 km; "no cloud" is
-    // SHADOW_NONE (-60000), not -infinity (a bilinear fetch across an infinity can make a NaN).
+    // Half floats. SHADOW_NONE is finite: a bilinear fetch across an infinity can make a NaN.
     constexpr vk::Format SHADOW_FORMAT = vk::Format::eR16G16B16A16Sfloat;
     constexpr float SHADOW_NONE = -60000.0f; // cloud_shadow.cs.glsl CLOUD_SHADOW_NONE
     struct CloudPC
@@ -100,8 +98,6 @@ void CloudPipeline::buildShadowLayout(ComputePipelineLayout& layout)
     layout.pushConstantRanges.push_back(vk::PushConstantRange{ .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = sizeof(ShadowPC) });
 }
 
-// The shadow map, cleared to "no cloud" (front at -infinity, no depth): valid for every consumer before the
-// first update and while the clouds are off.
 void CloudPipeline::createShadowMap()
 {
     vk::ImageCreateInfo info{
@@ -168,8 +164,6 @@ void CloudPipeline::buildSkyLayout(ComputePipelineLayout& layout)
         b.push_back(binding(i, vk::DescriptorType::eCombinedImageSampler));
 }
 
-// The sky clouds, cleared to "no cloud" (transmittance 1): valid before the first render and while the
-// clouds are off (the sky map also gates on the CLOUDS define and u_clouds_enabled).
 void CloudPipeline::createSkyClouds()
 {
     vk::ImageCreateInfo info{
@@ -325,7 +319,6 @@ void CloudPipeline::destroyNoiseTexture(NoiseTexture& tex)
     tex = NoiseTexture{};
 }
 
-// One-shot: every noise texture to GENERAL, the generator into mip 0, then a blit chain down the mips.
 void CloudPipeline::generateNoise()
 {
     NoiseTexture* textures[] = { &m_base, &m_detail, &m_weather, &m_curl };
@@ -352,7 +345,6 @@ void CloudPipeline::generateNoise()
         toGeneral.push_back(vk::ImageMemoryBarrier2{
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
             .srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
-            // The generator writes mip 0, the blits below the rest (mip >= 1 sees no other barrier before its write).
             .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eBlit,
             .dstAccessMask = vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite,
             .oldLayout = vk::ImageLayout::eUndefined,
@@ -379,7 +371,6 @@ void CloudPipeline::generateNoise()
     {
         for (uint32 mip = 1; mip < tex->mipLevels; ++mip)
         {
-            // mip - 1 was written (by the generator or the previous blit) -> read by this blit.
             vk::ImageMemoryBarrier2 srcReady{
                 .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eBlit,
                 .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite,
@@ -437,7 +428,7 @@ void CloudPipeline::createImageSet(ImageSet& set, const char* debugName)
             .arrayLayers = 1,
             .samples = vk::SampleCountFlagBits::e1,
             .tiling = vk::ImageTiling::eOptimal,
-            .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst, // TransferDst: cleared at creation
+            .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
             .sharingMode = vk::SharingMode::eExclusive,
             .initialLayout = vk::ImageLayout::eUndefined,
         };
@@ -469,8 +460,7 @@ void CloudPipeline::destroyImageSet(ImageSet& set)
     }
 }
 
-// The half-res images, cleared to "no cloud" (transmittance 1, far distances): the first frame's history
-// reads valid data that the distance test rejects.
+// Cleared to "no cloud" (far distances): the first frame's history is valid data the distance test rejects.
 void CloudPipeline::recreateImages(uint32 fullWidth, uint32 fullHeight)
 {
     destroyImageSet(m_marchColor);
@@ -574,8 +564,7 @@ void CloudPipeline::initialize(uint32 fullWidth, uint32 fullHeight, vk::RenderPa
         m_applySets[i].initialize(m_applyPipeline.getDescriptorSetLayout(), "Clouds.apply");
     }
 
-    // minLod 0 + the same linear mag / min filter: cloud_raymarch passes NEGATIVE textureLod levels unclamped (the
-    // hardware clamp gives the level-0 read). Keep both if this sampler changes.
+    // minLod 0: the march passes NEGATIVE textureLod levels (the hardware clamp gives the level-0 read). Keep if this sampler changes.
     m_noiseSampler = createSampler(vk::SamplerAddressMode::eRepeat, 1000.0f, "Clouds.noise");
     m_linearSampler = createSampler(vk::SamplerAddressMode::eClampToEdge, 0.0f, "Clouds.linear");
     createNoiseTexture(m_base, BASE_SIZE, true, vk::Format::eR8Unorm, "Clouds.base");       // cloud_noise.cs.glsl NOISE_3D 1
@@ -608,7 +597,7 @@ void CloudPipeline::reloadShaders(vk::RenderPass sceneRenderPass)
     ok = m_applyPipeline.reloadShaders(sceneRenderPass, applyLayout) && ok;
     if (!ok)
         printf("CloudPipeline: shader reload failed, keeping previous pipeline(s)\n");
-    generateNoise(); // a generator edit takes effect at once
+    generateNoise();
 }
 
 oc::array<vk::DescriptorImageInfo, 4> CloudPipeline::noiseInfos() const
@@ -624,8 +613,7 @@ oc::array<vk::DescriptorImageInfo, 4> CloudPipeline::noiseInfos() const
 void CloudPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const RecordParams& params)
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // In: the sky map (GI compute writes), and this slot's images, last read by the previous use of this
-    // slot's apply (fragment) and temporal (compute) - WAR before this frame's storage writes.
+    // In: the sky map (GI compute), and this slot's previous apply and temporal reads (WAR).
     vk::MemoryBarrier2 inputBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eShaderSampledRead,
@@ -642,7 +630,6 @@ void CloudPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32
     };
     cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &marchToTemporal });
     recordPhase(commandBuffer, frameIdx, eye, params, 1);
-    // accum[cur] -> the apply's fragment reads (and next frame's temporal, as history)
     vk::MemoryBarrier2 temporalToApply{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -684,8 +671,7 @@ void CloudPipeline::recordPhase(CommandBuffer& commandBuffer, uint32 frameIdx, u
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_marchPipeline.getPipeline());
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_marchPipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
         cmd.pushConstants(m_marchPipeline.getPipelineLayout(), vk::ShaderStageFlagBits::eCompute, 0, sizeof(pc), &pc);
-        // CLOUD_CHECKERBOARD: half the columns, each thread on this frame's parity (cloud_march.cs.glsl marchPixel).
-        // Baked like the define it pairs with: a toggle reloads the shaders, which re-records this.
+        // CLOUD_CHECKERBOARD: half the columns. Baked: a toggle reloads the shaders, which re-records this.
         const uint32 marchWidth = RendererVKLayout::g_cloudShaders.checkerboard ? (m_width + 1) / 2 : m_width;
         cmd.dispatch((marchWidth + 7) / 8, gy, 1);
     }
@@ -715,8 +701,7 @@ void CloudPipeline::recordShadow(CommandBuffer& commandBuffer, uint32 frameIdx, 
     if (draws.empty())
         return;
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // WAR: the previous frames' consumers (lit / terrain / ocean fragments, fog + GI + clouds compute, the
-    // particle vertex stage) sampled the map; the UBO copy is visible to compute too.
+    // WAR: the previous frames' consumers sampled the map.
     vk::MemoryBarrier2 inputBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader
             | vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eCopy,
@@ -741,7 +726,7 @@ void CloudPipeline::recordShadow(CommandBuffer& commandBuffer, uint32 frameIdx, 
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_shadowPipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
     for (const ShadowDraw& draw : draws)
     {
-        // One thread per texel of the tile (whole 8 x 8 workgroups: SHADOW_MAX_SPLIT's assert).
+        // One thread per texel; tiles are whole 8 x 8 workgroups (SHADOW_MAX_SPLIT).
         const uint32 groups = draw.tileSize / 8;
         const ShadowPC pc{ .centre = draw.centre, .sun = draw.sun, .layer = draw.layer, .cascade = draw.cascade, .tileX = draw.tileX, .tileY = draw.tileY };
         cmd.pushConstants(m_shadowPipeline.getPipelineLayout(), vk::ShaderStageFlagBits::eCompute, 0, sizeof(pc), &pc);
@@ -760,8 +745,7 @@ void CloudPipeline::recordShadow(CommandBuffer& commandBuffer, uint32 frameIdx, 
 void CloudPipeline::recordSky(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo, vk::ImageView skyMapView, vk::Sampler skyMapSampler)
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // In: last frame's sky-map bake read this image (WAR), and this pass reads its own last write back (the
-    // temporal history, RAW); the shadow map was just written; the UBO copy.
+    // In: the previous sky-map bake's read (WAR), this pass's own last write (RAW), the shadow map, the UBO.
     vk::MemoryBarrier2 inputBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eCopy,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eTransferWrite,
@@ -785,11 +769,9 @@ void CloudPipeline::recordSky(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
     commandBuffer.cmdUpdateDescriptorSets(m_skyPipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, vkSet, updates);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_skyPipeline.getPipeline());
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_skyPipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
-    // One thread per 2x2 block of the UPPER hemisphere (rows [0, H/2)), per layer (camera observer, GI observers).
+    // One thread per 2x2 block of the upper hemisphere, per layer.
     cmd.dispatch((GIProbePipeline::SKY_MAP_WIDTH / 2 + 7) / 8, (GIProbePipeline::SKY_MAP_HEIGHT / 4 + 7) / 8, SKY_LAYERS);
-    // NO barrier here: the sky-map bake's own input barrier (GIProbePipeline::recordSkyMap: compute writes -> compute
-    // sampled reads) orders this pass before its one reader, and the GI prep's compute between the two (the TLAS
-    // instance write) overlaps this latency-bound pass.
+    // NO barrier: the sky-map bake's input barrier (GIProbePipeline::recordSkyMap) orders this before its reader.
 }
 
 void CloudPipeline::recordApply(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const ApplyParams& params)

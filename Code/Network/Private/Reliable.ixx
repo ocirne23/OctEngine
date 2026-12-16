@@ -6,33 +6,9 @@ import :Serialization;
 import :Socket;
 import :Crypto;
 
-// Reliable-UDP game protocol over a single UdpSocket. A NetHost is symmetric: it accepts incoming
-// connections (server), connects out (client), or both at once - two hosts that connect() to each
-// other resolve the simultaneous handshake automatically (p2p, tie-broken on connect salts).
-//
-// Handshake (4-way, anti-spoofing: the responder stores no state and allocates nothing until the
-// challenge round-trips through the initiator's claimed address):
-//   Request [protocolId][flags][clientSalt][pad][pubkey?] ->
-//   Challenge [clientSalt][serverSalt=HMAC(hostSecret, addr|salt|flags)] ->
-//   Response [flags][clientSalt][serverSalt][pubkey?] ->  (responder verifies HMAC, allocates peer)
-//   Accept [clientSalt][pubkey?]
-// With NetHostConfig::encrypt both ends exchange ephemeral ECDH P-256 keys in the handshake and
-// every payload packet is AES-128-GCM sealed (+16B tag): ack fields + messages encrypted, the
-// 3-byte header authenticated as AAD, nonce = sender role + implicit 64-bit packet counter
-// (reconstructed from the 16-bit wire seq). Unauthenticated key exchange: safe against spoofing,
-// eavesdropping and tampering, not against an active MITM.
-//
-// Payload packet: [type u8][seq u16] + { [ack u16][ackBits u32] + messages } (sealed when encrypted):
-//   Unreliable:          [kind u8][len varint][bytes]
-//   UnreliableSequenced: [kind u8][seq u16][len varint][bytes]      stale ones dropped on arrival
-//   Reliable:            [kind u8][seq u16][len varint][bytes]      ordered, resent until acked
-//   Fragment:            [kind u8][seq u16][idx u16][cnt u16][len varint][bytes]
-//   Disconnect:          [kind u8]
-// The kind byte carries the channel index (bits 3-5): up to 8 independent reliable streams, each
-// ordered within itself, so a bulk transfer on one channel never head-of-line-blocks another.
-// Acks are packet-level (latest received seq + 32-packet history bitfield, piggybacked on every
-// packet); reliable messages retransmit when every packet that carried them times out (~2x RTT).
-// Empty payload packets double as acks/keepalives.
+// Reliable-UDP protocol over a single UdpSocket. A NetHost is symmetric (server, client, or both: simultaneous connects resolve).
+// Wire format, handshake, encryption and limits: Docs/Context/Network/CONTEXT.md.
+// Encryption is an unauthenticated key exchange: safe against spoofing, eavesdropping and tampering, not an active MITM.
 
 export enum class ENetDelivery : uint8
 {
@@ -87,17 +63,12 @@ export struct NetHostConfig
     double resendMinSec = 0.05;        // reliable retransmit clamp
     double resendMaxSec = 0.5;
 
-    // ---- abuse limits (hostile senders; all enforced before any per-packet work) ----
-    // Packet rate is what costs CPU, so it is budgeted per SOURCE ADDRESS in a fixed-size table
-    // (a per-address map would itself be the memory attack). Generous vs real traffic: one peer at
-    // 60 Hz snapshots + claims + acks runs well under 200/s.
+    // ---- abuse limits (enforced before any per-packet work; budgets are per source address) ----
     uint32 maxPacketsPerSecPerAddress = 400;
-    uint32 packetBurstPerAddress = 200;   // bucket cap: absorbs legitimate bursts after a stall
-    uint32 maxPacketsPerUpdate = 8192;    // global work ceiling per update() - a flood cannot make
-                                          // one frame unbounded no matter how many addresses it uses
-    uint16 maxPeersPerIp = 4;             // one machine must not be able to eat every connection slot
-    uint32 maxQueuedReliablePerChannel = 1024; // a peer that stops acking while we keep queueing is
-                                               // an unbounded memory sink - disconnect it instead
+    uint32 packetBurstPerAddress = 200;   // bucket cap
+    uint32 maxPacketsPerUpdate = 8192;    // global work ceiling per update()
+    uint16 maxPeersPerIp = 4;
+    uint32 maxQueuedReliablePerChannel = 1024; // a peer that stops acking is disconnected instead of growing the queue
 
     // debug link simulation, applied to outgoing packets (live-editable)
     float simPacketLoss = 0.0f;        // 0..1 chance to drop
@@ -114,8 +85,7 @@ export struct NetHostStats
     uint32 packetsDroppedPerSec = 0; // rate-limited away - sustained nonzero means a flood (or limits set too tight)
 };
 
-// protocol internals shared between interface and implementation. The framing sizes are exported so
-// callers can derive their own message caps from them (see netMaxSinglePacketMessage).
+// Framing sizes are exported so callers can derive message caps (see netMaxSinglePacketMessage).
 export constexpr uint32 NetPacketHeaderSize = 1 + 2; // type + wire seq; ack fields live in the (sealed) body
 export constexpr uint32 NetPacketAckSize = 2 + 4;
 export constexpr uint32 NetReliableMsgHeaderSize = 6; // kind + seq + varint length
@@ -123,10 +93,8 @@ constexpr uint32 NetMaxRawPacketSize = 1500;
 constexpr uint32 NetReliableWindow = 256;          // per channel: messages in flight / receive reorder window
 constexpr uint32 NetSentPacketRing = 1024;
 
-// Largest message that still rides in ONE packet. Bigger RELIABLE messages fragment transparently
-// (correct, just more packets that must all arrive); bigger UNRELIABLE ones are DROPPED, as there is
-// nothing to reassemble them with. Derive limits from this rather than hardcoding a margin, which
-// silently rots the moment any header here grows.
+// Largest message in ONE packet. Larger reliable messages fragment; larger unreliable ones are dropped.
+// Derive limits from this rather than hardcoding a margin.
 export constexpr uint32 netMaxSinglePacketMessage(uint32 maxPacketSize, bool encrypted)
 {
     return maxPacketSize - NetPacketHeaderSize - NetPacketAckSize
@@ -238,9 +206,8 @@ public:
     NetPeerId findPeer(const NetAddress& address) const;
     float getPeerRttMs(NetPeerId peer) const;
     float getPeerPacketLoss(NetPeerId peer) const; // 0..1 over the recent send window
-    // Reliable messages queued (sent-unacked + not yet sent) on one channel of a peer. The caller's
-    // flow control: keep bulk streams under a target so they never reach maxQueuedReliablePerChannel
-    // (which disconnects the peer - a limit for peers that stop acking, not a buffer to fill).
+    // Reliable messages queued (unacked + unsent) on one channel. Caller flow control: stay under maxQueuedReliablePerChannel,
+    // which disconnects the peer (a limit for peers that stop acking, not a buffer).
     uint32 getQueuedReliable(NetPeerId peer, uint8 channel) const;
 
     const NetHostStats& getStats() const { return m_stats; }
@@ -293,9 +260,7 @@ private:
     oc::vector<DelayedSend> m_delayedSends; // link simulation
     uint64 m_rngState = 0;
 
-    // Fixed-size rate-limit table: FIXED because the thing being defended against is an attacker
-    // who varies its source address - a per-address map would grow with every forged sender. Two
-    // addresses colliding on a slot merely share a (generous) budget.
+    // Fixed size on purpose: a per-address map would grow with every forged sender. Colliding addresses share a budget.
     static constexpr uint32 RateBucketCount = 512;
     struct RateBucket
     {

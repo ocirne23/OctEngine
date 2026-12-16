@@ -4,7 +4,7 @@ What is visible this frame: the stamp passes (Main, Near, Shadow, the SIM LOD ti
 the visible-set hand-over to the World and the terrain streamer, the culling tweaks, and the CPU software occlusion.
 
 **Code:** `Code/Spatial/Private/Query.cpp` (`SpatialIndexState::update`, `markVisibleSet`, `traverseParallel`, `queryUpdateTiers`),
-`SpatialIndexState.ixx`, `Occlusion.cpp` / `OcclusionState.ixx`; tweaks `Spatial/Culling`, `Spatial/Occlusion`, `Spatial/Stats`
+`Code/Spatial/Private/SpatialIndexState.ixx`, `Code/Spatial/Private/Occlusion.cpp` / `Code/Spatial/Private/OcclusionState.ixx`; tweaks `Spatial/Culling`, `Spatial/Occlusion`, `Spatial/Stats`
 (`Code/Settings/Private/Spatial.cpp`).
 
 **See also:** [CONTEXT.md](CONTEXT.md) (the order of the update call, the kick/join window, layers, the spawn guard),
@@ -50,7 +50,7 @@ variants of [SIM LOD hooks](#sim-lod-hooks). `SpatialPassBit_*` are the bits; `S
 ## Multithreaded traversal (`traverseParallel`)
 
 `markVisibleSet`, `markVisibleSphere` and `queryUpdateTiers` run `traverseParallel`
-([Query.cpp](../../../Code/Spatial/Private/Query.cpp)):
+(`Code/Spatial/Private/Query.cpp`):
 
 1. The top level is a handful of huge cells, so a **serial frontier expansion** splits the tree until
    it holds `numWorkers * 4` independent subtree roots — **4× over-partitioned so the shared
@@ -126,7 +126,7 @@ compare, read in the traversal): the terrain's shadow ball skips what the Main s
 The Near ball barely changes frame to frame, so it is inflated by `nearSlack` (16 m) and requeried
 only once the camera has moved that far — **or every 30 frames**, which keeps off-screen MOVERS from
 staying unstamped: they can enter the ball without the camera moving
-(the end of `SpatialIndexState::update` in [Query.cpp](../../../Code/Spatial/Private/Query.cpp)).
+(the end of `SpatialIndexState::update` in `Code/Spatial/Private/Query.cpp`).
 
 Terrain rides the Main stamp but **skips the Near ball**: main-culled terrain keeps its shadow and GI
 passes unconditionally.
@@ -151,7 +151,7 @@ so `test8` and `classify8` test it once. Occlusion prunes Main only.
 ## Culling config (`Spatial/Culling` tweaks)
 
 All Spatial tweaks are `SpatialSettings` = `Globals::settings.spatial` (`Settings.Spatial`, registered in
-`Code/Settings`): `culling`, `stats` (the readouts the index writes, `SPATIAL_STATS` builds only - see Stats in
+`Code/Settings/`): `culling`, `stats` (the readouts the index writes, `SPATIAL_STATS` builds only - see Stats in
 [CONTEXT.md](CONTEXT.md#stats)), `occlusion`, `stress`. `Spatial:SpatialTypes`
 re-exports `Settings.Spatial`, so `ESpatialCullMode` / `SpatialCullingConfig` / `SpatialStats` reach every
 importer of Spatial. The index binds `m_culling` / `m_stats` as references to them.
@@ -215,7 +215,7 @@ the block mip keeps the FARTHEST depth, and any near-plane crossing reports visi
 
 > The renderer's projection is REVERSED-Z, so `update` flips the z row back to standard orientation
 > (`z' = w - z`) before handing the matrix to the rasterizer — for the rasterizer ONLY
-> (the `"Occlusion raster"` scope in [Query.cpp](../../../Code/Spatial/Private/Query.cpp)).
+> (the `"Occlusion raster"` scope in `Code/Spatial/Private/Query.cpp`).
 
 `addOccluder` / `removeOccluder` take a mutex: they run concurrently from spawn jobs
 (PhysicsComponent spawn and resume), while `render()` runs in the cull window where no spawn is

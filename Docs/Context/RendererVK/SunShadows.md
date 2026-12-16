@@ -3,8 +3,8 @@
 The sun's shadow on geometry: the shadow map (four cascades in one multiview pass), which casters are drawn, the terrain's
 shadow LOD, what the pass costs and what did not help, and the terrain height march that takes over past the cascades.
 
-**Code:** `Code/RendererVK/Private/Objects/ShadowMap.cpp`, `Private/Pipeline/ShadowMapGraphicsPipeline.cpp`,
-`ShadowCullComputePipeline.cpp`; `Assets/Shaders/Mesh/instanced_indirect_shadow.cs.glsl`, `shadow_depth.*.glsl`,
+**Code:** `Code/RendererVK/Private/Objects/ShadowMap.cpp`, `Code/RendererVK/Private/Pipeline/ShadowMapGraphicsPipeline.cpp`,
+`Code/RendererVK/Private/Pipeline/ShadowCullComputePipeline.cpp`; `Assets/Shaders/Mesh/instanced_indirect_shadow.cs.glsl`, `shadow_depth.*.glsl`,
 `Assets/Shaders/Lighting/shadows.inc.glsl`, `Assets/Shaders/Terrain/terrain_height.inc.glsl`. Tweaks: "Shadows"
 (`ShadowParams`).
 

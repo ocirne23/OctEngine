@@ -1,6 +1,6 @@
 # Animation
 
-> Library documentation for `Code/Animation`.
+> Library documentation for `Code/Animation/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 CPU skeletal animation runtime: the `.clip` format and its keyframes, key interpolation and reduction, retargeting by bone
@@ -8,8 +8,8 @@ name, `AnimationPlayer` (crossfades, blend spaces, bone posing) and the `.apl` s
 about entities, assets or the GPU. It samples clips into a **bone palette** (one `mat4` per bone) and hands that out;
 somebody else uploads it.
 
-**Code:** `Code/Animation/Private/` — `ClipAsset`, `AnimationClip` (the clip types and `AnimationPlayer`), `StateMachine`
-(`.ixx` + `.cpp`), `Skeleton.ixx`, `BoneMath.ixx`.
+**Code:** `Code/Animation/Private/` — `Code/Animation/Private/ClipAsset.ixx`, `Code/Animation/Private/AnimationClip.ixx` (the clip types and `AnimationPlayer`), `Code/Animation/Private/StateMachine.ixx`
+and `Code/Animation/Private/StateMachine.cpp`, `Code/Animation/Private/Skeleton.ixx`, `Code/Animation/Private/BoneMath.ixx`.
 
 **See also:**
 
@@ -21,16 +21,16 @@ somebody else uploads it.
 | Step | Owner | Code |
 |---|---|---|
 | Import a rig into a `Skeleton` | **File** (Assimp) | `SceneData::buildSkeleton` |
-| Import an FBX's tracks as `ClipAsset`s (by node name) | **File** (Assimp once, then its clip-only scene cache) | `ISceneData::importClipAssets` — [ISceneData.ixx](../../../Code/File/Private/ISceneData.ixx) |
+| Import an FBX's tracks as `ClipAsset`s (by node name) | **File** (Assimp once, then its clip-only scene cache) | `ISceneData::importClipAssets` — `Code/File/Private/ISceneData.ixx` |
 | Author / save `.clip` files | **UI** | The Animation Editor (see [UI Panels.md](../UI/Panels.md)) |
-| Keep the rig's own skeleton copy | **RendererVK** | `m_skeleton` in [ObjectContainerState.ixx](../../../Code/RendererVK/Private/ObjectContainerState.ixx), read through `ObjectContainer::getSkeleton()` |
-| Cache clip assets by name, build clip libraries per skeleton + animator | **Entity** | `WorldState::getOrLoadClipAsset` / `getOrBuildClipSet` — [WorldState.ixx](../../../Code/Entity/Private/WorldState.ixx) |
+| Keep the rig's own skeleton copy | **RendererVK** | `m_skeleton` in `Code/RendererVK/Private/ObjectContainerState.ixx`, read through `ObjectContainer::getSkeleton()` |
+| Cache clip assets by name, build clip libraries per skeleton + animator | **Entity** | `WorldState::getOrLoadClipAsset` / `getOrBuildClipSet` — `Code/Entity/Private/WorldState.ixx` |
 | Drive the player each frame from an `.apl` graph | **Entity** | `AnimatorComponent` |
 | Consume the palette for GPU skinning | **RendererVK** | `allocateSkinningPalette` / `setSkinningPalette` |
 
 ## Clips: one path from keys to the player
 
-**Every clip the runtime plays is a `ClipAsset` first** ([ClipAsset.ixx](../../../Code/Animation/Private/ClipAsset.ixx)): keyframes by
+**Every clip the runtime plays is a `ClipAsset` first** (`Code/Animation/Private/ClipAsset.ixx`): keyframes by
 BONE NAME, a duration, a step count (`steps`: the editor's key grid, the duration in that many equal steps - there is NO frame rate;
 keys are in seconds and playback is continuous), a loop flag, events and the editor's preview rig. The importer sets the step count to the
 file's frames (`duration * fps`). It knows no skeleton;
@@ -88,7 +88,7 @@ work. A track that names a node the skeleton does not have is left out of the ru
 
 ## `AnimationPlayer` — the runtime workhorse
 
-[AnimationClip.ixx](../../../Code/Animation/Private/AnimationClip.ixx). One per animated entity. `tick(deltaSeconds)`
+`Code/Animation/Private/AnimationClip.ixx`. One per animated entity. `tick(deltaSeconds)`
 once per frame, then read `getPalette()`.
 
 **The active source is either a single clip or a 1D blend space.** Switching sources CROSSFADES: the
@@ -127,7 +127,7 @@ LOCAL (parent-relative) space. They apply every tick until cleared.
 
 ## `AnimStateMachine`
 
-[StateMachine.ixx:28](../../../Code/Animation/Private/StateMachine.ixx#L28). Drives an `AnimationPlayer`. Each state plays one
+`Code/Animation/Private/StateMachine.ixx:28`. Drives an `AnimationPlayer`. Each state plays one
 clip, or a blend space whose axis is bound to a named float parameter.
 
 **Call order matters:** the owner sets parameters, calls `update(dt)` — which only changes *which*
@@ -136,11 +136,11 @@ source plays plus the blend axis — and then ticks the player.
 * Parameters: `setFloat` / `setBool` / `setTrigger`, read back with `getFloat` / `getBool`.
 * Conditions AND together: `floatGreater`, `floatLess`, `boolIs`, `trigger`.
   **Triggers are one-shot** — firing a transition consumes every trigger it tested
-  ([StateMachine.cpp:103](../../../Code/Animation/Private/StateMachine.cpp#L103)).
+  (`Code/Animation/Private/StateMachine.cpp:103`).
 * `addTransition(from, to, ...)` and `addAnyTransition(to, ...)` for an escape hatch such as death.
 * Transitions are evaluated **in declaration order**, any-state ones included; the first whose source
   gate, `exitTime` gate and conditions all pass fires
-  ([StateMachine.cpp:91](../../../Code/Animation/Private/StateMachine.cpp#L91)). A transition into the
+  (`Code/Animation/Private/StateMachine.cpp:91`). A transition into the
   current state is skipped.
 * `exitTime > 0` holds the transition until the current source reaches that normalized time.
 * On the first `update` with no current state it enters the entry state (or state 0) and returns.
@@ -164,7 +164,7 @@ source plays plus the blend axis — and then ticks the player.
 ### Event detection
 
 Event detection handles wrap-around: `detectEvents` splits the interval across 1.0/0.0 when playback
-looped during the tick ([AnimationClip.cpp](../../../Code/Animation/Private/AnimationClip.cpp)).
+looped during the tick (`Code/Animation/Private/AnimationClip.cpp`).
 A negative playback speed plays backward (the phase / time wraps the other way), and its events are tested over
 `[cur, prev)` with the wrap reversed, so a reversed walk fires each footstep once.
 
@@ -173,7 +173,7 @@ A negative playback speed plays backward (the phase / time wraps the other way),
 **Rigid-part models (no skin) are NOT in this library** — the box-limb character's bones and walk
 are Entity's `HumanoidAnimatorComponent` (and the parked `SceneAnimatorComponent`), see
 [Entity Components.md](../Entity/Components.md). The one thing they take from
-here is **`Animation:BoneMath`** ([BoneMath.ixx](../../../Code/Animation/Private/BoneMath.ixx)): the numeric kernels both
+here is **`Animation:BoneMath`** (`Code/Animation/Private/BoneMath.ixx`): the numeric kernels both
 share — `polyTrig` / `polyTrig4` (sin + cos by polynomial, scalar and SSE), `phaseTrig` (a 0..1
 phase folded onto the nearest quadrant axis, no CRT call), `phaseSin` (the sine alone, folded with
 `min` and sign bits so it has NO branch; error < 4e-6), and `ParentCompose`

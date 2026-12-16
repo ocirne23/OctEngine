@@ -6,25 +6,9 @@ import :GeneratorV3;
 import :RiverRouting;
 import :RiverNetwork;
 
-// The river UNITS (Docs/Context/Procedural/Rivers.md): N x N full tiles on a fixed model-space lattice, routed at native
-// resolution. A unit talks to its neighbours ONLY through CROSSINGS - the coarse links that cross its edge - so it is
-// computable from its own tiles plus the outside tile of each crossing, never from its upstream catchment:
-//   * a crossing sits at the low point of the shared tile edge near its middle, judged on BOTH tiles' border pixels
-//     (min, smoothed), so the two units pick the same point; its Q is the coarse link's and its water level is
-//     bed + depth(Q), so both sides start / end the river at the same height;
-//   * the unit floods from the sea, its OUTLET crossings and sinks (a tile whose coarse water ends in it). The other
-//     edge pixels are SOFT walls: water leaves through them only when every way to an outlet climbs more than the
-//     "Edge wall" height, and a basin that spills through one is never a lake (hard walls made lakes far above the
-//     ground, cut off at the unit edge). Inlets inject the coarse Q. The fine runoff of each tile is rescaled to the
-//     coarse pixel's own, so the levels agree on the water budget;
-//   * channels (Q >= the minimum) become segments between heads, junctions, inlets and their ends; each gets a water
-//     profile, upstream segments first, that never rises downstream: it starts at the lowest of its own bed + depth,
-//     its tributaries' water and an inlet's crossing level, follows bed + depth and cuts through a rim in its way (the
-//     carve's gorge). Only the sea and a lake floor it. Then the paths are smoothed: resampled at 1 px, a Gaussian along
-//     the path ("Path smoothing" px, the ends kept), MEANDERED (a sideways swing scaled by the channel width, kept on the
-//     valley floor), Chaikin, Douglas-Peucker.
-// Model frame: model metres, real m3/s. Points are in UNIT-LOCAL native pixels: unit pixel (row z, column x) is global
-// native pixel (ui * tiles * 256 + z, uj * tiles * 256 + x), at engine (global * mpp - origin).
+// A river UNIT: N x N full tiles, routed at native resolution (Rivers.md, RiverUnits.md). A unit talks to its neighbours ONLY
+// through crossings, so it never reads its upstream catchment. Model frame: model metres, real m3/s. Points are UNIT-LOCAL native
+// pixels: unit pixel (row z, column x) is global native pixel (ui * tiles * 256 + z, uj * tiles * 256 + x).
 export namespace Procedural
 {
 	struct RiverUnitConfig
@@ -43,14 +27,14 @@ export namespace Procedural
 		float fallSlope = 0.3f;
 		float fallMinHeight = 12.0f; // model m: a short steep run dropping this much becomes a waterfall at its top (0 = none)
 		float fallMaxLength = 15.0f; // native px: the longest steep run that does (longer stays sloped rapids)
-		float seaChannelDepth = 60.0f;      // model m (~10 engine m at mpp 5): a river runs on into the sea until the floor is this deep (0 = off)
+		float seaChannelDepth = 60.0f;      // model m: the sea channel's floor depth (0 = off)
 		float seaChannelMaxLength = 200.0f; // native px: ... at most this far past its mouth
 		float lakeChannelDepth = 12.0f;     // model m: a river runs on into its lake until the floor is this far under the level (0 = off)
 		float lakeChannelMaxLength = 40.0f; // native px: ... at most this far past the shore
 		float seaRescueMinQ = 5.0f;        // m3/s: a soft exit this big is sent on to the unit's sea or a lake (0 = off)
 		float seaRescueMaxRim = 300.0f;    // model m: the highest rim over the exit's ground it may cut through to get there
 		float seaRescueMaxLength = 1500.0f; // native px: the longest path it may take
-		float fallFullQ = 10.0f;   // m3/s: from here up the whole max length; below x Q / this (a stream cuts no gorge)
+		float fallFullQ = 10.0f;   // m3/s: the whole max length from here up
 		float edgeWall = 12.3f; // model m: water leaves through a non-crossing edge when every outlet climbs more
 		float pathSmoothing = 10.0f; // native px: the Gaussian sigma the D8 path is smoothed with along its length
 		float meanderAmplitude = 0.33f;  // x the channel width
@@ -103,9 +87,7 @@ export namespace Procedural
 		return c;
 	}
 
-	// How a segment ends: on the start of the next one (a junction or an inlet), off the unit through an outlet
-	// crossing, in the sea, at a lake basin's rim, in a sink, dry (its water fell under the channel minimum), or over
-	// the unit's edge where no crossing is (a soft wall: the neighbour does not continue it).
+	// How a segment ends. An Edge end is a soft wall: the neighbour does not continue it.
 	enum class ERiverEnd : uint8 { Junction, Outlet, Sea, Lake, Sink, Dry, Edge };
 
 	enum ERiverPointFlag : uint8
@@ -172,9 +154,7 @@ export namespace Procedural
 		oc::vector<RiverLakeRun> lakeRuns;
 	};
 
-	// Builds one unit, or loads it from the disk cache next to the tiles (a unit is cached only when every tile it reads
-	// lies inside the generated bounds). Blocking: fetches its tiles and its crossings' outside tiles - on a job the
-	// waits park the fiber. nullptr when cancelled.
+	// Builds one unit, or loads it from the disk cache. Blocking: on a job the waits park the fiber. nullptr when cancelled.
 	oc::shared_ptr<const RiverUnit> buildRiverUnit(const TerrainGenV3& gen, const CoarseRiverNetwork& net,
 	                                               const RiverUnitConfig& cfg, int32 ui, int32 uj,
 	                                               const oc::atomic<bool>* cancel);

@@ -3,25 +3,22 @@ export module Nav:Grid;
 import Core;
 import Core.glm;
 
-// The navigation lattice: 2D over XZ, 2 m cells (= the game's structure grid and the Spatial
-// index's finest cell), grouped into 16x16-cell CHUNKS (32 m) that are the unit of sparse
-// storage. Everything below is pure coordinate math shared by the fields.
+// Nav lattice over XZ: 2 m cells in 16x16-cell chunks. Pure coordinate math.
 export namespace Nav
 {
     constexpr float CellSize = 2.0f;
     constexpr int ChunkBits = 4;
-    constexpr int ChunkCells = 1 << ChunkBits; // 16
+    constexpr int ChunkCells = 1 << ChunkBits;
     constexpr int ChunkArea = ChunkCells * ChunkCells;
     constexpr float ChunkSize = CellSize * ChunkCells;
-    constexpr uint64 InvalidChunkKey = UINT64_MAX; // never produced by chunkKey (28-bit axes)
+    constexpr uint64 InvalidChunkKey = UINT64_MAX; // never produced by chunkKey
 
     inline glm::ivec2 cellOf(const glm::vec2& xz)
     {
         return glm::ivec2(glm::floor(xz / CellSize));
     }
-    // The cells a box covers (lo .. hi, inclusive). Its edges move IN by up to 10 cm (at most a quarter of the box), so
-    // a box on the cell lines covers exactly its cells: far from the origin a float is ~1 mm coarse (11 km: 0.98 mm),
-    // and a footprint's edge one or two steps over a cell line took in the whole next cell.
+    // The cells a box covers (lo .. hi, inclusive). Edges move in up to 10 cm, so a box on a cell line covers exactly
+    // its cells: a float is ~1 mm coarse at 11 km from the origin.
     inline void cellsCovered(const glm::vec2& mn, const glm::vec2& mx, glm::ivec2& lo, glm::ivec2& hi)
     {
         const glm::vec2 inset = glm::min(glm::vec2(0.1f), glm::max(mx - mn, glm::vec2(0.0f)) * 0.25f);

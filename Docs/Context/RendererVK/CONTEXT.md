@@ -7,7 +7,7 @@ The Vulkan renderer: everything that is drawn, ray traced or simulated on the GP
 library, **the index of the topic files**, GPU crash dumps, screenshots, the editor previews and VR. Links Animation, File and
 Threading (+ vulkan, glslang PRIVATE). **Minimum spec RTX 2000.**
 
-**Code:** `Code/RendererVK/Public/` (the API: `Renderer.ixx`, `ObjectContainer.ixx`, the resource handles),
+**Code:** `Code/RendererVK/Public/` (the API: `Code/RendererVK/Public/Renderer.ixx`, `Code/RendererVK/Public/ObjectContainer.ixx`, the resource handles),
 `Code/RendererVK/Private/`, `Assets/Shaders/`; where each file is: [SourceLayout.md](SourceLayout.md).
 
 ## Rules for the whole library

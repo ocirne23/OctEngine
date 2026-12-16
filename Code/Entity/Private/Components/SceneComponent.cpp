@@ -4,8 +4,7 @@ import Core;
 import Core.Transform;
 import :Entity;
 
-// The owning entity sits directly in front of the component block (see EntityComponentDetail's layout
-// table, which lives in :Component and so cannot be reached from this partition's interface).
+// The owning Entity sits directly before the component block (EntityComponentDetail::entityBaseOffset).
 Entity* SceneComponent::getEntity()
 {
     return reinterpret_cast<Entity*>(reinterpret_cast<uint8*>(this) - EntityComponentDetail::entityBaseOffset);
@@ -17,12 +16,12 @@ void SceneComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfor
     {
         if (!child.tmpl)
             continue;
-        EntityPtr childEntity = EntityState::create(*child.tmpl, child.localTransform, 0, treeCursor, &entity); // carve from the tree's single allocation
+        EntityPtr childEntity = EntityState::create(*child.tmpl, child.localTransform, 0, treeCursor, &entity);
         if (!child.name.empty())
             childEntity->setName(child.name);
         if (!child.enabled)
-            childEntity->setEnabled(false); // the reference site can disable, never re-enable a template's own default
-        children.emplace_back(oc::move(childEntity)); // attach the owning handle directly - reparentEntity would break the fresh allocation
+            childEntity->setEnabled(false); // a reference site can disable, never re-enable
+        children.emplace_back(oc::move(childEntity)); // reparentEntity would break the fresh tree allocation
     }
 }
 

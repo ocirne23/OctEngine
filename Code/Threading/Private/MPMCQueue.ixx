@@ -2,7 +2,7 @@ export module Threading:MPMCQueue;
 
 import Core;
 
-// Vyukov's bounded MPMC queue: a per-cell sequence number says writable (seq == pos) or readable (pos + 1).
+// Bounded lock-free MPMC queue (Vyukov). push and pop return false when full or empty.
 export template<typename T>
 class MPMCQueue final
 {

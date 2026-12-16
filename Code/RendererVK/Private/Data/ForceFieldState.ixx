@@ -9,16 +9,9 @@ import Settings.fwd;
 import :SlotTable;
 import :ForceFieldPipeline;
 
-// The CPU side of the force fields, owned by the Renderer: the params the Force library pushes every
-// frame, the two persistent slot registries the outside creates and destroys, this frame's baked-field
-// chunk set, and the three values the between-frames grid job passes between its kick and its join.
-//
-// BOTH registries hand out STABLE indices across the ~2-frame readback latency, which is why they are
-// RecycledSlotTables and not a lock-free per-frame push: the emitter force readback and the query
-// results are slot-indexed, so a slot must not be re-issued while stale results can still land. Their
-// create / destroy are lock-free (parallel entity spawning); recycleSlots runs once per frame on main.
-//
-// Everything here is read by buildUboForce and the force record, which stay in the Renderer.
+// CPU side of the force fields, owned by the Renderer. Both slot registries hand out STABLE indices (the readbacks are
+// slot-indexed and arrive ~2 frames late), so they are RecycledSlotTables. create / destroy are lock-free;
+// recycleSlots runs on main once per frame.
 export class ForceFieldState final
 {
 public:
@@ -89,8 +82,7 @@ public:
     oc::span<const RendererVKLayout::ForceQueryGpu> getQueries() const { return m_queries.slots(); }
 
     // ---- The baked pressure field ----
-    // This frame's chunk set (main-thread, pushed with the emitters): uploaded at present, evaluated
-    // by force_bake.cs, read back ~2 frames later.
+    // This frame's chunk set: uploaded at present, evaluated by force_bake.cs, read back ~2 frames later.
     void setBakeChunks(oc::span<const glm::ivec4> chunks, float sampleY)
     {
         m_bakeChunks.assign(chunks.begin(), chunks.end());
@@ -103,17 +95,15 @@ public:
     bool isShellBakeActive() const { return m_shellBakeActive; }
 
     // ---- The between-frames grid job (kickGridBuilds -> joinGridBuilds) ----
-    // The compaction's size-cull inputs, built on the main thread at the kick from the CENTER view (TAA
-    // jitter never bakes into it). VR passes enabled = false: one centre frustum cannot serve both eyes.
+    // Size-cull inputs, built at the kick from the CENTER view (no TAA jitter). VR passes enabled = false.
     void buildShellCull(bool enabled, const Frustum& centerFrustum, const glm::vec3& cameraPos, float pixelScale);
-    // The job body: compact the ACTIVE emitter slots, upload the query positions, and build the CPU grid
-    // when the grid path is on. Records whether the result fits - the main thread grows at the join.
+    // Job body: compacts the active emitters, uploads the query positions, builds the grid. Records whether it fits.
     void buildGrid(ForceFieldPipeline& pipeline, uint32 frameIdx);
-    // The join's rare main-thread half: an exact-fit growth, then the upload the job skipped.
+    // Join half: grows to the exact demand, then uploads what the job skipped.
     void applyGridGrowth(ForceFieldPipeline& pipeline, uint32 frameIdx);
 
 private:
-    oc::unique_ptr<ForceFieldParams> m_params; // a copy; boxed so this interface needs only Settings.fwd
+    oc::unique_ptr<ForceFieldParams> m_params; // boxed: this header needs only Settings.fwd
     RecycledSlotTable<RendererVKLayout::ForceEmitterGpu> m_emitters;
     RecycledSlotTable<RendererVKLayout::ForceQueryGpu> m_queries;
 

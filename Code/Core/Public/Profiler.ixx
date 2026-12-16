@@ -5,12 +5,10 @@ module;
 
 export module Core.Profiler;
 
-// Core.OcSTL, not `import Core;`: Core.ixx re-exports this module, so the interface must not depend
-// back on Core. OcSTL sits below both -- it imports nothing but std header units.
+// Core.OcSTL, not Core: Core.ixx re-exports this module.
 import Core.OcSTL;
 
-// Category a scope belongs to (which library / kind of code it measures); drives the timeline
-// colors and the stats-table grouping. Wait is for parked/blocked time, GPU for renderer GPU passes.
+// Category of a scope. Wait = parked or blocked time.
 export enum class EProfileCategory : uint8_t
 {
     App, Core, Entity, Script, Animation, Physics, Audio, Particle, Force, Spatial,
@@ -27,37 +25,36 @@ export constexpr const char* profileCategoryName(EProfileCategory category)
     return names[(uint32_t)category];
 }
 
-// Packed ABGR (what ImGui's IM_COL32 produces: a<<24|b<<16|g<<8|r), usable directly as an ImU32.
+// Packed ABGR (ImU32 layout).
 export constexpr uint32_t profileCategoryColor(EProfileCategory category)
 {
     constexpr uint32_t colors[(uint32_t)EProfileCategory::Count] = {
-        0xFFB0B0B0, // App        - light gray
-        0xFF505050, // Core       - dark gray
-        0xFF3C96E8, // Entity     - orange
-        0xFFE86BA4, // Script     - purple
-        0xFFB46BE8, // Animation  - pink
-        0xFF5B5BE8, // Physics    - red
-        0xFFB4C83C, // Audio      - teal
-        0xFF3CD4E8, // Particle   - yellow
-        0xFFE8B446, // Force      - cyan
-        0xFF64C864, // Spatial    - green
-        0xFF2878C8, // Threading  - dark orange
-        0xFF46B4A0, // Procedural - olive
-        0xFFE8785A, // Network    - blue
-        0xFF5080A0, // File       - brown
-        0xFFDCA050, // Renderer   - light blue
-        0xFF78DC46, // GPU        - vivid green
-        0xFFC850C8, // UI         - magenta
-        0xFF50DC8C, // Input      - light green
-        0xFF40A0F0, // Game       - amber
-        0xFF706860, // Wait       - dark gray
-        0xFF909090, // Other      - gray
+        0xFFB0B0B0,
+        0xFF505050,
+        0xFF3C96E8,
+        0xFFE86BA4,
+        0xFFB46BE8,
+        0xFF5B5BE8,
+        0xFFB4C83C,
+        0xFF3CD4E8,
+        0xFFE8B446,
+        0xFF64C864,
+        0xFF2878C8,
+        0xFF46B4A0,
+        0xFFE8785A,
+        0xFF5080A0,
+        0xFFDCA050,
+        0xFF78DC46,
+        0xFFC850C8,
+        0xFF50DC8C,
+        0xFF40A0F0,
+        0xFF706860,
+        0xFF909090,
     };
     return colors[(uint32_t)category];
 }
 
-// One completed scope. Written ONCE at scope exit (so pushes are naturally ordered by END time,
-// which the snapshot's early-out relies on). name must be a string LITERAL - stored by pointer.
+// One completed scope, written at scope exit (records are ordered by END time). name must be a string literal.
 export struct ProfileRecord
 {
     uint64_t start = 0; // profiler ticks (Profiler::tick domain)
@@ -70,23 +67,14 @@ export struct ProfileRecord
 };
 static_assert(sizeof(ProfileRecord) == 32);
 
-// Pause = freeze the DATA, not the bookkeeping: while set, ring pushes and frame marks drop, so
-// everything already recorded (the full frame history) stays inspectable instead of being
-// overwritten. Scope open/close and the open-name stacks keep running - fiber migration and the
-// Memory tracker's attribution stay live. Toggled by the Profiler panel via Profiler::setPaused.
+// Pause freezes the recorded data: while set, ring pushes and frame marks drop. Scope bookkeeping keeps running.
 export inline oc::atomic<bool> g_profilerPaused = false;
 
-// A single-writer/many-reader ring of ProfileRecords: one per registered thread, plus named tracks
-// (the renderer's GPU track). The owner writes records + a monotonic release cursor; readers
-// (Profiler::snapshotTrack, main thread) copy behind the cursor and detect being lapped. NEVER
-// written by two threads at once - a thread track is written only by its thread, a named track by
-// ONE writer at a time (the GPU track: the collect job, one in flight, sequenced by its counter).
+// Single-writer, many-reader ring of ProfileRecords. A track is never written by two threads at once.
 export class ProfileTrack final
 {
 public:
-    // Default ring: 1 MiB per track, overwrite when full. Per-track override at registration (a
-    // power of two): the main thread gets 4x, since its loop emits ~170 scopes a frame in a co-op
-    // session and lapped the default within a 256-frame report window.
+    // Default 1 MiB per track; capacity is a power of two.
     static constexpr uint32_t CAPACITY = 1 << 15;
 
     void initialize(const char* name, uint32_t threadId, uint32_t sortKey, uint32_t capacity = CAPACITY)
@@ -102,7 +90,7 @@ public:
     void push(uint64_t start, uint64_t end, const char* name, uint16_t depth, EProfileCategory category)
     {
         if (g_profilerPaused.load(oc::memory_order_relaxed)) [[unlikely]]
-            return; // paused: the recorded data is frozen for inspection
+            return;
         const uint64_t idx = m_cursor.load(oc::memory_order_relaxed);
         ProfileRecord& record = m_records[idx & (m_capacity - 1)];
         record.start = start;
@@ -110,7 +98,7 @@ public:
         record.name = name;
         record.depth = depth;
         record.category = (uint8_t)category;
-        m_cursor.store(idx + 1, oc::memory_order_release); // publish: readers acquire the cursor
+        m_cursor.store(idx + 1, oc::memory_order_release);
     }
 
     void setName(const char* name)
@@ -129,15 +117,10 @@ public:
     uint32_t getCapacity() const { return m_capacity; }
     const ProfileRecord& getRecord(uint64_t absIdx) const { return m_records[absIdx & (m_capacity - 1)]; }
 
-    uint32_t m_openDepth = 0; // owner-thread scope nesting depth (touched only by ProfileScope on the owner)
+    uint32_t m_openDepth = 0; // owner thread only
 
-    // The currently-OPEN scope stack (names + categories + segment start ticks), maintained by
-    // ProfileScope alongside m_openDepth. Owner-thread only - the Memory library's allocation hook
-    // reads it on the allocating thread to attribute the allocation to the active marker path, and
-    // the JobSystem migrates it with a parking fiber (Profiler::suspendScopes/resumeScopes).
-    // m_openStarts is the start of the CURRENT on-thread segment: a resume rewrites it, so a scope
-    // that survived a park closes only its last segment (earlier segments were pushed at suspend).
-    // Entries past MAX_OPEN_DEPTH still time correctly but are not attributable and cannot migrate.
+    // The open scope stack, owner thread only. The Memory hook reads it to attribute allocations. Entries past
+    // MAX_OPEN_DEPTH are timed but not attributable and cannot migrate with a parked fiber.
     static constexpr uint32_t MAX_OPEN_DEPTH = 32;
     const char* m_openNames[MAX_OPEN_DEPTH] = {};
     uint8_t m_openCategories[MAX_OPEN_DEPTH] = {};
@@ -153,10 +136,7 @@ private:
     uint32_t m_sortKey = 2; // display order: Profiler::SORT_KEY_* (main, GPU, workers by index, lazy threads last)
 };
 
-// The open-scope stack a parked fiber carries between threads (the JobSystem stores one per Fiber
-// and calls Profiler::suspendScopes/resumeScopes around every park/resume). Plain POD - segment
-// start ticks are NOT saved: suspend closes each open scope's current segment as a record, resume
-// starts fresh segments.
+// Open-scope stack a parked fiber carries between threads (see Profiler::suspendScopes).
 export struct ProfileScopeStack
 {
     const char* names[ProfileTrack::MAX_OPEN_DEPTH] = {};
@@ -164,9 +144,8 @@ export struct ProfileScopeStack
     uint32_t depth = 0;
 };
 
-// What Profiler::buildReport aggregates and how much of it to print (see the report's own header
-// for the format). Frames are the LAST completed frames; the window is clamped to FRAME_HISTORY and
-// to the stretch since the last pause gap.
+// What Profiler::buildReport aggregates. Frames are the last completed frames, clamped to FRAME_HISTORY and to the
+// stretch since the last pause gap.
 export struct ProfileReportOptions
 {
     uint32_t frames = 256;         // frames to aggregate (per-frame figures divide by the count actually covered)
@@ -178,64 +157,41 @@ export struct ProfileReportOptions
     bool perWorkerTrees = false;   // false: all JobWorker tracks merge into one "Workers (merged)" tree
 };
 
-// Global CPU (+GPU track) profiler. Scope markers record into per-thread lock-free rings; the clock
-// is __rdtsc (invariant TSC), calibrated against QPC every endFrame so GPU timestamps (which
-// calibrate against QPC) and millisecond conversions stay accurate. Recording is ALWAYS on (a
-// compile-time #ifdef kill switch is the plan, not a runtime toggle); the UI panel does its own
-// pause/snapshot on top. All read APIs (snapshot, frame marks, conversions) are main-thread.
+// Global CPU (+ GPU track) profiler. Per-thread lock-free rings. All read APIs are main-thread.
 struct ProfileReportState; // a report's aggregate (Profiler.cpp)
 
 export class Profiler final
 {
 public:
     static constexpr uint32_t MAX_TRACKS = 64;
-    static constexpr uint32_t FRAME_HISTORY = 512; // frame boundary ring for the UI frame graph
+    static constexpr uint32_t FRAME_HISTORY = 512;
 
-    // Constructed at STATIC INIT (init_seg below, right after the allocator): registers the
-    // constructing (main) thread as "Main" and calibrates the clock, so ProfileScopes and
-    // memory-tracked allocations inside other globals' static initializers already work.
+    // Constructed at static init, right after the allocator: registers the calling thread as "Main".
     Profiler();
     ~Profiler();
 
-    void endFrame();   // once per frame from the main loop: frame mark + clock re-anchor
+    void endFrame();   // once per frame, after present
 
-    // See g_profilerPaused. Resuming lays down a fresh frame boundary, so the paused gap shows as
-    // a single (saturated) bar in the frame graph instead of polluting the next real frame.
+    // Resuming lays down a gap pseudo-frame so the paused time does not pollute the next real frame.
     void setPaused(bool paused);
     bool isPaused() const { return g_profilerPaused.load(oc::memory_order_relaxed); }
 
-    // Closes the synthetic "Static init" scope the constructor opened on the Main track - call
-    // FIRST THING in main(). Between the two, every static initializer's allocation attributes to
-    // the "Static init" path (instead of "<unscoped>") and the phase gets one timed record.
+    // Call FIRST in main(). Closes the "Static init" scope the constructor opened.
     void endStaticInit();
 
-    // ---- Fiber scope migration (called by the JobSystem around every fiber park/resume) ----
-    // A ProfileScope's state lives on the THREAD's track, but a job fiber can park mid-scope and
-    // resume on another thread. suspendScopes (on the parking thread, before the switch) closes
-    // every open scope ABOVE baseDepth as a partial record - the thread genuinely stops running
-    // that code - saves them into out, and drops the track back to baseDepth so whatever the
-    // worker runs next attributes cleanly. resumeScopes (on the resuming thread) replays them on
-    // top of that thread's current stack with fresh segment starts, returning the base depth to
-    // hand back to the next suspend. Scope timing sums the on-thread segments; parked time is not
-    // counted. Memory attribution follows the fiber automatically.
+    // ---- Fiber scope migration ----
+    // Called by the JobSystem around every fiber park/resume. Open scopes move with the fiber to its next thread.
+    // suspendScopes runs on the parking thread before the switch; resumeScopes runs on the resuming thread.
     void suspendScopes(ProfileScopeStack& out, uint32_t baseDepth);
     uint32_t resumeScopes(const ProfileScopeStack& saved);
 
     static uint64_t tick() { return __rdtsc(); }
 
-    // The calling thread's track, or nullptr when the thread never registered. Registration is
-    // ALWAYS explicit - there is deliberately no lazy first-scope fallback, so a scope on an
-    // unregistered thread is a debug assert instead of a mystery track with a raced name.
+    // The calling thread's track, or nullptr if it never registered. There is no lazy fallback.
     ProfileTrack* threadTrack();
 
-    // Registers the calling thread with an explicit name + display order - call at THREAD STARTUP
-    // on every thread that will profile (main does it in initialize(), JobSystem workers in
-    // workerMain; a new engine thread that wants markers must do the same). Registering here (not
-    // on first scope) means no name race with a SetThreadDescription from the spawning thread, no
-    // one-time registration cost polluting the first profiled scope, and a deterministic track
-    // order in the UI. Renames in place if the thread already registered. Returns nullptr past
-    // MAX_TRACKS; the pointer is stable for the process lifetime. capacity (records, a power of
-    // two) sizes the ring; a rename keeps the existing ring.
+    // Call at THREAD STARTUP on every thread that profiles. Renames in place if already registered.
+    // Returns nullptr past MAX_TRACKS; the pointer is stable for the process lifetime. capacity is a power of two.
     ProfileTrack* registerThread(const char* name, uint32_t sortKey = SORT_KEY_WORKER, uint32_t capacity = ProfileTrack::CAPACITY);
 
     static constexpr uint32_t SORT_KEY_MAIN = 0;
@@ -243,8 +199,7 @@ public:
     static constexpr uint32_t SORT_KEY_WORKER = 2;       // + worker index
     static constexpr uint32_t SORT_KEY_BACKGROUND = 100; // + offset: service threads (streamers, timer, loaders)
 
-    // A track not bound to a thread (the renderer's GPU timeline). Caller owns pushing records into
-    // it from ONE thread, with end-ordered pushes (sort before pushing a batch).
+    // A track not bound to a thread (the GPU timeline). Push from ONE thread, in end-time order.
     ProfileTrack* createNamedTrack(const char* name, uint32_t sortKey = 1);
 
     // ---- Clock conversions (valid after initialize) ----
@@ -266,22 +221,13 @@ public:
     uint32_t getNumTracks() const { return m_numTracks.load(oc::memory_order_acquire); }
     const ProfileTrack& getTrack(uint32_t idx) const { return m_tracks[idx]; }
 
-    // Copies every record overlapping [tMin, tMax] into out (unspecified order: newest-first).
-    // Returns false (out cleared) if the writer lapped the ring mid-copy - retry next frame.
+    // Copies records overlapping [tMin, tMax]. Returns false (out cleared) if the writer lapped the ring mid-copy.
     bool snapshotTrack(uint32_t trackIdx, uint64_t tMin, uint64_t tMax, oc::vector<ProfileRecord>& out) const;
 
-    // A plain-text performance report over the last N completed frames (main thread; one-shot, not
-    // per-frame cheap): frame-time percentiles, per-thread busy %, a global top-self-time table,
-    // then per track an aggregated call TREE (ms/frame inclusive + self, calls/frame, max call) and
-    // a flat by-self table. Core does no IO - the caller writes the string (App: --profile-after /
-    // F7 -> Local/profile.txt). Records are per on-thread SEGMENT, so a scope that parked across a
-    // fiber wait counts once per resume on whichever track ran it.
+    // Plain-text report over the last completed frames. Core does no IO: the caller writes the string.
     oc::string buildReport(const ProfileReportOptions& options = {}) const;
 
-    // The report ON DISK. Core cannot touch the disk (it sits below File), so the writer is injected
-    // from main exactly like the tweak registry's file IO (Tweaks::setFileIo): it gets the path and
-    // the finished text, creates the directory, writes, logs. writeReport is false when no writer is
-    // installed or the write failed. One-shot (--profile-after, F7), never per-frame.
+    // The writer is injected from main (Core cannot touch the disk). writeReport is false when none is installed or the write fails.
     using ReportWriterFn = oc::function<bool(const oc::string& path, const oc::string& report)>;
     void setReportWriter(ReportWriterFn writer) { m_reportWriter = oc::move(writer); }
     bool writeReport(const oc::string& path, const ProfileReportOptions& options = {}) const
@@ -289,11 +235,7 @@ public:
         return m_reportWriter ? m_reportWriter(path, buildReport(options)) : false;
     }
 
-    // THE CAPTURE: the same report over a stretch LONGER than the rings and the frame marks hold (the app's dumps: the
-    // mean over seconds, so one run's numbers are steady). beginCapture starts it; updateCapture (main thread, once per
-    // frame after endFrame) adds the completed frames a stretch at a time; finishCapture / writeCapture add the rest and
-    // give the report (with no capture begun: buildReport). The frame an add runs in carries the add's cost and is left
-    // out, as is everything before a pause.
+    // A report over a stretch longer than the rings hold. updateCapture runs once per frame after endFrame.
     void beginCapture(bool perWorkerTrees = false);
     bool isCapturing() const { return m_capture != nullptr; }
     void updateCapture();
@@ -310,11 +252,10 @@ private:
     oc::string printReport(const ProfileReportState& state, const ProfileReportOptions& options) const;
 
     void initialize();
-    // bindThread: makes the track the calling thread's (t_profileTrack) BEFORE its ring allocates.
+    // bindThread: sets the calling thread's track before its ring allocates.
     ProfileTrack* registerTrack(const char* name, uint32_t threadId, uint32_t sortKey, uint32_t capacity, bool bindThread);
 
-    // Inline (no allocation), so a registering thread has its track before anything allocates and
-    // the ring lands under a real scope instead of "<other threads>".
+    // Inline storage: the track exists before any allocation on the thread.
     oc::array<ProfileTrack, MAX_TRACKS> m_tracks;
     oc::atomic<uint32_t> m_numTracks = 0;
     oc::atomic<uint32_t> m_registerLock = 0; // registration-only spinlock
@@ -324,8 +265,7 @@ private:
     uint64_t m_frameCount = 0;
     uint64_t m_staticInitStart = 0; // "Static init" scope open since the constructor; 0 once closed
 
-    // rdtsc <-> QPC calibration: ratio estimated over the whole run (converges), anchor refreshed
-    // every endFrame so QPC->tick conversions never extrapolate far.
+    // rdtsc <-> QPC calibration, re-anchored every endFrame.
     double m_msPerTick = 0.0;
     double m_ticksPerMs = 0.0;
     double m_ticksPerQpc = 0.0;
@@ -336,24 +276,15 @@ private:
     uint64_t m_qpcAnchor0 = 0;
 };
 
-// Static-init order (lexicographic CRT section sort): allocator (.CRT$XCA) -> profiler (XCA2) ->
-// memory tracker (XCA3) -> everything else. The constructor registers "Main" + calibrates, so a
-// ProfileScope in any later global's initializer (Tweak registration statics etc.) is valid.
+// Constructed after the allocator, so a ProfileScope in any later global's initializer is valid.
 OC_INIT_SEG(OC_SEG_CORE_PROFILER)
 export namespace Globals
 {
     Profiler profiler;
 }
 
-// RAII scope marker - the thing user code sprinkles into functions:
-//     ProfileScope scope("SkinPalettes", EProfileCategory::Animation);
-// ~15ns hot path: two rdtsc, one thread-local read, one 32-byte ring store. name MUST be a string
-// literal (stored by pointer). The thread must have called Profiler::registerThread at startup
-// (debug-asserted). MAY span a JobSystem wait(): the JobSystem migrates the open-scope stack with
-// the parking fiber (suspendScopes/resumeScopes), so the scope deliberately caches NO track
-// pointer - construction and destruction each address the CURRENT thread's track, and the
-// destructor closes whatever segment started at the last resume (parked time is recorded as its
-// own per-segment records, not double-counted here).
+// RAII scope marker. name MUST be a string literal (stored by pointer). The thread must have called registerThread.
+// May span a JobSystem wait: the scope caches NO track pointer, since the fiber can resume on another thread.
 export class ProfileScope final
 {
 public:
@@ -372,8 +303,7 @@ public:
             track->m_openStarts[depth] = m_start;
         }
     }
-    // Ends the scope early (for spans that can't be a plain block because declarations in the
-    // middle are needed afterwards). The destructor is then a no-op.
+    // Ends the scope early. The destructor is then a no-op.
     void stop()
     {
         if (m_name == nullptr)

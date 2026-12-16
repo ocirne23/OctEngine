@@ -5,7 +5,7 @@ aerial perspective: the blue haze on distant terrain and objects.
 
 **Code:** `Assets/Shaders/Sky/atmosphere.inc.glsl`, `sky.fs.glsl`, `aerial_lut.cs.glsl`, `vol_apply.fs.glsl`;
 `SkyAtmosphere`, `SkyRay`, `RendererState::buildUboSky` in `Code/RendererVK/Private/RendererUbo.cpp` (the CPU mirror);
-`Private/Pipeline/VolumetricFogPipeline.cpp`; `SkyParams` (`Code/Settings/Public/Render.ixx`). Tweaks: "Sky/Atmosphere",
+`Code/RendererVK/Private/Pipeline/VolumetricFogPipeline.cpp`; `SkyParams` (`Code/Settings/Public/Render.ixx`). Tweaks: "Sky/Atmosphere",
 "Fog/Aerial perspective".
 
 **See also:** [Lighting.md](Lighting.md) (the sun cycle, "Sky/Sun"), [Clouds.md](Clouds.md) (the visible sky from the
@@ -23,6 +23,8 @@ up) and the multiple-scattering light.
 * **The CPU mirror** (`SkyAtmosphere`, `SkyRay` in RendererUbo.cpp: the same Chapman form, `atmosTau`, the haze's background
   mix, the ozone layer's path, the ray's cases) serves `u_sunTransmittance` and the multiple-scattering light. **A change of
   the GLSL model goes there too.**
+* **The sun's horizon cut** (`sunTransmittance`): a smoothstep over the disc's angular radius. The Chapman depth below the
+  horizon is large but finite, so without the step a dim red sun kept lighting the world after sunset.
 * **"Scatter Boost"** x all the scattered light (the multiple-scattering light too), not the transmittance; 1 = physical.
 * **The sky-radiance light has NO forward lobe in the haze** (`ATMOS_HAZE_DIFFUSE` in every march): it stands for a diffuse
   glow, and with the sun's lobe a thick haze drew a bright spot round the zenith at night.
@@ -138,6 +140,17 @@ that scatters by colour (the fine particles scatter blue: `u_sky_betaMie` is one
 **The clouds' air march is 8 EQUAL steps** (the midpoint rule): in a very thick haze ("Humidity" above ~0.85) the air in front
 of far clouds is under-sampled - up to ~45 % too dark at 0.9, and noisy with the jitter. The "Aerial fade" hides most of it
 (those clouds fade into the sky).
+
+## The volumetric fog (`VolumetricFogPipeline`)
+
+A froxel grid (camera-frustum-aligned, fixed size, exponential Z slices), four passes:
+
+* **scatter**: per froxel, the media density (height fog, noise, local fog volumes) and the in-scattered light (sun through the TLAS
+  or a cascade tap, the GI probe ambient, the light grid). Temporally blended with last frame's reprojected grid (ping-ponged per slot).
+* **integrate**: front-to-back accumulation along Z, giving in-scatter and transmittance per slice.
+* **aerial**: the atmosphere's in-scatter and transmittance over the frustum (`aerial_lut.cs.glsl`, quadratic distance slices).
+* **apply**: a fullscreen blend in the scene-colour pass, before TAA: `out = inScatter + sceneColor * transmittance`, sampled at each
+  pixel's depth. Past the far plane the fog is added analytically, so the volume's range is a near-field quality knob.
 
 ## Aerial perspective ("Fog/Aerial perspective" tweaks)
 

@@ -3,7 +3,7 @@
 The camera-following particle boxes: how a volume emitter fills and wraps, the steady precipitation stream of rain and snow, the
 shelter test (rain occlusion), the wind and its gust bands, the water and ground gates, and the built-in ambient effects.
 
-**Code:** `Code/Particle/Private/System.cpp` (`ParticleSystem::update`, `m_builtins`), `Effect.ixx` (the emitter fields);
+**Code:** `Code/Particle/Private/System.cpp` (`ParticleSystem::update`, `m_builtins`), `Code/Particle/Private/Effect.ixx` (the emitter fields);
 `Assets/Shaders/Particles/particle_emit.cs.glsl`, `particle_sim.cs.glsl`, `particle.inc.glsl`, `particle.vs.glsl`;
 `Assets/Effects/rain.pfx`, `snow.pfx`, `dust.pfx`, `underwater.pfx`; tweaks `Particles` ("Rain ...", "Snow ...", "Wind sheet ...",
 "Rain occlusion ...") and `Sky/Wind`.

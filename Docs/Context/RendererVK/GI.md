@@ -5,8 +5,8 @@ blends, the Chebyshev visibility test against light leaks, the sun / sky rescale
 gather ray does at a hit and a miss, the debug views, and the two command records with the TLAS build.
 
 **Code:** `Assets/Shaders/GI/gi_probe_trace.cs.glsl`, `gi_probe.inc.glsl`, `gi_direct.inc.glsl`, `gi_tlas_instances.cs.glsl`,
-`gi_probe_debug.*.glsl`; `Code/RendererVK/Private/Pipeline/GIProbePipeline.cpp`, `Private/Objects/AccelerationStructure.cpp`,
-`Private/RendererSettings.cpp`. Tweaks: "GI", "RT" (`Globals::settings.gi`).
+`gi_probe_debug.*.glsl`; `Code/RendererVK/Private/Pipeline/GIProbePipeline.cpp`, `Code/RendererVK/Private/Objects/AccelerationStructure.cpp`,
+`Code/RendererVK/Private/RendererSettings.cpp`. Tweaks: "GI", "RT" (`Globals::settings.gi`).
 
 **See also:** [GIVolume.md](GIVolume.md) (the sky map, the irradiance volume, **the lookup that a shading pass calls**),
 [CloudShadows.md](CloudShadows.md) (GI under cloud shadows), [Lighting.md](Lighting.md) (the scene focus, RTAO).
@@ -124,6 +124,9 @@ Two reasons: the misses read LAST frame's sky SH (black on the first traced fram
 waits for its wave's regular visit - minutes in the far field, far longer under a finer cascade - while every reader takes it
 for a live BLACK probe with sky visibility 0 (a black band at the outer cascades, black sky reflections on the water there).
 
+**New geometry does NOT clear the persistent probe buffer**: stale irradiance next to it self-corrects, as embedded probes
+relocate and the rest re-converge at the temporal blend rate.
+
 ## The temporal blend
 
 ### Temporal alpha
@@ -218,7 +221,8 @@ the trace 96 -> 128 registers; the terrain folds its lookup into `skyReflW` befo
   every hit in its range through walls — a leak the probe visibility test cannot see. The trace includes rt_shadow.inc.glsl
   BEFORE gi_direct.inc.glsl for this.
 * **Miss rays AND the virtual sky probe sample THE SKY MAP** ([GIVolume.md](GIVolume.md)) instead of marching the atmosphere,
-  so the out-of-field fallback matches the misses by construction.
+  so the out-of-field fallback matches the misses by construction. The below-horizon misses come from the mirrored sky, so
+  the "Sky/Sun" "Ground Albedo" can stay 0 without dark dots on sunlit floors.
 * **Gather hits use `giEvalBounce`** (gi_probe.inc.glsl, write side; probe path only): the cheap multi-bounce lookup — no
   Chebyshev, no cross-cascade blend — because the result is temporally blended. It picks its cascade with the shading lookup's
   `giStartCascade` (not the tracing probe's own cascade, whose covered coarse probes are nearly stale) and has the same
@@ -246,8 +250,24 @@ the trace 96 -> 128 registers; the terrain folds its lookup into `skyReflW` befo
   the probe trace and the volume bake. **Everything per-frame in it rides the UBO** — `u_rt` / `u_gi` (the trace tweaks, last
   frame's focus, the TLAS range), `u_frameIndex`, `u_sceneFocus` — so neither shader has push constants.
 
+### The BLAS (`AccelerationStructure`)
+
+* **One BLAS per unique mesh**, built straight from the shared vertex / index buffers with the mesh's EXACT vertex count (`maxVertex`
+  must be tight: a BLAS spanning the scene degenerates its BVH). Aliased levels (a LOD chain, `setMeshAlias`) and streamed-out
+  meshes (indexCount 0) build none.
+* **The address entries are published per slot.** The CPU keeps the authoritative `m_staticBlasAddr`; each frame slot drains only its
+  own dirty list in `syncFrameAddresses`, because writing an in-flight slot races its TLAS-instance compute.
+* **Two ways a BLAS dies.** Streaming eviction (`onMeshEvicted`) destroys it at once: only for sets cold long enough that no in-flight
+  TLAS holds it. Container teardown (`onMeshRangeFreed`) RETIRES it for `NUM_FRAMES_IN_FLIGHT` compaction calls instead.
+* **Compaction:** a build batch's compacted-size query is read `NUM_FRAMES_IN_FLIGHT + 1` `recordCompaction` calls after the build
+  (the fence of the frame that submitted it is first waited two frames later). The BLAS is then copied into a right-sized buffer.
+* **Skinned BLASes** are double-buffered per frame slot and rebuilt in place each frame; a parked bundle (no primitives) keeps its slot.
+* **Scratch:** one region, as large as the largest build; the builds run one after another with a barrier between each pair.
+
 ### The TLAS
 
+* **One TLAS per frame slot.** A single shared TLAS is write-after-read raced by the next frame's rebuild (pipelined on one queue):
+  device lost.
 * **Why the TLAS is per frame:** a build's primitive count is a recorded CPU value, so a cached build would have to cover the
   instance buffer's whole CAPACITY. The live count is final before the record (`present()` sets `m_giTlasDemand`,
   `giTlasLiveCount()`, before `recordCommandBuffers`), and an indirect build is no option (NVIDIA offers no indirect

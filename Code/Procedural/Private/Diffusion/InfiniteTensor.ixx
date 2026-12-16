@@ -3,21 +3,13 @@ export module Procedural:Diffusion.InfiniteTensor;
 import Core;
 import :Diffusion.Tensor;
 
-// The lazy infinite-tensor graph (port of the Java mod's infinitetensor/InfiniteTensor + MemoryTileStore,
-// itself a port of the Python _apply_f_range). This is the machinery that makes the diffusion world
-// unbounded and randomly accessible: a tensor is defined by a tile function over an infinite window grid,
-// evaluated on demand and memoised.
-//
-// THE ONE IDEA TO INTERNALISE: overlapping windows are SUMMED, and nothing here knows about blending.
-// The blend is a convention the pipeline layers on top - every stage emits C+1 channels (the C data
-// channels PRE-MULTIPLIED by a tent weight window, plus the raw weight as the last channel). Summing then
-// yields (sum of w*v, sum of w) per pixel, and every consumer divides to recover the weighted average.
-// Hence the `w > 1e-6f` guards all over WorldPipeline.
+// Lazy infinite-tensor graph: a tensor is a tile function over an infinite window grid, evaluated on demand and memoised.
+// Overlapping windows are SUMMED; nothing here knows about blending. Each stage emits C+1 channels (the data channels
+// pre-multiplied by a tent window, plus the weight), so the sum is (sum of w*v, sum of w) and consumers divide.
+// Hence the `w > 1e-6f` guards in WorldPipeline.
 export namespace Procedural::Diffusion
 {
-	// Window index key. ndim is 3 throughout this pipeline (channel, row, col); the 4th slot keeps the key
-	// trivially copyable and hashable for any plausible extension. The reference uses List<Integer>, which
-	// boxes and allocates on every single lookup - this is the same thing without the garbage.
+	// Window index key (ndim <= 4), trivially copyable and hashable.
 	struct WindowKey
 	{
 		int32 v[4] = { 0, 0, 0, 0 };
@@ -44,29 +36,26 @@ export namespace Procedural::Diffusion
 
 	class MemoryTileStore;
 
-	// windowIndex -> the tile. args[depIdx] is this window's slice of dependency depIdx.
-	// A FAILED window (an inference error) is an EMPTY tensor (ndim 0): it is not cached, so the next request computes it
-	// again, and the caller that saw the failure must not keep what it built from it.
+	// windowIndex -> tile. args[depIdx] is this window's slice of dependency depIdx. A FAILED window is an EMPTY tensor
+	// (ndim 0): it is not cached, so the next request computes it again.
 	using TensorFn = oc::function<FloatTensor(oc::span<const int32> windowIndex, oc::span<const FloatTensor> args)>;
-	// Batched variant. NOTE args is DEP-MAJOR: args[depIdx][batchIdx], matching the reference.
+	// Batched variant. args is DEP-MAJOR: args[depIdx][batchIdx].
 	using BatchTensorFn = oc::function<oc::vector<FloatTensor>(
 		oc::span<const WindowKey> windowIndices, oc::span<const oc::vector<FloatTensor>> args)>;
 
 	class InfiniteTensor
 	{
 	public:
-		// The one entry point. Returns a tensor of shape (end - start), materialising whatever tiles are
-		// needed (recursively, through this tensor's dependencies) and summing every window that overlaps.
-		// Coordinates are in THIS tensor's own pixel space and may be negative.
+		// Returns a tensor of shape (end - start), materialising the tiles needed and summing every overlapping window.
+		// Coordinates are in this tensor's pixel space and may be negative.
 		FloatTensor getSlice(oc::span<const int32> start, oc::span<const int32> end);
 
 	private:
 		friend class MemoryTileStore;
 		InfiniteTensor() = default;
 
-		// Materialise every window of every given pixel range, depth-first through dependencies.
-		// Deps are handed the exact per-window range list, NOT a bounding-box union: a union would compute
-		// windows that intersect nothing. Parity with Python's _apply_f_range.
+		// Materialises every window of the given pixel ranges, depth-first. Deps get the exact per-window range list,
+		// not a bounding-box union (a union computes windows that intersect nothing).
 		void ensureComputedRanges(const oc::vector<oc::vector<Range>>& pixelRanges);
 		void computeSingle(const WindowKey& windowIndex);
 		void computeBatched(const oc::vector<WindowKey>& pending);
@@ -86,10 +75,7 @@ export namespace Procedural::Diffusion
 	};
 
 	// Owns every InfiniteTensor and a per-tensor access-ordered LRU of computed windows.
-	//
-	// NOT thread-safe, exactly like the reference - callers must serialise. TerrainGenV3 does this with a
-	// single inference thread, which is required rather than merely convenient (sampleHeight is called from
-	// the terrain streamer worker, the scatter worker and the height-map baker's std::async).
+	// NOT thread-safe, as in the reference: callers serialise. TerrainGenV3 does this with one inference thread, which is required.
 	class MemoryTileStore
 	{
 	public:
@@ -120,17 +106,15 @@ export namespace Procedural::Diffusion
 		};
 		struct Cache
 		{
-			// front = least recently used, back = most recent. Splicing on access never invalidates the
-			// iterators held in `map`, which is what makes this safe.
+			// front = least recently used, back = most recent. Splicing never invalidates the iterators held in `map`.
 			oc::list<Entry> lru;
 			oc::unordered_map<WindowKey, oc::list<Entry>::iterator, WindowKeyHash> map;
 			size_t bytes = 0;
 		};
 
-		// PROMOTES to most-recently-used (the reference's LinkedHashMap.get in access-order mode).
+		// Promotes to most-recently-used.
 		const FloatTensor* getCachedWindow(const oc::string& id, const WindowKey& key);
-		// Does NOT promote (the reference's containsKey). The asymmetry is deliberate: phase 1 probes with
-		// this, phase 2 reads with getCachedWindow, so a window is promoted exactly once per slice.
+		// Does NOT promote. Phase 1 probes with this and phase 2 reads with getCachedWindow, so a window is promoted once per slice.
 		bool isWindowCached(const oc::string& id, const WindowKey& key) const;
 		void cacheWindow(const oc::string& id, const WindowKey& key, FloatTensor&& t);
 		void evictIfNeeded(const oc::string& id, size_t limitBytes);

@@ -189,9 +189,7 @@ void drawTweakVar(const TweakVar& var, int index, oc::vector<const TweakVar*>& d
 		}
 		}
 
-		// Deferred to TweakPanel::flushDeferredCallbacks on the main thread - the widget pass runs
-		// on a worker and the callbacks are main-thread work (renderer, physics world, ...). Every change goes:
-		// the registry's change listeners (the UBO bake) see vars without an onChange too.
+		// Deferred to TweakPanel::flushDeferredCallbacks (main thread). The registry's change listeners see every change.
 		if (changed)
 			deferredCallbacks.push_back(&var);
 
@@ -218,8 +216,7 @@ namespace
 		}
 	};
 
-	// Header/TreeNode background from the owning group's colour: full strength for the group fold
-	// (depth 0), a dimmer tint for the category fold (depth 1); deeper nodes stay unframed.
+	// Group colour: full for the group fold (depth 0), dimmer for the category fold (depth 1).
 	void pushFoldColors(const glm::vec4& color, float alpha)
 	{
 		ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(color.x, color.y, color.z, alpha));
@@ -233,9 +230,7 @@ namespace
 		oc::vector<TweakLockToggle>& deferredLocks;
 	};
 
-	// A lock's section toggle, right-aligned on its category fold's row (the fold allows the overlap): every row
-	// under it. The click is only COLLECTED: setLocked fires the owner's main-thread work
-	// (TweakPanel::flushDeferredCallbacks).
+	// Lock toggle on the category row. The click is only COLLECTED; flushDeferredCallbacks applies it on main.
 	void drawLockToggle(uint32 lockId, float rightX, oc::vector<TweakLockToggle>& deferredLocks)
 	{
 		const TweakRegistry& registry = TweakRegistry::get();
@@ -266,9 +261,7 @@ namespace
 	// categoryPath = the node's "Category/Sub" path (its group fold excluded) - what a lock names.
 	void renderCategory(CategoryNode& node, int depth, oc::string_view parentPath, oc::string_view categoryPath, const glm::vec4& groupColor, RenderTargets& out)
 	{
-		// Visible text is node.name; everything after "##" is the (hidden) ImGui ID.
-		// Use the full category path as the ID so categories that share a display
-		// name in different branches (e.g. Physics/World vs Ocean/World) don't collide.
+		// The hidden ImGui ID is the full category path, so same-named categories in different branches do not collide.
 		oc::string path(parentPath);
 		path += '/';
 		path.append(node.name.data(), node.name.size()); // eastl::string has no string_view +=
@@ -321,8 +314,7 @@ namespace
 		}
 	}
 
-	// Search results: no folds, so the tree's own open state stays untouched. Every category that holds a match
-	// is one separator line in its group's colour ("Graphics / Ocean / Foam"), its matching rows beneath.
+	// Search results: flat, no folds, so the tree's open state stays untouched. One separator per matching category.
 	void renderResults(const CategoryNode& node, oc::string& path, const glm::vec4& groupColor, oc::span<const oc::string_view> terms, RenderTargets& out)
 	{
 		const size_t mark = path.size();

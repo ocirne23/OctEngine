@@ -1,7 +1,6 @@
 import Core;
 
-// EASTL's string formatting (basic_string::sprintf, to_string) calls this; it normally comes from
-// EAStdC, which is not vendored. The CRT does the job.
+// EASTL's formatting calls this; EAStdC (its normal source) is not vendored.
 namespace EA
 {
 namespace StdC

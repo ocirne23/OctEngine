@@ -37,8 +37,7 @@ public:
 	bool initialize(EProceduralShape shape, const char* name = nullptr);
 	bool initializeTerrain(const TerrainParams& params, const char* name = nullptr);
 
-	// Build directly from caller-supplied geometry (e.g. runtime-generated terrain chunks). Arrays are
-	// getNumVertices() long; tangents/bitangents/texCoords may be null (filled with sensible defaults).
+	// Build from caller geometry. Arrays are getNumVertices() long; tangents, bitangents and texCoords may be null.
 	bool initializeFromGeometry(
 		const glm::vec3* positions, const glm::vec3* normals,
 		const glm::vec3* tangents, const glm::vec3* bitangents, const glm::vec3* texCoords,

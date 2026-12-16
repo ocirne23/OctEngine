@@ -903,8 +903,7 @@ void TreeVolumePipeline::reloadMarchPasses()
         printf("TreeVolumePipeline: march pass rebuild failed, keeping previous pipeline(s)\n");
 }
 
-// The bake's start: everything it reads that may change before it ends is SNAPSHOT here - the record table and the chunk
-// map (copied into the bake's own buffers; the record pool keeps the chunks they name alive until the bake ends:
+// The bake's start: its inputs are snapshotted here (the record pool keeps the named chunks alive until the bake ends:
 // bakeHoldSince), and the detail chunks.
 void TreeVolumePipeline::startBake(const RecordParams& params, uint32 frameNumber, glm::vec2 centre)
 {
@@ -962,9 +961,7 @@ void TreeVolumePipeline::snapshotRecords(const RecordParams& params, const oc::f
     job.records.numChunks = (uint32)params.records.chunksCpu.size();
     job.records.map = m_bakeMap.getDeviceAddress();
 
-    // THE DETAIL CHUNKS: the record chunks whose centre lies within "Far record detail" of the bake centre (the same
-    // test as tree_volume_records.cs, which takes the rest) and whose reach touches the ring, each with its first
-    // record's workgroup - the record splat runs one workgroup per RECORD and finds its chunk by a binary search.
+    // Detail chunks: the record chunks within the detail distance, each with its first record's workgroup.
     const VolumeParams vol = volumeParams(s);
     m_detailScratch.clear();
     const float cs = params.records.chunkSize;
@@ -983,9 +980,7 @@ void TreeVolumePipeline::snapshotRecords(const RecordParams& params, const oc::f
     upload(m_bakeDetail, m_detailScratch.data(), m_detailScratch.size() * sizeof(glm::uvec4), "TreeVolume.bakeDetail");
 }
 
-// THE BUDGETS: every stage that grows with the resolution or the tree count spreads over its share of "Far bake frames" -
-// the clear ~1/8, the three splat passes together ~1/2, the records' mass ~1/8, the far columns ~1/4, the resolve and
-// the copy ~1/8 each - so no frame runs a whole stage that grows with the resolution.
+// Every stage that grows with the resolution or the tree count spreads over frames (the shares are per-stage constants below).
 void TreeVolumePipeline::setBakeBudgets()
 {
     BakeJob& job = m_job;
@@ -1056,8 +1051,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
     // The pushes write the volume's centre; its other values are lockable (the blocks write them from the settings).
     uint32 budget = job.perFrame; // the record splat's workgroups this frame
 
-    // The earlier frames' bake writes and the marches' reads of the volume (in queue order) before this frame's work -
-    // and before this frame's march, which samples the new bake during the hand-over.
+    // Orders earlier bake writes and march reads before this frame's work.
     const vk::MemoryBarrier2 stepStart{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eClear,
         .srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite
@@ -1070,9 +1064,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
 
     if (job.stage == EBakeStage::Clear)
     {
-        // The 2D images whole at the first frame (small); the 3D accumulation a slice range per frame (a compute clear:
-        // vkCmdClearColorImage clears a 3D image whole). Nothing reads any of them before the splat. The next stage
-        // starts the next frame (its opening barrier orders the clears before it).
+        // 2D images whole at the first frame; the 3D accumulation a slice range per frame (a compute clear).
         if (job.progress == 0)
         {
             const vk::ImageSubresourceRange range{ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 };
@@ -1106,8 +1098,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
         return;
     }
 
-    // The two FLOOR passes (the coverage per column, then the dominant tree's base), then the splat: the same shader,
-    // the same dispatches - one workgroup per detail record (past 65535 the rows wrap into y), this frame's budget of
+    // Two floor passes (coverage, then the dominant base), then the splat: one workgroup per detail record, this frame's budget of
     // them. True when the pass is done.
     // pass: 0 = the splat, 1 = the floor coverage, 2 = the floor (m_splatPipelines' index).
     auto splat = [&](uint32 pass)
@@ -1205,13 +1196,8 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
     }
     if (job.stage == EBakeStage::RecordMass)
     {
-        // THE WORLD TREE RECORDS beyond the detail distance (the ones within it splatted with the trees above): their
-        // mass per column, one workgroup per chunk (past 65535 chunks the rows wrap into y), then (the next frame) per
-        // column the ground floor (where no tree floor is) and the slices from the type's height profile. After the tree
-        // floors and their smoothing: a column a tree floored keeps that floor.
-        // A chunk range per frame ("Far bake frames": job.massPerFrame).
-        // The mass sums into floorCover's memory (m_floorCover: the floor passes and the smoothing are done with it,
-        // no second 2D R32UI image): zeroed at this stage's first frame.
+        // World tree records beyond the detail distance: their mass per column, one workgroup per chunk. A chunk range per frame.
+        // The mass sums into floorCover's memory, zeroed at this stage's first frame.
         if (job.progress == 0)
         {
             const vk::ImageSubresourceRange range{ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 };
@@ -1270,8 +1256,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
             DescriptorSetUpdateInfo{ .binding = 5, .type = vk::DescriptorType::eStorageImage, .imageInfos = { storageInfo(m_accum.view) } },
         };
         writeSet(set, updates);
-        // A range of radial rows per frame ("Far bake frames": job.rowsPerFrame, whole 8-row groups so the ranges never
-        // overlap). Rows only: the ring a column checks for neighbouring mass reads the records' mass, finished above.
+        // A range of radial rows per frame (whole 8-row groups). The records' mass is finished above.
         const uint32 rows = oc::min(job.rowsPerFrame, m_radialRes - job.progress);
         const FarPush& h = m_farPush;
         PushData farPc(m_farBlock);
@@ -1298,10 +1283,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
     }
     if (job.stage == EBakeStage::Resolve)
     {
-        // The sums -> the extinction IN PLACE (sRGB codes in the accumulation: the hand-over's new volume), a range of
-        // texel layers (four slices each) per frame. At its first frame first the per-column pass: the colour with the ROCKS' share (the climate's
-        // bedrock - the terrain's rock materials' mean colours, weighted by their climate boxes - and the rock fraction
-        // in alpha), which sums each column's slices, so it runs before any slice converts.
+        // Sums -> extinction in place, a range of texel layers per frame. The per-column colour pass runs first (it sums each column's slices).
         const vk::DescriptorSet set = m_resolveSets[frameIdx].getDescriptorSet();
         assert(!params.rockTextures.empty());
         DescriptorSetUpdateInfo rockTextures{ .binding = 7, .type = vk::DescriptorType::eCombinedImageSampler };
@@ -1375,10 +1357,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
             if (pass == 0)
                 cmd.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &floorToSplat }); // block max -> dilate
         }
-        // THE HAND-OVER next. It starts counting at this frame, whose UBO was built before it: the march takes the
-        // hand-over variant from the next frame on. Without a cross-fade - the first bake (nothing to hand over), or a
-        // volume geometry change (the march reads both bakes through the SHOWN bake's ring and layer) - straight to a
-        // copy in ONE frame, then the swap: a one-off cost on a setting change, never a frame showing a half copy.
+        // Hand-over next, from the next frame on. Without a cross-fade (first bake, or a geometry change) the copy runs in one frame.
         job.crossFade = m_baked && sameGeometry(*job.settings, *m_bakedSettings);
         if (!job.crossFade)
         {
@@ -1403,8 +1382,7 @@ void TreeVolumePipeline::stepBake(vk::CommandBuffer cmd, uint32 frameIdx, const 
     if (job.stage != EBakeStage::Copy)
         return;
 
-    // THE COPY: the new extinction into the density, a range of texel layers (four slices each) per frame. Meanwhile the
-    // march reads only the new bake (the fraction is 1), through the accumulation: nothing reads the density.
+    // Copy: the new extinction into the density, a range of texel layers per frame.
     {
         const uint32 slices = oc::min(job.copyPerFrame, m_accumDepth - job.progress);
         if (slices > 0)
@@ -1454,9 +1432,7 @@ bool TreeVolumePipeline::updateBake(const RecordParams& params)
     const FarTreeParams& s = params.settings;
     if (!ready(s))
         return false; // prepare() did not run for these settings yet
-    // THE BAKE, spread over frames: a running one goes on (a geometry setting changed under it: dropped); a new one
-    // starts when due and NUM_FRAMES_IN_FLIGHT frames after the last one swapped (its snapshot buffers and the old
-    // front - the new back - may still be read until then).
+    // A running bake goes on (dropped on a geometry change). A new one starts NUM_FRAMES_IN_FLIGHT frames after the last swap.
     const glm::vec2 camera(params.cameraPos.x, params.cameraPos.z);
     trackCamera(camera);
     if (m_job.active && !sameBake(s, *m_job.settings) && !handingOver())
@@ -1469,10 +1445,10 @@ bool TreeVolumePipeline::updateBake(const RecordParams& params)
         m_jobDropped = false;
         m_bakeStartFrame = params.frameNumber + RendererVKLayout::NUM_FRAMES_IN_FLIGHT;
     }
-    // BAKE AHEAD: the test and the new centre take where the camera will be when a bake started now swaps.
+    // Bake ahead: the test uses where the camera will be when a bake started now swaps.
     const glm::vec2 ahead = camera + bakeLead(s);
-    // A CHANGED TREE SET alone (record chunks streaming in / out) re-bakes only once the camera has (nearly) stopped, or
-    // after DIRTY_MAX_WAIT_SEC: while flying, the chunks of each ring step arrive over frames - the first started a bake,
+    // A changed tree set alone re-bakes only once the camera nearly stops, or after DIRTY_MAX_WAIT_SEC.
+    // While flying, the chunks of each ring step arrive over frames - the first started a bake,
     // the rest re-baked again right after its swap, and every hand-over shimmers the whole volume. The next MOVED bake
     // takes them in anyway (startBake snapshots the whole table and clears m_dirty).
     constexpr float DIRTY_STILL_SPEED = 2.0f;      // m/s, the smoothed horizontal camera speed

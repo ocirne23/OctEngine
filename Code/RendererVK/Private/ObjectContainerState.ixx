@@ -46,8 +46,7 @@ protected:
         uint16 numNodes = UINT16_MAX;
     };
     oc::string m_filePath;
-    // The mesh pools' memory tags (MeshDataManager::memTag): its uploads under its file path, the skinned instances' output
-    // regions under "Skinned output/<path>".
+    // Mesh pool memory tags (MeshDataManager::memTag): the file path, and "Skinned output/<path>" for skinned outputs.
     uint16 m_memTag = 0;
     uint16 m_skinnedMemTag = 0;
 
@@ -58,11 +57,9 @@ protected:
     oc::vector<RendererVKLayout::MeshInstanceOffset> m_meshInstanceOffsets;
     oc::vector<Sphere> m_nodeBounds;
     oc::vector<Sphere> m_boundsForMeshIdx;
-    // Each node's own world transform relative to the container root, indexed by NodeSpawnIdx. Used by spawnNodeForIdx to rebase a sub-node's baked
-    // (root-relative) offsets into the node's own space.
+    // Node world transforms relative to the container root, by NodeSpawnIdx (spawnNodeForIdx rebases with them).
     oc::vector<Transform> m_nodeRootTransforms;
-    // Instance-offset base per NodeSpawnIdx for rebased sub-node spawns (UINT32_MAX = not yet uploaded). The rebased offsets are immutable and independent of
-    // the spawn transform (placement comes from the per-node transform at cull time), so they're uploaded once and shared by every instance of the idx.
+    // Rebased instance-offset base per NodeSpawnIdx (UINT32_MAX = not uploaded). Immutable, so shared by every instance.
     oc::vector<uint32> m_rebasedOffsetBaseForIdx;
 
     uint32 m_baseMeshInstanceOffsetsIdx = 0;
@@ -78,14 +75,12 @@ protected:
         uint64 size;
         EOwnedRange kind;
     };
-    // Mega-buffer uploads this container owns - everything EXCEPT ranges owned by a registered mesh stream set (re-streams relocate those; the MeshStreamer
-    // frees their current ranges at unregisterSets) and skinned per-instance output regions (owned by the skinned bundles).
+    // Mega-buffer uploads this container owns. Not the ranges of a mesh stream set (MeshStreamer frees them) nor skinned outputs (their bundles).
     oc::vector<OwnedDataRange> m_ownedDataRanges;
     oc::vector<uint16> m_ownedTextures;  // texture slots uploaded by initializeMaterials
     oc::vector<uint32> m_ownedLodGroups; // static-mesh LOD groups (bundle groups are freed with their bundle)
 
-    // Skinned-mesh source data is captured in initializeMeshes() but owned by the Renderer (like MeshInfo); this container just keeps the base index + count
-    // of its entries there. spawnSkinnedNode() reads them back and turns each into a unique per-instance output region + MeshInfo.
+    // Skinned source data is owned by the Renderer; this container keeps the base index + count of its entries.
     uint32 m_baseSkinnedMeshIdx = UINT32_MAX;
     uint32 m_numSkinnedMeshes = 0;
     bool m_isSkinned = false;

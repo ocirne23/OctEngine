@@ -12,8 +12,7 @@ public:
     ~IndirectExecutionSet();
     IndirectExecutionSet(const IndirectExecutionSet&) = delete;
 
-    // variantMask: the pipeline variants the set holds (bit i = variant i); all of them must share one fragment
-    // output interface. The others' slots stay unwritten.
+    // variantMask: bit i = variant i. All variants share one fragment output interface.
     bool initialize(const GraphicsPipeline& pipeline, const char* debugName, uint32 variantMask = ~0u);
     void destroy();
 

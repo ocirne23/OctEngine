@@ -5,11 +5,6 @@ import Core.glm;
 import :Layout;
 import :UboBlock;
 
-// The frame UBO's GLSL declaration: the UboBlock's entries as a FLAT block of u_<name>, every member at its byte
-// offset (an explicit layout(offset)), an array as u_<name>[count]. A BAKED entry's member keeps its slot under
-// another name (u_<name>Baked) and a const of its type, named like the member, carries its value - every read of it
-// folds.
-
 namespace
 {
     using namespace RendererVKLayout;
@@ -42,7 +37,7 @@ namespace
         return 0;
     }
 
-    // %.9g round-trips every float exactly; a GLSL float literal needs a '.' or an exponent.
+    // %.9g round-trips every float; a GLSL float literal needs a '.' or an exponent.
     void appendFloat(oc::string& out, float value)
     {
         char text[32];
@@ -99,8 +94,6 @@ namespace RendererVKLayout
         }
         out += "};\n";
 
-        // UBO_LIVE_<name>: the block member in both modes - a shader reads one lockable value live even while it is
-        // baked (UBO_LIVE_rt_giStrength), where a baked value costs more than it saves.
         out += "\n";
         for (size_t i = 0; i < entries.size(); ++i)
             if (!entries[i].live)

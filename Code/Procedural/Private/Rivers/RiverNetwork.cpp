@@ -98,7 +98,6 @@ namespace Procedural
 			}
 		markSea(g);
 
-		// The domain edge drains off it: water that reaches the edge leaves.
 		oc::vector<DrainageSeed> seeds;
 		for (int32 z = 0; z < W; z++)
 			for (int32 x = 0; x < W; x++)
@@ -110,7 +109,6 @@ namespace Procedural
 		DrainageResult d;
 		routeDrainage(g, seeds, d);
 
-		// --- The tile's own pixels.
 		auto t = oc::make_shared<CoarseRiverTile>();
 		t->ti = ti;
 		t->tj = tj;

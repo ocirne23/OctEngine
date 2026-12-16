@@ -9,10 +9,7 @@ import :StagingManager;
 
 namespace
 {
-    // Every stage that may sample one of these maps: VS / FS (the ocean, the terrain, clutter, particles), CS (the fog, the
-    // grass and clutter culls, the snow, the tree volume) and the TESSELLATED TERRAIN's TCS / TES (the splat's height
-    // composite reads the climate: snow.inc.glsl). A one-image map's copy and its readers are in one frame, so a stage
-    // missing here reads a half-copied map. Using the union for both maps keeps the barriers simple.
+    // Every stage that may sample a map. A missing stage would read a half-copied map.
     constexpr vk::PipelineStageFlags2 SAMPLE_STAGES = vk::PipelineStageFlagBits2::eVertexShader
         | vk::PipelineStageFlagBits2::eTessellationControlShader | vk::PipelineStageFlagBits2::eTessellationEvaluationShader
         | vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader;
@@ -42,7 +39,7 @@ void BakedWorldMap::initialize(uint32 resolution, uint32 numLayers, vk::Format f
     m_numLayers = numLayers;
     m_texelBytes = texelBytes;
     m_numImages = pair ? 2u : 1u;
-    // Every consumer samples these with linear filtering (RGBA16 UNORM is optional in Vulkan, present on every desktop GPU).
+    // Consumers sample linearly (RGBA16 UNORM is optional in Vulkan).
     constexpr vk::FormatFeatureFlags needed = vk::FormatFeatureFlagBits::eSampledImage | vk::FormatFeatureFlagBits::eSampledImageFilterLinear
         | vk::FormatFeatureFlagBits::eTransferDst;
     if ((Globals::device.getPhysicalDevice().getFormatProperties(format).optimalTilingFeatures & needed) != needed)
@@ -80,8 +77,7 @@ void BakedWorldMap::initialize(uint32 resolution, uint32 numLayers, vk::Format f
     }
     m_sampler.initialize(vk::SamplerAddressMode::eClampToEdge);
 
-    // One-time UNDEFINED -> SHADER_READ_ONLY: the images are statically bound from the first frame but
-    // never sampled until the first upload sets the consumers' UBO 1/size flags.
+    // One-time UNDEFINED -> SHADER_READ_ONLY: the images are bound from frame one, sampled only after the first upload.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "BakedWorldMap.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -108,7 +104,7 @@ void BakedWorldMap::stage(const glm::vec2& centerXZ, const glm::vec2& worldSizes
     m_pendingSizes = worldSizes;
     m_pendingUserParam = userParam;
     m_pendingDecode = decode;
-    m_flipPending = true; // the copy runs before this frame's primary: the region (and a pair's image) goes live at the next UBO build
+    m_flipPending = true; // live at the next UBO build
 }
 
 void BakedWorldMap::upload(oc::span<const uint8> texels, const glm::vec2& centerXZ, const glm::vec2& worldSizes, float userParam, const glm::vec4& decode)
@@ -137,11 +133,11 @@ void BakedWorldMap::uploadBytesRect(const uint8* image, const glm::ivec4& rectIn
     const glm::ivec4 rect = m_needsFull[dst] ? whole : joinRect(own, m_missed[dst]);
     m_needsFull[dst] = false;
     m_missed[dst] = EMPTY_RECT;
-    // A PAIR: the other image misses this call's texels until its own next upload (unless it is owed a whole copy anyway).
+    // A pair's other image misses these texels until its own next upload.
     if (m_numImages == 2 && !m_needsFull[dst ^ 1u])
         m_missed[dst ^ 1u] = joinRect(m_missed[dst ^ 1u], own);
 
-    // The rectangle's rows, tightly packed in the ring (the copy's bufferRowLength 0), read from the WHOLE image.
+    // Tightly packed rows in the ring, read from the whole image.
     const uint32 width = (uint32)(rect.z - rect.x + 1), height = (uint32)(rect.w - rect.y + 1);
     const StagingManager::ImageRegion region{
         .image = m_image[dst],

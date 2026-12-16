@@ -1,13 +1,12 @@
 #pragma once
 
-// ABI shared between the engine host and runtime-compiled visual-script DLLs.
-// Only ABI compatible types; glm vectors, PODs, floats and raw pointers cross this boundary no STL, no engine types. That keeps
+// ABI shared between the engine host and runtime-compiled script DLLs. Only ABI-compatible types cross: no STL, no engine types.
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
 #include <cstdarg>
-#include <cstddef> // offsetof -- the generated ScriptDataFields table locates each exposed field with it
+#include <cstddef> // offsetof
 
 #include "ScriptCtxMacros.h"
 
@@ -25,10 +24,7 @@ struct Entity
 };
 typedef struct Entity OcEntity;
 
-// Opaque component handles: forward-declared only, never dereferenced by generated script code (always passed
-// through to the matching ctx->component*() thunks, which take void* -- an object pointer converts to void*
-// implicitly, so no cast is needed at the call site). Lets ScriptData (see ScriptDataInitFn) cache a typed
-// pointer per required component instead of a bare void*, with no layout to keep in sync on either side.
+// Opaque component handles, never dereferenced by script code: passed to the ctx->component*() thunks as void*.
 class PhysicsComponent;
 class AudioComponent;
 class ForceComponent;
@@ -36,38 +32,23 @@ class SceneComponent;
 class LightComponent;
 class AnimatorComponent;
 #else
-// The host includes this header in a global module fragment, and the engine's Entity is attached to the Entity
-// module: a global `class Entity;` here would be a DIFFERENT entity, which MSVC rejects (C7756) in any TU that
-// also imports Entity. So the ABI names the entity OcEntity -- the mirror struct on the script side, an opaque
-// stand-in on the host side that the engine casts to and from its real Entity* (same pointer, same ABI).
-// The host declares no engine type at all here, for the same reason.
+// Host side: an opaque stand-in. A global `class Entity` here would clash with the Entity module (MSVC C7756).
 struct OcEntity;
 #endif
 
-// Handle to an engine-owned dynamic array (the DSL's `T[]`). A plain POD id so it can live in a script's
-// persistent ScriptData block: the ELEMENTS live engine-side, keyed by this id, which means a hot-reload that
-// keeps the block also keeps the contents with nothing to copy, and the script never owns heap memory.
-// 0 = no array yet -- a zeroed ScriptData block is therefore a set of empty arrays, and the first push creates
-// one lazily. The id is generation-tagged engine-side, so a STALE or garbage value (a reinterpreted field after
-// a layout change) fails lookup and every operation degrades to a no-op / default rather than touching memory.
+// Handle to an engine-owned dynamic array (the DSL's `T[]`), a POD id that lives in ScriptData. 0 = no array yet.
+// Generation-tagged: a stale value degrades to a no-op or default, never touches memory.
 typedef unsigned int OcArray;
 
-// A POD array's element storage, resolved ONCE for a foreach so the loop indexes memory directly instead of
-// calling per element. Only POD element kinds get one -- Entity elements are refcounted handles and String
-// elements are engine-owned std::strings, neither of which has a raw element to point at.
-// `data` is null and `count` 0 for a stale/empty/non-POD array or an elemSize mismatch, so a loop bounded by
-// `count` never dereferences null. VALID ONLY WHILE THE ARRAY DOES NOT GROW: the DSL refuses push/clear on a
-// container an enclosing foreach is reading, which is what the generated code relies on.
+// POD element storage, resolved once per foreach. data is null and count 0 for a stale, empty, non-POD or mismatched array.
+// VALID ONLY WHILE THE ARRAY DOES NOT GROW: the DSL refuses push/clear on an array an enclosing foreach reads.
 struct OcArraySpan
 {
     void* data;
     int   count;
 };
 
-// One light of a LightComponent, crossed BY VALUE as a whole (the DSL's `Light` struct): lightGetAt copies
-// one out, lightSetAt applies one back (with the host clamping/normalizing, so a script can't store a shape
-// the renderer degenerates on). The light's TYPE is not here -- it decides which shape fields mean anything
-// and stays authoring-only; writing a field the type ignores is harmlessly stored. Angles in DEGREES.
+// One light, crossed by value (the DSL's `Light`). The host clamps on set. Angles in DEGREES.
 struct OcLight
 {
     glm::vec3 color;
@@ -84,9 +65,7 @@ struct OcLight
     bool      enabled;
 };
 
-// One raycast result, returned BY VALUE (a POD of ABI-legal members, like every other type crossing here).
-// `hit` is what the DSL branches on: the whole struct is exposed as a `RayHit?`, so a miss takes the else
-// branch of an `ifexist` and the other fields are only reachable once a hit is proven.
+// Raycast result, by value. The other fields are meaningful only when hit is set.
 struct OcRayHit
 {
     int       hit;      // 0 = nothing within range; every other field is then meaningless
@@ -96,13 +75,7 @@ struct OcRayHit
 };
 
 // ---- exposed ScriptData fields ----
-// A script's ScriptData block is opaque to the engine: it knows the block's SIZE and a layout HASH, nothing
-// about what is in it. This table is how a script describes the fields it chose to expose (the DSL's
-// "//@@data private int num"), so the editor can show and set them by name: one row per non-Hidden field,
-// carrying the offset to reach it and the type to interpret it as.
-//
-// Hidden fields -- the default -- are absent entirely. Arrays never appear: the field would be a OcArray handle
-// whose storage lives engine-side, with nothing for an inspector to show.
+// One row per non-Hidden field (offset and type), so the editor can show and set it by name. Arrays never appear.
 enum OcScriptFieldType
 {
     OC_FIELD_INT = 0,
@@ -117,8 +90,8 @@ enum OcScriptFieldType
 
 enum OcScriptFieldVisibility
 {
-    OC_FIELD_PRIVATE = 1, // editor-visible: the Properties panel edits it live, the Entity Editor authors it
-    OC_FIELD_PUBLIC  = 2, // ...and, in future, readable from another entity's script
+    OC_FIELD_PRIVATE = 1, // editor-visible
+    OC_FIELD_PUBLIC  = 2, // future: readable from another entity's script
 };
 
 struct OcScriptField
@@ -141,7 +114,7 @@ struct OcScriptField
     /* ---- entity reads ---- */ \
     X(const char*, entityGetName,          (OcEntity*,entity)) \
     X(int,         entityGetEnabled,       (OcEntity*,entity)) \
-    X(int,         entityGetChildCount,    (OcEntity*,entity)) /* used by the Get Entity node's Children output; child hierarchy nodes go through the SceneComponent handle (below) */ \
+    X(int,         entityGetChildCount,    (OcEntity*,entity)) /* child hierarchy goes through the SceneComponent handle */ \
     X(float,       entityGetBoundsRadius,  (OcEntity*,entity)) /* world-space render bounds radius (0 if no mesh) */ \
     /* ---- entity writes ---- */ \
     X(void,        entitySetEnabled,       (OcEntity*,entity), (int, enabled)) \
@@ -151,7 +124,7 @@ struct OcScriptField
     /* ---- physics (global) ---- */ \
     X(void,        physicsSetGravity,      (glm::vec3, gravity)) \
     X(int,         physicsRayCast,         (glm::vec3, origin), (glm::vec3, translation), (glm::vec3*, outPoint), (glm::vec3*, outNormal), (float*, outFraction)) /* ray = origin + translation, 1 on hit */ \
-    X(float,       physicsRayCastDistance, (glm::vec3, origin), (glm::vec3, dir), (float, maxDist)) /* dir need not be pre-normalized; distance to the closest hit within maxDist, or maxDist itself on a miss (never a sentinel outside the query range) */ \
+    X(float,       physicsRayCastDistance, (glm::vec3, origin), (glm::vec3, dir), (float, maxDist)) /* dir need not be normalized; maxDist on a miss */ \
     /* ---- events ---- */ \
     X(void,        sendEvent,              (const char*, eventName)) \
     X(void,        sendEventToEntity,      (OcEntity*,entity), (const char*, eventName)) \
@@ -187,9 +160,9 @@ struct OcScriptField
     X(int,         sceneGetChildCount,     (void*, sceneComponent)) \
     X(OcEntity*,     sceneFindChild,         (void*, sceneComponent), (const char*, name)) /* direct child by name, null if none match */ \
     X(OcEntity*,     sceneGetChildAt,        (void*, sceneComponent), (int, index)) /* direct child by index, null if out of range */ \
-    X(void,        sceneAddChild,          (void*, parentSceneComponent), (OcEntity*,child)) /* reparents child under the component's owner (no-op on a cycle / wrong current parent) */ \
-    X(void,        sceneRemoveChild,       (void*, parentSceneComponent), (OcEntity*,child)) /* detaches child, becoming a root entity (no-op if not the component owner's child) */ \
-    X(void,        sceneRemoveChildAt,     (void*, parentSceneComponent), (int, index)) /* same as sceneRemoveChild, by child index */ \
+    X(void,        sceneAddChild,          (void*, parentSceneComponent), (OcEntity*,child)) /* no-op on a cycle */ \
+    X(void,        sceneRemoveChild,       (void*, parentSceneComponent), (OcEntity*,child)) /* the child becomes a root */ \
+    X(void,        sceneRemoveChildAt,     (void*, parentSceneComponent), (int, index)) \
     /* ---- physics component ---- */ \
     X(void*,       entityGetPhysicsComponent,(OcEntity*,entity)) \
     X(int,         physicsIsAwake,         (void*, physicsComponent)) \
@@ -201,31 +174,16 @@ struct OcScriptField
     X(void*,       entityGetAudioComponent,(OcEntity*,entity)) \
     X(void,        audioTrigger,           (void*, audioComponent), (OcEntity*,entity), (const char*, alias), (int, overrideMask), (glm::vec3, position), (float, volume), (float, pitch)) \
     X(void,        audioStop,              (void*, audioComponent), (const char*, alias)) \
-    /* Every DSL string LITERAL is emitted as a call to this rather than as a bare C++ literal: a literal lives
-       in the script DLL's .rdata, which is unmapped on hot-reload, so anything that outlives one call (a
-       persistent ScriptData field, an array element) would be left pointing at freed pages. The engine interns
-       the text permanently and hands back a pointer that outlives any DLL. The intern set only ever holds the
-       distinct literals scripts contain -- a small, finite set -- so it never needs freeing. Strings from
-       ELSEWHERE (entityGetName and friends) are not interned and still only live as long as their owner. */ \
+    /* Every DSL string literal goes through this: a literal lives in the DLL's .rdata, unmapped on hot-reload. Interned permanently. */ \
     X(const char*, internString,           (const char*, text)) \
-    /* ---- engine-owned dynamic arrays (see OcArray) ---- generic over the element type: the caller passes the
-       element's size and a pointer to/for the value, so one set of functions serves every T the DSL can hold.
-       `elemKind` is DSLType's own value for the element -- the engine needs it because two kinds aren't stored
-       as the caller's bytes at all: Entity elements become refcounted EntityPtrs (a destroyed entity then reads
-       back null instead of dangling) and string elements are COPIED engine-side (a script DLL's .rdata is
-       unmapped on reload). Values are copied in/out rather than exposing an interior pointer, so no caller can
-       hold or corrupt the storage. */ \
+    /* ---- engine-owned dynamic arrays (see OcArray) ---- generic over the element; elemKind is DSLType's value. Entity elements are \
+       refcounted EntityPtrs, strings are copied engine-side. Values are copied in and out, never an interior pointer. */ \
     X(void,        arrayPush,              (OcEntity*,owner), (OcArray*, handle), (int, elemKind), (int, elemSize), (const void*, value)) /* creates on *handle == 0 and writes the new id back through `handle` */ \
-    X(int,         arrayGet,               (OcArray, handle), (int, index), (int, elemSize), (void*, outValue)) /* ENTITY/STRING elements only (POD goes through arrayElem): 1 on success, 0 (outValue untouched) for a stale handle, an out-of-range index, a dead entity, or a POD array */ \
+    X(int,         arrayGet,               (OcArray, handle), (int, index), (int, elemSize), (void*, outValue)) /* Entity/String only: 1 on success, 0 otherwise */ \
     X(void,        arraySet,               (OcArray, handle), (int, index), (int, elemSize), (const void*, value)) /* Entity/String only; no-op when out of range */ \
     X(int,         arrayCount,             (OcArray, handle)) /* 0 for a stale/empty handle */ \
     X(void,        arrayClear,             (OcArray, handle)) \
-    /* ---- AnimatorComponent ---- the state machine's parameters ARE its gameplay interface (see
-       Animation:StateMachine): a script sets floats/bools/triggers and the graph's own transitions decide what
-       plays, rather than a script naming clips directly. The older entitySetAnim* trio does the same thing off
-       an Entity and is kept for the visual-script nodes built against it; these take the component handle, so
-       the DSL reaches them through self.animator / `ifexist` like every other component. A null handle is a
-       no-op (or a zero/empty read) throughout, same contract as the physics/audio/force blocks. */ \
+    /* ---- AnimatorComponent ---- scripts set the state machine's parameters; the graph decides what plays. Null handle = no-op or zero read. */ \
     X(void*,       entityGetAnimatorComponent,(OcEntity*,entity)) \
     X(void,        animatorSetFloat,       (void*, animator), (const char*, name), (float, value)) \
     X(void,        animatorSetBool,        (void*, animator), (const char*, name), (int, value)) \
@@ -236,34 +194,23 @@ struct OcScriptField
     X(float,       animatorGetTimeInState, (void*, animator)) /* seconds since the current state was entered */ \
     X(float,       animatorGetSpeed,       (void*, animator)) /* the resolved playback rate for that state */ \
     X(int,         animatorGetEnabled,     (void*, animator)) \
-    X(void,        animatorSetEnabled,     (void*, animator), (int, enabled))     /* ---- randomness ---- ENGINE-side on purpose: a generator living in the script DLL would reset its state
-       on every hot-reload, so a script's "random" sequence would restart mid-run. One shared stream. */     X(float,       randomFloat,            (float, minValue), (float, maxValue))     X(int,         randomInt,              (int, minValue), (int, maxValue)) /* both ends INCLUSIVE */ \
-    /* ---- world ---- the ambient state a script acts on rather than owns. physicsRayCast (above) reports its
-       hit through out-pointers, which the DSL has no spelling for; this returns the same information by value
-       so it can be exposed as a `RayHit?` and read only after the hit is proven. */ \
+    X(void,        animatorSetEnabled,     (void*, animator), (int, enabled))     /* ---- randomness ---- ENGINE-side: a generator in the DLL would reset on hot-reload. */     X(float,       randomFloat,            (float, minValue), (float, maxValue))     X(int,         randomInt,              (int, minValue), (int, maxValue)) /* both ends INCLUSIVE */ \
+    /* ---- world ---- worldRayCast returns the hit by value (the DSL cannot spell physicsRayCast's out-pointers). */ \
     X(OcRayHit,    worldRayCast,           (glm::vec3, origin), (glm::vec3, direction), (float, maxDistance)) /* direction need not be normalized */ \
     X(glm::vec3,   worldGetSunDirection,   (int, unused)) /* the arity macros have no zero-parameter form; pass 0 */ \
-    /* One world-space debug line for this frame only (the renderer's per-frame list, cleared every present) --
-       drawn unlit and depth-tested. `color` is 0xAABBGGRR. */ \
+    /* One world-space debug line for this frame (unlit, depth-tested). color is 0xAABBGGRR. */ \
     X(void,        worldDrawLine,          (glm::vec3, from), (glm::vec3, to), (glm::vec3, color)) \
-    /* First ROOT entity with this display name, or null. Roots only -- a whole-scene search would be a
-       different (and far more expensive) operation, and the name is not unique either way. */ \
+    /* First ROOT entity with this display name, or null. */ \
     X(OcEntity*,     worldFindRootEntity,    (const char*, displayName)) \
-    /* ---- radius query ---- three calls, because the DSL has no way to hand back a list: the first RUNS the
-       query and returns a HANDLE to its results, the other two read that handle. The results live in a
-       THREAD-LOCAL ring of buffers, so concurrent callers never share one, and the handle is generation-tagged
-       like OcArray -- a nested query takes its own slot, and a handle whose slot has since been recycled reads
-       as empty rather than as someone else's results. 0 is never a valid handle. */ \
+    /* ---- radius query ---- worldQueryRadius returns a generation-tagged handle into a thread-local ring of results; 0 is never valid. \
+       A stale handle reads as empty. */ \
     X(int,         worldQueryRadius,       (glm::vec3, position), (float, radius)) \
     X(int,         worldQueryCount,        (int, queryHandle)) \
     X(OcEntity*,     worldQueryResultAt,     (int, queryHandle), (int, index)) /* null out of range or stale */ \
-    /* ---- physics component (rigid body) ---- every one of these is a no-op / zero read on a null handle or a
-       component whose body isn't valid, so gameplay code never has to guard. Angular quantities are RADIANS
-       here (box3d's own unit); the DSL bindings convert, since the DSL speaks degrees throughout. */ \
+    /* ---- physics component (rigid body) ---- a no-op or zero read on a null or invalid body. Angular values are RADIANS here. */ \
     X(glm::vec3,   physicsGetAngularVelocity,(void*, physicsComponent)) \
     X(void,        physicsSetAngularVelocity,(void*, physicsComponent), (glm::vec3, radiansPerSecond)) \
-    /* Impulses are instantaneous; forces accumulate over the step and box3d clears them every step, so a
-       continuous push must be re-applied each frame. The AtPoint forms take a WORLD point and impart spin. */ \
+    /* Impulses are instant; forces are cleared every step, so re-apply a continuous push each frame. AtPoint takes a world point. */ \
     X(void,        physicsApplyImpulseAtPoint,(void*, physicsComponent), (glm::vec3, impulse), (glm::vec3, worldPoint)) \
     X(void,        physicsApplyAngularImpulse,(void*, physicsComponent), (glm::vec3, impulse)) \
     X(void,        physicsApplyForce,      (void*, physicsComponent), (glm::vec3, force)) \
@@ -280,15 +227,12 @@ struct OcScriptField
     X(float,       physicsGetAngularDamping,(void*, physicsComponent)) \
     X(void,        physicsSetAngularDamping,(void*, physicsComponent), (float, damping)) \
     X(void,        physicsSetAwake,        (void*, physicsComponent), (int, awake)) \
-    /* ---- particle component ---- the effect follows its entity on its own (ParticleComponent::update), so
-       what a script controls is whether it emits and when it bursts, not where it is. */ \
+    /* ---- particle component ---- the effect follows its entity; a script controls emission and bursts. */ \
     X(void*,       entityGetParticleComponent,(OcEntity*,entity)) \
     X(void,        particleBurst,          (void*, particleComponent)) /* every emitter's Burst count, once */ \
     X(int,         particleGetEmitting,    (void*, particleComponent)) \
     X(void,        particleSetEmitting,    (void*, particleComponent), (int, emitting)) /* continuous rates only; bursts still fire */ \
-    /* ---- render component ---- READS only, plus the local offset. The node's own transform is recomposed
-       from the entity's world transform every frame (Entity::updateTree), so there is nothing here to write it
-       with: `offset` is the per-instance nudge that survives, and moving the entity is the other way. */ \
+    /* ---- render component ---- reads, plus the local offset (the node's transform comes from the entity every frame). */ \
     X(void*,       entityGetRenderComponent,(OcEntity*,entity)) \
     X(float,       renderGetBoundsRadius,  (void*, renderComponent)) /* world space; 0 with no mesh */ \
     X(glm::vec3,   renderGetBoundsCenter,  (void*, renderComponent)) /* world space */ \
@@ -300,15 +244,9 @@ struct OcScriptField
     X(void,        renderSetOffsetPos,     (void*, renderComponent), (glm::vec3, position)) \
     X(void,        renderSetOffsetScale,   (void*, renderComponent), (float, scale)) \
     X(void,        renderSetOffsetRot,     (void*, renderComponent), (glm::quat, rotation)) \
-    /* ---- array iteration ---- arrayResolve turns a handle into the array itself ONCE, so a foreach pays the
-       handle unpack + generation check per LOOP instead of per element (the registry's storage is chunked and
-       never moves, which is what makes the pointer safe to hold). The view calls re-read the element storage
-       every access, so a body that pushes or clears still reads correct data -- what is hoisted is the lookup,
-       not the storage. Null view / out of range behave exactly like the handle forms. */ \
+    /* ---- array iteration ---- arrayResolve hoists the lookup out of a foreach; view calls re-read storage on each access. */ \
     X(void,        arrayRemoveAt,          (OcArray, handle), (int, index)) /* shifts the tail down; no-op when out of range */ \
-    /* The ELEMENT's address, for POD arrays only -- lets the typed caller load/store it directly instead of
-       handing a void* to a type-erased memcpy. Null for a stale handle, an out-of-range index, an elemSize
-       mismatch, or an Entity/String array (no raw element exists there). Valid until the array grows. */ \
+    /* The element's address, POD arrays only. Null for a stale handle, out of range, or an Entity/String array. Valid until the array grows. */ \
     X(void*,       arrayElem,              (OcArray, handle), (int, index), (int, elemSize)) \
     X(void*,       arrayViewElem,          (void*, view), (int, index), (int, elemSize)) \
     X(OcArraySpan, arraySpan,              (OcArray, handle), (int, elemSize)) /* POD element storage; {null,0} otherwise */ \
@@ -316,40 +254,28 @@ struct OcScriptField
     X(int,         arrayViewCount,         (void*, view)) \
     X(int,         arrayViewGet,           (void*, view), (int, index), (int, elemSize), (void*, outValue)) /* Entity/String only, as arrayGet */ \
     X(void,        arrayViewSet,           (void*, view), (int, index), (int, elemSize), (const void*, value)) /* Entity/String only */ \
-    /* ---- light component ---- a LIST of lights on one entity, addressed by index [0, lightGetCount).
-       Whole-light access only, through the OcLight mirror (see there): lightGetAt's return value IS the
-       bounds check (1 on success, outLight untouched otherwise), which is what ifexist branches on;
-       lightSetAt clamps/normalizes and no-ops out of range, so scripts need no bounds proof. Writes land
-       on the live component (lights re-upload every frame). Node/DSL emits that touch single fields go
-       copy-out / edit / copy-in through the same pair. */ \
+    /* ---- light component ---- lights by index. lightGetAt's return value is the bounds check; lightSetAt clamps and no-ops out of range. */ \
     X(void*,       entityGetLightComponent,(OcEntity*,entity)) \
     X(int,         lightGetCount,          (void*, lightComponent)) \
     X(int,         lightGetAt,             (void*, lightComponent), (int, index), (OcLight*, outLight)) \
     X(void,        lightSetAt,             (void*, lightComponent), (int, index), (const OcLight*, light)) \
-    /* ---- network ---- fires the named event locally AND across the network (server -> all clients,
-       client -> server which relays to the other clients); in single player it degrades to sendEvent. */ \
+    /* ---- network ---- fires the named event locally and across the network; single player: sendEvent. */ \
     X(void,        sendNetworkEvent,       (const char*, eventName)) \
-    /* As above, but attributes the event to the entity firing it (a script's `self`). The netId
-       travels with the event so the receiving server can hand the entity to its event filter. */ \
+    /* As above, attributed to the firing entity (`self`). */ \
     X(void,        sendNetworkEventFrom,   (OcEntity*,sender), (const char*, eventName)) \
-    /* ---- game HUD ---- the in-game viewport overlay (Core.GameHud): a 10-slot hotbar (keys 1..9,0 ->
-       slots 0..9; a press fires the global "Hotbar Select" script event) plus bars and numeric counters
-       stacked from the top left. GLOBAL state -- one screen, one HUD -- so nothing here takes an entity.
-       Bars/counters are keyed by their display name; insertion order is display order. Colors are linear
-       0..1 RGB. Thread-safe (mutex-guarded state); harmless headless (state is written, nothing draws). */ \
+    /* ---- game HUD ---- global overlay (Core.GameHud): 10 hotbar slots, bars and counters keyed by name. Colours are linear RGB 0..1. */ \
     X(void,        hudSetSlot,             (int, slotIndex), (const char*, label), (int, count)) /* assigns the slot; count > 0 draws a stack number */ \
     X(void,        hudSetSlotCount,        (int, slotIndex), (int, count)) /* no-op on an unassigned slot */ \
     X(void,        hudClearSlot,           (int, slotIndex)) \
     X(void,        hudSelectSlot,          (int, slotIndex)) /* clamped to 0..9 */ \
     X(int,         hudGetSelectedSlot,     (int, unused)) /* the arity macros have no zero-parameter form; pass 0 */ \
-    X(void,        hudSetHotbarVisible,    (int, visible)) /* explicit off-switch; the hotbar only shows while visible AND any slot is assigned */ \
+    X(void,        hudSetHotbarVisible,    (int, visible)) /* off-switch; the hotbar also needs an assigned slot */ \
     X(void,        hudSetBar,              (const char*, name), (float, value), (float, maxValue), (glm::vec3, color)) /* creates or updates; value clamps to 0..maxValue */ \
     X(void,        hudRemoveBar,           (const char*, name)) \
     X(void,        hudSetCounter,          (const char*, name), (float, value), (int, decimals), (glm::vec3, color)) /* decimals 0 = integer display */ \
     X(void,        hudRemoveCounter,       (const char*, name)) \
     X(void,        hudClear,               (int, unused)) /* removes every slot, bar and counter */ \
-    /* ---- game components (GameUnit/GameStructure/GameProjectile - the shared C++ sim; the DSL is
-       the orders/config tier: read state, re-tune stats, set/clear a unit's walk target) ---- */ \
+    /* ---- game components ---- read state, re-tune stats, set or clear a unit's walk target. */ \
     X(void*,       entityGetGameUnitComponent,(OcEntity*,entity)) \
     X(float,       gameUnitGetHealth,      (void*, gameUnit)) \
     X(void,        gameUnitSetHealth,      (void*, gameUnit), (float, health)) \
@@ -378,7 +304,7 @@ struct OcScriptField
     X(float,       gameProjectileGetAge,   (void*, gameProjectile))
 
 #if defined(SCRIPT_STATIC_BUILD)
-// Cooked build: the engine thunks the inline ctx methods forward to (defined extern "C" in ScriptContext.cpp,
+// Cooked build: the engine thunks the inline ctx methods forward to (defined extern "C" in ScriptContext.cpp).
 extern "C" {
     void thunk_log(const char* message);       // log/logf are outside SCRIPT_CTX_FUNCS (see there); declared by hand
     void thunk_vlogf(const char* fmt, va_list ap);
@@ -417,13 +343,9 @@ typedef struct ScriptContext
 #define SCRIPT_CTX_PTR(ret, name, ...) ret (* const name) (SCRIPT_CTX_PARAMS(__VA_ARGS__));
     SCRIPT_CTX_FUNCS(SCRIPT_CTX_PTR)
 #undef SCRIPT_CTX_PTR
-    // Zero-arg, so it cannot live in the table above (see ScriptCtxMacros.h). APPENDED here, after
-    // the generated pointers, so existing cached DLLs keep their offsets.
-    // Who fired the event being handled: 0 = the server (or a local single-player fire), else the
-    // originating client. Server-stamped from the receiving connection, so it cannot be forged.
+    // Zero-arg, so outside the table. APPENDED: cached DLLs keep their offsets. 0 = server or local; server-stamped, cannot be forged.
     unsigned int (* const networkEventSender)(void);
-    // No member functions: the engine fills this aggregate from EngineScriptContext (Entity:ScriptContext), which
-    // also owns the per-frame update -- that one takes the engine's Camera, which this header cannot name (see OcEntity).
+    // No member functions: EngineScriptContext (Entity) fills this aggregate and owns the per-frame update.
 #endif // SCRIPT_STATIC_BUILD (inline forwarders) vs. the pointer table
 } ScriptContext;
 
@@ -438,26 +360,15 @@ typedef const char*  (*ScriptEventNameFn)(int eventIdx);
 typedef void         (*ScriptOnPhysicsEventFn)(const ScriptContext*, OcEntity* self, OcEntity* other, int begin, int sensor, long long contactId, void* scriptData);
 typedef unsigned int (*ScriptDataSizeFn)(void);
 
-// Optional export: which components the script requires (see //@@require), as an EComponentID bitmask
-// (Code/Entity/Private/EntityDef.ixx -- Script has no visibility into that enum, so this is just a plain
-// uint32 here). The host allocates one 8-byte pointer slot per set bit at the FRONT of ScriptData, in
-// ascending bit order, and fills each straight off getComponent<T>() right after allocating the block, before
-// OnSpawn runs -- so self.physics/audio/force (their emit is "scriptData-><name>", see
-// ScriptBindings::registerComponentType) always read an already-resolved pointer instead of re-fetching the
-// handle on every access. Absent (or 0) means the script requires no components.
+// Optional export: the required components (an EComponentID bitmask, plain uint32 here). One 8-byte pointer slot per set bit
+// sits at the FRONT of ScriptData, in ascending bit order, filled before OnSpawn. Absent or 0 = none.
 typedef unsigned int (*ScriptRequiredComponentsFn)(void);
 
-// Optional export: a hash of ScriptData's LAYOUT (every field's type and name, in order). Size alone can't tell
-// a layout change from a no-op -- "int a; int b;" and "float a; float b;" are the same size, and reinterpreting
-// one as the other silently corrupts every field, OcArray handles included. The host keeps a script's existing
-// data block across a hot-reload only while this value matches; otherwise it drops the block (freeing the
-// arrays those handles owned) and starts from a zeroed one. Absent = treat every reload as a layout change.
+// Optional export: a hash of ScriptData's layout (field types and names, in order). The host keeps the block across a
+// hot-reload only while it matches. Absent = every reload is a layout change.
 typedef unsigned int (*ScriptDataLayoutIdFn)(void);
 
-// Optional export: the script's EXPOSED ScriptData fields (see OcScriptField). Absent, or a count of 0, means
-// the script exposes nothing -- which is every script that never marks a field private/public, so the editor
-// simply has nothing to show. The returned pointer is to static storage in the script and lives as long as the
-// module does; the engine never holds it across a reload.
+// Optional export: the exposed ScriptData fields (OcScriptField). Static storage in the script, valid as long as the module.
 typedef const OcScriptField* (*ScriptDataFieldsFn)(int* outCount);
 
 #ifdef __cplusplus
@@ -465,21 +376,8 @@ typedef const OcScriptField* (*ScriptDataFieldsFn)(int* outCount);
 #endif
 
 // ---- array access helpers ----
-// The typed skin over the type-ERASED array ABI above (void* + elemSize -- one entry point per operation
-// covering every element type, since the table itself is C linkage and APPEND-only). T is the type the ABI
-// actually writes through the void*: `Entity*` for entity elements, `const char*` for strings, the value type
-// otherwise (see ScriptBindings::cppTypeName, which builds the emit templates naming them).
-//
-// They live HERE, not in the transpiler's output, because this header is force-included (/FI) into every
-// script TU -- so generated code carries no preamble, and this is ordinary source instead of emitted strings.
-// Outside the extern "C" block: a template can't have C linkage. Nothing about the ABI changes by adding
-// them, so a cached DLL built against an older header keeps working (it carried its own copy).
-//
-// The parameter is what makes these functions rather than inlinable expressions: `&value` needs an lvalue,
-// and every push/set call site passes an rvalue (`vec3(1,2,3)`, `a + b`, an interned literal). ocArrGet needs
-// one more thing -- storage to write into, in an EXPRESSION position (a `foreach` element initializer) -- and
-// its `T v = T()` is what makes a stale handle or out-of-range index read back as a default: the engine
-// leaves outValue untouched on failure rather than writing garbage.
+// Typed skin over the type-erased array ABI. Force-included into every script TU; outside extern "C" (a template cannot have C linkage).
+// Call sites pass rvalues, so these are functions, not macros. A stale handle or bad index reads back as T().
 #ifdef __cplusplus
 template<class T> T ocArrGet(const ScriptContext* ctx, OcArray h, int i)
 { T v = T(); ctx->arrayGet(h, i, (int)sizeof(T), &v); return v; }
@@ -487,9 +385,7 @@ template<class T> void ocArrSet(const ScriptContext* ctx, OcArray h, int i, cons
 { ctx->arraySet(h, i, (int)sizeof(T), &v); }
 template<class T> void ocArrPush(const ScriptContext* ctx, OcEntity* self, OcArray* h, int kind, const T& v)
 { ctx->arrayPush(self, h, kind, (int)sizeof(T), &v); }
-// POD element access as a typed LOAD/STORE through the element's own address -- no type-erased copy, and the
-// success flag is the pointer itself. ocArrLoad is what an `ifexist ... at <key>` branches on; it leaves `out`
-// untouched on a miss, exactly like arrayGet did.
+// POD element load and store through the element's address. ocArrLoad leaves `out` untouched on a miss.
 template<class T> bool ocArrLoad(const ScriptContext* ctx, OcArray h, int i, T& out)
 {
     if (const void* element = ctx->arrayElem(h, i, (int)sizeof(T))) { out = *static_cast<const T*>(element); return true; }
@@ -500,37 +396,31 @@ template<class T> void ocArrStore(const ScriptContext* ctx, OcArray h, int i, co
     if (void* element = ctx->arrayElem(h, i, (int)sizeof(T))) *static_cast<T*>(element) = v;
 }
 
-// The hoisted-view forms a foreach emits; same defaults-on-failure contract as ocArrGet above.
+// The hoisted-view forms a foreach emits.
 template<class T> T ocArrViewGet(const ScriptContext* ctx, void* view, int i)
 { T v = T(); ctx->arrayViewGet(view, i, (int)sizeof(T), &v); return v; }
 template<class T> void ocArrViewSet(const ScriptContext* ctx, void* view, int i, const T& v)
 { ctx->arrayViewSet(view, i, (int)sizeof(T), &v); }
 
-// One light BY VALUE, for the foreach at-emit over self.light.lights (defaults-on-failure like ocArrGet;
-// ifexist goes through ctx->lightGetAt directly, whose return value is the existence check).
+// One light by value, for the foreach at-emit.
 inline OcLight ocLightAt(const ScriptContext* ctx, void* lightComponent, int i)
 { OcLight v{}; ctx->lightGetAt(lightComponent, i, &v); return v; }
 
 // ---- math helpers ----
-// The `math.*` bindings are otherwise one-to-one glm/std calls emitted inline. These few are here because their
-// formula USES AN ARGUMENT MORE THAN ONCE: substituting the argument's expression twice would evaluate it twice,
-// so `math.remap(rollDice(), ...)` would roll two different numbers. A function parameter evaluates once.
-// Angles are DEGREES throughout the DSL surface, so these are too.
+// Functions, not macros: each uses an argument more than once, and a function parameter evaluates once. Angles are DEGREES.
 inline float ocInverseLerp(float a, float b, float v) { return (b == a) ? 0.0f : (v - a) / (b - a); }
 inline float ocRemap(float v, float inMin, float inMax, float outMin, float outMax)
 { return outMin + ocInverseLerp(inMin, inMax, v) * (outMax - outMin); }
 inline float ocMoveTowards(float current, float target, float maxDelta)
 { const float d = target - current; return (d * d <= maxDelta * maxDelta) ? target : current + (d < 0.0f ? -maxDelta : maxDelta); }
-// The signed difference from `a` to `b`, always in [-180, 180] -- the short way around.
+// The signed difference from a to b, in [-180, 180].
 inline float ocDeltaAngle(float a, float b)
 { float d = std::fmod(b - a, 360.0f); if (d > 180.0f) d -= 360.0f; if (d < -180.0f) d += 360.0f; return d; }
 inline float ocWrapAngle(float deg) { return ocDeltaAngle(0.0f, deg); }
 inline float ocLerpAngle(float a, float b, float t) { return a + ocDeltaAngle(a, b) * t; }
 inline float ocMoveTowardsAngle(float current, float target, float maxDelta)
 { return current + ocMoveTowards(0.0f, ocDeltaAngle(current, target), maxDelta); }
-// Uniform on the unit sphere (z picked uniformly, then the ring around it -- equal-area, unlike normalizing
-// three uniform components). Built on randomFloat rather than being its own ABI row: the engine owns the one
-// generator, and this is pure arithmetic on top of it.
+// Uniform on the unit sphere (equal-area). Built on randomFloat: the engine owns the one generator.
 inline glm::vec3 ocRandomUnitVector(const ScriptContext* ctx)
 {
     const float z = ctx->randomFloat(-1.0f, 1.0f);
@@ -566,7 +456,7 @@ void ocRegisterScriptEntry(const char* scriptPath, int kind, void* fn);
 #endif
 #endif
 
-// Entry-point linkage. DLL build
+// Entry-point linkage.
 #if defined(SCRIPT_STATIC_BUILD)
 #define SCRIPT_EXPORT
 #else

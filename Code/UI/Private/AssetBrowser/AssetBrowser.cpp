@@ -67,7 +67,7 @@ static bool isObjectContainer(const oc::string& ext)
 
 static bool isScriptFile(const oc::string& ext)
 {
-	return ext == ".dsl"; // the one authorable script format -- .scr (the removed node editor's) reads as plain text now
+	return ext == ".dsl";
 }
 
 static bool isAnimationFile(const oc::string& ext)
@@ -77,12 +77,9 @@ static bool isAnimationFile(const oc::string& ext)
 
 static bool isTextFile(const oc::string& ext)
 {
-	// .scr: the removed node editor's format -- kept viewable as the generated C++ it is, no longer a script.
 	return ext == ".txt" || ext == ".scr";
 }
 
-// NOTE: isDirectory + ext come from the cached listing - these used to call
-// std::filesystem::is_directory() PER ITEM PER FRAME (a syscall each).
 static const char* fileIcon(bool isDirectory, const oc::string& ext)
 {
 	if (isDirectory) return "[Dir]";
@@ -99,31 +96,29 @@ static const char* fileIcon(bool isDirectory, const oc::string& ext)
 
 static ImVec4 fileColor(bool isDirectory, const oc::string& ext)
 {
-	if (isDirectory) return ImVec4(1.0f, 0.85f, 0.4f, 1.0f);   // yellow
-	if (isImageFile(ext))                   return ImVec4(0.4f, 0.8f,  1.0f, 1.0f);   // cyan
-	if (isMeshFile(ext))                    return ImVec4(0.6f, 1.0f,  0.6f, 1.0f);   // green
-	if (isShaderFile(ext))                  return ImVec4(1.0f, 0.6f,  0.3f, 1.0f);   // orange
-	if (isPrefabFile(ext))                  return ImVec4(0.9f, 0.5f,  1.0f, 1.0f);   // purple
-	if (isObjectContainer(ext))             return ImVec4(0.5f, 1.0f,  0.9f, 1.0f);   // light teal
-	if (isScriptFile(ext))                  return ImVec4(0.5f, 1.0f,  0.6f, 1.0f);   // script green
-	if (isAnimationFile(ext))               return ImVec4(1.0f, 0.7f,  0.45f, 1.0f);  // animation salmon
-	if (isTextFile(ext))                    return ImVec4(0.75f, 0.75f, 0.75f, 1.0f); // light grey
-	return ImVec4(0.85f, 0.85f, 0.85f, 1.0f);                                         // grey
+	if (isDirectory) return ImVec4(1.0f, 0.85f, 0.4f, 1.0f);
+	if (isImageFile(ext))                   return ImVec4(0.4f, 0.8f,  1.0f, 1.0f);
+	if (isMeshFile(ext))                    return ImVec4(0.6f, 1.0f,  0.6f, 1.0f);
+	if (isShaderFile(ext))                  return ImVec4(1.0f, 0.6f,  0.3f, 1.0f);
+	if (isPrefabFile(ext))                  return ImVec4(0.9f, 0.5f,  1.0f, 1.0f);
+	if (isObjectContainer(ext))             return ImVec4(0.5f, 1.0f,  0.9f, 1.0f);
+	if (isScriptFile(ext))                  return ImVec4(0.5f, 1.0f,  0.6f, 1.0f);
+	if (isAnimationFile(ext))               return ImVec4(1.0f, 0.7f,  0.45f, 1.0f);
+	if (isTextFile(ext))                    return ImVec4(0.75f, 0.75f, 0.75f, 1.0f);
+	return ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
 }
 
 static void assetDragSource(const oc::string& p, bool isDirectory, const oc::string& ext)
 {
 	if (isDirectory)
-		return; // dragging a folder isn't meaningful to any current drop target
+		return;
 
 	const bool spawnable = ext == ".pre";
 	const bool script = isScriptFile(ext);
 	if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
 	{
 		const oc::string path = p;
-		// Every file is draggable: spawnable/script (.scr or .dsl) keep their dedicated payload (viewport
-		// spawn / script assign), anything else falls back to TEXT_FILE so it can be dropped onto the Script
-		// Editor and viewed/edited as plain text.
+		// Spawnable and script files keep their own payload; any other file drags as TEXT_FILE.
 		const char* payloadTag = spawnable ? "ASSET_FILE" : script ? "SCRIPT_FILE" : "TEXT_FILE";
 		ImGui::SetDragDropPayload(payloadTag, path.c_str(), path.size() + 1);
 		ImGui::Text(spawnable ? "Spawn %s" : script ? "Assign %s" : "View %s as text", FileSystem::filename(p).c_str());
@@ -161,7 +156,6 @@ bool AssetBrowser::isWithinRoot(const oc::string& path) const
 	if (canonical.empty())
 		return false;
 	const oc::string rel = FileSystem::relativePath(canonical, m_rootPath, /*allowMainThread*/ true);
-	// anything starting with ".." escapes the root upward
 	return !rel.empty() && !oc::startsWith(rel, "..");
 }
 
@@ -170,8 +164,7 @@ void AssetBrowser::scanDirectory(const oc::string& dir, DirListing& out)
 	ProfileScope scope("Asset dir scan", EProfileCategory::File);
 	out.entries.clear();
 	out.hasSubDirs = false;
-	// The rescan poll runs on the prepare JOB; the first scan of a folder happens inline on the
-	// main thread (there is nothing to draw otherwise), so the listing itself is allowed either way.
+	// The first scan of a folder runs inline on main; the rescan poll runs on the prepare job.
 	oc::vector<FileSystem::DirEntry> listed;
 	FileSystem::listDirectory(dir, listed, /*allowMainThread*/ true);
 	out.entries.reserve(listed.size());
@@ -196,22 +189,20 @@ AssetBrowser::DirListing& AssetBrowser::listing(const oc::string& dir)
 {
 	DirListing& cached = m_dirCache[dir];
 	if (cached.lastScanSec < 0.0)
-		scanDirectory(dir, cached); // never seen: scan inline, there is nothing to draw otherwise
-	cached.touchedFrame = m_frame;  // prepare() only refreshes what a render actually reads
+		scanDirectory(dir, cached);
+	cached.touchedFrame = m_frame;
 	return cached;
 }
 
 void AssetBrowser::invalidateListings()
 {
 	for (auto& [path, cached] : m_dirCache)
-		cached.lastScanSec = -1.0; // next listing() call re-scans (the user just changed something)
+		cached.lastScanSec = -1.0; // next listing() call re-scans
 }
 
 void AssetBrowser::prepare()
 {
-	// Periodic refresh of the listings the panel actually drew, on a job. Files also appear from
-	// OUTSIDE the browser (prefab saves, compiled scripts, cooked assets), so a poll is the only
-	// way to notice - but only while the panel is being used.
+	// Periodic refresh of the listings drawn while the panel is in use, on the prepare job.
 	if (!m_active)
 		return;
 	ProfileScope scope("Asset browser prepare", EProfileCategory::UI);
@@ -224,7 +215,6 @@ void AssetBrowser::prepare()
 void AssetBrowser::render()
 {
 	++m_frame;
-	// Focused OR hovered counts as "in use" - the rescan poll (prepare) runs only then.
 	m_active = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
 		|| ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
 	{
@@ -279,12 +269,12 @@ void AssetBrowser::render()
 
 void AssetBrowser::queueSavePrefab(Entity* root, const oc::string& path)
 {
-	invalidateListings(); // the app writes the .pre this frame - show it on the next draw
+	invalidateListings();
 	std::error_code ec;
 	const oc::string rel = FileSystem::relativePath(path, oc::string(), /*allowMainThread*/ true);
 	const oc::string savePath = (ec || rel.empty()) ? path : rel;
 	m_changes.push_back({ EntityChange::SavePrefab{ EntityPtr(root), savePath } });
-	m_selectedPath = path; // absolute, to match the directory listing for highlight
+	m_selectedPath = path;
 }
 
 void AssetBrowser::acceptPrefabDrop()
@@ -301,7 +291,7 @@ void AssetBrowser::acceptPrefabDrop()
 		std::error_code ec;
 		if (prefabWouldCycle(entity, name))
 		{
-			m_pendingSavePath = out; // for the message filename
+			m_pendingSavePath = out;
 			m_openCyclePopup = true;
 		}
 		else if (FileSystem::exists(out, /*allowMainThread*/ true))
@@ -398,8 +388,7 @@ void AssetBrowser::renderToolbar()
 			navigateTo(m_rootPath);
 		ImGui::PopID();
 
-		// LEXICAL, not relativePath(): this runs every frame and std::filesystem::relative resolves
-		// both sides through weakly_canonical (real syscalls). Both paths are already canonical.
+		// LEXICAL, not relativePath(): this runs every frame, and relativePath canonicalizes (syscalls).
 		const oc::string rel = FileSystem::lexicallyRelative(m_currentPath, m_rootPath);
 		oc::string accumulated = m_rootPath;
 		if (!rel.empty() && rel != ".")
@@ -450,11 +439,8 @@ void AssetBrowser::renderToolbar()
 
 void AssetBrowser::renderDirectoryTree(const oc::string& dir)
 {
-	// NO is_directory() probe here: it ran per node PER FRAME (a stat syscall each). The caller only
-	// ever recurses into entries the cached listing already marked as directories, and a folder that
-	// disappeared simply lists empty (drawn as a leaf) until the next rescan notices.
 	const bool isCurrent = (dir == m_currentPath);
-	DirListing& dirListing = listing(dir); // cached - no per-frame enumeration
+	DirListing& dirListing = listing(dir);
 	const bool hasSubDirs = dirListing.hasSubDirs;
 
 	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow
@@ -477,9 +463,7 @@ void AssetBrowser::renderDirectoryTree(const oc::string& dir)
 
 	if (open)
 	{
-		// The listing is sorted directories-first by name, so this is the same order as before.
-		// Copy the paths: the recursion inserts into m_dirCache, and while unordered_map keeps
-		// references stable, the vector inside THIS listing must not be read across those inserts.
+		// Copy the paths: the recursion inserts into m_dirCache, so this listing must not be read across those inserts.
 		oc::vector<oc::string> subDirs;
 		for (const DirEntryInfo& entry : dirListing.entries)
 			if (entry.isDirectory)
@@ -496,7 +480,7 @@ void AssetBrowser::renderContentGrid()
 	const float cellSize    = m_iconSize + 20.0f;
 	const float panelWidth  = ImGui::GetContentRegionAvail().x;
 	const int   columnCount = oc::max(1, static_cast<int>(panelWidth / cellSize));
-	DirListing& dirListing = listing(m_currentPath); // cached + pre-sorted
+	DirListing& dirListing = listing(m_currentPath);
 
 	if (ImGui::BeginTable("##ab_grid", columnCount, ImGuiTableFlags_None))
 	{
@@ -518,7 +502,7 @@ void AssetBrowser::renderContentGrid()
 
 			ImGui::PushStyleColor(ImGuiCol_Text, fileColor(entry.isDirectory, entry.extension));
 			const bool clicked = ImGui::Button(fileIcon(entry.isDirectory, entry.extension), ImVec2(m_iconSize, m_iconSize));
-			ImGui::PopStyleColor(2); // Text + Button
+			ImGui::PopStyleColor(2);
 
 			assetDragSource(p, entry.isDirectory, entry.extension);
 
@@ -542,7 +526,7 @@ void AssetBrowser::renderContentGrid()
 			renderContextMenu(p);
 
 			const float labelWidth = cellSize - 4.0f;
-			if (entry.displayWidth != labelWidth) // re-fit only when the icon size changed
+			if (entry.displayWidth != labelWidth)
 			{
 				entry.display = truncateLabel(name, labelWidth);
 				entry.displayWidth = labelWidth;
@@ -567,7 +551,7 @@ void AssetBrowser::renderContentGrid()
 void AssetBrowser::renderContentList()
 {
 	ProfileScope scope("AB list", EProfileCategory::UI);
-	DirListing& dirListing = listing(m_currentPath); // cached + pre-sorted, sizes included
+	DirListing& dirListing = listing(m_currentPath);
 
 	const ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV
 		| ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
@@ -625,7 +609,7 @@ void AssetBrowser::renderContentList()
 				ImGui::TextDisabled("%s", entry.extension.c_str());
 
 			ImGui::TableSetColumnIndex(2);
-			if (!entry.isDirectory) // size cached at scan time (was a syscall per row, per frame)
+			if (!entry.isDirectory)
 			{
 				const uint64 bytes = entry.size;
 				if (bytes < 1024)
@@ -650,8 +634,7 @@ void AssetBrowser::renderContentList()
 
 void AssetBrowser::renderContextMenu(const oc::string& p)
 {
-	// (no ProfileScope: this runs PER ITEM - hundreds of records per frame would flood the ring.
-	// The early-out below means an unopened popup costs one ImGui call.)
+	// No ProfileScope: this runs per item.
 	if (!ImGui::BeginPopupContextItem("##ab_ctx"))
 		return;
 
@@ -735,8 +718,7 @@ void AssetBrowser::navigateTo(const oc::string& path)
 		m_currentPath  = FileSystem::canonicalPath(path, /*allowMainThread*/ true);
 		m_selectedPath.clear();
 		m_searchBuf[0] = '\0';
-		// Entering a folder is the one moment a stale listing would be most visible: re-scan it
-		// on the spot (one directory, on a click - not per frame).
+		// Re-scan the entered folder on the spot (one directory, on a click).
 		scanDirectory(m_currentPath, m_dirCache[m_currentPath]);
 	}
 }
@@ -762,14 +744,12 @@ void AssetBrowser::renderNewAssetContextMenu()
 		return;
 	if (ImGui::MenuItem("New Script"))
 	{
-		// A .dsl, not a .scr -- the node system is deprecated for new scripts. The file written is the SMALLEST
-		// loadable document (an empty version-1 block); it opens in the Script Editor immediately through the
-		// same request a double-click raises, and that editor's own Save writes the full form from then on.
+		// The smallest loadable .dsl. It opens in the Script Editor at once; that editor's Save writes the full form.
 		const oc::string path = makeUniqueAssetPath("NewScript", ".dsl");
 		if (FileSystem::writeFileStr(path, "//@@dsl 1\n//@@end\n"))
 		{
 			m_scriptOpenRequest = path;
-			invalidateListings(); // the new file must show up now, not at the next poll
+			invalidateListings();
 		}
 	}
 	if (ImGui::MenuItem("New Text File"))

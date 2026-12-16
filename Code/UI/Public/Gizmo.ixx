@@ -12,19 +12,14 @@ export enum class EGizmoMode : uint8
     Scale,
 };
 
-// The transform gizmo as the UI consumes it. The implementation (Input's GizmoController) needs mouse
-// listeners and viewport focus, and Input sits BELOW UI in the dependency order, so UI owns the gizmo
-// through this interface rather than naming the concrete type -- the same split Core.VrSession uses
-// between RendererVK's OpenXRSession and Input's VrInput. The app constructs one and hands it over
-// with UI::setGizmo; everything after that is driven from the UI.
+// The transform gizmo as UI consumes it. Implemented by Input's GizmoController (Input sits below UI).
 export class IGizmo
 {
 public:
 
     virtual ~IGizmo() = default;
 
-    // Follows `selected`, keeping a constant apparent screen size within `viewport`. Called inside the widget pass: it
-    // draws itself with ImGui.
+    // Follows `selected` at a constant apparent screen size within `viewport`. Called in the widget pass; draws with ImGui.
     virtual void update(const Camera& camera, const Rect& viewport, Entity* selected, double deltaSec) = 0;
 
     virtual void setMode(EGizmoMode mode) = 0;

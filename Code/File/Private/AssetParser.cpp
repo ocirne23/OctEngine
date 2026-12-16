@@ -39,7 +39,7 @@ static oc::vector<oc::string> tokenizeLine(oc::string_view line)
             while (i < n && line[i] != '"')
                 tok.push_back(line[i++]);
             if (i < n)
-                ++i; // closing quote
+                ++i;
             tokens.push_back(oc::move(tok));
         }
         else
@@ -58,8 +58,7 @@ static oc::vector<oc::string> tokenizeLine(oc::string_view line)
     return tokens;
 }
 
-// Namespace scope, not a function-local static: /Zc:threadSafeInit- leaves those unguarded, and assets parse on jobs (the tree
-// species load).
+// Namespace scope: /Zc:threadSafeInit- leaves function-local statics unguarded, and assets parse on jobs.
 static const oc::string s_emptyValue;
 
 OC_FWD_ATTACH_BEGIN
@@ -190,7 +189,6 @@ bool parseAssetText(oc::string_view text, AssetNode& outRoot, oc::string& outErr
         const oc::string_view line = text.substr(pos, end - pos);
         pos = end + 1;
 
-        // Measure indentation and locate the first meaningful character.
         int indent = 0;
         size_t firstNonWs = 0;
         while (firstNonWs < line.size() && (line[firstNonWs] == ' ' || line[firstNonWs] == '\t'))
@@ -200,10 +198,10 @@ bool parseAssetText(oc::string_view text, AssetNode& outRoot, oc::string& outErr
         }
 
         if (firstNonWs >= line.size() || line[firstNonWs] == '\r')
-            continue; // blank line
+            continue;
         if (line[firstNonWs] == '#' ||
             (line[firstNonWs] == '/' && firstNonWs + 1 < line.size() && line[firstNonWs + 1] == '/'))
-            continue; // comment
+            continue;
 
         oc::vector<oc::string> tokens = tokenizeLine(line);
         if (tokens.empty())
@@ -236,9 +234,7 @@ bool parseAssetText(oc::string_view text, AssetNode& outRoot, oc::string& outErr
 
 bool loadAssetFile(const oc::string& path, AssetNode& outRoot, oc::string& outError)
 {
-    // Asset TEXT loads (.pre/.oc/.anm/.apl) are main-thread by design: World::buildTemplate reads a
-    // prefab the first time it is spawned and caches the template, so this is a warm-up cost, not a
-    // per-frame one. Marked explicitly rather than silently tripping the FileSystem main-thread assert.
+    // Main thread by design: a prefab is read once, when its template is first built (warm-up, not per frame).
     const oc::string content = FileSystem::readFileStr(path, /*allowMainThread*/ true);
     if (content.empty())
     {

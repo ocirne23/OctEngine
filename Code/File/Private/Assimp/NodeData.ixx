@@ -35,7 +35,6 @@ public:
 
     uint32 getNumChildrenRecursive() const override;
 
-    //oc::unique_ptr<INodeData> findChild(oc::initializer_list<const char*> hierarchy) const override;
     oc::vector<oc::string> getChildrenNames() const override;
 
 private:

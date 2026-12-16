@@ -8,7 +8,7 @@ of rocks and dead wood (the rock shell), and the snow's real volume on roofs, wa
 
 **Code:** `Assets/Shaders/Terrain/snow.inc.glsl` (`SNOW_OBJECTS`, `snowApply`, `snowRockShell`),
 `Assets/Shaders/Terrain/instanced_indirect_rock.vs.glsl` / `.fs.glsl`, `Assets/Shaders/Trees/tree_leaf_sun.inc.glsl`,
-`SnowCapPipeline` (`Private/Pipeline/SnowCapPipeline.ixx/.cpp`), `Assets/Shaders/Terrain/snow_cap_prepare.cs.glsl`,
+`SnowCapPipeline` (`Code/RendererVK/Private/Pipeline/SnowCapPipeline.ixx`, `Code/RendererVK/Private/Pipeline/SnowCapPipeline.cpp`), `Assets/Shaders/Terrain/snow_cap_prepare.cs.glsl`,
 `snow_cap.vs.glsl` / `snow_cap.fs.glsl`. Tweaks "Weather/Snow": "Objects", "Leaf snow", "Voxel crown snow depth", "Rock shell *",
 "Cap*".
 

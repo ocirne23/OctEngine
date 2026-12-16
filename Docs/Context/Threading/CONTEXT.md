@@ -3,9 +3,9 @@
 The fiber job system: how to submit and wait for jobs, `parallelFor`, post-update jobs, the rules job code must follow
 (`thread_local`, `EJobFlag_ForeignWait`), worker sizing, `JobMutex` / `JobEvent` / `PerWorker`, and the window thread as a helper.
 
-**Code:** [JobSystem.ixx](../../../Code/Threading/Public/JobSystem.ixx) (`Globals::jobSystem`),
-[JobTypes.ixx](../../../Code/Threading/Public/JobTypes.ixx), [JobSync.ixx](../../../Code/Threading/Public/JobSync.ixx),
-[JobSystem.cpp](../../../Code/Threading/Private/JobSystem.cpp).
+**Code:** `Code/Threading/Public/JobSystem.ixx` (`Globals::jobSystem`),
+`Code/Threading/Public/JobTypes.ixx`, `Code/Threading/Public/JobSync.ixx`,
+`Code/Threading/Private/JobSystem.cpp`.
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
@@ -15,11 +15,12 @@ The fiber job system: how to submit and wait for jobs, `parallelFor`, post-updat
 |---|---|
 | Write a job, a `parallelFor`, a post-update job; a wait; scratch memory in a job; a lock or an event between jobs; the number of workers | this file |
 | Place a pre-emption point in a long job; change the queues, stealing, idle / wake, `JobGraph`, `JobCost`, `JobCounter`; the stress harness | [Scheduling.md](Scheduling.md) |
+| Use a `thread_local` or a `PerWorker::local()` in job code; a function-local `static` that jobs can reach | [JobLocals.md](JobLocals.md) |
 | The order of the kicks and joins in the frame | [App's CONTEXT.md](../App/CONTEXT.md) (the frame loop) |
 
 ## The one fact: jobs run on fibers
 
-Fiber-based work-stealing job scheduler. Links Core and Settings (the stress tweaks only, in `Stress.cpp`): no
+Fiber-based work-stealing job scheduler. Links Core and Settings (the stress tweaks only, in `Code/Threading/Private/Stress.cpp`): no
 Threading interface imports Settings, so a settings default change does not rebuild every importer of Threading.
 
 **Jobs run ON Win32 fibers.** A `wait()` inside a job PARKS the fiber and frees the worker thread;
@@ -28,7 +29,7 @@ the fiber resumes later on **whichever worker picks it up**, which may be a diff
 > Everything else in this file follows from that one fact. It is also why the whole build is `/GT`:
 > **never cache a `thread_local` address — `PerWorker::local()` included — across a wait.**
 >
-> **`ThreadLocalScope` is the runtime tripwire for that rule** ([JobSync.ixx](../../../Code/Threading/Public/JobSync.ixx),
+> **`ThreadLocalScope` is the runtime tripwire for that rule** (`Code/Threading/Public/JobSync.ixx`,
 > debug only): declare one where thread-local state is taken and keep it alive while the state is
 > used. While one is alive on a thread, a fiber park (`fiberWait`, a `JobMutex` park, a yield at a
 > pre-emption point) or an inline job on that thread (`helpWait`, `tryRunOneJob`, `tryRunOneHighJob`,
@@ -49,13 +50,13 @@ a State partition declares every class it friends before the friend line). Multi
 
 | File | Holds |
 |---|---|
-| `Public/ThreadingModule.ixx` | The primary interface: exports `:JobTypes`, `:JobSystem`, `:JobSync` only. |
-| `Public/JobTypes.ixx` / `Private/JobTypesState.ixx` | `JobProfile`, `EJobPriority`, `EJobFlag_ForeignWait`, `EPostUpdateBatch`, `JobCounter`, `JobCost`, `JobSystemDesc`, `JobSystemStats`; the state: `FiberWaitNode`, `JobCounterState`, `JobCostState`. |
-| `Public/JobSystem.ixx` / `Private/JobSystemState.ixx` | `JobSystem` + `Globals::jobSystem`; the state: `Fiber`, `WorkerContext`, every member and helper (`buildJob`, `parallelForImpl`, the waits, the JobMutex slow paths, `tryRunOneJob`, `signalCounter`, `getWorkerIndex`, ...). |
-| `Public/JobSync.ixx` / `Private/JobSyncState.ixx` | `JobMutex`, `JobEvent`, `PerWorker<T>`, `ThreadLocalScope`. |
-| `Private/Job.ixx` | The job record: `Job`, `JobFunc`, `setJobCallable`, `EJobFlag_Pooled`. |
-| `Private/MPMCQueue.ixx`, `FreeStack.ixx`, `StealDeque.ixx` | The scheduler's queues (not exported). |
-| `Private/JobGraph.ixx` | `JobGraph`, `JobGraphBuilder`, `JobId`, `JobResource` (not exported: only the stress harness uses them). |
+| `Code/Threading/Public/ThreadingModule.ixx` | The primary interface: exports `:JobTypes`, `:JobSystem`, `:JobSync` only. |
+| `Code/Threading/Public/JobTypes.ixx` / `Code/Threading/Private/JobTypesState.ixx` | `JobProfile`, `EJobPriority`, `EJobFlag_ForeignWait`, `EPostUpdateBatch`, `JobCounter`, `JobCost`, `JobSystemDesc`, `JobSystemStats`; the state: `FiberWaitNode`, `JobCounterState`, `JobCostState`. |
+| `Code/Threading/Public/JobSystem.ixx` / `Code/Threading/Private/JobSystemState.ixx` | `JobSystem` + `Globals::jobSystem`; the state: `Fiber`, `WorkerContext`, every member and helper (`buildJob`, `parallelForImpl`, the waits, the JobMutex slow paths, `tryRunOneJob`, `signalCounter`, `getWorkerIndex`, ...). |
+| `Code/Threading/Public/JobSync.ixx` / `Code/Threading/Private/JobSyncState.ixx` | `JobMutex`, `JobEvent`, `PerWorker<T>`, `ThreadLocalScope`. |
+| `Code/Threading/Private/Job.ixx` | The job record: `Job`, `JobFunc`, `setJobCallable`, `EJobFlag_Pooled`. |
+| `Code/Threading/Private/MPMCQueue.ixx`, `Code/Threading/Private/FreeStack.ixx`, `Code/Threading/Private/StealDeque.ixx` | The scheduler's queues (not exported). |
+| `Code/Threading/Private/JobGraph.ixx` | `JobGraph`, `JobGraphBuilder`, `JobId`, `JobResource` (not exported: only the stress harness uses them). |
 
 **Every submit goes through `buildJob`** (State): it allocates the pooled job, fills it and attaches the counter, or - pool
 exhausted - runs the callable on the spot and returns nullptr. `submit`, `submitDelayed`, `submitPostUpdate` and the
@@ -70,7 +71,7 @@ contexts of their own — main helps inside `wait()`, the window thread runs Hig
 pumps — so *workers + main + window* exactly covers the machine.
 
 **Which core count `cores` means flips with machine size**, at `c_logicalWorkerCoreMax` = 16
-**physical** cores ([JobSystem.cpp](../../../Code/Threading/Private/JobSystem.cpp)):
+**physical** cores (`Code/Threading/Private/JobSystem.cpp`):
 
 | Physical cores | `cores` | Why |
 |---|---|---|
@@ -132,7 +133,7 @@ job's own name.
 For `parallelFor` the scope covers **each participant's WHOLE run, not each chunk**. The caller's
 span starts BEFORE it submits the helpers, so the fan-out has no unscoped head; the join that
 follows carries `wait()`'s own scope (named after the job, `Wait` category) as a sibling
-(`parallelForImpl`, [JobSystemState.ixx](../../../Code/Threading/Private/JobSystemState.ixx)).
+(`parallelForImpl`, `Code/Threading/Private/JobSystemState.ixx`).
 
 ### Callables store inline
 
@@ -188,8 +189,8 @@ it on the same non-fiber stack, wedging the thread: the suspended job can only f
 above it return, and the frame above is waiting on it. Example: the window thread runs a UI prepare
 job, its parallelFor wait helps into `UI::updateJob`, whose first act waits on the prepare counter.
 
-Flagged: the UI widget pass ([UI.cpp](../../../Code/UI/Private/UI.cpp), waits on the prepare
-counter) and the renderer's begin-frame job ([Renderer.cpp](../../../Code/RendererVK/Private/Renderer.cpp),
+Flagged: the UI widget pass (`Code/UI/Private/UI.cpp`, waits on the prepare
+counter) and the renderer's begin-frame job (`Code/RendererVK/Private/Renderer.cpp`,
 waits on the GPU-collect counter).
 
 ---
@@ -222,8 +223,8 @@ the present window"*, not *"before present"*. A Sim job additionally overlaps th
 input, UI prepare and controls, so it must not read what THOSE mutate (nothing entity-side does).
 What IS guaranteed is completion before its join point.
 
-Users: the UI widget pass ([UI.cpp](../../../Code/UI/Private/UI.cpp)) on Frame; Nav's field steps
-([Nav/System.cpp](../../../Code/Nav/Private/System.cpp)), the game's nav feed and ambient wander on
+Users: the UI widget pass (`Code/UI/Private/UI.cpp`) on Frame; Nav's field steps
+(`Code/Nav/Private/System.cpp`), the game's nav feed and ambient wander on
 Sim. The wait scope of a join is named after the batch's last-queued job (the counter's `m_label`).
 
 **Mechanics.** The kick **snapshots the queue first**, then adds the whole batch to a persistent
@@ -244,7 +245,7 @@ one run. A full queue runs the job inline, out of phase.
 | `PerWorker<T>` | One cacheline-aligned `T` per **context**. `local()` / `at(i)` / `forEach`. Each slot is single-writer within a parallel phase; a downstream serial node drains them with `forEach`. **Re-read `local()` after any wait**, and pin a held `local()` reference with a `ThreadLocalScope`. Pure scratch that is never drained needs no PerWorker: a pinned `thread_local` does the same (the Nav seed-path A*). **Prefer OWNER-SLICED staging over PerWorker for a parallelFor's merge output**: `JobSystem::numChunks(count, grain)` slots indexed by `(chunkBegin - begin) / grain` — memory scales with the work, not the context count, and a wait inside the body cannot mix slots (the Force merge passes). |
 
 Both `JobMutex` and `JobEvent` are used by `Procedural`'s V3 generator — see
-[GeneratorV3.cpp](../../../Code/Procedural/Private/Diffusion/GeneratorV3.cpp).
+`Code/Procedural/Private/Diffusion/GeneratorV3.cpp`.
 
 ---
 
@@ -261,7 +262,7 @@ reserved context and runs jobs there.
 | `wakeExternalHelper()` | The window's pump request wires this, so a pump request always outranks the nap. |
 
 App registers the helper on the window thread and wires the other three through `window.setIdleWork(...)`
-([main.cpp](../../../Code/App/main.cpp)).
+(`Code/App/main.cpp`).
 
 **High ONLY, deliberately.** Normal and Low carry the multi-second jobs — V3 terrain tiles, nav
 builds, the UI widget pass — and one of those would stall the next frame's event pump behind it. High

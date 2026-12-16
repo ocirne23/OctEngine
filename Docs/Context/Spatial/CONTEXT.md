@@ -21,14 +21,14 @@ of the entity parent/child hierarchy**. Links Threading (and Settings, for its t
 The same split as RendererVK's ("The public API split" in [RendererVK SourceLayout](../RendererVK/SourceLayout.md)) and Entity's
 ([Entity CONTEXT](../Entity/CONTEXT.md), which
 adds the MSVC rules it follows: each state's `self()` is a member template in the state partition, no state member defined in
-another partition). The primary interface `Public/SpatialModule.ixx` exports `:SpatialTypes`, `:SpatialIndex` and `:Occlusion` only.
+another partition). The primary interface `Code/Spatial/Public/SpatialModule.ixx` exports `:SpatialTypes`, `:SpatialIndex` and `:Occlusion` only.
 
 | API (`Public/`) | State / internals (`Private/`) | Friends of the state |
 |---|---|---|
-| `SpatialTypes.ixx`: `SpatialHandle`, `SpatialEntry`, the layers + `SpatialTerrainTag_Ocean`, `ESpatialPass` + `SpatialPassBit_*`, `rebaseFrustum`, `SpatialIndexDesc`; re-exports `Settings.Spatial` | `Types.ixx`: `SpatialStamp`, `IOcclusionTester`, `inflateFrustum` (and it re-exports `:SpatialTypes` to every internal partition) | |
-| `SpatialIndex.ixx` | `SpatialIndexState.ixx`: storage, commit, traversals, the cull job (`update`), `markVisibleSet` / `markVisibleSphere`, `unregisterEntry`, the hand-over buffers | SpatialEntry, SpatialStressTest |
-| `Occlusion.ixx`: `OccluderData`, `SpatialOccluder`, `OcclusionBuffer` | `OcclusionState.ixx`: the raster, `render`, `removeOccluder`, the `IOcclusionTester` answer | SpatialOccluder, SpatialIndexState (the cull job) |
-| | `Morton.ixx`, `CellMap.ixx`, `RecordPool.ixx`, `BlockStore.ixx`, `Stress.ixx` | |
+| `Code/Spatial/Public/SpatialTypes.ixx`: `SpatialHandle`, `SpatialEntry`, the layers + `SpatialTerrainTag_Ocean`, `ESpatialPass` + `SpatialPassBit_*`, `rebaseFrustum`, `SpatialIndexDesc`; re-exports `Settings.Spatial` | `Code/Spatial/Private/Types.ixx`: `SpatialStamp`, `IOcclusionTester`, `inflateFrustum` (and it re-exports `:SpatialTypes` to every internal partition) | |
+| `Code/Spatial/Public/SpatialIndex.ixx` | `Code/Spatial/Private/SpatialIndexState.ixx`: storage, commit, traversals, the cull job (`update`), `markVisibleSet` / `markVisibleSphere`, `unregisterEntry`, the hand-over buffers | SpatialEntry, SpatialStressTest |
+| `Code/Spatial/Public/Occlusion.ixx`: `OccluderData`, `SpatialOccluder`, `OcclusionBuffer` | `Code/Spatial/Private/OcclusionState.ixx`: the raster, `render`, `removeOccluder`, the `IOcclusionTester` answer | SpatialOccluder, SpatialIndexState (the cull job) |
+| | `Code/Spatial/Private/Morton.ixx`, `Code/Spatial/Private/CellMap.ixx`, `Code/Spatial/Private/RecordPool.ixx`, `Code/Spatial/Private/BlockStore.ixx`, `Code/Spatial/Private/Stress.ixx` | |
 
 A nested state type the API needs is re-published with a type ALIAS (`using ECollect = SpatialIndexState::ECollect;`), not a
 using-declaration: MSVC keeps the base's protected access on a nested enum named through a using-declaration.
@@ -36,7 +36,7 @@ using-declaration: MSVC keeps the base's protected access on a nested enum named
 ## The one call the App makes
 
 `SpatialIndex::update(camera, frustum, viewProjRelCamera, sunDirection)`
-(`SpatialIndexState::update` in [Query.cpp](../../../Code/Spatial/Private/Query.cpp)) is the whole per-frame spatial step, and it
+(`SpatialIndexState::update` in `Code/Spatial/Private/Query.cpp`) is the whole per-frame spatial step, and it
 runs **as the High job "Spatial cull"**:
 
 ```cpp
@@ -61,9 +61,9 @@ The SIM LOD tier stamps are NOT made here — see ["SIM LOD hooks"](Visibility.m
 
 ### The kick/join window
 
-main.cpp kicks right BEFORE `physics.update`, next to the renderer's "Begin frame" job, and joins
+`Code/App/main.cpp` kicks right BEFORE `physics.update`, next to the renderer's "Begin frame" job, and joins
 after the physics step, `audio.update`, `navSystem.update` and the begin-frame join
-([main.cpp](../../../Code/App/main.cpp)).
+(`Code/App/main.cpp`).
 
 > **The index must stay QUIESCENT between kick and join. NOTHING added there may touch it** — no
 > registers, commits, queries or traversals.
@@ -77,8 +77,8 @@ relinks cells.
 exists yet. Stamps stay a frame stale (the spawn guard keeps fresh entries visible) and the commit's
 pending ops wait one frame.
 
-**Headless** has no cull job, so main.cpp calls `commitFrame()` directly
-(the `else` of the join in [main.cpp](../../../Code/App/main.cpp)) — every entity still registers, so radius queries (script
+**Headless** has no cull job, so `Code/App/main.cpp` calls `commitFrame()` directly
+(the `else` of the join in `Code/App/main.cpp`) — every entity still registers, so radius queries (script
 queries, unit targeting) work server-side.
 
 ## `Globals::spatialIndex` API
@@ -89,7 +89,7 @@ updateEntry(handle, pos, radius)
 commitFrame()
 ```
 
-`SpatialEntry` ([SpatialTypes.ixx](../../../Code/Spatial/Public/SpatialTypes.ixx)) is the move-only RAII wrapper: its `reset` (and its
+`SpatialEntry` (`Code/Spatial/Public/SpatialTypes.ixx`) is the move-only RAII wrapper: its `reset` (and its
 destructor) is the only unregister - neutralized immediately, unindexed at commit.
 
 **Indexed** = the entry has a lane in its cell's block chain, so a query can find it. `registerEntry` gives a slot and a
@@ -152,7 +152,7 @@ pushes on one shared cursor would contend.
 > streamer `Resident*` (its node AND its vegetation, AND the river water over it: Procedural RiverSystem's tiles ride
 > the chunks), an ocean sector's is its `RenderNode*` **with
 > `SpatialTerrainTag_Ocean` (bit 63, above the 47-bit user address range) set**. **Gameplay
-> queries must never include that layer** ([SpatialTypes.ixx](../../../Code/Spatial/Public/SpatialTypes.ixx)).
+> queries must never include that layer** (`Code/Spatial/Public/SpatialTypes.ixx`).
 >
 > The streamer and the ocean share ONE
 > hand-over list (collect slot 1), walked ONCE by `TerrainStreamer::render`'s job, which tells the two apart by the tag
@@ -182,7 +182,7 @@ The World's SIM LOD calls into the index (`advanceUpdateTiers`, `queryUpdateTier
 
 ## Stats
 
-**Spatial/Stats is filled only in a build with `SPATIAL_STATS=1`** (`SpatialStatsEnabled` in `Types.ixx`; the commented
+**Spatial/Stats is filled only in a build with `SPATIAL_STATS=1`** (`SpatialStatsEnabled` in `Code/Spatial/Private/Types.ixx`; the commented
 line in `Code/Spatial/CMakeLists.txt` sets it). Otherwise every counter, the per-level loop at commit and the `Clock` reads
 compile out (`if constexpr`), and the rows read 0: the counters sat on the traversal's hottest paths.
 

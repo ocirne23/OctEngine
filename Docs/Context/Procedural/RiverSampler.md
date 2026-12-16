@@ -6,7 +6,7 @@ How the river units are carved into the terrain: the unit store, the preparation
 the channel / floodplain / valley cross-section, waterfall cliffs and plunge gorges, lake beds and rims, what a sample reports about inland
 water (kind, level, speed, influence, humidity), and who reads it.
 
-**Code:** `Code/Procedural/Private/Rivers/RiverTerrain.ixx` / `.cpp` (`RiverTerrain`, `RiverCarveConfig`, `PreparedRiverUnit`). Tweaks:
+**Code:** `Code/Procedural/Private/Rivers/RiverTerrain.ixx` / `Code/Procedural/Private/Rivers/RiverTerrain.cpp` (`RiverTerrain`, `RiverCarveConfig`, `PreparedRiverUnit`). Tweaks:
 "Terrain/Rivers" (`Settings.Terrain`, `river*`).
 
 **See also:** [RiverUnits.md](RiverUnits.md) (how a unit and its W profile are built), [Rivers.md](Rivers.md) (the drawn water),

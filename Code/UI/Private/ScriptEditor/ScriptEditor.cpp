@@ -16,9 +16,7 @@ using ST = DSLSymbol::SymbolType;
 
 namespace
 {
-	// Maps a raw SDL keycode to the printable character it produces, or 0 if it doesn't produce one. SDL
-	// keycodes for the printable ASCII range ARE the unshifted ASCII value (see SDL_keycode.h, e.g. SDLK_A ==
-	// 'a', SDLK_COMMA == ','), so shift is applied by hand here -- US QWERTY only, no layout/IME awareness.
+	// Maps a raw SDL keycode to the printable character it produces, or 0. Shift is applied by hand: US QWERTY only.
 	char charFromKeycode(int keycode, bool shift)
 	{
 		if (keycode < 0x20 || keycode > 0x7E)
@@ -44,19 +42,13 @@ namespace
 		}
 	}
 
-	// Only letters/digits/underscore (identifiers, keywords) and '.' (decimal literals) are meaningful while
-	// composing -- everything else (=, +, -, etc.) is scaffolding the box/box-template already supplies
-	// (e.g. confirming a declare-type candidate already appends " = " -- retyping '=' would double it up), so
-	// it's silently dropped rather than corrupting the composed text.
+	// Other symbols are dropped while composing: the box already supplies that scaffolding (e.g. " = ").
 	bool isComposeChar(char c)
 	{
 		return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.';
 	}
 
-	// A new variable's name (DeclareName) is stricter than general composing: letters/digits/underscore only
-	// (no '.', names never contain one) and never a digit as the very FIRST character -- "1.0" is a valid
-	// number but not a valid identifier, and AutoCompleteRules can't be asked to reject it since a freshly
-	// typed name isn't matched against anything.
+	// A new variable name (DeclareName): no '.', and never a digit as the first character.
 	bool isIdentifierChar(char c, bool isFirstChar)
 	{
 		if (c == '_')
@@ -66,9 +58,7 @@ namespace
 		return std::isdigit(static_cast<unsigned char>(c)) && !isFirstChar;
 	}
 
-	// Whole-string form of isIdentifierChar -- what the SCRIPT DATA/EVENTS sidebar sections validate a freshly
-	// typed name against before adding it (those are plain ImGui::InputText fields, unfiltered per-keystroke
-	// unlike the main text area's DeclareName compose): non-empty, and every character legal at its position.
+	// Whole-string isIdentifierChar, for the sidebar's plain text fields (no per-keystroke filter).
 	bool isValidIdentifierName(const oc::string& name)
 	{
 		if (name.empty())
@@ -79,22 +69,19 @@ namespace
 		return true;
 	}
 
-	// While picking an if/while condition's comparator (ConditionOp), only the symbols the six comparison
-	// operators are actually built from are meaningful -- letters/digits would never match any of them anyway.
+	// Characters the comparison operators (ConditionOp) are built from.
 	bool isOperatorChar(char c)
 	{
 		return c == '<' || c == '>' || c == '=' || c == '!';
 	}
 
-	// While picking a for-loop's increment operator (ForIncrementOp), only the symbols the five compound-assign
-	// operators are built from are meaningful.
+	// Characters the compound-assign operators (ForIncrementOp) are built from.
 	bool isAssignOperatorChar(char c)
 	{
 		return c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '=';
 	}
 
-	// Typing one of these while a value candidate is already matched (DeclareValue/ReassignValue) continues a
-	// compound expression -- see the class comment and the expr* family of helpers.
+	// Typing one of these after a matched value continues a compound expression (see the expr* helpers).
 	bool isArithmeticOperatorChar(char c)
 	{
 		return c == '+' || c == '-' || c == '*' || c == '/' || c == '%';
@@ -113,16 +100,13 @@ namespace
 		}
 	}
 
-	// The DSLType a resolved condition operand will have once built -- lets the comparator/second-operand
-	// steps constrain their own candidates to match it. Literal/true/false matter for RE-authored conditions
-	// (see tryWidenFlowHeaderEdit): in-place editing may have put a literal on the left side, and its restored
-	// candidate must still pin the right side's type.
+	// The DSLType a resolved operand builds to. Literals and bools matter for re-authored conditions
+	// (tryWidenFlowHeaderEdit): the restored candidate must still pin the right side's type.
 	DSLType candidateValueType(const Candidate& candidate)
 	{
 		if (candidate.kind == Candidate::Kind::Variable)
 		{
-			// A SENTINEL loop-variable candidate (see ScriptEditor's for-loop staging) has no symbol yet --
-			// its type rides in declareType instead.
+			// A SENTINEL loop-variable candidate has no symbol yet; its type rides in declareType.
 			if (candidate.refSymbol == nullptr)
 				return candidate.declareType;
 			const DSLSymbol::VariableDeclaration& v = oc::get<DSLSymbol::VariableDeclaration>(candidate.refSymbol->data);
@@ -139,20 +123,17 @@ namespace
 		return DSLType::Void;
 	}
 
-	// A Function candidate whose callee takes parameters -- consumable as a value TERM only after its
-	// arguments stage through the CallArgValue sub-flow (never with placeholder arguments).
+	// A Function candidate with parameters is a value term only after its arguments stage through CallArgValue.
 	bool isParameterizedFunction(const Candidate& candidate)
 	{
 		if (candidate.kind != Candidate::Kind::Function || candidate.refSymbol == nullptr)
 			return false;
 		const DSLSymbol::FunctionDeclaration& f = oc::get<DSLSymbol::FunctionDeclaration>(candidate.refSymbol->data);
-		// A variadic callee stages even with no declared parameters -- its argument list is still authored one
-		// argument at a time, just closed by ')' rather than by a count.
+		// A variadic callee stages even with no parameters; its arguments close with ')' instead of a count.
 		return !f.parameterVarDeclarations.empty() || f.isVariadic;
 	}
 
-	// The element type a chain of pending terms evaluates in -- the first resolvable term's type (groups
-	// recurse). Void = nothing resolvable (or an empty chain).
+	// The element type of a chain: the first resolvable term's type. Void when nothing resolves.
 	DSLType chainElementType(const oc::vector<PendingExprTerm>& terms)
 	{
 		for (const PendingExprTerm& term : terms)
@@ -164,9 +145,7 @@ namespace
 		return DSLType::Void;
 	}
 
-	// Whether any composed term (recursing into groups) is NOT Bool-typed -- guards the Bool value commits: a
-	// numeric comparison LEAD offered in a Bool slot ("bool b = i < 5"'s `i`) must never commit as the value
-	// itself; only a typed comparator consumes it.
+	// Guards the Bool value commits: a numeric lead (`i` in "bool b = i < 5") must never commit as the value itself.
 	bool containsNonBoolTerm(const oc::vector<PendingExprTerm>& terms)
 	{
 		for (const PendingExprTerm& term : terms)
@@ -184,10 +163,7 @@ namespace
 		return false;
 	}
 
-	// "if "/"elseif "/"while " -- the fixed prefix a condition-building flow's box always starts from,
-	// reconstructable at any stage from just m_conditionControl (used both to seed the box and to trim it back
-	// on step-back). ElseIf only occurs when RE-authoring an existing header (the fresh-statement candidates
-	// never offer it -- see m_flowEditLine).
+	// The fixed prefix of a condition flow, rebuilt from m_conditionControl at any stage. ElseIf only when re-authoring.
 	const char* conditionKeywordPrefix(DSLFlowControl control)
 	{
 		if (control == DSLFlowControl::ElseIf)
@@ -195,9 +171,7 @@ namespace
 		return control == DSLFlowControl::If ? "if " : "while ";
 	}
 
-	// A real (non-synthetic-end) line whose sole content is an unfilled STATEMENT placeholder -- renders as a
-	// blank line (see Syntax's Placeholder case), so Backspace there removes it outright instead of opening it
-	// for editing (there's nothing meaningful to "edit" on a line that's empty).
+	// A line holding only an unfilled statement placeholder. Backspace removes it instead of opening it for edit.
 	bool isBlankStatementLine(const SyntaxLine& line)
 	{
 		if (line.sourceLine == nullptr)
@@ -206,9 +180,7 @@ namespace
 		return head != nullptr && head->type == ST::Placeholder && oc::get<DSLSymbol::Placeholder>(head->data).expectedType == DSLType::Void;
 	}
 
-	// Same check as isBlankStatementLine, but directly against a DSLCodeLine (no formatted SyntaxLine at hand) --
-	// used by isBlockBodyEmpty to judge a block's body without re-running Syntax::format. A line with zero
-	// symbols at all (shouldn't normally occur) counts as blank too, rather than as "real content".
+	// isBlankStatementLine on a DSLCodeLine, for isBlockBodyEmpty. A line with no symbols counts as blank.
 	bool isBlankStatementDSLLine(const DSLCodeLine& line)
 	{
 		const DSLSymbol* head = line.head();
@@ -216,14 +188,11 @@ namespace
 			|| (head->type == ST::Placeholder && oc::get<DSLSymbol::Placeholder>(head->data).expectedType == DSLType::Void);
 	}
 
-	// How a chosen-but-not-yet-applied candidate should read in a growing compose prefix (e.g. ConditionLeft's
-	// "if height " or "if canJump() ") -- a bare Candidate::label is correct for everything except Function,
-	// which needs its call parens (and one <type> placeholder marker per parameter it'll be built with) shown
-	// too, or e.g. "canJump() == true" would misleadingly read as "canJump == true" before it's even committed.
+	// Text of a chosen candidate in the compose prefix. A Function needs its parens and <type> markers,
+	// or "canJump() == true" would read as "canJump == true".
 	oc::string candidateDisplayText(const Candidate& candidate)
 	{
-		// A binding object's MEMBER reads with its receiver ("self.pos") -- refSymbol IS the receiver's
-		// declaration for Kind::Member (see receiverCandidates).
+		// refSymbol is the receiver's declaration for Kind::Member.
 		if (candidate.kind == Candidate::Kind::Member)
 			return oc::get<DSLSymbol::VariableDeclaration>(candidate.refSymbol->data).name + "." + candidate.label;
 		if (candidate.kind != Candidate::Kind::Function)
@@ -315,8 +284,7 @@ void ScriptEditor::moveHorizontal(int delta)
 	clampCursor();
 }
 
-// Up/Down always lands at the END of the target line -- the spot typing/backspacing continues from (matching
-// deleteLine's landing rule), rather than a nearest-column guess that changes meaning line to line.
+// Up/Down land at the END of the target line, matching deleteLine's landing rule.
 void ScriptEditor::moveVertical(int delta)
 {
 	if (m_formatted.empty())
@@ -342,8 +310,7 @@ void ScriptEditor::moveEnd()
 	m_cursorSpan = static_cast<int>(m_formatted[m_cursorLine].spans.size()) - 1;
 }
 
-// Finds `afterLine` in m_document.file.lines and inserts a fresh empty line right after it (falls back to
-// appending at the end if afterLine isn't found, which shouldn't happen).
+// Inserts an empty line after afterLine. Appends when afterLine is not found.
 DSLCodeLine& ScriptEditor::insertLineAfter(DSLCodeLine& afterLine, int scopeLevel)
 {
 	auto& lines = m_document.file.lines;
@@ -366,8 +333,7 @@ DSLSymbol* ScriptEditor::seedStatementPlaceholder(DSLCodeLine& line)
 	return ptr;
 }
 
-// The (line, span) currently selected, resolved defensively against m_formatted's current bounds. Returns
-// nullptr if there's nothing sensible to look at (empty document/line).
+// The span under the cursor, or nullptr when the document or line is empty.
 namespace
 {
 	const SyntaxSpan* currentSpan(const oc::vector<SyntaxLine>& formatted, int cursorLine, int cursorSpan)
@@ -387,22 +353,15 @@ void ScriptEditor::beginCompose()
 	if (span == nullptr)
 		return;
 
-	// A VariableDeclaration's own name span (its declaration site -- a use elsewhere is a VariableReference,
-	// unaffected) is always a rename, regardless of what slot it happens to sit in (e.g. a bare local decl
-	// statement's name doubles as that whole line's LineHead slot, and a call site's parameter-name span IS
-	// the callee's parameter declaration) -- a name isn't a value with candidates to pick from, so slot-based
-	// replacement doesn't apply to it.
+	// A declaration's own name is always a rename, whatever slot it sits in. A name is not a value to pick.
 	if (span->symbol != nullptr && span->symbol->type == ST::VariableDeclaration)
 	{
 		if (span->symbol->line == nullptr)
-			return; // a BUILTIN's parameter (vec3's components, component methods' params) -- not user-editable
-		// Renaming only happens at the DECLARATION site: a call site's parameter-name span carries the same
-		// symbol but sits on the CALL's own line, and it stays a highlight/navigation stop only -- editing a
-		// function's signature belongs at the function.
+			return; // a builtin's parameter: not editable
+		// Rename only at the declaration. A call site's parameter span shares the symbol and is a navigation stop only.
 		if (m_formatted[m_cursorLine].sourceLine != span->symbol->line)
 			return;
-		// A parameter of a LOCKED entry-point function (its line's own head) -- its name/type/existence are
-		// fixed by the real ScriptAPI signature (see EntryPointDef), never user-editable.
+		// Parameters of a locked entry-point function are fixed by the ScriptAPI signature (EntryPointDef).
 		if (isLockedEntryFunction(span->symbol->line->head()))
 			return;
 		m_renameTarget = span->symbol;
@@ -410,21 +369,16 @@ void ScriptEditor::beginCompose()
 		return;
 	}
 
-	// A comment's span re-opens its free-text compose with the text restored for editing.
 	if (span->symbol != nullptr && span->symbol->type == ST::Comment)
 	{
 		enterCompose(ComposeMode::CommentText, "# ", oc::get<DSLSymbol::Comment>(span->symbol->data).text);
 		return;
 	}
 
-	// A function's own NAME span (its declaration header -- call sites carry FunctionCall symbols instead, so
-	// this can only match there) renames the function, same idiom as a variable's declaration name: call sites
-	// reference the symbol and follow automatically. Never the generic statement-slot replacement its LineHead
-	// slot would otherwise get -- wholesale-replacing a header would dangle its parameters.
+	// A function's name span renames it: call sites follow the symbol. Never a statement-slot replacement, which would dangle the parameters.
 	if (span->symbol != nullptr && span->symbol->type == ST::FunctionDeclaration && span->slot.kind == SlotRef::Kind::LineHead)
 	{
-		// A LOCKED entry-point function's own name is fixed -- it's the exported symbol ScriptHost looks up by
-		// that exact spelling (see EntryPointDef); renaming it would silently stop it being a real entry point.
+		// A locked entry-point name is fixed: ScriptHost looks up that exact spelling.
 		if (isLockedEntryFunction(span->symbol))
 			return;
 		m_renameTarget = span->symbol;
@@ -434,19 +388,14 @@ void ScriptEditor::beginCompose()
 
 	if (span->slot.kind == SlotRef::Kind::FunctionReturnType)
 	{
-		// A LOCKED entry-point function always returns void, non-negotiably (see EntryPointDef).
+		// Entry-point functions always return void.
 		if (isLockedEntryFunction(span->symbol))
 			return;
-		// The return type is load-bearing only at call sites that CONSUME the result -- a call statement ignores
-		// it, so a statement-only-called function may change or drop its type freely (and ADDING one to a Void
-		// function is always safe: nothing can consume a Void result in the first place).
+		// Only call sites that consume the result depend on the return type.
 		const DSLSymbol::FunctionDeclaration& f = oc::get<DSLSymbol::FunctionDeclaration>(span->symbol->data);
 		if (f.returnType != DSLType::Void && AutoCompleteRules::isFunctionResultUsed(span->symbol, m_document.file))
 			return;
-		// "-> " is only PART of the compose box when the span itself is blank (returnType == Void, see
-		// renderSymbol's FunctionDeclaration case) -- when a type is already set, " -> " is already part of the
-		// surrounding line text BEFORE this span (only the type name itself is the span/what's being replaced),
-		// so prefixing it again here would visually double it up.
+		// "-> " is part of the box only when the type is blank; otherwise the line already shows it.
 		enterCompose(ComposeMode::FunctionReturnType, (f.returnType == DSLType::Void) ? "-> " : "");
 		return;
 	}
@@ -454,9 +403,7 @@ void ScriptEditor::beginCompose()
 	if (span->slot.kind == SlotRef::Kind::None)
 		return; // this span isn't an editable position
 
-	// A whole-statement slot composes against the statement candidate list; every VALUE slot (a condition, a
-	// call argument, an initializer, one operand of an expression chain) instead begins an in-place expression
-	// edit -- same candidate lists, but the replacement may itself grow into a compound/parenthesized chain.
+	// A statement slot composes against the statement candidates. A value slot starts an in-place expression edit.
 	if (span->slot.kind == SlotRef::Kind::LineHead)
 		enterCompose(ComposeMode::FilterCandidates, "");
 	else
@@ -467,11 +414,7 @@ void ScriptEditor::refreshCandidates()
 {
 	m_candidateNavigated = false;
 
-	// The sidebar-root binding objects (just "self" today) offered wherever a dot-into makes sense --
-	// consumable only via '.'/confirm into MemberSelect, never as bare values (see receiverCandidates).
-	// Component bindings (physics/audio/force) are reached through self's own members instead, gated there by
-	// requiredComponent -- see receiverCandidates. An exact-name match goes first, same courtesy
-	// sortExactMatchFirst gives the regular lists.
+	// Sidebar binding objects (just "self") are offered where a dot-into makes sense, never as bare values (see receiverCandidates).
 	auto appendBindingObjects = [&]()
 	{
 		for (const oc::unique_ptr<DSLSymbol>& s : m_document.sidebar)
@@ -489,9 +432,7 @@ void ScriptEditor::refreshCandidates()
 				matches = std::tolower(static_cast<unsigned char>(label[i])) == std::tolower(static_cast<unsigned char>(m_pendingWord[i]));
 			if (!matches)
 				continue;
-			// An Entity slot already lists `self` as a plain VALUE candidate (see addVariableCandidates' one
-			// sidebar exception), and that form can do strictly more: it delivers as the value AND still dots
-			// into its members. Skipping the duplicate keeps one entry per name.
+			// Skip a name already listed as a plain value candidate: one entry per name.
 			if (oc::any_of(m_candidates.begin(), m_candidates.end(),
 				[&](const Candidate& existing) { return existing.label == label; }))
 				continue;
@@ -503,14 +444,12 @@ void ScriptEditor::refreshCandidates()
 		}
 	};
 
-	// The in-place editing modes anchor to state captured at entry (the cursor span they started from may
-	// carry no slot of its own -- e.g. a chain operator span past the first), not to the current span.
+	// The in-place modes anchor to state captured at entry, not to the current span (which may carry no slot).
 	if (m_composeMode == ComposeMode::ReplaceOperator)
 	{
-		// Same class as the operator being replaced -- a `+` can become `*`, an `&&` an `||`, never a `<=`.
 		const DSLSymbol::Expression& replaceChain = oc::get<DSLSymbol::Expression>(m_replaceOpExpr->data);
 		const DSLOperator current = replaceChain.operators[m_replaceOpIndex];
-		// A comparison's operand type narrows the swap set the same way authoring it did (Entity: == / != only).
+		// Equality-only operand types (Entity) offer just == and !=.
 		const bool equalityOnly = m_replaceOpIndex < static_cast<int>(replaceChain.operands.size())
 			&& AutoCompleteRules::isEqualityOnlyType(dslValueType(replaceChain.operands[m_replaceOpIndex]));
 		m_candidates = dslIsComparisonOperator(current) ? AutoCompleteRules::comparisonOperatorCandidates(m_pendingWord, equalityOnly)
@@ -522,8 +461,7 @@ void ScriptEditor::refreshCandidates()
 	}
 	if (m_composeMode == ComposeMode::MemberSelect)
 	{
-		// The line being composed on (null if the cursor isn't on a real slot) -- only the mutate-while-iterating
-		// refusal needs it, and that simply doesn't apply when there's no line to be enclosed by.
+		// memberLine is null when the cursor is not on a slot.
 		const SyntaxSpan* memberSpan = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 		const DSLCodeLine* memberLine = (memberSpan != nullptr) ? memberSpan->slot.line : nullptr;
 		m_candidates = AutoCompleteRules::receiverCandidates(m_bindings, m_document, m_memberReceiver, m_memberReceiverType,
@@ -536,11 +474,7 @@ void ScriptEditor::refreshCandidates()
 	{
 		if (m_editSlot.line == nullptr)
 			return;
-		// Self-reference exclusion: a VariableDeclaration line holds nothing but its own initializer tree, so
-		// whenever this edit's line is headed by one -- whether editing the initializer directly
-		// (VariableDeclarationInitialValue) or some value nested arbitrarily deep inside it (a call argument, a
-		// chain operand, ...) -- it's the SAME declaration this edit ultimately belongs to, and its own name
-		// can't appear as one of its own candidates ("int a = test(int n = |a|)" must never resolve to itself).
+		// Self-reference exclusion: a declaration's own name is not a candidate inside its initializer ("int a = |a|").
 		DSLSymbol* editLineHead = m_editSlot.line->head();
 		DSLSymbol* excludeVariable = (editLineHead != nullptr && editLineHead->type == ST::VariableDeclaration) ? editLineHead : nullptr;
 		m_candidates = (m_editValueType == DSLType::Void)
@@ -556,9 +490,7 @@ void ScriptEditor::refreshCandidates()
 		return;
 	DSLCodeLine& atLine = *span->slot.line;
 
-	// A for-loop still being STAGED has no committed loop-variable symbol, so its own name is offered as a
-	// SENTINEL candidate (refSymbol null -- see m_forBuildLoopVar) in the clauses that may reference it;
-	// re-edits skip this, their real symbol comes through the normal scope scan.
+	// A staged for-loop variable has no symbol yet: it is offered as a SENTINEL candidate (refSymbol null, see m_forBuildLoopVar).
 	auto injectLoopVarCandidate = [&](DSLType expectedType)
 	{
 		if (m_flowEditLoopVar != nullptr || m_forVarName.empty())
@@ -572,27 +504,23 @@ void ScriptEditor::refreshCandidates()
 				return;
 		m_candidates.insert(m_candidates.begin(), Candidate{ m_forVarName, Candidate::Kind::Variable, nullptr, m_forVarType });
 	};
-	// Mid-chain terms lock to the chain's element type; Void = nothing composed yet (the first term is free).
+	// Mid-chain terms lock to the chain's element type. Void: nothing composed yet.
 	const DSLType liveChainType = (!m_exprStack.empty() && !m_exprStack[0].terms.empty())
 		? chainElementType(m_exprStack[0].terms) : DSLType::Void;
 
 	switch (m_composeMode)
 	{
 	case ComposeMode::FilterCandidates:
-		// Statement slots only -- every VALUE slot routes into EditExpr instead (see beginCompose).
+		// Statement slots only: value slots route to EditExpr (see beginCompose).
 		m_candidates = AutoCompleteRules::candidatesFor(DSLType::Void, atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord);
 		break;
 	case ComposeMode::DeclareValue:
-		// Every term of the (possibly compound) expression is constrained to the SAME declared type -- vec2/3/4
-		// included, their constructor is a normal parameterized call staged like any other. When RE-authoring an
-		// existing declaration (m_redeclareTarget, else null = no-op) it can't offer itself as its own value.
+		// Every term is constrained to the declared type. A re-authored declaration cannot offer itself (m_redeclareTarget).
 		m_candidates = AutoCompleteRules::candidatesFor(m_pendingDeclareType, atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord, m_redeclareTarget, /*offerComparisonLeads*/ true);
 		break;
 	case ComposeMode::ConditionLeft:
 	{
-		// Excludes the declaration being built/re-edited through a suspended value-mode handoff ("bool test =
-		// ... && test" must never resolve -- see conditionValueExcludeVariable). Irrelevant for a genuine
-		// if/while/elseif condition (m_conditionValueReturnMode is None there), where it's just nullptr.
+		// Excludes the declaration being built through a suspended value handoff (conditionValueExcludeVariable).
 		DSLSymbol* excludeVariable = conditionValueExcludeVariable();
 		m_candidates = (liveChainType == DSLType::Void)
 			? AutoCompleteRules::candidatesForAnyValue(atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord, excludeVariable)
@@ -600,13 +528,12 @@ void ScriptEditor::refreshCandidates()
 		break;
 	}
 	case ComposeMode::ConditionOp:
-		// An Entity left side compares by identity/against null only -- no ordering operators (see
-		// isEqualityOnlyType).
+		// An Entity left side offers only equality operators (isEqualityOnlyType).
 		m_candidates = AutoCompleteRules::comparisonOperatorCandidates(m_pendingWord,
 			AutoCompleteRules::isEqualityOnlyType(chainElementType(m_conditionLeftChain.terms)));
 		break;
 	case ComposeMode::ConditionRight:
-		// Constrained to the left side's own type -- `height <= "hi"` isn't a sensible comparison.
+		// Constrained to the left side's type.
 		m_candidates = AutoCompleteRules::candidatesFor(chainElementType(m_conditionLeftChain.terms), atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord, conditionValueExcludeVariable());
 		break;
 	case ComposeMode::ForConditionLeft:
@@ -617,10 +544,7 @@ void ScriptEditor::refreshCandidates()
 		break;
 	case ComposeMode::FunctionParamType:
 		m_candidates = AutoCompleteRules::typeKeywordCandidates(m_pendingWord);
-		// Plus "ref" -- an out/in-out parameter (transpiles to a C++ `T&`). A MODIFIER, so it's offered only
-		// while it isn't already set on the parameter being authored, and picking it comes BACK here for the
-		// type. Entity/component types take it too: `ref` there means "repoint the caller's variable", which
-		// is as legitimate as writing through the handle it already holds.
+		// Also "ref" (an out parameter, a C++ `T&`): offered only while unset, and picking it returns here for the type.
 		if (!m_pendingParamRef)
 		{
 			Candidate refKeyword{ "ref", Candidate::Kind::KeywordRef };
@@ -631,10 +555,7 @@ void ScriptEditor::refreshCandidates()
 	case ComposeMode::FunctionReturnType:
 	{
 		m_candidates = AutoCompleteRules::typeKeywordCandidates(m_pendingWord);
-		// "void" REMOVES the return type -- the confirmable spelling of removal, which the type list otherwise
-		// has no entry for (Backspace on the span removes too, but not once the edit is already open). Only
-		// here: the fresh-declaration stage (FunctionDeclareReturnType) says void by not typing the arrow at
-		// all, and a for-loop counter can't be void.
+		// "void" removes the return type. A fresh declaration says void by omitting the arrow instead.
 		Candidate voidKeyword{ dslTypeName(DSLType::Void), Candidate::Kind::DeclareType, nullptr, DSLType::Void };
 		if (m_pendingWord.empty() || voidKeyword.label.compare(0, m_pendingWord.size(), m_pendingWord) == 0)
 			m_candidates.push_back(oc::move(voidKeyword));
@@ -647,23 +568,19 @@ void ScriptEditor::refreshCandidates()
 	case ComposeMode::ForEachType:
 	case ComposeMode::IfExistType:
 	{
-		// Every element type something registered holds -- the primitives/structs a T[] can hold, plus Entity
-		// for the engine collections. Offering the type first (rather than inferring it from the container)
-		// keeps the flow uniform with `for`, and the source stage then filters BY it.
+		// Element type first, as in `for`: the source stage then filters by it.
 		m_candidates = AutoCompleteRules::typeKeywordCandidates(m_pendingWord);
 		Candidate entityElement{ dslTypeName(DSLType::Entity), Candidate::Kind::DeclareType, nullptr, DSLType::Entity };
 		if (m_pendingWord.empty() || entityElement.label.compare(0, m_pendingWord.size(), m_pendingWord) == 0)
 			m_candidates.push_back(oc::move(entityElement));
-		// "ref" binds the element by reference instead of by value (see the write-back in the Transpiler) --
-		// the same modifier-then-type shape a function parameter uses, dropped once picked so it can't stack.
+		// "ref" binds the element by reference. Dropped once picked, so it cannot stack.
 		if (!(m_composeMode == ComposeMode::ForEachType ? m_forEachRef : m_ifExistRef))
 		{
 			Candidate refKeyword{ "ref", Candidate::Kind::KeywordRef };
 			if (m_pendingWord.empty() || refKeyword.label.compare(0, m_pendingWord.size(), m_pendingWord) == 0)
 				m_candidates.push_back(oc::move(refKeyword));
 		}
-		// ifexist ALSO binds components -- every registered component type, by name. Not gated on //@@require:
-		// reaching another entity's component is exactly the case that needs no prior declaration.
+		// ifexist also binds components. Not gated on //@@require: no prior declaration is needed.
 		if (m_composeMode == ComposeMode::IfExistType && !m_ifExistRef)
 			for (const BindingObject& object : m_bindings.objects())
 				if (dslIsComponentType(object.type))
@@ -678,10 +595,7 @@ void ScriptEditor::refreshCandidates()
 		break;
 	}
 	case ComposeMode::ForEachSource:
-		// Only values that actually iterate as the picked element type -- an array of it, or a registered
-		// sequence (self.scene.children) -- PLUS anything chainable, kept as a dot-into waypoint toward one
-		// ("e." reaching e.scene.children). A waypoint can't be confirmed bare: this stage's own confirm
-		// re-checks the resolved chain. Sidebar roots come through appendBindingObjects below.
+		// Values that iterate as the element type, plus chainable values as dot-into waypoints (never confirmed bare).
 		m_candidates = AutoCompleteRules::candidatesForAnyValue(atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord);
 		oc::erase_if(m_candidates, [&](const Candidate& c)
 			{
@@ -690,10 +604,7 @@ void ScriptEditor::refreshCandidates()
 			});
 		break;
 	case ComposeMode::IfExistSource:
-		// A COMPONENT comes off an entity; anything else comes out of a registered lookup -- an array of the
-		// picked type, or an optional like self.parent. Either way, chainable values are kept as dot-into
-		// waypoints toward one ("e." reaching e.parent). A waypoint can't be confirmed bare: this stage's own
-		// confirm re-checks the resolved chain. Sidebar roots come through appendBindingObjects below.
+		// A component comes off an entity; other values come from a registered lookup. Chainable values are waypoints, as above.
 		m_candidates = AutoCompleteRules::candidatesForAnyValue(atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord);
 		oc::erase_if(m_candidates, [&](const Candidate& c)
 			{
@@ -710,7 +621,7 @@ void ScriptEditor::refreshCandidates()
 		break;
 	case ComposeMode::IfExistKey:
 	{
-		// The KEY's type comes from the container, not the element (Int for an array index).
+		// The key type comes from the container (Int for an array index).
 		const BindingObject* container = ifExistContainer();
 		m_candidates = AutoCompleteRules::candidatesFor(container != nullptr ? container->lookupKeyType : DSLType::Void,
 			atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord);
@@ -724,7 +635,7 @@ void ScriptEditor::refreshCandidates()
 		break;
 	case ComposeMode::ForConditionValue:
 	{
-		// The bound matches the condition's LEFT side (usually the loop variable's type).
+		// The bound matches the condition's left side.
 		DSLType boundType = chainElementType(m_forConditionLeftChain.terms);
 		if (boundType == DSLType::Void)
 			boundType = m_forVarType;
@@ -733,7 +644,7 @@ void ScriptEditor::refreshCandidates()
 		break;
 	}
 	case ComposeMode::ForIncrementValue:
-		// The increment's step is constrained to the loop variable's own type.
+		// The step is constrained to the loop variable's type.
 		m_candidates = AutoCompleteRules::candidatesFor(m_forVarType, atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord);
 		injectLoopVarCandidate(m_forVarType);
 		break;
@@ -741,7 +652,7 @@ void ScriptEditor::refreshCandidates()
 		m_candidates = AutoCompleteRules::compoundAssignOperatorCandidates(m_pendingWord);
 		break;
 	case ComposeMode::ReassignValue:
-		// Same as DeclareValue: every term is constrained to the target variable's own type.
+		// Constrained to the target variable's type.
 		m_candidates = AutoCompleteRules::candidatesFor(reassignTargetType(), atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord, nullptr, /*offerComparisonLeads*/ true);
 		break;
 	case ComposeMode::ReassignOp:
@@ -753,19 +664,13 @@ void ScriptEditor::refreshCandidates()
 		break;
 	case ComposeMode::CallArgValue:
 	{
-		// A parameterized call/dot-into waypoint is offered here too -- an argument is a full chain compose
-		// (m_exprStack), so a nested call stages via the same tryBeginValueCallStaging every other chain mode
-		// uses (see m_callStack), and dotting into a struct-typed value works too. excludeVariable matters once
-		// this call is a re-edit of an already-committed declaration's initializer (see callArgExcludeVariable) --
-		// a brand-new declare's own name never appears here regardless, since it isn't a real symbol yet.
-		// A variadic tail slot (Void, see currentCallParamType) takes any value, literals included -- there's no
-		// declared parameter to type it against, which is exactly printf's point.
+		// An argument is a full chain compose: nested calls and waypoints are offered. A variadic tail (Void) takes any value, literals included.
+		// excludeVariable: see callArgExcludeVariable.
 		const DSLType paramType = currentCallParamType();
 		m_candidates = (paramType == DSLType::Void)
 			? AutoCompleteRules::candidatesForAnyValue(atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord, callArgExcludeVariable(), /*offerLiterals*/ true)
 			: AutoCompleteRules::candidatesFor(paramType, atLine, m_document.file, m_document.sidebar, m_builtins, m_pendingWord, callArgExcludeVariable());
-		// A `ref` parameter receives the callee's OUTPUT -- only an actual variable can stand there, never a
-		// nested call/compound expression, so those (and dot-into waypoints) are excluded for it specifically.
+		// A `ref` parameter takes a bare variable only: nested calls and waypoints are excluded.
 		const CallStage& stage = m_callStack.back();
 		const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(stage.func->data);
 		if (stage.argChains.size() < callee.parameterVarDeclarations.size()
@@ -774,14 +679,10 @@ void ScriptEditor::refreshCandidates()
 		break;
 	}
 	default:
-		return; // DeclareName/Rename/FunctionDeclareName/FunctionParamName/ForVarName: free-typing an identifier, nothing to filter against
+		return; // free-typed identifiers: nothing to filter
 	}
 
-	// A CLOSED string literal is a COMPLETE value and can be nothing else: quotes cannot appear in an
-	// identifier, so every other candidate here matched on something other than what was typed. Leaving them
-	// selectable let Space act on one instead of on the string -- completing the box to that candidate text, or
-	// dotting into it (the classic symptom: `f("abc"` + Space turning into `f("abc"self.`). Nothing further
-	// can be typed into one either (see handleTextInput), so the literal is the only thing left to confirm.
+	// A closed string literal is a complete value: no other candidate may stay selectable, or Space would act on it.
 	if (m_pendingWord.size() >= 2 && m_pendingWord.front() == '"' && m_pendingWord.back() == '"'
 		&& m_pendingWord.find('"', 1) == m_pendingWord.size() - 1)
 	{
@@ -790,8 +691,7 @@ void ScriptEditor::refreshCandidates()
 		return; // binding objects must not be appended below either
 	}
 
-	// Binding objects join every statement/value list (never the operator/type-keyword pickers above -- those
-	// broke out through their own cases' breaks but are excluded here).
+	// Binding objects join the statement and value lists, not the operator or type pickers.
 	switch (m_composeMode)
 	{
 	case ComposeMode::FilterCandidates:
@@ -804,15 +704,14 @@ void ScriptEditor::refreshCandidates()
 	case ComposeMode::ForIncrementValue:
 	case ComposeMode::ReassignValue:
 	case ComposeMode::ReturnValue:
-	case ComposeMode::ForEachSource:   // "self." dots toward self.scene.getChildren() / self.data.<array>
-	case ComposeMode::IfExistSource:   // ...and toward self.data.<array> as the container to look up in
-	case ComposeMode::IfExistKey:      // (the key is an ordinary value -- self.data.<field> can supply it)
+	case ComposeMode::ForEachSource:
+	case ComposeMode::IfExistSource:
+	case ComposeMode::IfExistKey:
 		appendBindingObjects();
 		break;
 	case ComposeMode::CallArgValue:
 	{
-		// Same ref-parameter exclusion as the erase above -- a `ref` slot only ever accepts a bare Variable.
-		// A variadic tail slot has no declaration to check, and never refuses them.
+		// Same ref-parameter exclusion as above.
 		const CallStage& stage = m_callStack.back();
 		const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(stage.func->data);
 		if (stage.argChains.size() >= callee.parameterVarDeclarations.size()
@@ -870,33 +769,31 @@ const Candidate* ScriptEditor::selectedCandidate() const
 bool ScriptEditor::tryCompleteCandidateOnSpace()
 {
 	if (m_pendingWord.empty())
-		return false; // same "must have typed something" guard as tryBeginValueCallStaging -- see the .ixx comment
+		return false; // needs a typed word
 	const Candidate* picked = selectedCandidate();
 	if (picked == nullptr || isParameterizedFunction(*picked))
 		return false;
 	const oc::string full = candidateDisplayText(*picked);
 	if (full == m_pendingWord)
-		return false; // already fully typed -- nothing to complete
+		return false;
 	m_pendingWord = full;
 	refreshCandidates();
 	return true;
 }
 
-// See the declaration in ScriptEditor.ixx.
 bool ScriptEditor::tryResolveCandidateOnSpace()
 {
 	if (tryCompleteCandidateOnSpace())
 		return true;
 	if (m_exprStack.size() != 1 || m_exprHasPendingGroup)
-		return false; // an open paren or an already-pending group has nothing new to add here
+		return false;
 	ExprFrame& top = m_exprStack[0];
 	if (top.ops.size() != top.terms.size())
-		return false; // an operand is already resolved and nothing new was typed for the next one -- nothing to add
+		return false;
 	const Candidate* picked = selectedCandidate();
 	if (picked == nullptr || isParameterizedFunction(*picked))
-		return false; // parameterized functions resolve through tryBeginValueCallStaging instead
-	// The term rests as the pending term, like a just-closed group: only an operator or a confirm continues from it. It
-	// can never join the frame on its own, where a second term would land with no operator between the two.
+		return false; // parameterized: see tryBeginValueCallStaging
+	// The term rests as the pending term: only an operator or a confirm continues from it.
 	m_exprPendingGroup = PendingExprTerm{ false, *picked, {}, {} };
 	m_exprHasPendingGroup = true;
 	m_pendingWord.clear();
@@ -986,7 +883,7 @@ void ScriptEditor::resetAfterDocumentReplaced()
 	m_pendingComposeReturnValue = false;
 	m_selectAnchor = -1;
 	m_lineDrag = LineDrag::None;
-	// The old lines point into the symbols that just died, and a second key can arrive before the next render.
+	// The old lines point at freed symbols; a key may arrive before the next render.
 	m_formatted = Syntax::format(m_document.file, m_compact);
 }
 
@@ -1023,7 +920,7 @@ int ScriptEditor::statementStartLine(int line) const
 	}
 	if (isChainContinuationLine(line))
 	{
-		// The body lines between the branches are deeper, so the nearest non-continuation at this level is the chain's own head.
+		// The chain's head is the nearest non-continuation line at this level.
 		for (int i = line - 1; i >= 0; --i)
 			if (m_formatted[i].scopeLevel == m_formatted[line].scopeLevel && !isChainContinuationLine(i))
 				return i;
@@ -1050,7 +947,7 @@ void ScriptEditor::selectedLineRange(int& outFirst, int& outLast) const
 		last = oc::max(last, end);
 		i = end;
 	}
-	// Line 0 is the document's fixed blank line (see render), never part of a selection that holds anything else.
+	// Line 0 is the fixed blank line and is never selected with other lines.
 	if (first == 0 && last > 0)
 		first = 1;
 	outFirst = first;
@@ -1061,7 +958,7 @@ void ScriptEditor::extendLineSelection(int direction)
 {
 	if (!hasLineSelection())
 	{
-		m_selectAnchor = m_cursorLine; // the first press selects the statement under the cursor
+		m_selectAnchor = m_cursorLine;
 		return;
 	}
 	const int count = static_cast<int>(m_formatted.size());
@@ -1078,9 +975,7 @@ namespace
 {
 	using DocumentLines = oc::vector<oc::pair<int, oc::string>>;
 
-	// What a move must not cause and the loader accepts, counted so that a document that already has one can still be
-	// edited: a function with a return type that does not end in a return. With no return at all that is C4716; one
-	// earlier in the body compiles, but leaves code after it that never runs.
+	// Problems a move must not add: a function with a return type that does not end in a return (C4716).
 	int countCompileProblems(const DocumentLines& lines, oc::string& outProblem)
 	{
 		int problems = 0;
@@ -1153,9 +1048,9 @@ bool ScriptEditor::moveSelectedLines(int direction)
 	const int count = static_cast<int>(m_formatted.size());
 	const int level = m_formatted[first].scopeLevel;
 
-	// The result is always four runs of the old lines: before, then the selection and what it passes in the new order, then after.
-	int passFirst = 0, passLast = 0; // the neighbour that changes sides with the selection
-	int gapFirst = 0, gapLast = -1;  // blank lines between them, which stay in the middle
+	// Runs of the old lines in their new order: the moved block and its neighbour swap sides around the gap.
+	int passFirst = 0, passLast = 0;
+	int gapFirst = 0, gapLast = -1;
 	int scopeDelta = 0;
 	if (level == 0)
 	{
@@ -1251,7 +1146,7 @@ void ScriptEditor::deleteSelectedLines()
 
 void ScriptEditor::trackUndo()
 {
-	// A press or a release is what can change the document; comparing text only then keeps an idle panel free of it.
+	// Only a press or a release can change the document: compare text only then.
 	const ImGuiIO& io = ImGui::GetIO();
 	if (ImGui::IsAnyItemActive() || io.MouseReleased[0])
 		m_undoDirty = true;
@@ -1266,8 +1161,7 @@ void ScriptEditor::trackUndo()
 	}
 	else if (text != m_undoCurrentText)
 	{
-		// The net under "everything always compiles": whatever an edit did (un-nesting a body next to a declaration of the
-		// same name, say), a document the loader refuses never stands. Save would otherwise write a file that cannot be opened.
+		// Safety net: a document the loader refuses never stands, or Save would write a file that cannot be opened.
 		oc::string error;
 		if (!documentLoads(error))
 		{
@@ -1327,8 +1221,7 @@ void ScriptEditor::deleteCurrentStatement()
 		showError("An end goes with its block: select the block's first word.");
 		return;
 	}
-	// The head's own span is where Backspace deletes the statement: a keyword, a call's name, an assignment's operator, a
-	// declaration's type. Everything else on the line would only open for editing.
+	// Backspace on the head's span deletes the statement (keyword, call name, operator, declaration type).
 	const DSLSymbol* head = line.sourceLine->head();
 	int headSpan = -1;
 	for (int s = 0; s < static_cast<int>(line.spans.size()) && headSpan < 0; ++s)
@@ -1354,8 +1247,7 @@ void ScriptEditor::deleteCurrentStatement()
 	}
 }
 
-// See the declaration in ScriptEditor.ixx. Clearing the old candidate list before refreshing matters for the
-// free-typing modes (whose refresh is a no-op) -- they must not keep showing/cycling the PREVIOUS stage's list.
+// Clears the previous stage's candidates first: free-typing modes do not refresh them.
 void ScriptEditor::enterCompose(ComposeMode mode, oc::string prefix, oc::string pendingWord)
 {
 	m_composeMode = mode;
@@ -1408,20 +1300,16 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 	if (m_composeMode == ComposeMode::None)
 		return;
 
-	// A statement word that matches nothing stays in the box to be corrected: a confirm has nothing to apply, and what
-	// was typed must not vanish.
+	// A statement word that matches nothing stays in the box: a confirm has nothing to apply.
 	if (m_composeMode == ComposeMode::FilterCandidates && !m_pendingWord.empty() && m_candidates.empty())
 		return;
 
-	// A matched parameterized-Function candidate in a chain compose stages its arguments before anything else
-	// can happen to it -- there is no bare form to confirm (placeholder arguments never exist). requireTypedText
-	// is false here: a confirm (Space or Enter) is itself the deliberate "use the highlighted entry" gesture, so
-	// it must stage the call even off a pure arrow-navigated/default selection with nothing typed.
+	// A parameterized Function candidate stages its arguments first: there is no bare form to confirm.
+	// requireTypedText is false: Space or Enter is the deliberate "use the highlighted entry" gesture.
 	if (isChainComposeMode() && tryBeginValueCallStaging(/*requireTypedText*/ false))
 		return;
 
-	// A matched BindingObject candidate has no bare form either -- confirming it (like typing '.') dots into
-	// its member/function list.
+	// A binding object dots into its members on confirm; it has no bare form.
 	if (m_composeMode != ComposeMode::MemberSelect)
 	{
 		const Candidate* picked = selectedCandidate();
@@ -1440,13 +1328,8 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		const ComposeMode back = m_memberReturnMode;
 		const bool statementContext = back == ComposeMode::FilterCandidates;
 
-		// A PARTIALLY-typed segment completes and STAYS in MemberSelect ("self.par" -> "self.parent"), one
-		// keystroke doing exactly one thing: the chain can then keep going ('.' needs both typed text and a
-		// live candidate list, see handleKeyEvent) and the NEXT confirm resolves it. Completing to the
-		// candidate's own bare name -- not candidateDisplayText, which renders the full receiver-prefixed
-		// "self.parent" and would double up against m_composePrefix's own "self." lead-in.
-		// Nothing left to complete (already spelled out in full, or an untouched default/arrow-navigated pick)
-		// means the confirm IS the deliberate "use this one" gesture, and falls through to resolve below.
+		// A partly typed segment completes to its bare label and stays in MemberSelect ("self.par" -> "self.parent").
+		// The next confirm resolves it. Nothing left to complete: the confirm resolves the pick below.
 		if (!m_pendingWord.empty() && m_pendingWord != picked->label)
 		{
 			m_pendingWord = picked->label;
@@ -1456,12 +1339,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 		if (isParameterizedFunction(*picked))
 		{
-			// Stage the dot-call's arguments -- completion commits the line (statement) or returns the
-			// resolved term to the suspended chain (value), commitCallStatement's two existing paths. The
-			// SUSPENDED context (whatever `back` was composing, e.g. an outer call's own argument) is saved
-			// into the new CallStage exactly like tryBeginValueCallStaging -- this dot-call may itself be
-			// nested inside another call's argument. Entering MemberSelect never touched m_exprStack, so it
-			// still holds that suspended state here -- captured into the prefix BEFORE the save/reset below.
+			// Stage the dot-call's arguments. The suspended chain is saved into the new CallStage, as in tryBeginValueCallStaging.
 			const oc::string outerLead = statementContext ? oc::string() : (chainLeadTextFor(back) + exprComposePrefixFromStack());
 			CallStage& stage = m_callStack.emplace_back();
 			stage.func = picked->refSymbol;
@@ -1483,8 +1361,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (picked->kind != Candidate::Kind::Function && picked->kind != Candidate::Kind::Member)
 			return;
 
-		// A picked candidate carries the FULL chain context: functions remember the path they're called
-		// through (receiverPath), a member's own path rides in its label ("pos.x", root = refSymbol).
+		// A function keeps the path it is called through (receiverPath); a member's path rides in its label.
 		Candidate chosen = *picked;
 		if (chosen.kind == Candidate::Kind::Function)
 			chosen.receiverPath = joinedMemberPath(m_memberPath);
@@ -1495,18 +1372,14 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		{
 			if (chosen.kind == Candidate::Kind::Member)
 			{
-				// A non-writable, chainable member (self.physics) has no bare statement form of its own -- it
-				// must keep dotting toward an actual call ('.' extends it, same refusal as the value-context
-				// waypoint case below); confirming it here would otherwise stage a bogus "physics = ..." assign.
-				// The segment is already complete by now (see the completion step above), so there's nothing
-				// left for this keystroke to do.
+				// A non-writable member (self.physics) has no statement form: it must keep dotting toward a call.
 				if (!picked->memberWritable)
 					return;
 				// A writable member as an assignment TARGET: stage `root.path op value` through the Reassign flow.
 				beginMemberReassign(*picked, {});
 				return;
 			}
-			// A zero-argument dot-call statement ("physics.isAwake()") commits its whole line -- Enter only.
+			// A zero-argument dot-call statement commits its line: Enter only.
 			if (!allowCommit)
 				return;
 			DSLCodeLine* linePtr = currentLineHeadOrCancel();
@@ -1519,15 +1392,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			return;
 		}
 
-		// Value context: a chainable member that doesn't MATCH the slot's type is only a waypoint -- it must
-		// keep dotting toward a matching leaf ('.' extends it), never deliver as the value itself. Already
-		// completed above, so like the statement-context refusal there's nothing more to do here.
+		// Value context: a chainable member that does not match the slot type is only a waypoint, never the value.
 		if (chosen.kind == Candidate::Kind::Member && !m_memberAnyValue && m_memberExpectedType != DSLType::Void
 			&& chosen.declareType != m_memberExpectedType)
 			return;
 
-		// The member / zero-argument dot-call becomes an already-resolved pending term of the suspended chain
-		// compose -- exactly commitCallStatement's value-branch delivery.
+		// The resolved member becomes a pending term of the suspended chain (commitCallStatement's value branch).
 		PendingExprTerm term;
 		term.candidate = oc::move(chosen);
 		m_memberReceiver = nullptr;
@@ -1536,13 +1406,10 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		enterCompose(back, "");
 		m_exprPendingGroup = oc::move(term);
 		m_exprHasPendingGroup = true;
-		m_candidates.clear(); // nothing is being typed right after the resolved term -- operators continue it
+		m_candidates.clear(); // operators continue the resolved term
 		m_composePrefix = exprBasePrefix() + exprComposePrefixFromStack();
-		// The resolved term IS this stage's operand, so the same keystroke advances the resumed stage too --
-		// landing on whatever comes next (a comparison's operator picker, the next call argument) instead of
-		// parking on an empty candidate list that needs a second confirm to get past. Safe to re-enter: the
-		// compose has fully transitioned to `back` by now, and with the candidate list cleared the re-entered
-		// call takes the plain "resolve the pending term" path rather than looping back into MemberSelect.
+		// The resolved term is this stage's operand, so the same keystroke advances the resumed stage.
+		// Re-entry is safe: the list is cleared, so the call resolves the pending term instead of looping into MemberSelect.
 		confirmCompose(allowCommit);
 		return;
 	}
@@ -1550,7 +1417,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 	if (m_composeMode == ComposeMode::CommentText)
 	{
 		if (!allowCommit)
-			return; // a comment line commits whole -- Enter only (Space is content, handled before confirm)
+			return; // Enter only: Space is content
 		DSLCodeLine* linePtr = currentLineHeadOrCancel();
 		if (linePtr == nullptr)
 			return;
@@ -1565,7 +1432,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 	if (m_composeMode == ComposeMode::Rename)
 	{
 		if (!allowCommit)
-			return; // a rename IS the finishing edit -- Enter only
+			return; // Enter only
 		if (m_pendingWord.empty() || m_renameTarget == nullptr)
 		{
 			cancelCompose();
@@ -1573,14 +1440,10 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		}
 		if (m_renameTarget->type == ST::FunctionDeclaration)
 		{
-			// Renaming a FUNCTION at its declaration header -- global collision rules, excluding itself. An
-			// entry-point name (Update, OnSpawn, ...) is additionally off-limits here -- becoming one of those
-			// happens ONLY through its EXPORTS checkbox (toggleEntryFunction), which is what keeps every
-			// function actually named that way locked (isLockedEntryFunction) and genuinely ABI-shaped; renaming
-			// an ordinary function into the name would create an unlocked impostor instead.
+			// An entry-point name is reserved for the EXPORTS checkbox (toggleEntryFunction): a rename cannot make an unlocked one.
 			if (AutoCompleteRules::isFunctionNameTaken(m_pendingWord, m_document.file, m_builtins, m_renameTarget)
 				|| isEntryPointName(m_pendingWord))
-				return; // name already taken -- keep editing instead of accepting the collision
+				return; // name already taken
 			oc::get<DSLSymbol::FunctionDeclaration>(m_renameTarget->data).name = m_pendingWord;
 			m_pendingSelectTarget = m_renameTarget;
 			cancelCompose();
@@ -1588,7 +1451,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		}
 		if (m_renameTarget->line != nullptr
 			&& AutoCompleteRules::isNameInScope(m_pendingWord, *m_renameTarget->line, m_document.file, m_document.sidebar, m_builtins, m_renameTarget))
-			return; // name already taken in this scope -- keep editing instead of accepting the collision
+			return; // name already taken in this scope
 		oc::get<DSLSymbol::VariableDeclaration>(m_renameTarget->data).name = m_pendingWord;
 		m_pendingSelectTarget = m_renameTarget;
 		cancelCompose();
@@ -1605,10 +1468,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			cancelCompose();
 			return;
 		}
-		// A re-declare's own current name must not count as a collision against itself (m_redeclareTarget is
-		// null for a brand-new declaration, changing nothing there).
+		// A re-declare's own name is not a collision (m_redeclareTarget is null for a new declaration).
 		if (AutoCompleteRules::isNameInScope(m_pendingWord, *span->slot.line, m_document.file, m_document.sidebar, m_builtins, m_redeclareTarget))
-			return; // name already taken in this scope -- keep editing instead of accepting the collision
+			return; // name already taken in this scope
 		m_pendingDeclareName = m_pendingWord;
 		enterChainStage(ComposeMode::DeclareValue);
 		return;
@@ -1618,14 +1480,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 	{
 		if (!allowCommit)
 		{
-			tryResolveCandidateOnSpace(); // can't finish the declaration (Enter only) -- but Space can still resolve the highlighted term into the chain
+			tryResolveCandidateOnSpace(); // Enter only: Space resolves the term into the chain
 			return;
 		}
-		// No placeholder fallbacks: an incomplete value (nothing typed, or an unresolved compound expression)
-		// refuses to confirm -- the compose stays until the declaration is fully valid; Escape abandons cleanly.
+		// No placeholders: an incomplete value refuses to confirm. Escape abandons.
 
-		// Re-authoring an EXISTING declaration commits in place (name + initializer swapped on the same
-		// symbol), never through the whole-line rebuild below -- see m_redeclareTarget's comment.
+		// Re-authoring an existing declaration commits in place, never through the whole-line rebuild below.
 		if (m_redeclareTarget != nullptr)
 		{
 			oc::vector<PendingExprTerm> terms;
@@ -1633,7 +1493,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			if (!exprTryFinalize(terms, ops) || terms.empty())
 				return;
 			if (m_pendingDeclareType == DSLType::Bool && containsNonBoolTerm(terms))
-				return; // a numeric comparison lead isn't a bool value -- type a comparator to continue
+				return; // a numeric lead is not a bool value: type a comparator
 			commitRedeclare(terms, ops);
 			return;
 		}
@@ -1641,9 +1501,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		oc::vector<PendingExprTerm> terms;
 		oc::vector<DSLOperator> ops;
 		if (!exprTryFinalize(terms, ops) || terms.empty())
-			return; // open paren, dangling operator, or nothing typed at all -- keep composing until valid
+			return; // keep composing until valid
 		if (m_pendingDeclareType == DSLType::Bool && containsNonBoolTerm(terms))
-			return; // a numeric comparison lead isn't a bool value -- type a comparator to continue
+			return; // a numeric lead is not a bool value: type a comparator
 
 		DSLCodeLine* linePtr = currentLineHeadOrCancel();
 		if (linePtr == nullptr)
@@ -1671,15 +1531,15 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryResolveCandidateOnSpace();
-			return; // finishing stage -- Enter only
+			return; // Enter only
 		}
-		// Same no-placeholder rule as DeclareValue: incomplete values refuse to confirm.
+		// No placeholders, as in DeclareValue.
 		oc::vector<PendingExprTerm> terms;
 		oc::vector<DSLOperator> ops;
 		if (!exprTryFinalize(terms, ops) || terms.empty())
 			return;
 		if (reassignTargetType() == DSLType::Bool && containsNonBoolTerm(terms))
-			return; // a numeric comparison lead isn't a bool value -- type a comparator to continue
+			return; // a numeric lead is not a bool value: type a comparator
 		if (m_reassignEditExpr != nullptr)
 			commitReassignInPlace(terms, ops);
 		else
@@ -1692,19 +1552,19 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryResolveCandidateOnSpace();
-			return; // an in-place edit commits on confirm -- Enter only
+			return; // Enter only
 		}
 		oc::vector<PendingExprTerm> terms;
 		oc::vector<DSLOperator> ops;
 		if (!exprTryFinalize(terms, ops))
-			return; // open paren, or a dangling operator with nothing typed yet -- keep composing
+			return; // keep composing
 		if (terms.empty())
 		{
-			cancelCompose(); // nothing was ever typed -- the existing occupant stays exactly as it was
+			cancelCompose(); // the occupant stays as it was
 			return;
 		}
 		if (m_editValueType == DSLType::Bool && containsNonBoolTerm(terms))
-			return; // a numeric comparison lead isn't a bool value -- type a comparator to continue
+			return; // a numeric lead is not a bool value: type a comparator
 		applyEditExpr(terms, ops);
 		return;
 	}
@@ -1714,23 +1574,20 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryResolveCandidateOnSpace();
-			return; // finishing stage -- Enter only
+			return; // Enter only
 		}
-		// A value-returning function's `return` commits WITH its whole value in one shot -- possibly a
-		// compound/parenthesized chain ("return a + 5"), same expression machinery as an initializer; there is
-		// no committed "return <type>" intermediate state (no placeholders anywhere, per the editing model).
+		// A `return` commits its whole value in one step: there is no intermediate state.
 		oc::vector<PendingExprTerm> terms;
 		oc::vector<DSLOperator> ops;
 		if (!exprTryFinalize(terms, ops) || terms.empty())
-			return; // open paren, dangling operator, or nothing typed -- keep composing until valid
-		// Re-editing an existing return line resolves it directly (the cursor sits on its value span, not a
-		// LineHead slot); a fresh statement goes through the cursor's slot as usual.
+			return; // keep composing until valid
+		// A re-edit resolves its own line; a fresh statement uses the cursor's slot.
 		DSLCodeLine* linePtr = (m_flowEditLine != nullptr) ? m_flowEditLine : currentLineHeadOrCancel();
 		if (linePtr == nullptr)
 			return;
 		DSLCodeLine& line = *linePtr;
 		if (AutoCompleteRules::enclosingFunctionReturnType(line, m_document.file) == DSLType::Bool && containsNonBoolTerm(terms))
-			return; // a numeric comparison lead isn't a bool value -- type a comparator to continue
+			return; // a numeric lead is not a bool value: type a comparator
 		cancelCompose();
 		line.symbols.clear();
 		DSLSymbol* value = buildExpressionFromTerms(terms, ops, line);
@@ -1741,38 +1598,29 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (m_composeMode == ComposeMode::CallArgValue)
 	{
-		// One argument resolves per confirm (Space advances between them); the call itself only commits once
-		// every parameter has a value -- and that FINAL confirm needs Enter or ')' (allowCommit). Each argument
-		// is a FULL chain compose (m_exprStack), exactly like every other value slot -- so it may be compound
-		// ("a + b") or contain a nested call ("vec3(other.x, 1, 2)"), staged via tryBeginValueCallStaging like
-		// anywhere else (see m_callStack).
+		// One argument resolves per confirm. The call commits once every parameter has a value, on Enter or ')'.
 		CallStage& stage = m_callStack.back();
 		const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(stage.func->data);
 		const size_t declaredCount = callee.parameterVarDeclarations.size();
-		// Past the declared parameters = composing a variadic callee's tail: no declaration to type/ref-check
-		// against, and no count that ends the list -- only ')' or Enter (allowCommit) closes one.
+		// Past the declared parameters: a variadic tail, closed only by ')' or Enter.
 		const bool inVarargs = callee.isVariadic && stage.argChains.size() >= declaredCount;
 
-		// A fixed-arity call's LAST argument completes the call, so Space stops short of it -- statement AND
-		// value alike: auto-completing a nested call on Space would seal the argument the instant its first
-		// term resolved ("math.cos(x = deltaSeconds|)"), making "deltaSeconds * 50" unauthorable. Space still
-		// resolves the highlighted term; the argument stays a live chain compose until ')' or Enter closes it.
-		// A variadic callee has no known last argument, so the guard can't apply -- Space just moves on.
+		// Space stops short of a fixed-arity call's last argument, or the argument seals at its first term.
+		// A variadic callee has no known last argument, so the guard does not apply.
 		if (!allowCommit && !callee.isVariadic && stage.argChains.size() + 1 == declaredCount)
 		{
 			tryResolveCandidateOnSpace();
-			return; // completing the call -- and, for a statement, the line -- stays an Enter/')' gesture
+			return; // completing the call is an Enter or ')' gesture
 		}
 
 		oc::vector<PendingExprTerm> terms;
 		oc::vector<DSLOperator> ops;
 		if (!exprTryFinalize(terms, ops) || terms.empty())
 		{
-			// Closing a variadic list on an EMPTY slot is how it ends -- zero varargs, or a ')' right after the
-			// last one. Every declared parameter already has a value by then (inVarargs implies it).
+			// An empty slot closes a variadic list: zero varargs, or ')' after the last one.
 			if (allowCommit && inVarargs)
 				commitCallStatement();
-			return; // otherwise: open paren, dangling operator, or nothing typed -- keep composing until valid
+			return; // otherwise keep composing
 		}
 		if (!inVarargs)
 		{
@@ -1781,15 +1629,14 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			const DSLType paramType = oc::get<DSLSymbol::TypeDeclaration>(param.typeSymbol->data).type;
 			if (param.isRef && (terms.size() != 1 || !ops.empty() || terms[0].isGroup || !terms[0].callArgs.empty()
 				|| terms[0].candidate.kind != Candidate::Kind::Variable))
-				return; // a `ref` parameter receives the callee's OUTPUT -- only a bare existing variable, never a
-				         // compound expression or a nested call result
+				return; // a `ref` parameter takes a bare variable only:
+				         // no compound expression or nested call
 			if (paramType == DSLType::Bool && containsNonBoolTerm(terms))
-				return; // a numeric comparison lead isn't a bool value -- type a comparator to continue
+				return; // a numeric lead is not a bool value: type a comparator
 		}
 
 		stage.argChains.push_back(PendingExprChain{ oc::move(terms), oc::move(ops) });
-		// Fixed arity completes on its own count; a variadic list needs the closing gesture, which may be the
-		// very keystroke that just resolved this argument (")" straight after typing it).
+		// A variadic list closes on ')' or Enter, which may be the keystroke that resolved the argument.
 		if (callee.isVariadic ? (allowCommit && stage.argChains.size() >= declaredCount)
 			: stage.argChains.size() == declaredCount)
 			commitCallStatement();
@@ -1807,7 +1654,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryCompleteCandidateOnSpace();
-			return; // the swap commits on confirm -- Enter only
+			return; // Enter only
 		}
 		const Candidate* picked = selectedCandidate();
 		if (picked == nullptr)
@@ -1816,8 +1663,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		const int index = m_replaceOpIndex;
 		const DSLOperator op = picked->op;
 		cancelCompose();
-		// Flat chain storage is what makes this a one-field write: precedence lives in the transpiler, so
-		// swapping `+` for `*` never restructures anything (see DSL.ixx's Expression comment).
+		// Flat chain storage makes a swap a one-field write: precedence lives in the transpiler.
 		oc::get<DSLSymbol::Expression>(expr->data).operators[index] = op;
 		m_pendingSelectTarget = expr;
 		m_pendingSelectOperatorIndex = index;
@@ -1828,35 +1674,31 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 	{
 		if (m_pendingWord.empty())
 			return; // need a name before moving on
-		// An entry-point name is off-limits here too (fresh declare AND re-declaring an existing function INTO
-		// one) -- see the Rename branch's comment; only toggleEntryFunction may create a function actually named
-		// this way.
+		// An entry-point name is reserved for toggleEntryFunction.
 		if (isEntryPointName(m_pendingWord))
 			return;
-		// A re-authored function's own current name must not collide with itself.
+		// A re-authored function's own name is not a collision.
 		if (AutoCompleteRules::isFunctionNameTaken(m_pendingWord, m_document.file, m_builtins,
 			m_flowEditLine != nullptr ? m_flowEditLine->head() : nullptr))
-			return; // name already taken -- keep editing instead of accepting the collision
+			return; // name already taken
 		m_pendingFunctionName = m_pendingWord;
 		m_pendingParamTypes.clear();
 		m_pendingParamNames.clear();
 		m_pendingParamRefs.clear();
-		m_pendingParamRef = false; // see paramTypeStagePrefix -- "ref" is picked per parameter, from here on
+		m_pendingParamRef = false; // "ref" is picked per parameter
 		enterCompose(ComposeMode::FunctionParamType, paramTypeStagePrefix());
 		return;
 	}
 
 	if (m_composeMode == ComposeMode::FunctionParamType)
 	{
-		// Confirming (rather than typing ')', see handleKeyEvent) always picks the highlighted entry and moves
-		// on to naming this parameter -- same list-then-free-type idiom as declaring a variable.
+		// Confirm picks the highlighted entry, then names the parameter.
 		const Candidate* picked = selectedCandidate();
 		if (picked == nullptr)
 			return;
 		if (picked->kind == Candidate::Kind::KeywordRef)
 		{
-			// A modifier, not the pick: flag the parameter and come straight back for its type, "ref " now
-			// showing in the prefix (it's dropped from the list while set, so it can't stack).
+			// A modifier, not a pick: flags the parameter and returns for its type.
 			m_pendingParamRef = true;
 			enterCompose(ComposeMode::FunctionParamType, paramTypeStagePrefix());
 			return;
@@ -1868,10 +1710,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (m_composeMode == ComposeMode::FunctionParamName)
 	{
-		// Space/Enter here means "no more parameters" -- same as typing ')' (handleKeyEvent): finalize this
-		// last parameter (if it has a name) and close the list into the FunctionDeclareDone stage (commit,
-		// or append a "-> type" first). A duplicate name refuses (keeps editing) instead of silently dropping
-		// the parameter, same as any other collision.
+		// Space or Enter ends the parameter list, as ')' does. A duplicate name refuses instead of dropping the parameter.
 		if (!m_pendingWord.empty())
 		{
 			if (isPendingParamNameTaken(m_pendingWord))
@@ -1886,8 +1725,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (m_composeMode == ComposeMode::FunctionDeclareDone)
 	{
-		// The parameter list is closed -- Enter commits the function as staged so far (typing '-' would
-		// instead have opened the return-type pick, see handleKeyEvent).
+		// Enter commits the function as staged. '-' would open the return-type pick instead.
 		if (!allowCommit)
 			return;
 		commitFunctionDeclaration();
@@ -1899,7 +1737,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryCompleteCandidateOnSpace();
-			return; // picking the type commits the whole function -- Enter only
+			return; // Enter only
 		}
 		const Candidate* picked = selectedCandidate();
 		if (picked == nullptr)
@@ -1914,7 +1752,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryCompleteCandidateOnSpace();
-			return; // writes the header's return type -- Enter only
+			return; // Enter only
 		}
 		const Candidate* picked = selectedCandidate();
 		if (picked == nullptr)
@@ -1943,14 +1781,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			return;
 		if (picked->kind == Candidate::Kind::KeywordRef)
 		{
-			// A modifier, not the pick -- flag it and come straight back for the element type (see the
-			// FunctionParamType stage, which uses the identical shape).
+			// A modifier, not a pick: returns for the element type.
 			m_forEachRef = true;
 			enterCompose(ComposeMode::ForEachType, forEachTypeStagePrefix());
 			return;
 		}
-		// An engine-object element (Entity) is already a handle -- writes through it reach the real object, so
-		// `ref` would be a no-op pretending to mean something. Refuse the combination rather than ignore it.
+		// Entity elements are already handles: `ref` would be a no-op, so the combination is refused.
 		if (m_forEachRef && dslIsEngineObjectType(picked->declareType))
 			return;
 		m_forEachElementType = picked->declareType;
@@ -1986,9 +1822,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			cancelCompose();
 			return;
 		}
-		// Same self-collision exclusion as ForEachName (m_flowEditLoopVar is null when authoring fresh).
+		// m_flowEditLoopVar is null when authoring fresh.
 		if (AutoCompleteRules::isNameInScope(m_pendingWord, *span->slot.line, m_document.file, m_document.sidebar, m_builtins, m_flowEditLoopVar))
-			return; // name already taken in this scope -- keep editing instead of accepting the collision
+			return; // name already taken in this scope
 		m_ifExistName = m_pendingWord;
 		m_ifExistContainerChain = PendingExprChain{};
 		enterChainStage(ComposeMode::IfExistSource);
@@ -1997,16 +1833,13 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (m_composeMode == ComposeMode::IfExistSource)
 	{
-		// Unlike foreach's sequence, the container is NOT the last stage -- the key follows it -- so Space
-		// advances to it once the container is fully resolved, the same way it advances every other mid-flow
-		// stage. It only resolves-and-stops when the keystroke itself did something (completed a word, or
-		// consumed a candidate into the chain): one keystroke, one action.
+		// The key follows the container, so Space advances once the container resolves: one keystroke, one action.
 		if (!allowCommit && tryResolveCandidateOnSpace())
 			return;
 		PendingExprChain container;
 		if (!captureComposedChain(container))
-			return; // open paren, dangling operator, or nothing typed -- keep composing
-		// A component's source is an ENTITY and it takes no key, so it commits straight from here.
+			return; // keep composing
+		// A component source is an Entity with no key: it commits here.
 		if (dslIsComponentType(m_ifExistType))
 		{
 			if (chainElementType(container.terms) != DSLType::Entity)
@@ -2020,10 +1853,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (object == nullptr || object->lookupEmit == nullptr || object->lookupValueType != m_ifExistType)
 			return;
 		if (m_ifExistRef && !object->elementWritable)
-			return; // the container declared its elements read-only -- see checkRefBinding's loader twin
+			return; // read-only container elements
 		m_ifExistContainerChain = container;
-		// A source whose lookup takes no key has nothing left to author, so this IS its last stage --
-		// committing the whole statement stays Enter-only, like every other flow header's final step.
+		// Without a key this is the last stage: committing stays Enter-only.
 		if (object->lookupKeyType == DSLType::Void)
 		{
 			if (allowCommit)
@@ -2039,7 +1871,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryResolveCandidateOnSpace();
-			return; // the key is the LAST stage -- confirming commits the statement (Enter only)
+			return; // the key is the last stage: Enter only
 		}
 		PendingExprChain key;
 		if (!captureComposedChain(key))
@@ -2061,10 +1893,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			cancelCompose();
 			return;
 		}
-		// A re-edited header's own current name must not collide with itself (m_flowEditLoopVar is null when
-		// authoring a fresh one, changing nothing there).
+		// A re-edited header's own name is not a collision (m_flowEditLoopVar is null for a fresh one).
 		if (AutoCompleteRules::isNameInScope(m_pendingWord, *span->slot.line, m_document.file, m_document.sidebar, m_builtins, m_flowEditLoopVar))
-			return; // name already taken in this scope -- keep editing instead of accepting the collision
+			return; // name already taken in this scope
 		m_forEachElementName = m_pendingWord;
 		enterChainStage(ComposeMode::ForEachSource);
 		return;
@@ -2075,13 +1906,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryResolveCandidateOnSpace();
-			return; // the sequence is the LAST stage -- confirming commits the loop (Enter only)
+			return; // Enter only
 		}
 		PendingExprChain sequence;
 		if (!captureComposedChain(sequence))
-			return; // open paren, dangling operator, or nothing typed -- keep composing
-		// Only an iterable of the picked element type can stand here; the candidate list already filters to
-		// those, so this catches the arrow-navigated/typed edge cases rather than being the primary gate.
+			return; // keep composing
+		// Catches typed edge cases; the candidate list is the primary filter.
 		if (!sequenceYields(chainElementType(sequence.terms), m_forEachElementType))
 			return;
 		commitForEachStatement(sequence);
@@ -2108,13 +1938,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 			cancelCompose();
 			return;
 		}
-		// A re-edited loop's own current name must not collide with itself (m_flowEditLoopVar is null when
-		// authoring a fresh loop, changing nothing there).
+		// A re-edited loop's own name is not a collision (m_flowEditLoopVar is null for a fresh loop).
 		if (AutoCompleteRules::isNameInScope(m_pendingWord, *span->slot.line, m_document.file, m_document.sidebar, m_builtins, m_flowEditLoopVar))
-			return; // name already taken in this scope -- keep editing instead of accepting the collision
+			return; // name already taken in this scope
 		m_forVarName = m_pendingWord;
 		m_forVarInitChain = PendingExprChain{};
-		enterChainStage(ComposeMode::ForVarValue); // the init is a full compound chain ("= n - 1")
+		enterChainStage(ComposeMode::ForVarValue);
 		return;
 	}
 
@@ -2124,8 +1953,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!captureComposedChain(init))
 			return;
 		m_forVarInitChain = init;
-		// The condition opens seeded with the loop variable as its left side -- extendable ("i + 2"), or a
-		// comparator character/confirm advances it as-is.
+		// The condition is seeded with the loop variable as its left side.
 		const PendingExprChain seed = loopVarSeedChain();
 		enterChainStage(ComposeMode::ForConditionLeft, &seed);
 		m_forSeedFresh = true;
@@ -2177,10 +2005,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (!allowCommit)
 		{
 			tryResolveCandidateOnSpace();
-			return; // the increment's value is the for-loop's LAST stage -- confirming commits (Enter only)
+			return; // Enter only
 		}
-		// Nothing valid to complete the increment with yet -- do NOT commit a broken/partial for-loop; same
-		// "won't commit unless every field is valid" guarantee as if/while/function.
+		// Do not commit a partial for-loop.
 		PendingExprChain step;
 		if (!captureComposedChain(step))
 			return;
@@ -2191,14 +2018,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (m_composeMode == ComposeMode::ConditionLeft)
 	{
-		// A BOOL-valued compose IS a whole term on its own -- the entire condition ("if canJump()") or a
-		// logical chain's final term; comparing a bool instead still works by TYPING a comparator rather than
-		// confirming. Anything non-bool continues into the comparator stage as the comparison's (possibly
-		// compound) left side. Type peeked BEFORE capturing -- a refused commit must not consume the compose.
+		// A bool compose is a whole term on its own. Anything else continues to the comparator stage.
+		// Peek the type before capturing: a refused commit must not consume the compose.
 		if (composedChainPeekType() == DSLType::Bool)
 		{
 			if (!allowCommit)
-				return; // committing a bare bool term finishes the line -- Enter only ('&'/'|' chains instead)
+				return; // Enter only: '&' and '|' chain on
 			PendingExprChain bare;
 			if (!captureComposedChain(bare))
 				return;
@@ -2211,7 +2036,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		}
 		PendingExprChain left;
 		if (!captureComposedChain(left))
-			return; // open paren, dangling operator, or nothing typed -- keep composing
+			return; // keep composing
 		m_conditionLeftChain = left;
 		enterCompose(ComposeMode::ConditionOp, stagedConditionPrefix() + chainDisplayText(left) + " ");
 		return;
@@ -2229,28 +2054,23 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (m_composeMode == ComposeMode::ConditionRight)
 	{
-		// Nothing valid to complete the comparison with yet -- do NOT commit a broken/partial if/while;
-		// this is exactly the "won't commit unless every field is valid" guarantee for this whole flow.
-		// Copied, not referenced: applyConditionalStatement cancels the compose state (freeing m_candidates)
-		// before it builds from the candidate.
+		// Copied, not referenced: applyConditionalStatement cancels the compose (freeing m_candidates) before it builds.
 		if (!allowCommit)
-			return; // the right side completes the condition -- Enter commits, '&'/'|' chains onward
+			return; // Enter commits; '&' and '|' chain on
 		PendingExprChain right;
 		if (!captureComposedChain(right))
-			return; // open paren, dangling operator, or nothing typed -- keep composing
+			return; // keep composing
 		const PendingLogicalTerm finalTerm{ true, m_conditionLeftChain, m_conditionOp, right };
 		if (m_conditionValueReturnMode != ComposeMode::None)
 		{
-			commitBoolValue(finalTerm); // the comparison/chain IS a value ("bool b = i < 5"), not a header
+			commitBoolValue(finalTerm); // a value, not a header
 			return;
 		}
 		applyConditionalStatement(finalTerm);
 		return;
 	}
 
-	// FilterCandidates: confirm the highlighted candidate. Every other ComposeMode is handled by one of the
-	// staged-flow blocks above and returns before reaching here -- if a future mode's block gets missed, this
-	// assert catches it instead of silently misapplying whatever's sitting in m_candidates as a slot-fill.
+	// Only FilterCandidates reaches here: every other mode returns in its block above.
 	// Copied, not referenced: both enterCompose and applyCandidate's preceding cancelCompose free m_candidates.
 	assert(m_composeMode == ComposeMode::FilterCandidates);
 	const Candidate* picked = selectedCandidate();
@@ -2263,8 +2083,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::DeclareType)
 	{
-		// Staged flow starts here: this step only picks the TYPE. The box keeps growing ("float ", then
-		// "float test", then "float test = ...") instead of applying anything to the document yet.
+		// Staged flow: this step only picks the type. Nothing is applied to the document yet.
 		m_pendingDeclareType = chosen.declareType;
 		enterCompose(ComposeMode::DeclareName, oc::string(dslTypeName(chosen.declareType)) + " ");
 		return;
@@ -2272,8 +2091,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::DeclareFunction)
 	{
-		// Staged flow starts here too: nothing about the function (name, params, return type) touches the
-		// document until commitFunctionDeclaration -- see the class-level comment and the FunctionDeclare* modes.
+		// Staged flow: nothing touches the document until commitFunctionDeclaration.
 		m_pendingReturnType = DSLType::Void;
 		enterCompose(ComposeMode::FunctionDeclareName, "function ");
 		return;
@@ -2281,10 +2099,8 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::Reassign)
 	{
-		// Staged flow starts here too: a reassignment never appears in the document until its WHOLE (possibly
-		// compound, possibly parenthesized) value is resolved -- see commitReassignStatement. The ReassignOp stage
-		// comes next either way, so "i += 1" reads the same with spaces as "i+=1" without; a value typed straight
-		// away ("i 1") takes the highlighted `=`.
+		// Staged flow: the reassignment reaches the document only once its whole value resolves (commitReassignStatement).
+		// A value typed straight away ("i 1") takes the highlighted `=`.
 		m_reassignTarget = chosen.refSymbol;
 		m_reassignOp = DSLOperator::Assign;
 		enterCompose(ComposeMode::ReassignOp, chosen.label + " ");
@@ -2293,10 +2109,9 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::KeywordIf || chosen.kind == Candidate::Kind::KeywordWhile)
 	{
-		// Staged flow starts here too: if/while never appear in the document until their WHOLE condition
-		// (left operand, comparator, right operand) is resolved -- see applyConditionalStatement.
+		// Staged flow: if/while reach the document only once the whole condition resolves (applyConditionalStatement).
 		m_conditionControl = (chosen.kind == Candidate::Kind::KeywordIf) ? DSLFlowControl::If : DSLFlowControl::While;
-		m_conditionChainHeader = nullptr; // a plain if/while replaces the cursor line, never chain-inserts
+		m_conditionChainHeader = nullptr; // replaces the cursor line, never chain-inserts
 		m_logicalTerms.clear();
 		m_logicalOps.clear();
 		enterChainStage(ComposeMode::ConditionLeft);
@@ -2305,18 +2120,14 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::KeywordElse || chosen.kind == Candidate::Kind::KeywordElseIf)
 	{
-		// Growing the enclosing if/elseif chain from INSIDE one of its branches (the only place these are
-		// offered -- re-verified structurally here). The blank line being typed on is consumed; the new branch
-		// goes after the enclosing one at its level. `else` has no condition, so it applies immediately;
-		// `elseif` stages its condition first, exactly like an if.
+		// Grows the enclosing if/elseif chain from inside one of its branches. The new branch goes after it, at its level.
 		DSLCodeLine* linePtr = currentLineHeadOrCancel();
 		if (linePtr == nullptr)
 			return;
 		const int lineIndex = dslLineIndex(m_document.file, linePtr);
 		const int headerIndex = (lineIndex >= 0) ? dslEnclosingBlockHeader(m_document.file, lineIndex) : -1;
 		DSLSymbol* chainHead = (headerIndex >= 0) ? m_document.file.lines[headerIndex]->head() : nullptr;
-		// `ifexist` chains an `else` but never an `elseif` -- there's no bool condition to continue from a
-		// component fetch (see candidatesFor, which only offers `else` there).
+		// ifexist chains an `else` but never an `elseif`.
 		const DSLFlowControl chainControl = (chainHead != nullptr && chainHead->type == ST::FlowControl)
 			? oc::get<DSLSymbol::FlowControl>(chainHead->data).control : DSLFlowControl::Break;
 		const bool validBranch = chainControl == DSLFlowControl::If || chainControl == DSLFlowControl::ElseIf
@@ -2329,7 +2140,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 		if (chosen.kind == Candidate::Kind::KeywordElse)
 		{
 			if (!allowCommit)
-				return; // an else applies immediately (no condition to stage) -- Enter only
+				return; // Enter only
 			DSLCodeLine& origin = *linePtr;
 			cancelCompose();
 			applyElseStatement(chainHead, origin);
@@ -2346,8 +2157,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::KeywordFor)
 	{
-		// Staged flow starts here too: a for-loop never appears in the document until its loop variable,
-		// condition, AND increment are all resolved -- see commitForStatement and the class-level comment.
+		// Staged flow: the for-loop reaches the document only once its variable, condition and increment resolve.
 		m_forVarName.clear();
 		enterCompose(ComposeMode::ForVarType, "for ");
 		return;
@@ -2355,7 +2165,7 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::KeywordForEach)
 	{
-		// Same staging rule: nothing lands until the element type/name AND the sequence are all resolved.
+		// Same staging rule: nothing lands until the whole header resolves.
 		m_forEachElementName.clear();
 		m_forEachElementType = DSLType::Void;
 		m_forEachRef = false;
@@ -2375,25 +2185,22 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 
 	if (chosen.kind == Candidate::Kind::KeywordReturn)
 	{
-		// In a value-returning function, `return` stages its value first (ReturnValue) so no "return <type>"
-		// placeholder ever lands; a Void function's bare `return` commits immediately via applyCandidate below.
+		// In a value-returning function, `return` stages its value first. A Void function's bare `return` commits at once.
 		const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 		if (span != nullptr && span->slot.line != nullptr
 			&& AutoCompleteRules::enclosingFunctionReturnType(*span->slot.line, m_document.file) != DSLType::Void)
 		{
-			enterChainStage(ComposeMode::ReturnValue); // the value may be a compound/parenthesized chain ("return a + 5")
+			enterChainStage(ComposeMode::ReturnValue);
 			return;
 		}
 	}
 
 	if (isParameterizedFunction(chosen))
 	{
-		// A parameterized call statement stages every argument before anything commits (CallArgValue) --
-		// the reason value-candidate lists exclude parameterized functions entirely (see addFunctionCandidates).
-		// Parameter-less calls commit directly below, argument-free by construction.
+		// A parameterized call statement stages its arguments first (CallArgValue).
 		CallStage& stage = m_callStack.emplace_back();
 		stage.func = chosen.refSymbol;
-		stage.returnMode = ComposeMode::None; // a STATEMENT call -- completion commits the line
+		stage.returnMode = ComposeMode::None; // a statement call
 		m_exprStack.assign(1, ExprFrame{});
 		m_exprHasPendingGroup = false;
 		enterCompose(ComposeMode::CallArgValue, callStagePrefix());
@@ -2401,15 +2208,12 @@ void ScriptEditor::confirmCompose(bool allowCommit)
 	}
 
 	if (!allowCommit)
-		return; // everything below commits the statement -- Enter only (stage-starting picks were handled above)
+		return; // Enter only: the rest commits the statement
 	cancelCompose(); // clears state before applyCandidate mutates the document
 	applyCandidate(chosen);
 }
 
-// Constructs a fresh symbol owned by `line`: allocates it, tags it with `type`/`data`, sets its back-pointer to
-// `line`, and appends it to `line.symbols` (the post-order convention -- see DSL.ixx -- relies on every symbol a
-// statement depends on being pushed before that statement's own head symbol). Every apply/commit function below
-// builds its symbols through this one helper instead of each redefining an identical local lambda.
+// Creates a symbol owned by `line`. Symbols are pushed post-order (see DSL.ixx): a statement's head comes last.
 DSLSymbol* ScriptEditor::pushSymbol(DSLCodeLine& line, DSLSymbol::SymbolType type, DSLSymbol::Data data)
 {
 	auto symbol = oc::make_unique<DSLSymbol>();
@@ -2421,9 +2225,7 @@ DSLSymbol* ScriptEditor::pushSymbol(DSLCodeLine& line, DSLSymbol::SymbolType typ
 	return ptr;
 }
 
-// Resolves the LineHead slot's line at the current cursor -- every commit step (declaring a variable, an
-// if/while, a function, a for-loop, a reassignment) needs exactly this same "am I still on a committable
-// statement slot" check before mutating anything. Cancels the compose flow and returns nullptr if not.
+// The line of the cursor's LineHead slot. Cancels the compose and returns nullptr when there is none.
 DSLCodeLine* ScriptEditor::currentLineHeadOrCancel()
 {
 	const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
@@ -2435,8 +2237,7 @@ DSLCodeLine* ScriptEditor::currentLineHeadOrCancel()
 	return span->slot.line;
 }
 
-// Constructs a fresh value symbol (owned by `line`) from a VALUE-slot candidate -- shared by ordinary
-// value-slot replacement (applyCandidate) and declare-variable's final "now build the initializer" step.
+// Builds a value symbol from a value-slot candidate. Shared by applyCandidate and the declare-variable commit.
 DSLSymbol* ScriptEditor::buildValueFromCandidate(const Candidate& candidate, DSLCodeLine& line)
 {
 	switch (candidate.kind)
@@ -2446,8 +2247,7 @@ DSLSymbol* ScriptEditor::buildValueFromCandidate(const Candidate& candidate, DSL
 	case Candidate::Kind::KeywordFalse:
 		return pushSymbol(line, ST::Constant, DSLSymbol::Constant{ DSLType::Bool, "false" });
 	case Candidate::Kind::Variable:
-		// A null refSymbol is the SENTINEL loop variable of a for-loop still being staged (its symbol doesn't
-		// exist until commitForStatement builds it, then rides in via m_forBuildLoopVar).
+		// A null refSymbol is the SENTINEL loop variable of a staged for-loop; m_forBuildLoopVar supplies it at commit.
 		if (candidate.refSymbol == nullptr && m_forBuildLoopVar == nullptr)
 			return pushSymbol(line, ST::Placeholder, DSLSymbol::Placeholder{ candidate.declareType }); // defensive -- shouldn't occur
 		return pushSymbol(line, ST::VariableReference,
@@ -2461,11 +2261,10 @@ DSLSymbol* ScriptEditor::buildValueFromCandidate(const Candidate& candidate, DSL
 			const DSLSymbol::VariableDeclaration& p = oc::get<DSLSymbol::VariableDeclaration>(param->data);
 			const DSLType pType = oc::get<DSLSymbol::TypeDeclaration>(p.typeSymbol->data).type;
 			DSLSymbol* argPlaceholder = pushSymbol(line, ST::Placeholder, DSLSymbol::Placeholder{ pType });
-			// Positional builtins (vec3(...)) get parameter=nullptr slots -- named ones identify which
-			// parameter each fills, per CallArgument's convention (see DSL.ixx).
+			// Positional builtins (vec3(...)) take a null parameter; named ones identify the parameter they fill.
 			args.push_back(DSLSymbol::CallArgument{ callee.isPositionalCall ? nullptr : param, argPlaceholder });
 		}
-		// A dot-call carries its receiver chain (root declaration + dotted path -- see receiverCandidates).
+		// A dot-call carries its receiver chain.
 		DSLSymbol* receiverRef = (candidate.receiver != nullptr)
 			? buildReceiverChain(candidate.receiver, candidate.receiverPath, line) : nullptr;
 		return pushSymbol(line, ST::FunctionCall, DSLSymbol::FunctionCall{ candidate.refSymbol, receiverRef, args });
@@ -2485,11 +2284,8 @@ DSLSymbol* ScriptEditor::buildValueFromCandidate(const Candidate& candidate, DSL
 	}
 }
 
-// Fills a LineHead statement slot with a brand-new local variable declaration, `type name = value`, built in
-// ONE shot from the fully-resolved staged flow (see confirmCompose's DeclareName/DeclareValue handling). The
-// (possibly multi-term, possibly containing parenthesized groups) expression `terms`/`ops` resolves the value;
-// failing that, the initializer is left as a placeholder rather than accepting whatever raw text was typed
-// verbatim -- "bla" must never become a Float constant just because it also isn't an existing variable.
+// Fills a LineHead slot with a new local declaration, built in one step. An unresolved initializer stays a placeholder:
+// free text is never accepted as a constant ("bla" must not become a Float).
 void ScriptEditor::applyDeclareVariable(const oc::string& name, DSLType type, const oc::vector<PendingExprTerm>& terms,
 	const oc::vector<DSLOperator>& ops, DSLCodeLine& line)
 {
@@ -2498,14 +2294,10 @@ void ScriptEditor::applyDeclareVariable(const oc::string& name, DSLType type, co
 	DSLSymbol* typeDecl = pushSymbol(line, ST::TypeDeclaration, DSLSymbol::TypeDeclaration{ type });
 	DSLSymbol* value = resolveValueOrPlaceholder(type, terms, ops, line);
 	pushSymbol(line, ST::VariableDeclaration, DSLSymbol::VariableDeclaration{ name, typeDecl, value });
-	selectExpressionTail(value); // land on the END of what was just composed, right where typing left off
+	selectExpressionTail(value); // cursor lands at the end of the value
 }
 
-// Re-commits an EXISTING declaration edited through the staged Declare flow (see m_redeclareTarget): the
-// (possibly renamed) name and freshly composed initializer are applied IN PLACE on the same VariableDeclaration
-// symbol, so every VariableReference elsewhere keeps pointing at it -- the one thing applyDeclareVariable's
-// wholesale line rebuild could never do. An empty compose (nothing typed for the value) leaves a type-matched
-// placeholder, same tolerance as a brand-new declaration.
+// Re-commits an existing declaration in place: the same VariableDeclaration symbol keeps every reference to it.
 void ScriptEditor::commitRedeclare(const oc::vector<PendingExprTerm>& terms, const oc::vector<DSLOperator>& ops)
 {
 	DSLSymbol* target = m_redeclareTarget;
@@ -2526,8 +2318,7 @@ void ScriptEditor::commitRedeclare(const oc::vector<PendingExprTerm>& terms, con
 	selectExpressionTail(value);
 }
 
-// See the declaration in ScriptEditor.ixx: shared by applyDeclareVariable, commitReassignStatement, and
-// commitForStatement's loop-variable init.
+// Shared by applyDeclareVariable, commitReassignStatement and commitForStatement.
 DSLSymbol* ScriptEditor::resolveValueOrPlaceholder(DSLType type, const oc::vector<PendingExprTerm>& terms,
 	const oc::vector<DSLOperator>& ops, DSLCodeLine& line)
 {
@@ -2536,17 +2327,13 @@ DSLSymbol* ScriptEditor::resolveValueOrPlaceholder(DSLType type, const oc::vecto
 	return pushSymbol(line, ST::Placeholder, DSLSymbol::Placeholder{ type });
 }
 
-// A plain candidate resolves directly; a parenthesized group becomes a nested `grouped` Expression chain --
-// rendered back in its parens and always evaluated as one unit by the transpiler, exactly as parentheses force
-// in ordinary arithmetic. Authored parens are ALWAYS kept, even where they're semantically redundant (a lone
-// "(a + b)" initializer, or "(a)" around a single value, which wraps in a one-operand grouped chain) -- they're
-// deliberate edit anchors: the group's ')' span is what later chaining "after the parens" hangs off.
+// A parenthesized group becomes a nested `grouped` Expression chain. Authored parens are always kept: the ')' span
+// is the edit anchor for chaining after the parens, even where they are redundant.
 DSLSymbol* ScriptEditor::buildExpressionTerm(const PendingExprTerm& term, DSLCodeLine& line)
 {
 	if (!term.isGroup)
 	{
-		// A resolved parameterized call carries its STAGED arguments (see the CallArgValue value sub-flow) --
-		// never placeholder ones. A dot-call's receiver rides in the candidate itself.
+		// A resolved call carries its staged arguments, never placeholders.
 		if (!term.callArgs.empty())
 			return buildCallFromStagedArgs(term.candidate.refSymbol, term.candidate.receiver, term.candidate.receiverPath,
 				term.callArgs, line);
@@ -2555,21 +2342,18 @@ DSLSymbol* ScriptEditor::buildExpressionTerm(const PendingExprTerm& term, DSLCod
 	DSLSymbol* built = buildExpressionFromTerms(term.groupTerms, term.groupOps, line);
 	if (built != nullptr && built->type == ST::Expression)
 	{
-		oc::get<DSLSymbol::Expression>(built->data).grouped = true; // an inner lone group stays ONE level of parens, not doubled
+		oc::get<DSLSymbol::Expression>(built->data).grouped = true; // one level of parens
 		return built;
 	}
 	return pushSymbol(line, ST::Expression, DSLSymbol::Expression{ { built }, {}, /*grouped*/ true });
 }
 
-// Builds terms=[t0, t1, ..., tn] / ops=[o0, ..., o(n-1)] (oI between tI and t(I+1)) into one FLAT Expression
-// chain, stored exactly as authored -- no precedence folding here (see DSL.ixx: the transpiler applies *, /, %
-// over +, - at emit time; the stored structure only encodes explicit parens, via buildExpressionTerm's groups).
-// `terms` must be non-empty; a single PLAIN term returns unwrapped (no Expression node needed), while a single
-// GROUP keeps its parens (see buildExpressionTerm's comment).
+// Builds one FLAT Expression chain from terms and ops, stored as authored: precedence is applied by the transpiler.
+// `terms` must be non-empty. A single plain term returns unwrapped; a single group keeps its parens.
 DSLSymbol* ScriptEditor::buildExpressionFromTerms(const oc::vector<PendingExprTerm>& terms, const oc::vector<DSLOperator>& ops, DSLCodeLine& line)
 {
 	if (terms.size() == 1)
-		return buildExpressionTerm(terms[0], line); // plain value / resolved call unwrapped; a lone group KEEPS its parens
+		return buildExpressionTerm(terms[0], line); // a lone group keeps its parens
 
 	oc::vector<DSLSymbol*> built;
 	built.reserve(terms.size());
@@ -2578,18 +2362,12 @@ DSLSymbol* ScriptEditor::buildExpressionFromTerms(const oc::vector<PendingExprTe
 	return pushSymbol(line, ST::Expression, DSLSymbol::Expression{ built, ops });
 }
 
-// Renders a single term back to text -- a plain candidate's display text, or (recursively) a fully-parenthesized
-// group. Used both to rebuild the live compose-box preview (exprComposePrefixFromStack) and, transitively, for
-// any groups nested inside a group.
+// Renders a term to text, recursively for groups. Feeds the live compose preview (exprComposePrefixFromStack).
 oc::string ScriptEditor::exprTermText(const PendingExprTerm& term) const
 {
 	if (!term.isGroup)
 	{
-		// A resolved parameterized call shows its actual staged arguments -- "func(1, x)" / "physics.teleport(...)"
-		// for a positional callee, or "func(int n = 1, ...)" for a named one, matching callComposePrefix's own
-		// per-argument rendering (and the committed call's, Syntax::renderSymbol's FunctionCall case) -- this is
-		// the SAME term shown here as a still-pending group once its own staging resolves, before the OUTER
-		// compose (this term is embedded in) itself commits.
+		// A resolved call shows its staged arguments, as the committed call does (Syntax::renderSymbol).
 		if (!term.callArgs.empty())
 		{
 			const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(term.candidate.refSymbol->data);
@@ -2632,8 +2410,7 @@ oc::string ScriptEditor::exprBasePrefixFor(ComposeMode mode) const
 		return oc::string(dslTypeName(m_pendingDeclareType)) + " " + m_pendingDeclareName + " = ";
 	if (mode == ComposeMode::ReassignValue && m_reassignTarget != nullptr)
 	{
-		// A widened re-edit keeps the existing statement's own operator (`thing += |`); the staged flow for a
-		// brand-new reassignment shows whatever the ReassignOp stage picked (plain `=` when it was skipped).
+		// A re-edit keeps the statement's own operator. A new reassignment shows the ReassignOp pick.
 		const char* opText = (m_reassignEditExpr != nullptr)
 			? dslOperatorText(oc::get<DSLSymbol::Expression>(m_reassignEditExpr->data).operators[0])
 			: dslOperatorText(m_reassignOp);
@@ -2642,14 +2419,12 @@ oc::string ScriptEditor::exprBasePrefixFor(ComposeMode mode) const
 			target += "." + joinedMemberPath(m_reassignMemberPath); // a member-assign statement ("self.pos.x = ...")
 		return target + " " + opText + " ";
 	}
-	// Inserting after an existing value: the compose box (which renders in place of the anchor's own span)
-	// keeps showing that anchor plus the operator that started the insert; a replacement shows segment only.
+	// An insert shows the anchor and the operator that started it; a replacement shows only the segment.
 	if (mode == ComposeMode::EditExpr && m_editInsert)
 		return m_editAnchorText + " " + oc::string(dslOperatorText(m_editLeadOp)) + " ";
 	if (mode == ComposeMode::ReturnValue)
 		return "return ";
-	// The staged flows' chain-composing value stages (see enterChainStage -- the prefix is always derived,
-	// so forward typing, operator chaining, and Backspace undo can never drift apart).
+	// Prefixes are always derived, so typing, chaining and Backspace cannot drift apart.
 	if (mode == ComposeMode::ConditionLeft)
 		return stagedConditionPrefix();
 	if (mode == ComposeMode::ConditionRight)
@@ -2668,9 +2443,7 @@ oc::string ScriptEditor::exprBasePrefixFor(ComposeMode mode) const
 		return ifExistPrefix();
 	if (mode == ComposeMode::IfExistKey)
 		return ifExistKeyPrefix();
-	// A call argument's own lead-in ("outer context + funcName(arg0 = ..., arg1 = ") -- cached per-stage in
-	// CallStage::outerLeadText (see callStagePrefix), never re-derived dynamically here, so this can't recurse
-	// even when the SUSPENDED context being captured is itself another CallArgValue level (nested calls).
+	// Cached per stage in CallStage::outerLeadText, so this never recurses into nested calls.
 	if (mode == ComposeMode::CallArgValue)
 		return callStagePrefix();
 	return oc::string();
@@ -2693,7 +2466,7 @@ DSLSymbol* ScriptEditor::conditionValueExcludeVariable() const
 	switch (m_conditionValueReturnMode)
 	{
 	case ComposeMode::DeclareValue:
-		return m_redeclareTarget; // null for a brand-new declaration -- nothing to exclude, it doesn't exist yet
+		return m_redeclareTarget; // null for a new declaration
 	case ComposeMode::EditExpr:
 		return (m_editSlot.kind == SlotRef::Kind::VariableDeclarationInitialValue) ? m_editSlot.parent : nullptr;
 	default:
@@ -2701,7 +2474,6 @@ DSLSymbol* ScriptEditor::conditionValueExcludeVariable() const
 	}
 }
 
-// See the declaration in ScriptEditor.ixx.
 DSLSymbol* ScriptEditor::callArgExcludeVariable() const
 {
 	if (m_redeclareTarget != nullptr)
@@ -2711,8 +2483,7 @@ DSLSymbol* ScriptEditor::callArgExcludeVariable() const
 	return nullptr;
 }
 
-// See the declaration in ScriptEditor.ixx: the whole staged logical chain so far, ending in the dangling
-// &&/|| awaiting its next term -- "if i > 0 && ".
+// The staged logical chain so far, ending in a dangling && or || (e.g. "if i > 0 && ").
 oc::string ScriptEditor::stagedConditionPrefix() const
 {
 	oc::string text = conditionFlowBasePrefix();
@@ -2727,7 +2498,7 @@ oc::string ScriptEditor::stagedConditionPrefix() const
 	return text;
 }
 
-// See the declaration in ScriptEditor.ixx: one comparison/bare value, or the flat &&/|| chain of them.
+// One comparison or bare value, or the flat &&/|| chain of them.
 DSLSymbol* ScriptEditor::buildStagedBool(const oc::vector<PendingLogicalTerm>& terms, const oc::vector<DSLOperator>& ops,
 	const PendingLogicalTerm& finalTerm, DSLCodeLine& line)
 {
@@ -2750,8 +2521,7 @@ DSLSymbol* ScriptEditor::buildStagedBool(const oc::vector<PendingLogicalTerm>& t
 	return pushSymbol(line, ST::Expression, DSLSymbol::Expression{ built, ops });
 }
 
-// See the declaration in ScriptEditor.ixx: rebuilt fresh from m_exprStack (+ m_exprPendingGroup, if any) after
-// every state change, forward or backward, instead of hand-patching m_composePrefix incrementally.
+// Rebuilt from m_exprStack after every state change, never patched by hand.
 oc::string ScriptEditor::exprComposePrefixFromStack() const
 {
 	oc::string text;
@@ -2767,18 +2537,17 @@ oc::string ScriptEditor::exprComposePrefixFromStack() const
 			text += exprTermText(frame.terms[i]);
 		}
 		if (!frame.ops.empty() && frame.ops.size() == frame.terms.size())
-			text += " " + oc::string(dslOperatorText(frame.ops.back())) + " "; // dangling operator, awaiting the next term
+			text += " " + oc::string(dslOperatorText(frame.ops.back())) + " ";
 	}
 	if (m_exprHasPendingGroup)
 		text += exprTermText(m_exprPendingGroup);
 	return text;
 }
 
-// See the declaration in ScriptEditor.ixx.
 bool ScriptEditor::exprTryFinalize(oc::vector<PendingExprTerm>& outTerms, oc::vector<DSLOperator>& outOps)
 {
 	if (m_exprStack.size() != 1)
-		return false; // an open paren still needs to be closed first
+		return false;
 
 	ExprFrame& top = m_exprStack[0];
 	if (m_exprHasPendingGroup)
@@ -2790,12 +2559,12 @@ bool ScriptEditor::exprTryFinalize(oc::vector<PendingExprTerm>& outTerms, oc::ve
 	{
 		const Candidate* picked = selectedCandidate();
 		if (picked != nullptr && isParameterizedFunction(*picked))
-			return false; // a parameterized call can't stand bare -- its arguments must stage first (type '(')
+			return false; // a parameterized call must stage its arguments first
 		if (picked != nullptr)
 			top.terms.push_back(PendingExprTerm{ false, *picked, {}, {} });
 		else if (!top.terms.empty() || !top.ops.empty())
-			return false; // mid-chain with nothing typed for the trailing term yet -- keep composing
-		// else: nothing typed at all -- terms stay empty, and every commit path refuses an empty value
+			return false;
+		// else: nothing typed. Every commit path refuses an empty value.
 	}
 
 	outTerms = top.terms;
@@ -2820,8 +2589,7 @@ bool ScriptEditor::captureComposedChain(PendingExprChain& out)
 	return exprTryFinalize(out.terms, out.ops) && !out.terms.empty();
 }
 
-// See the declaration in ScriptEditor.ixx -- the same shape the compound-Backspace undo and the group reopen
-// use: everything but the last term rests in the stack, the last term reopens in the box for further editing.
+// Everything but the last term rests in the stack; the last term reopens in the box.
 void ScriptEditor::restoreChainIntoCompose(const PendingExprChain& chain)
 {
 	ExprFrame frame{ chain.terms, chain.ops };
@@ -2833,16 +2601,12 @@ void ScriptEditor::restoreChainIntoCompose(const PendingExprChain& chain)
 	restoreTermIntoBox(oc::move(last));
 }
 
-// See the declaration in ScriptEditor.ixx.
 bool ScriptEditor::tryRestoreMemberTermIntoMemberSelect(const PendingExprTerm& term)
 {
 	if (term.isGroup || !term.callArgs.empty() || term.candidate.kind != Candidate::Kind::Member
 		|| term.candidate.refSymbol == nullptr)
 		return false;
-	// A member candidate's label IS its dotted path relative to refSymbol ("parent", "pos.x"). Everything but
-	// the last segment re-walks as the receiver path; the last becomes the typed word, exactly the state the
-	// segment was confirmed from -- so '.' extends it, further Backspaces peel it apart segment by segment
-	// (MemberSelect's own ladder), and a confirm re-resolves it.
+	// The label is the dotted path from refSymbol. The last segment becomes the typed word; the rest re-walks as the receiver path.
 	const oc::string& path = term.candidate.label;
 	const size_t lastDot = path.rfind('.');
 	enterMemberSelect(term.candidate.refSymbol);
@@ -2853,23 +2617,14 @@ bool ScriptEditor::tryRestoreMemberTermIntoMemberSelect(const PendingExprTerm& t
 	return true;
 }
 
-// See the declaration in ScriptEditor.ixx: a group or a resolved parameterized call is atomic -- it re-opens
-// as the PENDING term (further Backspace unpacks it); a plain candidate re-opens as its typed text.
+// A group or a resolved call re-opens as the pending term; a plain candidate re-opens as its typed text.
 void ScriptEditor::restoreTermIntoBox(PendingExprTerm&& term)
 {
-	// The lead-in the reopened term sits after. Derived HERE, the one place every restore funnels through:
-	// each caller has just changed the stack, and the member-picker path below builds its own prefix from the
-	// current one, so it has to be right before that runs. Callers must NOT recompute it afterwards -- doing so
-	// overwrites what that picker set up.
+	// Derived here, once for every restore. Callers must not recompute it: that overwrites the member picker's prefix.
 	m_composePrefix = exprBasePrefix() + exprComposePrefixFromStack();
-	// A member chain reopens IN its member picker rather than as an inert resolved term -- the only state it
-	// can be extended, re-picked, or peeled apart from. It has no staged arguments to lose by doing so.
+	// A member chain reopens in its member picker: the only state it can be extended or peeled apart from.
 	if (tryRestoreMemberTermIntoMemberSelect(term))
 		return;
-	// Receiver-carrying calls and groups can't restore as typed text -- their label alone would never
-	// re-resolve through the normal candidate lists -- so they ride as an already-resolved pending term. That
-	// keeps them ATOMIC: one more Backspace un-resolves them (dropping staged arguments), rather than this
-	// keystroke doing it.
 	if (term.isGroup || !term.callArgs.empty()
 		|| term.candidate.receiver != nullptr || term.candidate.kind == Candidate::Kind::Member)
 	{
@@ -2882,7 +2637,7 @@ void ScriptEditor::restoreTermIntoBox(PendingExprTerm&& term)
 	}
 }
 
-// See the declaration in ScriptEditor.ixx: the single entry point into every chain-composing stage.
+// The single entry point into every chain-composing stage.
 void ScriptEditor::enterChainStage(ComposeMode mode, const PendingExprChain* restore)
 {
 	m_exprStack.assign(1, ExprFrame{});
@@ -2891,7 +2646,7 @@ void ScriptEditor::enterChainStage(ComposeMode mode, const PendingExprChain* res
 	if (restore != nullptr && !restore->terms.empty())
 		restoreChainIntoCompose(*restore);
 	if (m_composeMode != mode)
-		return; // the restore reopened a member chain in MemberSelect -- it owns the prefix/candidates now
+		return; // MemberSelect owns the prefix now
 	m_composePrefix = exprBasePrefix() + exprComposePrefixFromStack();
 	refreshCandidates();
 }
@@ -2926,7 +2681,7 @@ bool ScriptEditor::isChainComposeMode() const
 	case ComposeMode::ForEachSource:
 	case ComposeMode::IfExistSource:
 	case ComposeMode::IfExistKey:
-	case ComposeMode::CallArgValue: // an argument is a full chain compose too, per-parameter (see m_callStack)
+	case ComposeMode::CallArgValue:
 		return true;
 	default:
 		return false;
@@ -2953,7 +2708,6 @@ DSLType ScriptEditor::resolveMemberType(DSLType receiverType, const oc::string& 
 	return member != nullptr ? member->type : DSLType::Void;
 }
 
-// See the declaration in ScriptEditor.ixx.
 bool ScriptEditor::isMemberPathWritable() const
 {
 	if (m_memberReceiver == nullptr)
@@ -2963,8 +2717,8 @@ bool ScriptEditor::isMemberPathWritable() const
 	{
 		if (type == DSLType::ScriptData)
 		{
-			// The script's own per-instance storage: its fields are always read/write, so a read-only `data`
-			// hop doesn't carry into them (the same exception receiverCandidates and ScriptLoader make).
+			// The script's own storage: its fields are always writable, even under a read-only `data` hop
+			// (the same exception receiverCandidates and ScriptLoader make).
 			const DSLDataField* field = dslFindDataField(m_document.dataFields, segment);
 			if (field == nullptr)
 				return false;
@@ -2975,7 +2729,7 @@ bool ScriptEditor::isMemberPathWritable() const
 			return false; // an event index is a compile-time constant -- nothing under it is assignable
 		const BindingMember* member = m_bindings.findMember(type, segment);
 		if (member == nullptr || !member->writable)
-			return false; // unknown segments count as read-only too -- the safe direction
+			return false; // unknown segments are read-only
 		type = member->type;
 	}
 	return true;
@@ -2992,11 +2746,7 @@ DSLType ScriptEditor::reassignTargetType() const
 	return type;
 }
 
-// Fills a LineHead statement slot with a `name = value` reassignment of an EXISTING variable (m_reassignTarget),
-// built in ONE shot from the fully-resolved staged flow (see confirmCompose's ReassignValue handling) -- same
-// value-resolution rules (compound expression / placeholder fallback) and `terms`/`ops` convention as
-// applyDeclareVariable. Unlike a declaration, this doesn't open a block, so there's no body to seed -- lands
-// directly on the assignment itself.
+// Fills a statement slot with `name = value` for an EXISTING variable (m_reassignTarget). Built in one shot.
 void ScriptEditor::commitReassignStatement(const oc::vector<PendingExprTerm>& terms, const oc::vector<DSLOperator>& ops)
 {
 	DSLCodeLine* linePtr = currentLineHeadOrCancel();
@@ -3006,23 +2756,19 @@ void ScriptEditor::commitReassignStatement(const oc::vector<PendingExprTerm>& te
 	DSLSymbol* target = m_reassignTarget;
 	const oc::string memberPath = joinedMemberPath(m_reassignMemberPath);
 	const DSLType targetType = reassignTargetType();
-	const DSLOperator assignOp = m_reassignOp; // plain `=`, or the ReassignOp stage's compound pick ("i += 1")
+	const DSLOperator assignOp = m_reassignOp;
 	cancelCompose();
 
 	line.symbols.clear();
 
 	DSLSymbol* value = resolveValueOrPlaceholder(targetType, terms, ops, line);
-	// The target: the variable itself, or -- for a member-assign statement -- its dotted member chain
-	// ("self.pos.x = ...", see m_reassignMemberPath).
 	DSLSymbol* targetRef = buildReceiverChain(target, memberPath, line);
 	pushSymbol(line, ST::Expression, DSLSymbol::Expression{ { targetRef, value }, { assignOp } });
 
 	selectExpressionTail(value);
 }
 
-// Re-commits an EXISTING assignment statement edited through the widened Reassign flow (see
-// m_reassignEditExpr): ONLY the right-hand value swaps, in place -- the target reference and the statement's
-// own operator (which may be a compound +=/-=/... the staged flow never authors) stay exactly as they were.
+// Re-commits an edited assignment (m_reassignEditExpr): only the right-hand value swaps. Target and operator stay.
 void ScriptEditor::commitReassignInPlace(const oc::vector<PendingExprTerm>& terms, const oc::vector<DSLOperator>& ops)
 {
 	DSLSymbol* expr = m_reassignEditExpr;
@@ -3040,8 +2786,7 @@ void ScriptEditor::commitReassignInPlace(const oc::vector<PendingExprTerm>& term
 	selectExpressionTail(value);
 }
 
-// The staged re-edit flows' final Backspace: the line's old statement is gone, leaving a selected blank
-// statement placeholder -- ready to type something new, or to Backspace once more and remove the line itself.
+// Final Backspace of a re-edit flow: leaves a selected blank statement placeholder.
 // Callers cancel the compose FIRST (this destroys symbols the compose state may still name).
 void ScriptEditor::clearLineToBlankStatement(DSLCodeLine& line)
 {
@@ -3049,20 +2794,14 @@ void ScriptEditor::clearLineToBlankStatement(DSLCodeLine& line)
 	m_pendingSelectTarget = seedStatementPlaceholder(line);
 }
 
-// Commits a whole `if a op b` / `while a op b` in ONE shot from the fully-resolved staged flow (see
-// confirmCompose's ConditionLeft/ConditionOp/ConditionRight handling) -- nothing about the condition touches
-// the document until all three parts are in hand, so there is no way to end up with a half-built if/while
-// sitting in the file. Replaces the ORIGINAL statement-placeholder's LineHead slot wholesale, same as any other
-// statement replacement -- deleting the whole thing later is thus already just "replace this LineHead
-// with a placeholder again", no special-casing needed for a multi-field statement.
+// Commits `if a op b` / `while a op b` in one shot. Nothing touches the document until every part is in hand.
+// Replaces the statement's LineHead slot wholesale.
 void ScriptEditor::applyConditionalStatement(const PendingLogicalTerm& finalTerm)
 {
 	const oc::vector<PendingLogicalTerm> logicalTerms = m_logicalTerms; // captured -- cancelCompose clears them
 	const oc::vector<DSLOperator> logicalOps = m_logicalOps;
 
-	// A NEW elseif branch (picked inside an if/elseif's own body -- see m_conditionChainHeader): the blank
-	// origin line is consumed and the header inserts AFTER the enclosing branch's block, at its level, with a
-	// fresh body seeded inside -- growing the chain rather than replacing the cursor line.
+	// A new elseif (m_conditionChainHeader): the origin line is consumed, and the header inserts after the enclosing block.
 	if (m_conditionChainHeader != nullptr)
 	{
 		DSLSymbol* chainHead = m_conditionChainHeader;
@@ -3076,7 +2815,7 @@ void ScriptEditor::applyConditionalStatement(const PendingLogicalTerm& finalTerm
 		{
 			const int originIndex = dslLineIndex(m_document.file, origin);
 			if (originIndex >= 0)
-				lines.erase(lines.begin() + originIndex); // consumed -- erased FIRST, it sits inside the branch's block
+				lines.erase(lines.begin() + originIndex); // erased first: it sits inside the branch's block
 		}
 		const int headerIndex = dslLineIndex(m_document.file, chainHead->line);
 		if (headerIndex < 0)
@@ -3089,8 +2828,7 @@ void ScriptEditor::applyConditionalStatement(const PendingLogicalTerm& finalTerm
 		return;
 	}
 
-	// Re-authoring an existing header (m_flowEditLine) rebuilds it on ITS line regardless of where the cursor
-	// span sits; a fresh statement still resolves through the cursor's LineHead slot.
+	// A re-edit (m_flowEditLine) rebuilds the header on its own line, not at the cursor.
 	DSLCodeLine* linePtr = (m_flowEditLine != nullptr) ? m_flowEditLine : currentLineHeadOrCancel();
 	if (linePtr == nullptr)
 		return;
@@ -3099,28 +2837,22 @@ void ScriptEditor::applyConditionalStatement(const PendingLogicalTerm& finalTerm
 	const DSLFlowControl control = m_conditionControl;
 	cancelCompose();
 
-	line.symbols.clear(); // safe for a re-edit too: a condition owns no declarations anything else references
+	line.symbols.clear(); // a condition owns no declarations, so this is safe for a re-edit too
 
 	DSLSymbol* condition = buildStagedBool(logicalTerms, logicalOps, finalTerm, line);
 	pushSymbol(line, ST::FlowControl, DSLSymbol::FlowControl{ control, condition });
 
 	if (reedit)
 	{
-		// The block already has its body -- land at the end of the re-authored header, typing-continues style.
 		selectExpressionTail(condition);
 		return;
 	}
 
-	// Land the cursor inside the new block's body instead of on the header itself -- matches Enter's own
-	// one-level-deeper rule for block openers (see insertLineAfterCursor/Syntax::isBlockOpener), so completing
-	// an if/while is immediately ready to receive its first statement without an extra manual Enter.
+	// Land inside the new block's body, not on the header.
 	m_pendingSelectTarget = seedStatementPlaceholder(insertLineAfter(line, line.scopeLevel + 1));
 }
 
-// The staged bool value ("bool b = i < 5", "b = x > 0 && canJump()" -- see m_conditionValueReturnMode):
-// builds the comparison/bare value/logical chain and commits it through the originating value mode's own shape
-// -- new/in-place declaration, new/in-place reassignment, a return, or an in-place slot edit. The built
-// Expressions are the same shapes conditions use, so all in-place editing applies afterwards.
+// Commits a staged bool value through the shape of its originating mode (m_conditionValueReturnMode).
 void ScriptEditor::commitBoolValue(const PendingLogicalTerm& finalTerm)
 {
 	const ComposeMode returnMode = m_conditionValueReturnMode;
@@ -3211,7 +2943,6 @@ void ScriptEditor::commitBoolValue(const PendingLogicalTerm& finalTerm)
 		return;
 	}
 
-	// EditExpr: the comparison replaces the edited slot's occupant / chain operand in place.
 	const SlotRef slot = m_editSlot;
 	DSLSymbol* chainExpr = m_editChainExpr;
 	const int operandIndex = m_editOperandIndex;
@@ -3229,17 +2960,13 @@ void ScriptEditor::commitBoolValue(const PendingLogicalTerm& finalTerm)
 	selectExpressionTail(comparison);
 }
 
-// "else" picked on a blank statement inside an if/elseif branch: the blank line is consumed and an `else`
-// header (plus a fresh body placeholder to land in) appends at the END of the whole chain -- an else always
-// closes it, so any elseifs already following the enclosing branch are walked past first. No staging needed:
-// an else carries no condition, so the insert is valid the moment it's picked (the candidates already
-// guaranteed the chain has no else yet).
+// `else` picked on a blank statement inside an if/elseif branch: appends at the end of the whole chain.
 void ScriptEditor::applyElseStatement(DSLSymbol* chainHead, DSLCodeLine& originLine)
 {
 	auto& lines = m_document.file.lines;
 	const int originIndex = dslLineIndex(m_document.file, &originLine);
 	if (originIndex >= 0)
-		lines.erase(lines.begin() + originIndex); // consumed -- erased FIRST, it sits inside the branch's block
+		lines.erase(lines.begin() + originIndex); // erased first: it sits inside the branch's block
 
 	int branchIndex = (chainHead->line != nullptr) ? dslLineIndex(m_document.file, chainHead->line) : -1;
 	if (branchIndex < 0)
@@ -3264,9 +2991,7 @@ void ScriptEditor::applyElseStatement(DSLSymbol* chainHead, DSLCodeLine& originL
 	m_pendingSelectTarget = seedStatementPlaceholder(insertLineAfter(elseLine, headerScope + 1));
 }
 
-// "function name(type0 name0, type1 name1" -- rebuilt from the pending declare-function state on every stage
-// transition (including step-back), rather than hand-appended piecewise, so the compose box can never drift
-// out of sync with what's actually been resolved so far.
+// "function name(type0 name0, ..." -- rebuilt from the pending state on every stage change, never hand-patched.
 oc::string ScriptEditor::functionDeclarePrefix() const
 {
 	oc::string text = "function " + m_pendingFunctionName + "(";
@@ -3281,8 +3006,7 @@ oc::string ScriptEditor::functionDeclarePrefix() const
 	return text;
 }
 
-// The TYPE stage's lead-in: everything resolved so far, plus this parameter's own "ref " once picked (the type
-// itself is what's being composed, so it isn't part of the prefix yet).
+// The TYPE stage's lead-in: the resolved prefix plus this parameter's own "ref ".
 oc::string ScriptEditor::paramTypeStagePrefix() const
 {
 	return functionDeclarePrefix() + (m_pendingParamNames.empty() ? "" : ", ") + (m_pendingParamRef ? "ref " : "");
@@ -3303,12 +3027,8 @@ bool ScriptEditor::isPendingParamNameTaken(const oc::string& name) const
 	return false;
 }
 
-// Commits a whole new `function name(type0 name0, ...)` in ONE shot from the fully-resolved staged flow (see
-// confirmCompose's FunctionDeclareName/FunctionParamType/FunctionParamName handling and handleKeyEvent's ')'
-// interception) -- nothing about the function touches the document until every parameter is in hand, same
-// "never half-built" guarantee as applyDeclareVariable/applyConditionalStatement. Replaces the ORIGINAL
-// statement-placeholder's LineHead slot wholesale, then seeds a fresh body placeholder one scope level deeper
-// and lands the cursor there -- same courtesy as completing an if/while (see applyConditionalStatement).
+// Commits a new `function name(type0 name0, ...)` in one shot, once every parameter is in hand. The body is
+// seeded one scope level deeper.
 void ScriptEditor::commitFunctionDeclaration()
 {
 	if (m_flowEditLine != nullptr)
@@ -3342,11 +3062,9 @@ void ScriptEditor::commitFunctionDeclaration()
 		m_pendingComposeReturnValue = true; // the seeded body line doubles as the enforced `return |` slot
 }
 
-// See the declaration in ScriptEditor.ixx: the staged Declare-function flow re-applied to an EXISTING header,
-// preserving every symbol identity anything else points at. Parameters match POSITIONALLY: an unchanged type
-// keeps the existing VariableDeclaration (renamed in place -- body references and named call arguments follow
-// automatically); a changed type or a dropped tail builds/frees symbols, which is only allowed when nothing
-// would dangle (guards below refuse the commit, keeping the flow composing -- Escape still abandons cleanly).
+// Re-applies the Declare-function flow to an existing header, keeping symbol identity. Parameters match by position:
+// an unchanged type keeps its VariableDeclaration (renamed in place). A changed type or dropped tail is refused
+// while anything would dangle.
 void ScriptEditor::commitFunctionRedeclare()
 {
 	DSLCodeLine& line = *m_flowEditLine;
@@ -3363,15 +3081,14 @@ void ScriptEditor::commitFunctionRedeclare()
 		return oc::get<DSLSymbol::TypeDeclaration>(d.typeSymbol->data).type;
 	};
 
-	// Guards run BEFORE anything mutates or the compose ends -- a refusal keeps the flow alive.
+	// Guards run before any mutation; a refusal keeps the flow composing.
 	const size_t oldCount = f.parameterVarDeclarations.size();
 	bool signatureChanged = (oldCount != m_pendingParamTypes.size());
 	for (size_t i = 0; !signatureChanged && i < oldCount; ++i)
 		signatureChanged = (paramTypeOf(f.parameterVarDeclarations[i]) != m_pendingParamTypes[i]);
 	if (signatureChanged && AutoCompleteRules::isFunctionReferenced(funcSymbol, m_document.file))
-		return; // existing call sites carry arguments typed against the old parameter list -- they'd all break
-	// The return type is gentler: only a call site that CONSUMES the result was typed against it, so a
-	// statement-only-called function changes or drops it freely (same rule as the span edit, see beginCompose).
+		return; // call sites are typed against the old list
+	// Only a call that consumes the result is typed against the return type.
 	if (m_pendingReturnType != f.returnType && AutoCompleteRules::isFunctionResultUsed(funcSymbol, m_document.file))
 		return;
 	for (size_t i = 0; i < oldCount; ++i)
@@ -3410,20 +3127,19 @@ void ScriptEditor::commitFunctionRedeclare()
 	f.name = name;
 	f.parameterVarDeclarations = params;
 	const DSLType oldReturnType = f.returnType;
-	f.returnType = returnType; // restored at widen, possibly re-picked through the "-> type" stage
+	f.returnType = returnType;
 
-	restoreHeadAndCollect(line, originalHead); // superseded (guaranteed-unreferenced) params + their types sweep here
-	m_pendingSelectLineEnd = m_cursorLine;     // end of the re-authored header; the body already exists
+	restoreHeadAndCollect(line, originalHead);
+	m_pendingSelectLineEnd = m_cursorLine;
 	if (returnType != oldReturnType)
-		applyFunctionReturnChange(funcSymbol, returnType); // old returns out; a non-Void change seeds/selects the fresh `return |`
+		applyFunctionReturnChange(funcSymbol, returnType);
 }
 
 DSLType ScriptEditor::currentCallParamType() const
 {
 	const CallStage& stage = m_callStack.back();
 	const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(stage.func->data);
-	// Past the declared parameters = a variadic callee's tail, which constrains nothing: Void here means "any
-	// value" to refreshCandidates (see its CallArgValue case), not "statement slot".
+	// Past the declared parameters (a variadic tail): Void means "any value", not a statement slot.
 	if (stage.argChains.size() >= callee.parameterVarDeclarations.size())
 		return DSLType::Void;
 	const DSLSymbol::VariableDeclaration& param = oc::get<DSLSymbol::VariableDeclaration>(
@@ -3431,9 +3147,7 @@ DSLType ScriptEditor::currentCallParamType() const
 	return oc::get<DSLSymbol::TypeDeclaration>(param.typeSymbol->data).type;
 }
 
-// "name(param0 = <resolved>, param1 = " -- rebuilt from the staged-call state (m_callStack.back()) on every
-// stage transition (including step-back), same never-hand-patched convention as functionDeclarePrefix.
-// Positional builtins (vec3 as a statement) skip the "name = " labels, matching how their calls render.
+// "name(param0 = <resolved>, param1 = " from the staged-call state. Positional builtins skip the "name = " labels.
 oc::string ScriptEditor::callComposePrefix() const
 {
 	const CallStage& stage = m_callStack.back();
@@ -3443,8 +3157,7 @@ oc::string ScriptEditor::callComposePrefix() const
 			+ (stage.receiverPath.empty() ? oc::string() : stage.receiverPath + ".")
 		: oc::string())
 		+ callee.name + "(";
-	// A variadic callee's tail has no declared parameters to cap this at -- every resolved argument shows, plus
-	// the slot being composed.
+	// A variadic tail has no declared cap, so every resolved argument shows.
 	const size_t declaredCount = callee.parameterVarDeclarations.size();
 	const size_t shownParams = callee.isVariadic
 		? stage.argChains.size() + 1 : oc::min(stage.argChains.size() + 1, declaredCount);
@@ -3458,8 +3171,7 @@ oc::string ScriptEditor::callComposePrefix() const
 			const DSLSymbol::VariableDeclaration& param = oc::get<DSLSymbol::VariableDeclaration>(callee.parameterVarDeclarations[i]->data);
 			if (param.isRef)
 				text += "ref ";
-			// Matches the committed call's own non-compact rendering (Syntax::renderSymbol's FunctionCall
-			// case): "[ref] type name = ", not just the bare name.
+			// Matches the committed call's rendering: "type name = ".
 			text += oc::string(dslTypeName(oc::get<DSLSymbol::TypeDeclaration>(param.typeSymbol->data).type)) + " " + param.name + " = ";
 		}
 		if (i < stage.argChains.size())
@@ -3468,8 +3180,7 @@ oc::string ScriptEditor::callComposePrefix() const
 	return text;
 }
 
-// The CURRENT call stage's own full lead-in: whatever context it was staged FROM (cached once at push, see
-// CallStage::outerLeadText) plus this call's own "name(args so far" text.
+// The current call stage's full lead-in: the context it was staged from (CallStage::outerLeadText) plus this call.
 oc::string ScriptEditor::callStagePrefix() const
 {
 	return m_callStack.back().outerLeadText + callComposePrefix();
@@ -3477,21 +3188,20 @@ oc::string ScriptEditor::callStagePrefix() const
 
 oc::string ScriptEditor::chainLeadTextFor(ComposeMode mode) const
 {
-	return exprBasePrefixFor(mode); // covers CallArgValue too (see its own case there)
+	return exprBasePrefixFor(mode);
 }
 
-// See the declaration in ScriptEditor.ixx: the chain compose suspends while the call's arguments stage -- a
-// new CallStage saves it (m_exprStack included, since CallArgValue is itself chain-composing: an
-// argument may contain another staged call, i.e. this same function firing again from WITHIN CallArgValue).
+// Suspends the chain compose while the call's arguments stage. The new CallStage saves m_exprStack, which
+// may be entered again from within CallArgValue (a nested call).
 bool ScriptEditor::tryBeginValueCallStaging(bool requireTypedText)
 {
 	if (requireTypedText && m_pendingWord.empty())
-		return false; // only over TYPED text -- a stray '('/operator must never resolve off a default highlight
+		return false; // only over typed text: a stray '(' must never resolve off a default highlight
 	const Candidate* picked = selectedCandidate();
 	if (picked == nullptr || !isParameterizedFunction(*picked))
 		return false;
 
-	// Captured BEFORE the save/reset below, while m_exprStack/m_composeMode still reflect what's being suspended.
+	// Capture before the save/reset below.
 	const oc::string outerLead = chainLeadTextFor(m_composeMode) + exprComposePrefixFromStack();
 
 	CallStage& stage = m_callStack.emplace_back();
@@ -3510,9 +3220,7 @@ bool ScriptEditor::tryBeginValueCallStaging(bool requireTypedText)
 	return true;
 }
 
-// The value constraints of `mode`'s current slot -- mirrors refreshCandidates' per-mode candidate queries, so
-// a MemberSelect entered from any stage filters the receiver's functions/members the same way the stage itself
-// filters plain candidates. Void + !outAnyValue = a statement context.
+// The value constraint of `mode`'s slot, as refreshCandidates applies it. Void + !outAnyValue = a statement context.
 DSLType ScriptEditor::valueContextExpectedType(ComposeMode mode, bool& outAnyValue) const
 {
 	outAnyValue = false;
@@ -3533,8 +3241,7 @@ DSLType ScriptEditor::valueContextExpectedType(ComposeMode mode, bool& outAnyVal
 		return m_forVarType;
 	case ComposeMode::ForEachSource:
 	case ComposeMode::IfExistSource:
-		// Any iterable/lookup-able of the element type -- MemberSelect can't express that constraint (it filters
-		// by a single expected type), so it offers everything and the stage's own confirm does the checking.
+		// MemberSelect filters by one type, so it offers everything; the stage's confirm checks.
 		outAnyValue = true;
 		return DSLType::Void;
 	case ComposeMode::IfExistKey:
@@ -3566,10 +3273,7 @@ DSLType ScriptEditor::valueContextExpectedType(ComposeMode mode, bool& outAnyVal
 	}
 }
 
-// See the declaration in ScriptEditor.ixx: '.' (or a confirm) over a matched BindingObject candidate opens the
-// receiver's member/function list; the current stage suspends exactly like the call-value sub-flow.
-// Re-applies a dotted member path onto a just-entered MemberSelect (the reverse of the '.'-extension steps) --
-// how an abandoned chained dot-call staging ("self.pos.length(|" backspaced empty) reopens at its member list.
+// Re-applies a dotted member path onto a just-entered MemberSelect (the reverse of the '.'-extension steps).
 void ScriptEditor::restoreMemberPath(const oc::string& dottedPath)
 {
 	size_t start = 0;
@@ -3597,8 +3301,6 @@ void ScriptEditor::enterMemberSelect(DSLSymbol* receiverDecl)
 	enterCompose(ComposeMode::MemberSelect, m_composePrefix + name + ".");
 }
 
-// See the declaration in ScriptEditor.ixx: the fully-staged arguments become real CallArgument values -- a
-// picked candidate or a complete vector component list each, never a placeholder.
 DSLSymbol* ScriptEditor::buildReceiverChain(DSLSymbol* rootDecl, const oc::string& dottedPath, DSLCodeLine& line)
 {
 	DSLSymbol* current = pushSymbol(line, ST::VariableReference, DSLSymbol::VariableReference{ rootDecl });
@@ -3618,6 +3320,7 @@ DSLSymbol* ScriptEditor::buildReceiverChain(DSLSymbol* rootDecl, const oc::strin
 	return current;
 }
 
+// The staged arguments become CallArgument values: a picked candidate or a complete vector component list each.
 DSLSymbol* ScriptEditor::buildCallFromStagedArgs(DSLSymbol* funcSymbol, DSLSymbol* receiverDecl, const oc::string& receiverPath,
 	const oc::vector<PendingExprChain>& argChains, DSLCodeLine& line)
 {
@@ -3626,8 +3329,7 @@ DSLSymbol* ScriptEditor::buildCallFromStagedArgs(DSLSymbol* funcSymbol, DSLSymbo
 	for (size_t i = 0; i < argChains.size(); ++i)
 	{
 		DSLSymbol* value = buildExpressionFromTerms(argChains[i].terms, argChains[i].ops, line);
-		// A variadic callee's extras have no declaration to name, so they land as positional arguments (the
-		// same parameter=nullptr shape a positional call's arguments use).
+		// Variadic extras have no declaration: they land as positional arguments (parameter nullptr).
 		DSLSymbol* param = (callee.isPositionalCall || i >= callee.parameterVarDeclarations.size())
 			? nullptr : callee.parameterVarDeclarations[i];
 		args.push_back(DSLSymbol::CallArgument{ param, value });
@@ -3636,10 +3338,8 @@ DSLSymbol* ScriptEditor::buildCallFromStagedArgs(DSLSymbol* funcSymbol, DSLSymbo
 	return pushSymbol(line, ST::FunctionCall, DSLSymbol::FunctionCall{ funcSymbol, receiverRef, args });
 }
 
-// The last argument's confirm. A call VALUE (CallStage::returnMode != None) POPS this stage and returns the
-// resolved term to the SUSPENDED chain compose beneath it (restoring its own m_exprStack exactly where it left
-// off) -- nothing commits; a call STATEMENT commits its whole line in one shot, same "never half-built"
-// guarantee as every other staged statement.
+// The last argument's confirm. A call value pops this stage and returns its term to the suspended chain.
+// A call statement commits its whole line in one shot.
 void ScriptEditor::commitCallStatement()
 {
 	CallStage stage = oc::move(m_callStack.back());
@@ -3655,21 +3355,19 @@ void ScriptEditor::commitCallStatement()
 		term.candidate.receiverPath = stage.receiverPath;
 		term.callArgs = oc::move(stage.argChains);
 
-		// Resume the SUSPENDED context (restoring ITS OWN m_exprStack, frozen since this call's staging
-		// began) with the resolved call as the pending term, exactly like a group's ')' just closed.
+		// Resume the suspended chain with the resolved call as its pending term.
 		m_exprStack = oc::move(stage.savedExprStack);
 		m_exprPendingGroup = oc::move(stage.savedPendingGroup);
 		m_exprHasPendingGroup = stage.savedHasPendingGroup;
 		enterCompose(back, "");
 		m_exprPendingGroup = oc::move(term);
 		m_exprHasPendingGroup = true;
-		m_candidates.clear(); // nothing is being typed right after the resolved call -- operators continue it
+		m_candidates.clear();
 		m_composePrefix = chainLeadTextFor(back) + exprComposePrefixFromStack();
 		return;
 	}
 
-	// Re-authoring an existing call (m_flowEditLine) targets its own line -- a call statement's symbols are
-	// referenced by nothing else, so the wholesale rebuild below is safe for both paths.
+	// A call statement's symbols are referenced by nothing else, so the wholesale rebuild is safe for a re-edit too.
 	DSLCodeLine* linePtr = (m_flowEditLine != nullptr) ? m_flowEditLine : currentLineHeadOrCancel();
 	if (linePtr == nullptr)
 		return;
@@ -3682,7 +3380,7 @@ void ScriptEditor::commitCallStatement()
 
 	line.symbols.clear();
 	buildCallFromStagedArgs(func, receiver, receiverPath, argChains, line);
-	m_pendingSelectLineEnd = m_cursorLine; // end of the committed call (its last argument), typing-continues style
+	m_pendingSelectLineEnd = m_cursorLine;
 }
 
 // "for <type> <name> = " -- everything up to (not including) the loop variable's own initial value.
@@ -3691,9 +3389,7 @@ oc::string ScriptEditor::forVarPrefix() const
 	return "for " + oc::string(dslTypeName(m_forVarType)) + " " + m_forVarName + " = ";
 }
 
-// "foreach <type> <name> in " -- everything up to (not including) the sequence being composed.
-// The TYPE stages' lead-ins: the keyword plus this binding's own "ref " once picked (the type itself is what's
-// being composed, so it isn't part of the prefix yet) -- the same shape paramTypeStagePrefix has.
+// The TYPE stage's lead-in: the keyword plus this binding's own "ref " once picked.
 oc::string ScriptEditor::forEachTypeStagePrefix() const
 {
 	return oc::string("foreach ") + (m_forEachRef ? "ref " : "");
@@ -3720,7 +3416,6 @@ oc::string ScriptEditor::ifExistKeyPrefix() const
 	return ifExistPrefix() + chainDisplayText(m_ifExistContainerChain) + " at ";
 }
 
-// See the declaration in ScriptEditor.ixx.
 const BindingObject* ScriptEditor::ifExistContainer() const
 {
 	if (m_ifExistContainerChain.terms.empty())
@@ -3728,8 +3423,7 @@ const BindingObject* ScriptEditor::ifExistContainer() const
 	return m_bindings.objectFor(chainElementType(m_ifExistContainerChain.terms));
 }
 
-// See the declaration in ScriptEditor.ixx: the ifexist counterpart of commitForEachStatement -- same one-shot
-// build and seeded body line, plus the optional `at` key.
+// The ifexist counterpart of commitForEachStatement, plus the optional `at` key.
 void ScriptEditor::commitIfExistStatement(const PendingExprChain& key)
 {
 	DSLCodeLine* linePtr = (m_flowEditLine != nullptr) ? m_flowEditLine : currentLineHeadOrCancel();
@@ -3763,11 +3457,9 @@ void ScriptEditor::commitIfExistStatement(const PendingExprChain& key)
 		m_pendingSelectTarget = seedStatementPlaceholder(insertLineAfter(line, line.scopeLevel + 1));
 }
 
-// The re-edit half of commitForEach/IfExistStatement (the headers have the identical shape): only the bound
-// name, the source, and -- ifexist only -- the key change. The declaration's symbol IDENTITY must survive --
-// body statements reference it -- so it's mutated in place on the SAME FlowControl head rather than rebuilt,
-// and its TYPE stays fixed for the same reason (the type stage is never re-entered on a re-edit, see
-// m_flowEditLoopVar). Everything the old source/key left behind is swept by the reachability pass.
+// Re-edit of a foreach or ifexist header: only the name, the source and (ifexist) the key change. The bound
+// declaration keeps its symbol identity, since body statements reference it, and its type stays fixed.
+// Leftovers are swept by the reachability pass.
 void ScriptEditor::rebuildBoundHeaderSource(DSLCodeLine& line, DSLSymbol* boundVar, const oc::string& boundName,
 	bool boundIsRef, const PendingExprChain& source, const PendingExprChain* key)
 {
@@ -3783,10 +3475,9 @@ void ScriptEditor::rebuildBoundHeaderSource(DSLCodeLine& line, DSLSymbol* boundV
 	fc.condition = sourceValue;
 	fc.forCondition = keyValue;
 	restoreHeadAndCollect(line, originalHead);
-	selectExpressionTail(keyValue != nullptr ? keyValue : sourceValue); // header's end; the body already exists
+	selectExpressionTail(keyValue != nullptr ? keyValue : sourceValue);
 }
 
-// See the declaration in ScriptEditor.ixx.
 bool ScriptEditor::sequenceYields(DSLType sequenceType, DSLType elementType) const
 {
 	if (elementType == DSLType::Void)
@@ -3795,10 +3486,8 @@ bool ScriptEditor::sequenceYields(DSLType sequenceType, DSLType elementType) con
 	return object != nullptr && object->sequenceElementType == elementType;
 }
 
-// See the declaration in ScriptEditor.ixx: commits the whole `foreach type name in sequence` in ONE shot from
-// the fully-resolved staged flow, same "never half-built" guarantee as if/while/for. The element declaration is
-// built HERE (it doesn't exist until now), and the body gets a seeded blank line to type into, exactly like the
-// other block openers.
+// Commits `foreach type name in sequence` in one shot. The element declaration is built here, and the body
+// gets a seeded blank line.
 void ScriptEditor::commitForEachStatement(const PendingExprChain& sequence)
 {
 	DSLCodeLine* linePtr = (m_flowEditLine != nullptr) ? m_flowEditLine : currentLineHeadOrCancel();
@@ -3829,32 +3518,23 @@ void ScriptEditor::commitForEachStatement(const PendingExprChain& sequence)
 		m_pendingSelectTarget = seedStatementPlaceholder(insertLineAfter(line, line.scopeLevel + 1));
 }
 
-// forVarPrefix() + the resolved initial value (a possibly-compound chain) -- the whole loop-variable clause,
-// exactly as it'll read once committed. Only ever called after ForVarValue has confirmed, so the init chain is
-// always meaningful by then.
+// forVarPrefix() plus the resolved initial value. Called only after ForVarValue has confirmed.
 oc::string ScriptEditor::forVarDeclPrefix() const
 {
 	return forVarPrefix() + chainDisplayText(m_forVarInitChain);
 }
 
-// forVarDeclPrefix() + ", <left> <op> <value>" -- the whole condition clause too, once resolved (both sides
-// possibly-compound chains, e.g. "i + 2 < n * 2").
+// forVarDeclPrefix() plus the resolved condition clause.
 oc::string ScriptEditor::forConditionPrefix() const
 {
 	return forVarDeclPrefix() + ", " + chainDisplayText(m_forConditionLeftChain) + " "
 		+ m_forConditionOpCandidate.label + " " + chainDisplayText(m_forConditionValueChain);
 }
 
-// Commits a whole new `for type name = init, name op bound, name incrOp step` in ONE shot from the fully-
-// resolved staged flow (see confirmCompose's ForVarType/Name/Value, ForConditionOp/Value, and
-// ForIncrementOp/Value handling) -- nothing about the for-loop touches the document until every clause is in
-// hand, same "never half-built" guarantee as if/while/function. Replaces the ORIGINAL statement-placeholder's
-// LineHead slot wholesale, then seeds a fresh body placeholder one scope level deeper and lands the cursor
-// there -- same courtesy as completing an if/while/function.
+// Commits a whole `for type name = init, name op bound, name incrOp step` in one shot, once every clause is in hand.
+// Replaces the statement slot, then seeds the body one scope level deeper.
 void ScriptEditor::commitForStatement()
 {
-	// Re-authoring an existing loop (m_flowEditLine) targets its own line; a fresh statement resolves through
-	// the cursor's LineHead slot.
 	DSLCodeLine* linePtr = (m_flowEditLine != nullptr) ? m_flowEditLine : currentLineHeadOrCancel();
 	if (linePtr == nullptr)
 		return;
@@ -3872,10 +3552,8 @@ void ScriptEditor::commitForStatement()
 
 	if (existingLoopVar != nullptr)
 	{
-		// RE-EDIT: the loop variable's symbol identity must survive (body statements reference it), so the
-		// header rebuilds around it in place -- name and initializer swapped on the SAME declaration (its type
-		// stays fixed, see m_flowEditLoopVar's comment), fresh condition/increment expressions repointed on
-		// the SAME FlowControl head, everything superseded swept by the reachability pass.
+		// Re-edit: the loop variable keeps its symbol identity (body statements reference it). The header is rebuilt
+		// around it, and superseded parts are swept by the reachability pass.
 		DSLSymbol* originalHead = line.head();
 		m_forBuildLoopVar = existingLoopVar; // sentinel loop-var candidates in the chains resolve to it
 		DSLSymbol::VariableDeclaration& decl = oc::get<DSLSymbol::VariableDeclaration>(existingLoopVar->data);
@@ -3895,21 +3573,18 @@ void ScriptEditor::commitForStatement()
 		fc.forIncrement = increment;
 
 		restoreHeadAndCollect(line, originalHead);
-		selectExpressionTail(increment); // end of the re-authored header; the body already exists
+		selectExpressionTail(increment);
 		return;
 	}
 
 	line.symbols.clear();
 
-	// Loop variable: type name = init (the init a full compound chain). Built FIRST so the sentinel loop-var
-	// candidates inside the condition/increment chains have a real symbol to resolve to (m_forBuildLoopVar).
+	// Built first: the sentinel loop-var candidates in the condition and increment chains resolve to it.
 	DSLSymbol* typeDecl = pushSymbol(line, ST::TypeDeclaration, DSLSymbol::TypeDeclaration{ varType });
 	DSLSymbol* initValue = resolveValueOrPlaceholder(varType, initChain.terms, initChain.ops, line);
 	DSLSymbol* loopVar = pushSymbol(line, ST::VariableDeclaration, DSLSymbol::VariableDeclaration{ varName, typeDecl, initValue });
 	m_forBuildLoopVar = loopVar;
 
-	// Condition: left op bound -- the left usually the loop variable it was seeded with, possibly extended
-	// ("i + 2 < n * 2"); the increment's left is always the loop variable itself.
 	DSLSymbol* condLeft = buildExpressionFromTerms(conditionLeftChain.terms, conditionLeftChain.ops, line);
 	DSLSymbol* condRight = buildExpressionFromTerms(conditionValueChain.terms, conditionValueChain.ops, line);
 	DSLSymbol* condition = pushSymbol(line, ST::Expression, DSLSymbol::Expression{ { condLeft, condRight }, { conditionOpCandidate.op } });
@@ -3924,25 +3599,20 @@ void ScriptEditor::commitForStatement()
 	m_pendingSelectTarget = seedStatementPlaceholder(insertLineAfter(line, line.scopeLevel + 1));
 }
 
-// Replaces the currently-selected STATEMENT slot's line wholesale with `candidate` -- the core of the "always
-// compilable" editing model. A freshly-inserted call gets Placeholder arguments for everything its callee
-// requires. Value slots never come through here anymore (beginCompose routes them into the in-place EditExpr
-// flow instead); growing the document with new lines is Enter's job (insertLineAfterCursor), not this
-// function's -- confirming a candidate never inserts additional lines on its own.
+// Replaces the selected STATEMENT line wholesale with `candidate`. Never inserts lines (Enter does that).
 void ScriptEditor::applyCandidate(const Candidate& candidate)
 {
 	const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 	if (span == nullptr || span->slot.kind != SlotRef::Kind::LineHead || span->slot.line == nullptr)
 		return;
 	DSLCodeLine& line = *span->slot.line;
-	line.symbols.clear(); // the old placeholder-statement (or prior statement) is wholly replaced
+	line.symbols.clear();
 
 	DSLSymbol* newHead = nullptr;
 
+	// KeywordIf, KeywordWhile and DeclareType never reach this switch: confirmCompose handles them first.
 	switch (candidate.kind)
 	{
-	// KeywordIf/KeywordWhile are intercepted earlier in confirmCompose (they start the ConditionLeft/Op/Right
-	// staged flow instead of applying here directly) and never reach this switch.
 	case Candidate::Kind::KeywordReturn:
 	{
 		const DSLType retType = AutoCompleteRules::enclosingFunctionReturnType(line, m_document.file);
@@ -3954,7 +3624,7 @@ void ScriptEditor::applyCandidate(const Candidate& candidate)
 		newHead = pushSymbol(line, ST::FlowControl, DSLSymbol::FlowControl{ DSLFlowControl::Break, nullptr });
 		break;
 	case Candidate::Kind::DeclareType:
-		break; // handled earlier in confirmCompose -- never reaches here
+		break; // handled earlier in confirmCompose
 	default:
 		newHead = buildValueFromCandidate(candidate, line);
 		break;
@@ -3964,13 +3634,11 @@ void ScriptEditor::applyCandidate(const Candidate& candidate)
 		m_pendingSelectTarget = newHead;
 }
 
-// ---- In-place expression editing (EditExpr / ReplaceOperator -- see the .ixx class comment) ----
+// ---- In-place expression editing (EditExpr / ReplaceOperator) ----
 
 namespace
 {
-	// Every symbol reachable from `symbol` through the structural cross-reference fields (see DSL.ixx's
-	// ownership model). Cross-line/builtin targets get marked too -- harmless, since the sweep below only ever
-	// erases symbols owned by the ONE line being collected. Linear lookup: lines own a few dozen symbols at most.
+	// Every symbol reachable from `symbol` through the cross-reference fields. Linear lookup: a line owns a few dozen symbols.
 	void markReachable(const DSLSymbol* symbol, oc::vector<const DSLSymbol*>& reachable)
 	{
 		if (symbol == nullptr || oc::find(reachable.begin(), reachable.end(), symbol) != reachable.end())
@@ -4028,11 +3696,10 @@ namespace
 
 namespace
 {
-	bool chainFromSymbol(const DSLSymbol* symbol, PendingExprChain& out); // defined below -- mutually recursive with termFromSymbol (a call's arguments restore as full chains, which may themselves contain calls)
+	bool chainFromSymbol(const DSLSymbol* symbol, PendingExprChain& out); // defined below; mutually recursive with termFromSymbol
 
-	// Walks a receiver expression (a VariableReference, or a MemberAccess chain over one) down to its ROOT
-	// declaration, collecting the dotted member path ("" when `symbol` IS the plain reference). False = any
-	// other shape (nothing else is a legal receiver).
+	// Walks a receiver (a VariableReference or a MemberAccess chain over one) to its ROOT declaration and dotted path.
+	// False = any other shape.
 	bool receiverChainToRoot(const DSLSymbol* symbol, DSLSymbol*& outRootDecl, oc::string& outPath)
 	{
 		oc::string path;
@@ -4050,13 +3717,8 @@ namespace
 		return outRootDecl != nullptr;
 	}
 
-	// The REVERSE of buildExpressionTerm: converts a committed value symbol back into the compose-flow's
-	// PendingExprTerm form, so an existing parenthesized group can reopen for editing exactly as if it were
-	// still being typed (beginReopenGroup). False = not round-trippable: a Placeholder (committed documents never
-	// hold one, so this shouldn't occur in practice) or a call whose arguments can't re-stage. A parameterized
-	// FunctionCall restores WITH its staged arguments (receiver-carrying dot-calls included, see the receiver
-	// handling below) -- or refuses when one can't re-stage (a compound argument, a vararg builtin): a restore
-	// never approximates.
+	// The reverse of buildExpressionTerm: a committed value back into compose form, so a group can reopen (beginReopenGroup).
+	// False = not round-trippable. A restore never approximates.
 	bool termFromSymbol(const DSLSymbol* symbol, PendingExprTerm& out)
 	{
 		switch (symbol->type)
@@ -4079,8 +3741,6 @@ namespace
 		}
 		case ST::MemberAccess:
 		{
-			// A member chain ("self.pos.x"): refSymbol = the chain's ROOT declaration, label = the dotted
-			// path, declareType = the OUTER member's stamped type -- receiverCandidates' exact shape.
 			DSLSymbol* rootDecl = nullptr;
 			oc::string path;
 			if (!receiverChainToRoot(symbol, rootDecl, path))
@@ -4094,7 +3754,6 @@ namespace
 			const DSLSymbol::FunctionCall& call = oc::get<DSLSymbol::FunctionCall>(symbol->data);
 			if (call.functionSymbol == nullptr)
 				return false;
-			// A dot-call restores WITH its receiver chain riding in the candidate (see buildExpressionTerm).
 			DSLSymbol* receiverDecl = nullptr;
 			oc::string receiverPath;
 			if (call.receiver != nullptr)
@@ -4110,8 +3769,6 @@ namespace
 			term.candidate.receiverPath = oc::move(receiverPath);
 			if (!call.arguments.empty())
 			{
-				// A variadic call carries extras past its declared parameters -- everything from the declared
-				// count on is a positional tail argument, all of it restorable.
 				if (callee.isVariadic ? call.arguments.size() < callee.parameterVarDeclarations.size()
 					: call.arguments.size() != callee.parameterVarDeclarations.size())
 					return false; // arity doesn't line up with the declaration -- nothing sane to re-stage against
@@ -4128,8 +3785,7 @@ namespace
 		}
 		case ST::Expression:
 		{
-			// Grouped or not, a nested chain re-composes as a group -- inside an arithmetic chain the two are
-			// only distinguishable by parens, and a group is the shape the compose flow can hold.
+			// A nested chain re-composes as a group: inside an arithmetic chain only the parens tell them apart.
 			const DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(symbol->data);
 			PendingExprTerm group{ true, {}, {}, {} };
 			for (const DSLSymbol* operand : e.operands)
@@ -4179,8 +3835,7 @@ namespace
 
 }
 
-// See the declaration in ScriptEditor.ixx: post-order head restore + unreachable-symbol sweep, the shared tail
-// of every in-place structural edit.
+// Restores the head as the last symbol, then sweeps symbols no longer reachable from it. Tail of every in-place edit.
 void ScriptEditor::restoreHeadAndCollect(DSLCodeLine& line, DSLSymbol* originalHead)
 {
 	if (originalHead != nullptr && line.head() != originalHead)
@@ -4201,8 +3856,7 @@ void ScriptEditor::restoreHeadAndCollect(DSLCodeLine& line, DSLSymbol* originalH
 		{ return oc::find(reachable.begin(), reachable.end(), s.get()) == reachable.end(); });
 }
 
-// Repoints whichever structural field currently holds this slot's occupant. LineHead never comes through here
-// (whole-line replacement clears and rebuilds the line instead).
+// LineHead never comes through here (applyCandidate rebuilds the line instead).
 void ScriptEditor::writeSlot(const SlotRef& slot, DSLSymbol* newSymbol)
 {
 	switch (slot.kind)
@@ -4224,9 +3878,7 @@ void ScriptEditor::writeSlot(const SlotRef& slot, DSLSymbol* newSymbol)
 	}
 }
 
-// Every value-position field in `line` pointing at oldSymbol -> newSymbol. Total by design (no "find the one
-// parent" bookkeeping to go stale): values are only ever referenced from within their own line, so one flat
-// walk covers every possible holder -- what unwrapping a one-operand-left chain runs.
+// Repoints every value-position field in `line` from oldSymbol to newSymbol. A flat walk: values are only referenced within their line.
 void ScriptEditor::repointSymbol(DSLCodeLine& line, DSLSymbol* oldSymbol, DSLSymbol* newSymbol)
 {
 	auto fix = [&](DSLSymbol*& field) { if (field == oldSymbol) field = newSymbol; };
@@ -4266,7 +3918,7 @@ void ScriptEditor::repointSymbol(DSLCodeLine& line, DSLSymbol* oldSymbol, DSLSym
 	}
 }
 
-// See the declaration in ScriptEditor.ixx: the selection lands where typing left off -- the END of the value.
+// Selects the END of a value: a group's ')' span, or the last operand of a chain.
 void ScriptEditor::selectExpressionTail(DSLSymbol* value)
 {
 	DSLSymbol* target = value;
@@ -4276,18 +3928,16 @@ void ScriptEditor::selectExpressionTail(DSLSymbol* value)
 		const DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(target->data);
 		if (e.grouped)
 		{
-			groupClose = true; // the group's own ')' span IS its end
+			groupClose = true;
 			break;
 		}
-		target = e.operands.back(); // an ungrouped chain ends at its last operand (itself possibly a group)
+		target = e.operands.back();
 	}
 	m_pendingSelectTarget = target;
 	m_pendingSelectGroupClose = groupClose;
 }
 
-// Shared tail of both chain deletions: a chain left with ONE operand is indistinguishable from that operand
-// alone, so it unwraps (every holder repointed at the survivor; the Expression node itself becomes unreachable
-// and is swept). Redundant parens a surviving group may keep are harmless -- never wrong, only cosmetic.
+// Shared tail of both chain deletions. A chain left with one operand unwraps: its holders repoint to the survivor.
 void ScriptEditor::finishChainShrink(DSLSymbol* exprSymbol, DSLSymbol* originalHead, int selectOperand)
 {
 	DSLCodeLine& line = *exprSymbol->line;
@@ -4296,12 +3946,10 @@ void ScriptEditor::finishChainShrink(DSLSymbol* exprSymbol, DSLSymbol* originalH
 	if (e.operands.size() == 1)
 		repointSymbol(line, exprSymbol, e.operands[0]);
 	restoreHeadAndCollect(line, originalHead);
-	selectExpressionTail(select); // a surviving group lands on its ')' -- the natural "continue from here" spot
+	selectExpressionTail(select);
 }
 
-// Backspace on a chain operand: removes it together with its adjacent operator (the one before it; for the
-// first operand, the one after) -- arithmetic only, callers pre-check via the same class test: a comparison's
-// or assignment's side isn't half-deletable.
+// Backspace on a chain operand: removes it with its adjacent operator. Arithmetic only.
 void ScriptEditor::deleteChainOperand(DSLSymbol* exprSymbol, int operandIndex)
 {
 	DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(exprSymbol->data);
@@ -4314,8 +3962,7 @@ void ScriptEditor::deleteChainOperand(DSLSymbol* exprSymbol, int operandIndex)
 	finishChainShrink(exprSymbol, originalHead, operandIndex);
 }
 
-// Backspace on a chain operator's own span: removes it together with the operand AFTER it (the pair one
-// keystroke added together, mirroring the compose flow's own Backspace undo).
+// Backspace on a chain operator's span: removes it with the operand after it.
 void ScriptEditor::deleteChainOperator(DSLSymbol* exprSymbol, int operatorIndex)
 {
 	DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(exprSymbol->data);
@@ -4327,7 +3974,7 @@ void ScriptEditor::deleteChainOperator(DSLSymbol* exprSymbol, int operatorIndex)
 	finishChainShrink(exprSymbol, originalHead, operatorIndex);
 }
 
-// See the declaration in ScriptEditor.ixx: typing over a selected value-slot occupant/chain operand.
+// Typing over a selected value or chain operand starts an in-place replace.
 void ScriptEditor::beginEditExprReplace(const SyntaxSpan& span)
 {
 	m_editSlot = span.slot;
@@ -4340,10 +3987,8 @@ void ScriptEditor::beginEditExprReplace(const SyntaxSpan& span)
 	enterChainStage(ComposeMode::EditExpr);
 }
 
-// See the declaration in ScriptEditor.ixx: an arithmetic operator typed over a selected value -- the composed
-// segment chains in right AFTER that value. Splices into its parent chain when that parent is itself an
-// arithmetic chain; otherwise (a standalone slot value, or one side of a comparison/assignment) the anchor
-// wraps into a fresh nested chain with itself as the first operand, keeping structural Expressions binary.
+// An arithmetic operator typed over a selected value chains the new segment after it. Splices into an arithmetic parent
+// chain; otherwise wraps the anchor in a new nested chain, so structural Expressions stay binary.
 void ScriptEditor::beginEditExprInsert(const SyntaxSpan& span, DSLOperator leadOp, const oc::string& anchorText)
 {
 	m_editSlot = span.slot;
@@ -4352,8 +3997,7 @@ void ScriptEditor::beginEditExprInsert(const SyntaxSpan& span, DSLOperator leadO
 	if (span.slot.kind == SlotRef::Kind::ExpressionOperand)
 	{
 		const DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(span.slot.parent->data);
-		// Chains are uniformly one operator class (see DSL.ixx); a one-operand group ("(a)") has no operators
-		// at all and splices the same way -- inserting after its operand grows the chain INSIDE the parens.
+		// A one-operand group ("(a)") has no operators and splices the same way: the chain grows inside the parens.
 		if (e.operators.empty() || dslIsArithmeticOperator(e.operators[0]))
 		{
 			m_editChainExpr = span.slot.parent;
@@ -4368,14 +4012,13 @@ void ScriptEditor::beginEditExprInsert(const SyntaxSpan& span, DSLOperator leadO
 	enterChainStage(ComposeMode::EditExpr);
 }
 
-// See the declaration in ScriptEditor.ixx: Backspace on a committed group's ')' reopens it mid-authoring.
+// Backspace on a committed group's ')' reopens it for editing. False when the group does not round-trip.
 bool ScriptEditor::beginReopenGroup(const SyntaxSpan& span)
 {
 	PendingExprTerm groupTerm;
 	if (!termFromSymbol(span.symbol, groupTerm) || !groupTerm.isGroup || groupTerm.groupTerms.empty())
 		return false;
 
-	// Same replace-target bookkeeping as typing over the group wholesale (beginEditExprReplace).
 	m_editSlot = span.slot;
 	m_editChainExpr = (span.slot.kind == SlotRef::Kind::ExpressionOperand) ? span.slot.parent : nullptr;
 	m_editOperandIndex = (span.slot.kind == SlotRef::Kind::ExpressionOperand) ? span.slot.argIndex : 0;
@@ -4384,9 +4027,7 @@ bool ScriptEditor::beginReopenGroup(const SyntaxSpan& span)
 	m_editAnchorText.clear();
 	m_editValueType = AutoCompleteRules::expectedTypeForSlot(span.slot, m_document.file);
 
-	// Stack = [outer empty frame, the group's own frame with its LAST term popped back into the box] -- the
-	// exact state authoring was in right before its ')' was typed. The open paren means confirming is
-	// impossible until it's re-closed (exprTryFinalize), which is what "re-confirmed as a whole" enforces.
+	// The stack is the state just before the group's ')' was typed. Confirming waits until the group is re-closed.
 	ExprFrame reopened{ oc::move(groupTerm.groupTerms), oc::move(groupTerm.groupOps) };
 	PendingExprTerm lastTerm = oc::move(reopened.terms.back());
 	reopened.terms.pop_back();
@@ -4410,9 +4051,7 @@ bool ScriptEditor::beginReopenGroup(const SyntaxSpan& span)
 	return true;
 }
 
-// The compose box must replace the group's WHOLE "(...)" render, not just its selected ')' span -- otherwise
-// the group's own text would show doubled next to the box. Columns are stable while composing (the document
-// doesn't change mid-compose, so the line renders identically each frame).
+// The compose box covers the group's whole "(...)" render, so its text does not show doubled. Columns stay stable while composing.
 void ScriptEditor::computeComposeCover(const SyntaxSpan& groupCloseSpan)
 {
 	// The group's render starts N unspanned '(' characters before its leftmost inner span, where N is the
@@ -4427,7 +4066,7 @@ void ScriptEditor::computeComposeCover(const SyntaxSpan& groupCloseSpan)
 		leftmost = e.operands.front();
 	}
 
-	m_composeCoverStart = oc::max(0, groupCloseSpan.startCol - 1); // fallback: at least the ')' itself
+	m_composeCoverStart = oc::max(0, groupCloseSpan.startCol - 1);
 	if (m_cursorLine >= 0 && m_cursorLine < static_cast<int>(m_formatted.size()))
 		for (const SyntaxSpan& s : m_formatted[m_cursorLine].spans)
 			if (s.symbol == leftmost)
@@ -4438,8 +4077,7 @@ void ScriptEditor::computeComposeCover(const SyntaxSpan& groupCloseSpan)
 	m_composeCoverEnd = groupCloseSpan.endCol;
 }
 
-// See the declaration in ScriptEditor.ixx: the flow-control headers' counterpart of the declare/reassign
-// widen -- Backspace peels a header's values back into the STAGED flow that authored them.
+// Backspace on a flow-control header value re-opens the staged flow that authored it.
 bool ScriptEditor::tryWidenFlowHeaderEdit()
 {
 	DSLCodeLine* line = (m_editChainExpr != nullptr) ? m_editChainExpr->line
@@ -4449,7 +4087,6 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 	DSLSymbol* head = line->head();
 	const DSLSymbol::FlowControl& fc = oc::get<DSLSymbol::FlowControl>(head->data);
 
-	// return <value> -> the ReturnValue stage.
 	if (fc.control == DSLFlowControl::Return)
 	{
 		if (m_editChainExpr != nullptr || m_editSlot.kind != SlotRef::Kind::FlowControlCondition || m_editSlot.parent != head)
@@ -4461,10 +4098,8 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 
 	if (fc.control == DSLFlowControl::If || fc.control == DSLFlowControl::ElseIf || fc.control == DSLFlowControl::While)
 	{
-		// A bare (non-comparison) condition value re-picks from the left; a comparison's operands reopen at
-		// the matching stage -- the RIGHT operand keeps the resolved left+comparator in the prefix, the LEFT
-		// re-authors the whole condition (each stage feeds the next, so nothing later can be kept).
-		m_logicalTerms.clear(); // widening re-stages a SINGLE term; a logical chain peels term-by-term first
+		// A comparison reopens at the matching stage: the RIGHT operand keeps the left side in the prefix.
+		m_logicalTerms.clear();
 		m_logicalOps.clear();
 		if (m_editChainExpr == nullptr)
 		{
@@ -4489,7 +4124,7 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 		}
 		PendingExprChain left;
 		if (!chainFromSymbol(cmp.operands[0], left))
-			return false; // a non-round-trippable left side can't re-stage -- leave the header alone
+			return false;
 		m_conditionLeftChain = left;
 		m_conditionOp = cmp.operators[0];
 		m_flowEditLine = line;
@@ -4499,10 +4134,8 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 
 	if (fc.control == DSLFlowControl::ForEach || fc.control == DSLFlowControl::IfExist)
 	{
-		// The bound declaration has no value slot of its own (the construct supplies the value), so the spans
-		// that can widen are the SOURCE and -- ifexist only -- the KEY. The flow reopens at the matching stage
-		// with everything before it showing in the prefix; further Backspace peels back through the name and,
-		// guarded, removes the header itself. The bound declaration is preserved on commit (m_flowEditLoopVar).
+		// The bound declaration has no value slot; the spans that widen are the SOURCE and, for ifexist, the KEY.
+		// The bound declaration is kept on commit (m_flowEditLoopVar).
 		const bool onKey = m_editSlot.kind == SlotRef::Kind::IfExistKey;
 		if (m_editChainExpr != nullptr || fc.forLoopVar == nullptr || m_editSlot.parent != head
 			|| (!onKey && m_editSlot.kind != SlotRef::Kind::FlowControlCondition))
@@ -4511,8 +4144,7 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 		const DSLType boundType = oc::get<DSLSymbol::TypeDeclaration>(boundDecl.typeSymbol->data).type;
 		if (fc.control == DSLFlowControl::IfExist)
 		{
-			// The container has to round-trip first: the key stage's own candidates are typed off it, and
-			// re-authoring the container is exactly what the source stage does.
+			// The container must round-trip first: the key candidates are typed off it.
 			PendingExprChain container;
 			if (!chainFromSymbol(fc.condition, container))
 				return false;
@@ -4526,7 +4158,7 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 			return true;
 		}
 		if (onKey)
-			return false; // only ifexist has a key
+			return false;
 		m_flowEditLine = line;
 		m_flowEditLoopVar = fc.forLoopVar;
 		m_forEachElementType = boundType;
@@ -4539,9 +4171,7 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 	if (fc.control != DSLFlowControl::For)
 		return false;
 
-	// A for-loop restores the ENTIRE staged state from its committed clauses first (any part that can't
-	// round-trip refuses the widen), then reopens at the stage matching the edited span; commitForStatement's
-	// re-edit path preserves the loop variable's symbol identity (see m_flowEditLoopVar).
+	// A for-loop restores its whole staged state from the committed clauses first. A part that cannot round-trip refuses the widen.
 	if (fc.forLoopVar == nullptr || fc.forCondition == nullptr || fc.forIncrement == nullptr
 		|| fc.forCondition->type != ST::Expression || fc.forIncrement->type != ST::Expression)
 		return false;
@@ -4587,18 +4217,17 @@ bool ScriptEditor::tryWidenFlowHeaderEdit()
 	m_flowEditLine = line;
 	m_flowEditLoopVar = fc.forLoopVar;
 
-	// The widened-to stage always starts EMPTY (its value was just backspaced away); everything else shows
-	// restored in the prefix.
+	// The widened-to stage starts empty; everything else shows in the prefix.
 	enterChainStage(target);
 	return true;
 }
 
-// See the declaration in ScriptEditor.ixx: the staged Declare-function flow re-opened over an existing header.
+// Re-opens the staged Declare-function flow over an existing header.
 void ScriptEditor::beginWidenFunctionHeader(DSLSymbol* funcSymbol)
 {
 	const DSLSymbol::FunctionDeclaration& f = oc::get<DSLSymbol::FunctionDeclaration>(funcSymbol->data);
 	m_pendingFunctionName = f.name;
-	m_pendingReturnType = f.returnType; // round-trips through a re-confirm; re-pickable via the ')' + '-' stages
+	m_pendingReturnType = f.returnType;
 	m_pendingParamTypes.clear();
 	m_pendingParamNames.clear();
 	m_pendingParamRefs.clear();
@@ -4616,8 +4245,7 @@ void ScriptEditor::beginWidenFunctionHeader(DSLSymbol* funcSymbol)
 		enterCompose(ComposeMode::FunctionDeclareName, "function ", m_pendingFunctionName);
 		return;
 	}
-	// Pop the LAST parameter back into the box, mid-authoring style -- the exact state the flow was in right
-	// before that parameter was finalized.
+	// Pops the last parameter back into the compose box.
 	m_pendingParamType = m_pendingParamTypes.back();
 	m_pendingParamRef = m_pendingParamRefs.back();
 	const oc::string lastName = m_pendingParamNames.back();
@@ -4627,14 +4255,14 @@ void ScriptEditor::beginWidenFunctionHeader(DSLSymbol* funcSymbol)
 	enterCompose(ComposeMode::FunctionParamName, currentParamPrefix(), lastName);
 }
 
-// See the declaration in ScriptEditor.ixx: a call statement's counterpart of tryWidenFlowHeaderEdit.
+// Call-statement counterpart of tryWidenFlowHeaderEdit.
 bool ScriptEditor::tryWidenCallStatementEdit()
 {
 	if (m_editChainExpr != nullptr || m_editSlot.kind != SlotRef::Kind::CallArgumentValue || m_editSlot.parent == nullptr)
 		return false;
 	DSLSymbol* callSymbol = m_editSlot.parent;
 	if (callSymbol->line == nullptr || callSymbol->line->head() != callSymbol)
-		return false; // only call STATEMENTS re-stage; a call nested in some larger value has no staged flow
+		return false;
 	const DSLSymbol::FunctionCall& call = oc::get<DSLSymbol::FunctionCall>(callSymbol->data);
 	if (call.functionSymbol == nullptr)
 		return false;
@@ -4644,15 +4272,12 @@ bool ScriptEditor::tryWidenCallStatementEdit()
 		return false;
 	const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(call.functionSymbol->data);
 	const int argIndex = m_editSlot.argIndex;
-	// A variadic call's extras sit past the declared count and stage the same way (see the CallArgValue flow);
-	// anything else must match its declaration exactly to have a staged flow to re-enter.
 	if (argIndex < 0 || argIndex >= static_cast<int>(call.arguments.size())
 		|| (callee.isVariadic ? call.arguments.size() < callee.parameterVarDeclarations.size()
 			: call.arguments.size() != callee.parameterVarDeclarations.size()))
 		return false;
 
-	// Arguments BEFORE the edited one restore as already-resolved (possibly compound/nested-call) chains; the
-	// edited one (and everything after) re-authors forward, exactly like authoring the call fresh from there.
+	// Arguments before the edited one restore as resolved chains; the edited one and those after re-author forward.
 	oc::vector<PendingExprChain> argChains;
 	for (int i = 0; i < argIndex; ++i)
 	{
@@ -4668,7 +4293,7 @@ bool ScriptEditor::tryWidenCallStatementEdit()
 	stage.receiver = receiverDecl;
 	stage.receiverPath = oc::move(receiverPath);
 	stage.argChains = oc::move(argChains);
-	stage.returnMode = ComposeMode::None; // a STATEMENT call -- completion re-commits the line
+	stage.returnMode = ComposeMode::None;
 	stage.savedExprStack.assign(1, ExprFrame{});
 
 	m_flowEditLine = callSymbol->line;
@@ -4684,19 +4309,15 @@ bool ScriptEditor::tryWidenValueCallEdit()
 		return false;
 	DSLSymbol* callSymbol = m_editSlot.parent;
 	if (callSymbol->line == nullptr || callSymbol->line->head() == callSymbol)
-		return false; // a call STATEMENT's own arguments take tryWidenCallStatementEdit instead
+		return false;
 	DSLCodeLine& line = *callSymbol->line;
 
-	// Walk OUTWARD through however many calls nest this one -- "float t = myvec.dot(vec3(1, 2, |" is a call
-	// inside a call inside a declaration. Every level becomes its own CallStage, exactly the stack forward
-	// authoring would have built (each '(' pushes one, see tryBeginValueCallStaging), so the peel back out
-	// mirrors the way in: argument by argument, then call by call, then the owning value stage.
+	// Walks outward through every call that nests this one. Each level becomes its own CallStage, as forward authoring builds them.
 	struct Level { DSLSymbol* call; int argIndex; }; // argIndex = the argument OF THIS CALL the peel re-enters at
 	oc::vector<Level> levels{ { callSymbol, m_editSlot.argIndex } };
 	while (line.head() != levels.back().call && levels.size() <= line.symbols.size())
 	{
-		// Which call (if any) holds this level as an argument. Every symbol on the line is a peer in its flat
-		// `symbols` list (see DSL.ixx's ownership model), so this is a scan, not a tree walk.
+		// Finds the call holding this level as an argument: a scan, since the line's symbols are flat.
 		DSLSymbol* child = levels.back().call;
 		DSLSymbol* outer = nullptr;
 		int outerArg = -1;
@@ -4715,13 +4336,12 @@ bool ScriptEditor::tryWidenValueCallEdit()
 				break;
 		}
 		if (outer == nullptr)
-			break; // this level sits in a non-call slot -- the owning-context resolve below decides if we stage it
+			break;
 		levels.push_back({ outer, outerArg });
 	}
-	oc::reverse(levels.begin(), levels.end()); // outermost first: the order the stack is built in
+	oc::reverse(levels.begin(), levels.end());
 
-	// Everything restorable resolves BEFORE any state mutates -- a refusal must leave no trace. Per level:
-	// the receiver path, and the arguments preceding the one the peel re-enters at.
+	// Resolves everything restorable before any state changes, so a refusal leaves no trace.
 	struct Restored { DSLSymbol* func; DSLSymbol* receiver; oc::string receiverPath; oc::vector<PendingExprChain> argChains; };
 	oc::vector<Restored> restored;
 	for (const Level& level : levels)
@@ -4730,7 +4350,6 @@ bool ScriptEditor::tryWidenValueCallEdit()
 		if (call.functionSymbol == nullptr)
 			return false;
 		const DSLSymbol::FunctionDeclaration& callee = oc::get<DSLSymbol::FunctionDeclaration>(call.functionSymbol->data);
-		// Same variadic allowance as tryWidenCallStatementEdit -- extras past the declared count re-stage too.
 		if (level.argIndex < 0 || level.argIndex >= static_cast<int>(call.arguments.size())
 			|| (callee.isVariadic ? call.arguments.size() < callee.parameterVarDeclarations.size()
 				: call.arguments.size() != callee.parameterVarDeclarations.size()))
@@ -4748,9 +4367,7 @@ bool ScriptEditor::tryWidenValueCallEdit()
 		}
 	}
 
-	// Which slot the OUTERMOST call occupies decides the suspended context the whole stack returns into: the
-	// line's own statement, a declaration's whole initializer (the redeclare flow), or an assignment's whole
-	// right-hand side (the reassign-edit flow) -- the exact contexts the plain whole-value Backspace widens into.
+	// The outermost call's slot decides the context the stack returns into (statement, declaration or assignment).
 	DSLSymbol* head = line.head();
 	DSLSymbol* outermost = levels[0].call;
 	ComposeMode returnMode = ComposeMode::None;
@@ -4790,10 +4407,9 @@ bool ScriptEditor::tryWidenValueCallEdit()
 		return false;
 	}
 
-	m_callStack.clear(); // safe: EditExpr (the only caller) never has a call already staging
-	// "type name = " / "target op = " for a value context (m_pendingDeclare*/m_reassign* are set above), empty
-	// for a statement. Each nested level's lead is then the ENCLOSING stage's full prefix at the moment it
-	// would have been pushed -- which is what callStagePrefix() reads off the stack top, so build in order.
+	m_callStack.clear();
+	// The lead is "type name = " / "target op = " for a value, empty for a statement. Each level's lead is the enclosing
+	// stage's full prefix, so the stages are built outermost first.
 	oc::string lead = exprBasePrefixFor(returnMode);
 	for (size_t i = 0; i < restored.size(); ++i)
 	{
@@ -4802,21 +4418,20 @@ bool ScriptEditor::tryWidenValueCallEdit()
 		stage.receiver = restored[i].receiver;
 		stage.receiverPath = oc::move(restored[i].receiverPath);
 		stage.argChains = oc::move(restored[i].argChains);
-		// Only the outermost resumes the owning context; an inner one resumes the argument compose of the
-		// stage around it, with its own name re-typed there (see the CallArgValue Backspace ladder).
+		// Only the outermost resumes the owning context; an inner one resumes the argument of the stage around it.
 		stage.returnMode = (i == 0) ? returnMode : ComposeMode::CallArgValue;
 		stage.outerLeadText = lead;
-		stage.savedExprStack.assign(1, ExprFrame{}); // the resumed chain: empty -- the call is its sole term, being re-staged
+		stage.savedExprStack.assign(1, ExprFrame{});
 		lead = callStagePrefix();
 	}
 
-	m_exprStack.assign(1, ExprFrame{}); // fresh compose for the argument being widened
+	m_exprStack.assign(1, ExprFrame{});
 	m_exprHasPendingGroup = false;
 	enterCompose(ComposeMode::CallArgValue, callStagePrefix());
 	return true;
 }
 
-// See the declaration in ScriptEditor.ixx: Backspace peels a comparison-typed VALUE back into its staged flow.
+// Backspace on a comparison value peels it back into its staged flow.
 bool ScriptEditor::tryWidenComparisonValueEdit()
 {
 	if (m_editChainExpr == nullptr || m_editChainExpr->line == nullptr)
@@ -4830,17 +4445,15 @@ bool ScriptEditor::tryWidenComparisonValueEdit()
 	if (head == nullptr)
 		return false;
 
-	// Everything restorable resolves BEFORE any state mutates -- a refusal must leave no trace.
 	const bool reopenRight = (m_editOperandIndex == 1);
 	PendingExprChain left;
 	if (reopenRight && !chainFromSymbol(e.operands[0], left))
-		return false; // a non-round-trippable left side can't re-stage
+		return false;
 
 	if (head->type == ST::VariableDeclaration
 		&& oc::get<DSLSymbol::VariableDeclaration>(head->data).initialValue == cmp)
 	{
-		// A plain local declaration's initializer (a for-loop counter's line is headed by its FlowControl, so
-		// it can never match here) -- restore the whole-line re-declare context, same as the declare widen.
+		// A plain local declaration's initializer: restores the whole-line re-declare context.
 		const DSLSymbol::VariableDeclaration& decl = oc::get<DSLSymbol::VariableDeclaration>(head->data);
 		m_redeclareTarget = head;
 		m_pendingDeclareType = oc::get<DSLSymbol::TypeDeclaration>(decl.typeSymbol->data).type;
@@ -4849,7 +4462,6 @@ bool ScriptEditor::tryWidenComparisonValueEdit()
 	}
 	else if (head->type == ST::Expression)
 	{
-		// An assignment statement's right-hand side -- restore the widened-reassign context.
 		const DSLSymbol::Expression& assign = oc::get<DSLSymbol::Expression>(head->data);
 		if (assign.operators.empty() || !dslIsAssignOperator(assign.operators[0])
 			|| assign.operands.size() != 2 || assign.operands[1] != cmp
@@ -4861,7 +4473,7 @@ bool ScriptEditor::tryWidenComparisonValueEdit()
 	}
 	else
 	{
-		return false; // return values widen via tryWidenFlowHeaderEdit; other holders just cancel
+		return false;
 	}
 
 	m_logicalTerms.clear();
@@ -4879,9 +4491,7 @@ bool ScriptEditor::tryWidenComparisonValueEdit()
 	return true;
 }
 
-// EditExpr's confirm: builds the composed segment's symbols and splices them into the document per the state
-// beginEditExprReplace/Insert captured. All shapes end the same way: head restored, orphans swept, cursor on
-// the last term just composed.
+// EditExpr confirm: splices the composed segment in per the state beginEditExprReplace / beginEditExprInsert captured.
 void ScriptEditor::applyEditExpr(const oc::vector<PendingExprTerm>& terms, const oc::vector<DSLOperator>& ops)
 {
 	const SlotRef slot = m_editSlot;
@@ -4907,7 +4517,7 @@ void ScriptEditor::applyEditExpr(const oc::vector<PendingExprTerm>& terms, const
 		DSLSymbol::Expression& e = oc::get<DSLSymbol::Expression>(chainExpr->data);
 		if (insert)
 		{
-			// [.. anchor leadOp s0 op0 s1 ..] -- the segment slides in right after the anchor operand.
+			// The segment slides in right after the anchor operand.
 			e.operands.insert(e.operands.begin() + operandIndex + 1, built.begin(), built.end());
 			oc::vector<DSLOperator> newOps{ leadOp };
 			newOps.insert(newOps.end(), ops.begin(), ops.end());
@@ -4919,22 +4529,20 @@ void ScriptEditor::applyEditExpr(const oc::vector<PendingExprTerm>& terms, const
 		}
 		else if (e.operators.empty() || dslIsArithmeticOperator(e.operators[0]))
 		{
-			// Replacing one term of an arithmetic chain (or a one-operand group's lone value) with a
-			// multi-term segment splices it in flat.
+			// A multi-term segment replacing one term of an arithmetic chain splices in flat.
 			e.operands[operandIndex] = built[0];
 			e.operands.insert(e.operands.begin() + operandIndex + 1, built.begin() + 1, built.end());
 			e.operators.insert(e.operators.begin() + operandIndex, ops.begin(), ops.end());
 		}
 		else
 		{
-			// A comparison/assignment side replaced by a compound value becomes ONE nested sub-chain operand --
-			// structural Expressions stay exactly binary (see DSL.ixx).
+			// A comparison or assignment side becomes one nested sub-chain: structural Expressions stay binary.
 			e.operands[operandIndex] = pushSymbol(line, ST::Expression, DSLSymbol::Expression{ built, ops });
 		}
 	}
 	else if (insert)
 	{
-		// Wrap: the slot's occupant becomes the first operand of a fresh (ungrouped) chain in its place.
+		// The occupant becomes the first operand of a fresh chain.
 		oc::vector<DSLSymbol*> operands{ anchor };
 		operands.insert(operands.end(), built.begin(), built.end());
 		oc::vector<DSLOperator> operators{ leadOp };
@@ -4951,11 +4559,8 @@ void ScriptEditor::applyEditExpr(const oc::vector<PendingExprTerm>& terms, const
 	selectExpressionTail(built.back());
 }
 
-// Enter (not composing): the ONLY way a new line appears. Inserts a blank statement placeholder right after
-// the CURRENT line (whichever span within it is selected), one level deeper if that line opens a block
-// (if/while/function -- so the natural next keystroke is the first line of a fresh body), else as a sibling.
-// Sitting on a synthetic `end` marker instead inserts a new SIBLING right after the whole block that `end`
-// closes -- i.e. after the end, continuing in the enclosing scope -- not one more statement inside it.
+// Enter (not composing) inserts a blank statement after the cursor's line, one level deeper when that line opens a block.
+// On a synthetic `end` the new line goes after the whole block, in the enclosing scope.
 void ScriptEditor::insertLineAfterCursor()
 {
 	if (m_formatted.empty() || m_cursorLine < 0 || m_cursorLine >= static_cast<int>(m_formatted.size()))
@@ -4971,24 +4576,19 @@ void ScriptEditor::insertLineAfterCursor()
 	}
 
 	if (curLine.endOfSymbol == nullptr || curLine.endOfSymbol->line == nullptr)
-		return; // shouldn't happen (every synthetic end line closes a real header), but be defensive
+		return;
 
 	DSLCodeLine& header = *curLine.endOfSymbol->line;
 	const int headerIndex = dslLineIndex(m_document.file, &header);
 	if (headerIndex < 0)
 		return;
 
-	// The block's LAST existing line (or the header itself, if its body is still empty) -- the new placeholder
-	// goes right after that, at the HEADER's OWN level (a sibling following the closed block, i.e. right where
-	// the synthetic `end` currently renders), not one level deeper.
+	// After the block's last line (or the header, if the body is empty), at the header's own level.
 	DSLCodeLine& lastBodyLine = *m_document.file.lines[dslBlockEnd(m_document.file, headerIndex) - 1];
 	m_pendingSelectTarget = seedStatementPlaceholder(insertLineAfter(lastBodyLine, header.scopeLevel));
 }
 
-// Backspace on a blank statement placeholder (or any single-line statement's own deletion spot): removes
-// `line` outright. The cursor lands at the END of the visible line above -- the spot typing would continue
-// from -- via the formatted-line-index select (every caller deletes the line the cursor is sitting on, so the
-// line above keeps its index across the re-format); deleting the topmost line lands on the new first line.
+// Removes `line`. The cursor moves to the line above, which keeps its formatted index.
 void ScriptEditor::deleteLine(DSLCodeLine& line)
 {
 	auto& lines = m_document.file.lines;
@@ -5001,10 +4601,7 @@ void ScriptEditor::deleteLine(DSLCodeLine& line)
 	m_pendingSelectLineEnd = oc::max(0, m_cursorLine - 1);
 }
 
-// Whether `headSymbol` (an If -- While never has one) has no attached elseif/else chain, or every branch in
-// that chain is empty (isBlockBodyEmpty) -- gates deleteBlockKeepBody: a non-empty chained branch has nowhere
-// safe to go (same reasoning as an else/elseif's own deletion needing to be empty), so the whole if is left
-// alone rather than losing that content or leaving it dangling.
+// True when an if has no attached elseif/else chain, or every branch of it is empty. Gates deleteBlockKeepBody.
 bool ScriptEditor::attachedElseChainEmpty(const DSLSymbol* headSymbol) const
 {
 	if (headSymbol == nullptr || headSymbol->line == nullptr)
@@ -5016,7 +4613,6 @@ bool ScriptEditor::attachedElseChainEmpty(const DSLSymbol* headSymbol) const
 		return false;
 
 	const int headerScopeLevel = lines[headerIndex]->scopeLevel;
-	// Skip the if's own body -- irrelevant here, deleteBlockKeepBody already keeps it.
 	int i = dslBlockEnd(m_document.file, headerIndex);
 
 	while (i < static_cast<int>(lines.size()) && lines[i]->scopeLevel == headerScopeLevel)
@@ -5026,23 +4622,18 @@ bool ScriptEditor::attachedElseChainEmpty(const DSLSymbol* headSymbol) const
 			break;
 		const DSLFlowControl control = oc::get<DSLSymbol::FlowControl>(branchHead->data).control;
 		if (control != DSLFlowControl::ElseIf && control != DSLFlowControl::Else)
-			break; // not a continuation -- some unrelated sibling statement follows instead
+			break;
 
 		if (!isBlockBodyEmpty(branchHead))
 			return false;
 
-		i = dslBlockEnd(m_document.file, i); // past this branch's own body, onto the next chained header (if any)
+		i = dslBlockEnd(m_document.file, i);
 	}
 	return true;
 }
 
-// Backspace on an if/while's own keyword (caller already verified attachedElseChainEmpty): removes the header
-// line (and, since `end` is synthetic, its closing marker disappears with it -- see DSL.ixx) while UN-NESTING
-// the block's OWN body by exactly one scopeLevel, so its contents survive as plain siblings in the enclosing
-// scope instead of being deleted too -- "remove this wrapper", not "delete everything inside it". Any attached
-// elseif/else chain (already verified entirely empty) is consumed too -- there's nothing of theirs worth
-// keeping, and leaving them behind would dangle a continuation with no "if" left to continue from. `headSymbol`
-// must be the FlowControl symbol itself.
+// Backspace on an if/while keyword: removes the header and its `end`, and un-nests the body one level so its contents stay.
+// The attached else chain (verified empty) goes too. `headSymbol` is the FlowControl symbol.
 void ScriptEditor::deleteBlockKeepBody(DSLSymbol* headSymbol)
 {
 	if (headSymbol == nullptr || headSymbol->line == nullptr)
@@ -5058,9 +4649,7 @@ void ScriptEditor::deleteBlockKeepBody(DSLSymbol* headSymbol)
 	for (; bodyEnd < static_cast<int>(lines.size()) && lines[bodyEnd]->scopeLevel > header.scopeLevel; ++bodyEnd)
 		lines[bodyEnd]->scopeLevel -= 1;
 
-	// Consume any attached elseif/else chain (each already verified empty) -- always erasing right at bodyEnd,
-	// since removing one chained segment slides the next one (if any, e.g. a further elseif/else) into that
-	// same position for the next iteration.
+	// Consumes the attached elseif/else chain (already verified empty), always at bodyEnd.
 	while (bodyEnd < static_cast<int>(lines.size()) && lines[bodyEnd]->scopeLevel == header.scopeLevel)
 	{
 		const DSLSymbol* branchHead = lines[bodyEnd]->head();
@@ -5075,16 +4664,11 @@ void ScriptEditor::deleteBlockKeepBody(DSLSymbol* headSymbol)
 
 	lines.erase(lines.begin() + headerIndex);
 
-	// End of the visible line above the deleted header (the cursor sat on the header -- every caller's
-	// contract), same landing rule as deleteLine: where typing/backspacing continues.
+	// Same cursor landing as deleteLine.
 	m_pendingSelectLineEnd = oc::max(0, m_cursorLine - 1);
 }
 
-// Whether the block `headSymbol` opens (a FunctionDeclaration, or an If/ElseIf/Else/While) has nothing worth
-// keeping in its body: zero lines, or exactly one that's itself a blank statement placeholder (the shape
-// commitFunctionDeclaration/insertLineAfterCursor always seed for a brand-new function/block). Anything more --
-// real content, or even just two blank lines -- is NOT considered empty. Purely a scopeLevel scan, so it works
-// the same regardless of what kind of header this is.
+// True when the block has no body, or one blank placeholder line. Two blank lines are not empty.
 bool ScriptEditor::isBlockBodyEmpty(const DSLSymbol* headSymbol) const
 {
 	if (headSymbol == nullptr || headSymbol->line == nullptr)
@@ -5100,7 +4684,7 @@ bool ScriptEditor::isBlockBodyEmpty(const DSLSymbol* headSymbol) const
 	return bodyEnd == headerIndex + 2 && isBlankStatementDSLLine(*m_document.file.lines[headerIndex + 1]);
 }
 
-// See the declaration in ScriptEditor.ixx: empty, or nothing but one `return` line.
+// True when the body is empty, or holds only one `return` line.
 bool ScriptEditor::isFunctionBodyDeletable(const DSLSymbol* headSymbol) const
 {
 	if (isBlockBodyEmpty(headSymbol))
@@ -5115,7 +4699,7 @@ bool ScriptEditor::isFunctionBodyDeletable(const DSLSymbol* headSymbol) const
 		&& oc::get<DSLSymbol::FlowControl>(bodyHead->data).control == DSLFlowControl::Return;
 }
 
-// See the declaration in ScriptEditor.ixx: is `line` the untouchable bottom return of a non-Void function.
+// True when `line` is the bottom return of a non-Void function. Backspace refuses to delete it.
 bool ScriptEditor::isProtectedBottomReturn(const DSLCodeLine* line) const
 {
 	if (line == nullptr)
@@ -5133,13 +4717,12 @@ bool ScriptEditor::isProtectedBottomReturn(const DSLCodeLine* line) const
 	const DSLCodeLine& headerLine = *m_document.file.lines[headerIndex];
 	if (oc::get<DSLSymbol::FunctionDeclaration>(headerLine.head()->data).returnType == DSLType::Void)
 		return false;
-	// The bottom return: physically last in the function AND at body level (a deeper return tucked inside a
-	// trailing block sits before its own inner `end`s, not the function's).
+	// Physically last in the function and at body level, not nested in a trailing block.
 	return lineIndex == dslBlockEnd(m_document.file, headerIndex) - 1
 		&& line->scopeLevel == headerLine.scopeLevel + 1;
 }
 
-// See the declaration in ScriptEditor.ixx: the one place return-type changes reconcile the function's returns.
+// The one place a return-type change reconciles the function's returns.
 void ScriptEditor::applyFunctionReturnChange(DSLSymbol* funcSymbol, DSLType newReturnType)
 {
 	if (funcSymbol == nullptr || funcSymbol->line == nullptr)
@@ -5149,8 +4732,8 @@ void ScriptEditor::applyFunctionReturnChange(DSLSymbol* funcSymbol, DSLType newR
 	if (headerIndex < 0)
 		return;
 
-	// Every `return` line goes, at any nesting depth -- their values were typed against the OLD return type.
-	// Backward walk: erasing never disturbs the indices still to visit.
+	// Every `return` line goes, at any depth: their values were typed against the old return type.
+	// Walks backward, so erasing never disturbs the indices still to visit.
 	for (int i = dslBlockEnd(m_document.file, headerIndex) - 1; i > headerIndex; --i)
 	{
 		const DSLSymbol* head = lines[i]->head();
@@ -5160,21 +4743,17 @@ void ScriptEditor::applyFunctionReturnChange(DSLSymbol* funcSymbol, DSLType newR
 	}
 
 	if (newReturnType == DSLType::Void)
-		return; // nothing to seed; the caller keeps its own cursor landing
+		return;
 
-	// Seed the new `return` slot at the very end of the body and open its compose there (next render).
+	// Seeds a `return` at the end of the body and opens its compose on the next render.
 	DSLCodeLine& returnLine = insertLineAfter(*lines[dslBlockEnd(m_document.file, headerIndex) - 1],
 		funcSymbol->line->scopeLevel + 1);
 	m_pendingSelectTarget = seedStatementPlaceholder(returnLine);
 	m_pendingComposeReturnValue = true;
 }
 
-// Backspace on an EMPTY block header (a function, already checked uncalled too, or a for/foreach/ifexist --
-// caller has already checked isBlockBodyEmpty): removes the header AND its whole (blank) body AND its synthetic
-// `end` in one range-erase -- unlike deleteBlockKeepBody, there's no un-nesting step since there's nothing worth
-// keeping (a for-loop's or foreach's body couldn't be safely kept anyway -- see the class comment). An attached
-// else chain (only an ifexist can have one here, and the caller has verified it empty too) goes with it, for
-// the same reason deleteBlockKeepBody consumes one: a continuation with nothing left to continue from dangles.
+// Backspace on an empty block header: removes the header, its blank body and its `end` in one range erase.
+// An attached else chain goes too, since a continuation with no header dangles.
 void ScriptEditor::deleteEmptyBlock(DSLSymbol* headSymbol)
 {
 	if (headSymbol == nullptr || headSymbol->line == nullptr)
@@ -5188,7 +4767,6 @@ void ScriptEditor::deleteEmptyBlock(DSLSymbol* headSymbol)
 	const int headerScopeLevel = lines[headerIndex]->scopeLevel;
 	const int bodyEnd = dslBlockEnd(m_document.file, headerIndex);
 
-	// Always erasing right at bodyEnd: removing one chained segment slides the next into that same position.
 	while (bodyEnd < static_cast<int>(lines.size()) && lines[bodyEnd]->scopeLevel == headerScopeLevel)
 	{
 		const DSLSymbol* branchHead = lines[bodyEnd]->head();
@@ -5203,7 +4781,6 @@ void ScriptEditor::deleteEmptyBlock(DSLSymbol* headSymbol)
 
 	lines.erase(lines.begin() + headerIndex, lines.begin() + bodyEnd);
 
-	// Same end-of-previous-line landing as deleteLine/deleteBlockKeepBody (the cursor sat on the header).
 	m_pendingSelectLineEnd = oc::max(0, m_cursorLine - 1);
 }
 
@@ -5218,8 +4795,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 
 	const bool shift = (evt.key.mod & SDL_KMOD_SHIFT) != 0;
 	const bool ctrl = (evt.key.mod & SDL_KMOD_CTRL) != 0;
-	// A modifier arrives as a key press of its own, before the key it modifies, and means nothing yet: it must not end a
-	// selection, clear the status line or use up a one-key state.
+	// A modifier key press comes before the key it modifies. It must not end a selection or clear the status line.
 	if (evt.key.scancode >= SDL_SCANCODE_LCTRL && evt.key.scancode <= SDL_SCANCODE_RGUI)
 		return;
 
@@ -5229,7 +4805,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	m_statusMessage.clear();
 	m_undoDirty = true;
 
-	static constexpr uint16 c_kmodAlt = 0x0100u | 0x0200u; // SDL_KMOD_LALT | SDL_KMOD_RALT, a #define (see Core.SDL)
+	static constexpr uint16 c_kmodAlt = 0x0100u | 0x0200u; // SDL_KMOD_LALT | SDL_KMOD_RALT
 	const bool alt = (evt.key.mod & c_kmodAlt) != 0;
 	const bool verticalArrow = evt.key.scancode == SDL_SCANCODE_UP || evt.key.scancode == SDL_SCANCODE_DOWN;
 	if (composing && alt && verticalArrow)
@@ -5284,9 +4860,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		return;
 	}
-	// Ctrl+S saves from anywhere, composing included -- a compose never touches the document, so what lands on
-	// disk is exactly the committed state. Copy reads the same committed state; paste cancels any in-flight
-	// compose first (a compose never touches the document, so cancelling is lossless).
+	// Ctrl+S saves from anywhere: a compose never touches the document, so the disk gets the committed state.
 	if (ctrl && evt.key.scancode == SDL_SCANCODE_S)
 	{
 		saveDocument();
@@ -5305,8 +4879,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 
 	switch (static_cast<int>(evt.key.scancode))
 	{
-	// While composing, a key that moves the cursor leaves an edit only when it would lose nothing: what has been typed
-	// stays until Esc says otherwise.
+	// While composing, a cursor key leaves an edit only when no typed text would be lost.
 	case SDL_SCANCODE_LEFT:
 	case SDL_SCANCODE_RIGHT:
 		if (composing && composeHasContent())
@@ -5327,10 +4900,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			moveVertical(evt.key.scancode == SDL_SCANCODE_PAGEUP ? -20 : +20);
 		return;
 	case SDL_SCANCODE_TAB:
-		// An autocomplete confirm like Space while composing (same allowCommit=false -- Tab never finishes a
-		// line, only Enter does); with no compose active there's nothing to complete, so it falls back to plain
-		// horizontal navigation, same as Right/Left arrow. A dedicated "cycle argument placeholders" mode isn't
-		// implemented, so Shift is only meaningful for the navigation fallback.
+		// Tab confirms the candidate like Space, but never commits the line. Without a compose it moves horizontally.
 		if (composing) confirmCompose(/*allowCommit*/ false); else moveHorizontal(shift ? -1 : +1);
 		return;
 	case SDL_SCANCODE_HOME:
@@ -5375,16 +4945,10 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 			const DSLFlowControl* selectedControl = (span != nullptr && span->symbol != nullptr && span->symbol->type == ST::FlowControl)
 				? &oc::get<DSLSymbol::FlowControl>(span->symbol->data).control : nullptr;
-			// The function's own NAME span specifically -- its slot is LineHead, distinguishing it from the
-			// SAME symbol's separate return-type span (Kind::FunctionReturnType), which must Backspace into
-			// FunctionReturnType editing instead (handled by beginCompose, below), not this deletion path.
+			// The function's NAME span (LineHead). Its return-type span (Kind::FunctionReturnType) is handled in beginCompose.
 			const bool selectedFunctionHeader = span != nullptr && span->symbol != nullptr
 				&& span->symbol->type == ST::FunctionDeclaration && span->slot.kind == SlotRef::Kind::LineHead;
-			// The TYPE portion of a LOCAL variable declaration's own line (e.g. the "float" in `float test =
-			// 1.0`) -- NOT a function parameter's type (embedded in its FunctionDeclaration header line, whose
-			// own head symbol is the FunctionDeclaration, not this VariableDeclaration) or a for-loop's own
-			// counter declaration (embedded in the `for` line, headed by its FlowControl). Selecting it and
-			// backspacing deletes the whole declaration line.
+			// A local declaration's type span, not a parameter's or a for-loop counter's. Backspace removes the whole line.
 			DSLSymbol* selectedDeclarationType = nullptr;
 			if (span != nullptr && span->symbol != nullptr && span->symbol->type == ST::TypeDeclaration && span->symbol->line != nullptr)
 			{
@@ -5393,19 +4957,12 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 					&& oc::get<DSLSymbol::VariableDeclaration>(ownerHead->data).typeSymbol == span->symbol)
 					selectedDeclarationType = ownerHead;
 			}
-			// A bare assignment/compound-assign statement's own operator span, or a call statement's own name
-			// span -- both LineHead (an Expression/FunctionCall used as someone else's operand/condition/argument
-			// carries a DIFFERENT slot kind instead, see renderSymbol, so this never matches a nested usage).
+			// A bare assignment's operator span or a call statement's name span (LineHead only; nested uses have other slot kinds).
 			const bool selectedAssignmentStatement = span != nullptr && span->symbol != nullptr
 				&& span->symbol->type == ST::Expression && span->slot.kind == SlotRef::Kind::LineHead;
 			const bool selectedCallStatement = span != nullptr && span->symbol != nullptr
 				&& span->symbol->type == ST::FunctionCall && span->slot.kind == SlotRef::Kind::LineHead;
-			// In-place chain deletion targets: a CHAIN operator span (arithmetic or logical) deletes itself +
-			// the operand after it; a chain operand whose adjacent operator is chain-class deletes as a pair
-			// with it. Comparison/assign operators and their sides never qualify (a condition or assignment
-			// can't be half-deleted), so those spans fall through to the statement-level rules / plain
-			// re-editing below. A LineHead assignment's own '=' is operatorIndex 0 too but assign-class -- it
-			// keeps hitting selectedAssignmentStatement, never these.
+			// Chain operators and their operands delete in place. Comparison and assign operators never qualify.
 			const bool selectedChainOperator = span != nullptr && span->symbol != nullptr
 				&& span->symbol->type == ST::Expression && span->operatorIndex >= 0
 				&& dslIsChainOperator(oc::get<DSLSymbol::Expression>(span->symbol->data).operators[span->operatorIndex]);
@@ -5420,10 +4977,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 
 			if (selectedControl != nullptr && (*selectedControl == DSLFlowControl::If || *selectedControl == DSLFlowControl::While))
 			{
-				// Selected the if/while's own keyword -- remove the whole header (and its synthetic `end`),
-				// keeping the body as plain siblings one scopeLevel shallower, instead of opening it to edit.
-				// Only when any attached elseif/else chain is entirely empty too (While never has one, so this
-				// is always true there) -- otherwise leave the whole if alone rather than lose that content.
 				if (attachedElseChainEmpty(span->symbol))
 					deleteBlockKeepBody(span->symbol);
 				else
@@ -5431,14 +4984,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (selectedControl != nullptr && (*selectedControl == DSLFlowControl::Else || *selectedControl == DSLFlowControl::ElseIf))
 			{
-				// Selected an else/elseif's own keyword -- only remove it when its OWN branch is empty (no
-				// content to lose): a non-empty branch has no safe place for its statements to go (silently
-				// merging them into the PRECEDING branch would reorder which condition guards which statements),
-				// so it's left alone entirely, same as a non-empty function. When it IS empty, erasing just this
-				// ONE header line is enough -- its (empty) body is already at the same scopeLevel as the branch
-				// before it (an elseif/else continues the same open "if" on Syntax::format's stack rather than
-				// opening a new one -- the synthetic `end` stays tied to the ORIGINAL if's head throughout the
-				// whole chain, see DSL.ixx/ScriptLang.cpp), so there's no un-nesting/renumbering to do either way.
+				// A non-empty branch is never merged into the preceding one: that would change which condition guards its statements.
 				if (isBlockBodyEmpty(span->symbol))
 					deleteLine(*span->symbol->line);
 				else
@@ -5446,16 +4992,12 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (selectedFunctionHeader)
 			{
-				// A LOCKED entry-point function can only go away via its EXPORTS checkbox (toggleEntryFunction) --
-				// never this way, regardless of body/reference state.
 				if (isLockedEntryFunction(span->symbol))
 				{
 					showError("An entry point goes away through its EXPORTS checkbox.");
 					return;
 				}
-				// Only remove an uncalled function whose body is empty (or nothing but its auto-seeded return)
-				// this way -- otherwise leave it alone entirely (no fallback to beginCompose(), which would
-				// otherwise let a stray keystroke replace the whole header via the statement candidate list).
+				// No fallback to beginCompose() here: a stray keystroke would replace the whole header.
 				if (!isFunctionBodyDeletable(span->symbol))
 					showError("Not deleted: the function's body still has content.");
 				else if (AutoCompleteRules::isFunctionReferenced(span->symbol, m_document.file))
@@ -5465,16 +5007,10 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (span != nullptr && span->slot.kind == SlotRef::Kind::FunctionReturnType)
 			{
-				// A LOCKED entry-point function's header (name/params/return type, all fixed by the real ABI --
-				// see EntryPointDef) never re-opens for editing this way.
+				// An entry point's header is fixed by the ABI and never re-opens.
 				if (isLockedEntryFunction(span->symbol))
 					return;
-				// Backspace at the header's END: a set return type clears first (one keystroke, like deleting
-				// a chain term) -- but only while no call site CONSUMES the result (a call statement ignores
-				// it, so statement-only callers survive the removal); otherwise, and once blank, the staged
-				// Declare-function flow re-opens over the whole header (beginWidenFunctionHeader) so further
-				// Backspace peels parameters, then the name, then -- guarded -- the function itself. Typing on
-				// this span still composes a return type.
+				// A set return type clears first, unless a call uses the result. Otherwise the header re-opens (beginWidenFunctionHeader).
 				DSLSymbol::FunctionDeclaration& f = oc::get<DSLSymbol::FunctionDeclaration>(span->symbol->data);
 				if (f.returnType != DSLType::Void && !AutoCompleteRules::isFunctionResultUsed(span->symbol, m_document.file))
 				{
@@ -5490,11 +5026,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			else if (selectedControl != nullptr && (*selectedControl == DSLFlowControl::For
 				|| *selectedControl == DSLFlowControl::ForEach || *selectedControl == DSLFlowControl::IfExist))
 			{
-				// Selected the for/foreach/ifexist's own keyword -- only remove it (header + body + synthetic
-				// `end`) when its body is empty: unlike if/while, these bodies can't be safely kept/un-nested
-				// (statements inside likely reference the name the header binds -- loop counter, element, or
-				// binding -- which would no longer exist once the header is gone). An ifexist additionally
-				// needs its attached else branch empty, exactly as an if does, and deleteEmptyBlock takes it too.
+				// Only when the body is empty: its statements usually use the name the header binds.
 				if (isBlockBodyEmpty(span->symbol) && attachedElseChainEmpty(span->symbol))
 					deleteEmptyBlock(span->symbol);
 				else
@@ -5502,8 +5034,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (selectedDeclarationType != nullptr)
 			{
-				// Only remove it when nothing else in this function still references it -- a still-used
-				// declaration can't be removed out from under its uses.
 				if (!AutoCompleteRules::isVariableReferenced(selectedDeclarationType, m_document.file))
 					deleteLine(*selectedDeclarationType->line);
 				else
@@ -5511,11 +5041,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (span != nullptr && span->groupClose)
 			{
-				// Backspace on a group's ')' REOPENS the group mid-authoring (contents restored into the
-				// compose box, paren open, last term ready to edit -- re-close and re-confirm as a whole);
-				// continued backspacing peels its terms and finally removes the group itself. Contents that
-				// can't round-trip into compose form (placeholders, member accesses) fall back to plain
-				// replace-editing of the whole group instead.
+				// Backspace on a group's ')' reopens the group (beginReopenGroup). A group that cannot round-trip is edited whole.
 				if (!beginReopenGroup(*span))
 					beginCompose();
 			}
@@ -5530,10 +5056,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			else if ((selectedControl != nullptr && (*selectedControl == DSLFlowControl::Return || *selectedControl == DSLFlowControl::Break))
 				|| selectedAssignmentStatement || selectedCallStatement)
 			{
-				// Selected a return/break, a bare assignment/compound-assign, or a call statement's own line --
-				// just remove it; none of these open a block or declare a name, so there's nothing else to check
-				// or preserve. The one exception: a non-Void function's BOTTOM return stays (its value remains
-				// editable; only removing the function or its return type takes it away).
+				// A non-Void function's bottom return is kept.
 				if (span->symbol->line != nullptr && !isProtectedBottomReturn(span->symbol->line))
 					deleteLine(*span->symbol->line);
 				else
@@ -5541,21 +5064,15 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_cursorLine >= 0 && m_cursorLine < static_cast<int>(m_formatted.size()) && isBlankStatementLine(m_formatted[m_cursorLine]))
 			{
-				// Selected a blank statement placeholder -- remove the line outright; there's nothing on it to edit.
 				deleteLine(*m_formatted[m_cursorLine].sourceLine);
 			}
 			else
 			{
-				// Begins editing the currently-selected item, same as typing a printable character would --
-				// just without adding one yet, so the FULL candidate list shows up front.
 				beginCompose();
 			}
 		}
 		else if (!m_pendingWord.empty())
 		{
-			// Ctrl+Backspace clears the whole typed word at once (renaming, new names, values -- anywhere
-			// text is being composed); plain Backspace erases one character. Neither touches the staged
-			// prefix -- stepping back through stages stays the plain-Backspace-on-empty ladder below.
 			if (ctrl)
 				m_pendingWord.clear();
 			else
@@ -5565,17 +5082,10 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		else if (isChainComposeMode())
 		{
-			// Undoes exactly ONE action at a time within the compound expression being composed (see the class
-			// comment): the last operator+term, the last '(' if nothing's inside it yet, or reopening the
-			// innermost just-closed ')' with ITS OWN last term restored for further editing -- before finally
-			// stepping back out of value-composing entirely once nothing remains (DeclareValue -> re-edit the
-			// name; ReassignValue/EditExpr -> cancel, leaving the document exactly as it was).
+			// Undoes one action at a time in the compound expression being composed.
 			if (m_exprHasPendingGroup && !m_exprPendingGroup.isGroup)
 			{
-				// A resolved parameterized call un-resolves: its name returns to the box for editing; the
-				// arguments drop (type '(' to stage them again). A DOT-call reopens its receiver's member
-				// picker with the method name typed -- the bare name would re-resolve against nothing on its
-				// own (receiver-based functions are excluded from the plain candidate lists).
+				// A resolved call un-resolves to its name. A dot-call reopens the receiver's member picker, since the bare name would not resolve.
 				PendingExprTerm resolved = oc::move(m_exprPendingGroup);
 				m_exprHasPendingGroup = false;
 				m_composePrefix = exprBasePrefix() + exprComposePrefixFromStack(); // now excludes the term itself
@@ -5600,10 +5110,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_exprHasPendingGroup)
 			{
-				// Undo the ')' that just resolved this group: reopen it, restoring its OWN last term into
-				// "being edited" (or, if that term was itself a group/resolved call, back into the pending
-				// term) -- the operator (if any) leading into that term is left in place, since typing it was
-				// a separate, earlier keystroke.
+				// Undoes the ')' that resolved this group: reopens it with its last term back in the box. The operator before that term stays.
 				ExprFrame reopened{ oc::move(m_exprPendingGroup.groupTerms), oc::move(m_exprPendingGroup.groupOps) };
 				m_exprHasPendingGroup = false;
 				PendingExprTerm lastTerm = oc::move(reopened.terms.back());
@@ -5613,14 +5120,11 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_exprStack.size() > 1 && m_exprStack.back().terms.empty())
 			{
-				// This paren was just opened and nothing's been typed inside it yet -- undo the '(' itself.
 				m_exprStack.pop_back();
 			}
 			else if (!m_exprStack.back().ops.empty())
 			{
-				// Undo the last operator: it and the term right before it were both committed in the SAME
-				// keystroke (typing the operator), so both are undone together, restoring that term for
-				// further editing.
+				// The operator and the term before it were committed by one keystroke, so both come back together.
 				ExprFrame& frame = m_exprStack.back();
 				PendingExprTerm lastTerm = oc::move(frame.terms.back());
 				frame.terms.pop_back();
@@ -5629,7 +5133,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_composeMode == ComposeMode::DeclareValue)
 			{
-				// Nothing chained/typed at all yet -- step back to re-edit the name.
 				enterCompose(ComposeMode::DeclareName, oc::string(dslTypeName(m_pendingDeclareType)) + " ", m_pendingDeclareName);
 			}
 			else if (m_composeMode == ComposeMode::EditExpr && !m_editInsert && m_editChainExpr == nullptr
@@ -5637,11 +5140,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 				&& m_editSlot.parent != nullptr && m_editSlot.parent->line != nullptr
 				&& m_editSlot.parent->line->head() == m_editSlot.parent)
 			{
-				// Backspacing out of an empty WHOLE-initializer edit on a plain local declaration (its own
-				// line's head -- not a for-loop counter, whose line is the for header) WIDENS the edit: the
-				// staged Declare flow re-opens over the existing declaration at its value stage, compose box
-				// covering the whole line ("float test = |"), so further Backspace peels into the name and
-				// beyond -- see m_redeclareTarget's comment in the .ixx.
+				// An empty whole-initializer edit on a local declaration widens into the staged Declare flow at its value stage.
 				m_redeclareTarget = m_editSlot.parent;
 				const DSLSymbol::VariableDeclaration& decl = oc::get<DSLSymbol::VariableDeclaration>(m_redeclareTarget->data);
 				m_pendingDeclareType = oc::get<DSLSymbol::TypeDeclaration>(decl.typeSymbol->data).type;
@@ -5652,11 +5151,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 				&& m_editOperandIndex == 1 && m_editChainExpr->line != nullptr
 				&& m_editChainExpr->line->head() == m_editChainExpr)
 			{
-				// Backspacing out of an empty right-hand-value edit on an assignment STATEMENT (the chain is
-				// its own line's head -- never a for-clause or nested chain) widens the same way a
-				// declaration's initializer does: the staged Reassign flow re-opens over the existing line,
-				// showing its actual operator ("thing += |" / "test.x = |") -- member-assign targets restore
-				// their dotted path too. See m_reassignEditExpr's comment in the .ixx.
+				// An empty right-hand value on an assignment statement widens into the staged Reassign flow, operator and member path restored.
 				const DSLSymbol::Expression& assign = oc::get<DSLSymbol::Expression>(m_editChainExpr->data);
 				DSLSymbol* targetRoot = nullptr;
 				oc::string targetPath;
@@ -5675,33 +5170,23 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_composeMode == ComposeMode::EditExpr && !m_editInsert && tryWidenFlowHeaderEdit())
 			{
-				// Widened into the matching staged flow (if/elseif/while condition, return value, or a
-				// for-loop clause) -- the header re-authors from that point on and only changes when the flow
-				// re-confirms in full; see tryWidenFlowHeaderEdit and m_flowEditLine.
+				// Widens into the matching staged flow. The header changes only when that flow re-confirms in full.
 			}
 			else if (m_composeMode == ComposeMode::EditExpr && !m_editInsert && tryWidenCallStatementEdit())
 			{
-				// Same widening for a call STATEMENT's argument: the staged CallArgValue flow re-opens at that
-				// argument with the earlier ones restored -- see tryWidenCallStatementEdit.
+				// Widens a call statement's argument into the staged CallArgValue flow, earlier arguments restored.
 			}
 			else if (m_composeMode == ComposeMode::EditExpr && !m_editInsert && tryWidenValueCallEdit())
 			{
-				// Same widening for a call VALUE's argument ("vec3 test = vec3(1,|"): the staging re-opens
-				// with the owning declaration's/assignment's flow as the suspended return context, so the
-				// peel continues out through the whole line -- see tryWidenValueCallEdit.
+				// Widens a call value's argument. The owning statement's flow becomes the suspended return context.
 			}
 			else if (m_composeMode == ComposeMode::EditExpr && !m_editInsert && tryWidenComparisonValueEdit())
 			{
-				// Same widening for a comparison-typed VALUE's operands ("bool test = i < 5"): the staged
-				// comparison flow re-opens with the owning declaration's/assignment's context restored.
+				// Widens a comparison value's operands into the staged comparison flow.
 			}
 			else if (m_composeMode == ComposeMode::EditExpr && !m_editInsert && m_editChainExpr != nullptr)
 			{
-				// A chain operand's edit backspaced past empty -- remove the operand itself (with its adjacent
-				// chain operator, arithmetic or logical), continuing the same peeling the un-composed Backspace
-				// does. This is also how a REOPENED group fully backspaced away finally deletes: its frame
-				// empties, its '(' pops, and this step removes the group term from the surrounding chain. A
-				// structural (comparison/assignment-side) operand can't be half-deleted, so that just cancels.
+				// Removes the emptied operand with its adjacent chain operator. A structural operand cannot be half-deleted, so it cancels.
 				DSLSymbol* chainExpr = m_editChainExpr;
 				const int operandIndex = m_editOperandIndex;
 				const DSLSymbol::Expression& chain = oc::get<DSLSymbol::Expression>(chainExpr->data);
@@ -5714,15 +5199,13 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_composeMode == ComposeMode::ReassignValue && m_reassignEditExpr != nullptr)
 			{
-				// The widened re-edit backspaced past empty -- clear the whole assignment line back to a blank
-				// statement. No reference guard needed (unlike a declaration): an assignment declares nothing.
+				// Clears the widened assignment to a blank statement. No reference guard: an assignment declares nothing.
 				DSLCodeLine& line = *m_reassignEditExpr->line;
 				cancelCompose();
 				clearLineToBlankStatement(line);
 			}
 			else if (m_composeMode == ComposeMode::ReassignValue && m_reassignTarget != nullptr)
 			{
-				// The NEW-statement flow steps back to re-pick the assignment operator, target kept.
 				const oc::string root = oc::get<DSLSymbol::VariableDeclaration>(m_reassignTarget->data).name;
 				enterCompose(ComposeMode::ReassignOp,
 					(m_reassignMemberPath.empty() ? root : root + "." + joinedMemberPath(m_reassignMemberPath)) + " ");
@@ -5730,29 +5213,22 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			else if (m_composeMode == ComposeMode::ReturnValue && m_flowEditLine != nullptr
 				&& !isProtectedBottomReturn(m_flowEditLine))
 			{
-				// Backspacing past a re-authored return's value removes the line -- EXCEPT a non-Void
-				// function's bottom return, which falls through to a plain cancel instead (the original
-				// return stays exactly as it was).
+				// Removes the line. A non-Void function's bottom return is excluded here and falls through to a plain cancel.
 				DSLCodeLine& line = *m_flowEditLine;
 				cancelCompose();
 				deleteLine(line);
 			}
 			else if (m_composeMode == ComposeMode::ConditionRight)
 			{
-				// Step back to re-pick the comparator instead of losing the left side too (the prefix keeps
-				// whichever context this condition serves -- flow keyword or value base -- plus any
-				// accumulated &&/|| chain terms).
+				// Steps back to re-pick the comparator, keeping the left side.
 				enterCompose(ComposeMode::ConditionOp, stagedConditionPrefix() + chainDisplayText(m_conditionLeftChain) + " ");
 			}
 			else if (m_composeMode == ComposeMode::ConditionLeft && !m_logicalTerms.empty())
 			{
-				// Backspacing past an empty chain-term slot pops the PREVIOUS term back open for editing -- a
-				// comparison reopens at its right side, a bare bool value straight into the box.
+				// Pops the previous logical term back open: a comparison reopens at its right side.
 				const PendingLogicalTerm last = m_logicalTerms.back();
 				m_logicalTerms.pop_back();
 				m_logicalOps.pop_back();
-				// restoreChainIntoCompose derives the prefix (and may reopen a member chain in its own picker);
-				// the candidate list still has to catch up with the restored text either way.
 				if (last.isComparison)
 				{
 					m_conditionLeftChain = last.left;
@@ -5769,10 +5245,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_composeMode == ComposeMode::ConditionLeft && m_flowEditLine != nullptr)
 			{
-				// Backspacing past the whole re-authored condition = removing the wrapper itself, under
-				// exactly the keyword's own Backspace rules: if/while need an empty attached else-chain (body
-				// survives, un-nested); an elseif needs its own branch empty. A failing guard leaves the flow
-				// at this stage -- guarded content refuses to vanish, same as everywhere else.
+				// Removes the wrapper under the keyword's own Backspace rules. A failing guard leaves the flow at this stage.
 				DSLSymbol* head = m_flowEditLine->head();
 				if (head != nullptr && head->type == ST::FlowControl)
 				{
@@ -5794,19 +5267,16 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_composeMode == ComposeMode::ForVarValue)
 			{
-				// Re-edit the loop variable's name instead of losing it entirely.
 				enterCompose(ComposeMode::ForVarName, "for " + oc::string(dslTypeName(m_forVarType)) + " ", m_forVarName);
 			}
 			else if (m_composeMode == ComposeMode::ForEachSource)
 			{
-				// Step back to re-edit the element's name instead of losing the whole header.
 				enterCompose(ComposeMode::ForEachName,
 					"foreach " + oc::string(dslTypeName(m_forEachElementType)) + " ", m_forEachElementName);
 			}
 			else if (m_composeMode == ComposeMode::IfExistKey)
 			{
-				// Step back to re-edit the container, restored -- the key stage exists only because THAT
-				// container declared a key type, so the container is what has to be re-picked first.
+				// The key stage exists only for a container with a key type, so the container is re-picked first.
 				enterChainStage(ComposeMode::IfExistSource, &m_ifExistContainerChain);
 			}
 			else if (m_composeMode == ComposeMode::IfExistSource)
@@ -5816,26 +5286,19 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (m_composeMode == ComposeMode::ForConditionLeft)
 			{
-				// Step back to re-edit the init clause, restored for further editing.
 				enterChainStage(ComposeMode::ForVarValue, &m_forVarInitChain);
 			}
 			else if (m_composeMode == ComposeMode::ForConditionValue)
 			{
-				// Step back to re-pick the comparator instead of losing the condition's left side too.
 				enterCompose(ComposeMode::ForConditionOp, forVarDeclPrefix() + ", " + chainDisplayText(m_forConditionLeftChain) + " ");
 			}
 			else if (m_composeMode == ComposeMode::ForIncrementValue)
 			{
-				// Step back to re-pick the increment operator instead of losing the whole condition too.
 				enterCompose(ComposeMode::ForIncrementOp, forConditionPrefix() + ", " + m_forVarName + " ");
 			}
 			else if (m_composeMode == ComposeMode::CallArgValue)
 			{
-				// The CURRENT argument's own chain is fully empty (the generic peeling above already unwound
-				// any operators/parens within it) -- step back one whole ARGUMENT (a fresh pick, restored as a
-				// full chain for further editing, per the list-stage convention). Past the first argument, a
-				// RE-authored call deletes its line (call statements are freely deletable, same as via their
-				// name span); a fresh call just cancels/abandons -- nothing has touched the document at any point.
+				// Steps back one whole argument, restored as a full chain.
 				CallStage& stage = m_callStack.back();
 				if (!stage.argChains.empty())
 				{
@@ -5844,18 +5307,14 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 					m_exprStack.assign(1, ExprFrame{});
 					m_exprHasPendingGroup = false;
 					enterCompose(ComposeMode::CallArgValue, "");
-					// restoreChainIntoCompose derives the prefix itself (exprBasePrefixFor(CallArgValue) IS
-					// callStagePrefix()) -- recomputing it here would overwrite the member picker's own lead-in
-					// on the paths where the restored argument reopens one.
+					// restoreChainIntoCompose sets the prefix itself. Recomputing it here would overwrite a member picker's lead-in.
 					restoreChainIntoCompose(prev);
 					refreshCandidates();
 				}
 				else if (stage.returnMode != ComposeMode::None)
 				{
-					// A call VALUE with nothing confirmed yet abandons its staging entirely: pop it, resume
-					// the SUSPENDED context (restoring ITS OWN m_exprStack), the callee's name re-typed there
-					// -- a dot-call reopens its receiver's MemberSelect instead (the bare method name would
-					// never re-resolve through the plain candidate lists).
+					// A call value with nothing confirmed pops its staging and resumes the suspended context.
+					// A dot-call reopens its receiver's MemberSelect, since the bare method name would not re-resolve.
 					CallStage popped = oc::move(m_callStack.back());
 					m_callStack.pop_back();
 					const ComposeMode back = popped.returnMode;
@@ -5882,7 +5341,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 				}
 				else if (stage.receiver != nullptr)
 				{
-					// A fresh dot-call STATEMENT abandons back into its receiver's MemberSelect, method name re-typed.
 					DSLSymbol* receiver = stage.receiver;
 					const oc::string receiverPath = stage.receiverPath;
 					const oc::string name = oc::get<DSLSymbol::FunctionDeclaration>(stage.func->data).name;
@@ -5900,15 +5358,13 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else
 			{
-				// A fresh ReturnValue/ConditionLeft / an EditExpr that can't widen, nothing typed yet --
-				// cancel like any other first-stage flow, leaving the document untouched.
+				// Nothing typed yet: cancel, leaving the document untouched.
 				cancelCompose();
 			}
 
 			if (isChainComposeMode())
 			{
-				// chainLeadTextFor (not plain exprBasePrefix) since the CallArgValue branch above may have
-				// left m_composeMode there -- exprBasePrefixFor has no case for it (see callStagePrefix).
+				// chainLeadTextFor, not exprBasePrefix: exprBasePrefixFor has no case for CallArgValue.
 				m_composePrefix = chainLeadTextFor(m_composeMode) + exprComposePrefixFromStack();
 				refreshCandidates();
 			}
@@ -5917,47 +5373,40 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		{
 			if (m_conditionValueReturnMode != ComposeMode::None && m_logicalTerms.empty())
 			{
-				// Back out of the comparison entirely: return to the value mode with the left side restored.
 				const ComposeMode back = m_conditionValueReturnMode;
 				m_conditionValueReturnMode = ComposeMode::None;
 				enterChainStage(back, &m_conditionLeftChain);
 			}
 			else
 			{
-				// Step back to re-edit the current term's left side, restored.
 				enterChainStage(ComposeMode::ConditionLeft, &m_conditionLeftChain);
 			}
 		}
 		else if (m_composeMode == ComposeMode::FunctionParamName)
 		{
-			// Step back to re-pick this parameter's type instead of losing it entirely -- its own "ref" (if
-			// any) survives, and the type stage's next Backspace is what drops that.
+			// Steps back to the type. The "ref" survives this step: the next Backspace drops it.
 			enterCompose(ComposeMode::FunctionParamType, paramTypeStagePrefix());
 		}
 		else if (m_composeMode == ComposeMode::FunctionDeclareDone)
 		{
-			// Undo the ')': reopen the parameter list, back in the add-another-or-close state -- a FRESH
-			// parameter slot, so no "ref" carries into it.
+			// Reopens the list at a fresh parameter slot, so no "ref" carries into it.
 			m_pendingParamRef = false;
 			enterCompose(ComposeMode::FunctionParamType, paramTypeStagePrefix());
 		}
 		else if (m_composeMode == ComposeMode::FunctionDeclareReturnType)
 		{
-			// Undo the '-': back to the closed list, arrow dropped.
 			enterCompose(ComposeMode::FunctionDeclareDone, functionDeclarePrefix() + ")");
 		}
 		else if (m_composeMode == ComposeMode::FunctionParamType)
 		{
 			if (m_pendingParamRef)
 			{
-				// Undo the "ref" first -- it was its own keystroke, so it takes its own Backspace, and the
-				// stage stays put awaiting a type (or another "ref", now back in the list).
+				// A picked "ref" takes its own Backspace first.
 				m_pendingParamRef = false;
 				enterCompose(ComposeMode::FunctionParamType, paramTypeStagePrefix());
 			}
 			else if (!m_pendingParamNames.empty())
 			{
-				// Step back into the PREVIOUS parameter's name instead of losing it.
 				const oc::string restoredName = m_pendingParamNames.back();
 				m_pendingParamType = m_pendingParamTypes.back();
 				m_pendingParamRef = m_pendingParamRefs.back();
@@ -5968,7 +5417,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else
 			{
-				// No parameters accumulated yet -- step back to re-edit the function's own name.
 				enterCompose(ComposeMode::FunctionDeclareName, "function ", m_pendingFunctionName);
 			}
 		}
@@ -5976,9 +5424,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		{
 			if (m_flowEditLine != nullptr)
 			{
-				// A re-edit keeps the loop variable's type fixed (see m_flowEditLoopVar), so there's no type
-				// stage to step back into -- past the name, the next step is removing the loop itself, under
-				// the keyword's own rule: only when its body is empty.
+				// A re-edit keeps the loop variable's type, so past the name the next step removes the loop, only when its body is empty.
 				DSLSymbol* head = m_flowEditLine->head();
 				if (head != nullptr && isBlockBodyEmpty(head))
 				{
@@ -5988,7 +5434,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else
 			{
-				// No earlier free-typing stage to restore -- ForVarType is a candidate list, so just reset to it.
 				enterCompose(ComposeMode::ForVarType, "for ");
 			}
 		}
@@ -6041,18 +5486,15 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		else if (m_composeMode == ComposeMode::ForConditionOp)
 		{
-			// Step back to re-edit the condition's left side, restored (usually the seeded loop variable).
 			enterChainStage(ComposeMode::ForConditionLeft, &m_forConditionLeftChain);
 		}
 		else if (m_composeMode == ComposeMode::ForIncrementOp)
 		{
-			// Step back to re-edit the condition's bound, restored.
 			enterChainStage(ComposeMode::ForConditionValue, &m_forConditionValueChain);
 		}
 		else if (m_composeMode == ComposeMode::CommentText)
 		{
-			// Fully backspaced away: an existing comment line deletes; a fresh one just cancels back to the
-			// statement it was typed over.
+			// An existing comment line is deleted; a fresh one just cancels.
 			const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 			DSLCodeLine* commentLine = (span != nullptr && span->symbol != nullptr && span->symbol->type == ST::Comment)
 				? span->symbol->line : nullptr;
@@ -6062,7 +5504,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		else if (m_composeMode == ComposeMode::ReassignOp && !m_reassignMemberPath.empty())
 		{
-			// A member target steps back into its MemberSelect, the written member re-typed ("test.x = |" -> "test.|x").
+			// A member target steps back into its MemberSelect with the last segment re-typed.
 			DSLSymbol* root = m_reassignTarget;
 			oc::vector<oc::string> path = m_reassignMemberPath;
 			m_reassignTarget = nullptr;
@@ -6077,16 +5519,13 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		else if (m_composeMode == ComposeMode::ReassignOp)
 		{
-			// Step back into the statement compose with the target's name re-typed for further editing.
 			const oc::string name = (m_reassignTarget != nullptr)
 				? oc::get<DSLSymbol::VariableDeclaration>(m_reassignTarget->data).name : oc::string();
 			enterCompose(ComposeMode::FilterCandidates, "", name);
 		}
 		else if (m_composeMode == ComposeMode::FunctionDeclareName && m_flowEditLine != nullptr)
 		{
-			// The re-authored function's name has been fully backspaced away -- one step further removes the
-			// function itself, under the keyword's own rules: empty-or-return-only body AND uncalled;
-			// otherwise stay here.
+			// With the name gone, the function goes only when its body is deletable and it is uncalled.
 			DSLSymbol* head = m_flowEditLine->head();
 			if (head != nullptr && isFunctionBodyDeletable(head) && !AutoCompleteRules::isFunctionReferenced(head, m_document.file))
 			{
@@ -6098,7 +5537,6 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		{
 			if (!m_memberPath.empty())
 			{
-				// Peel one chain segment: "self.pos.|" steps back to "self.|pos", the segment re-typed.
 				const oc::string segment = m_memberPath.back();
 				m_memberPath.pop_back();
 				DSLType type = declaredTypeOf(m_memberReceiver);
@@ -6106,12 +5544,11 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 					type = resolveMemberType(type, walked);
 				m_memberReceiverType = type;
 				const oc::string prefix = m_composePrefix.substr(0, m_composePrefix.size() - segment.size() - 1);
-				enterCompose(ComposeMode::MemberSelect, prefix, segment); // member-select context survives (see enterMemberSelect)
+				enterCompose(ComposeMode::MemberSelect, prefix, segment);
 			}
 			else
 			{
-				// Backspacing past the '.' returns to the stage it was typed in, the object's name restored
-				// as typed text (it re-matches its BindingObject/Variable candidate there).
+				// Past the '.', returns to the stage the object was typed in, its name restored as typed text.
 				DSLSymbol* receiver = m_memberReceiver;
 				const ComposeMode back = m_memberReturnMode;
 				const oc::string name = oc::get<DSLSymbol::VariableDeclaration>(receiver->data).name;
@@ -6123,10 +5560,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		else if (m_composeMode == ComposeMode::DeclareName && m_redeclareTarget != nullptr)
 		{
-			// The re-declare flow's name has been fully backspaced away -- one step further clears the WHOLE
-			// declaration line back to a blank statement, but only when nothing references the variable (the
-			// same guard as deleting it via its type span); a still-used declaration just stays at the name
-			// stage, refusing to vanish out from under its uses.
+			// With the name gone, the declaration line clears only when nothing references the variable.
 			if (!AutoCompleteRules::isVariableReferenced(m_redeclareTarget, m_document.file))
 			{
 				DSLCodeLine& line = *m_redeclareTarget->line;
@@ -6136,8 +5570,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 		else
 		{
-			// Nothing left to un-type and nowhere sensible to step back to -- back out entirely (nothing was
-			// ever written to the document by any of these staged flows, so this always cancels cleanly).
+			// No staged flow has written to the document yet, so this always cancels cleanly.
 			cancelCompose();
 		}
 		return;
@@ -6179,11 +5612,10 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	if (c == 0)
 		return;
 
-	// FREE-TEXT sub-states come before everything -- Space is content there, not a stage advance: a comment's
-	// text, and an OPEN string literal (leading '"' not yet closed) inside any value compose.
+	// Free-text states come first: Space is content in a comment and in an open string literal.
 	if (m_composeMode == ComposeMode::CommentText)
 	{
-		if (c != ' ' || !m_pendingWord.empty()) // "# " already holds the space a person types after the '#'
+		if (c != ' ' || !m_pendingWord.empty())
 			m_pendingWord += c;
 		return;
 	}
@@ -6196,12 +5628,8 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		return;
 	}
 
-	// '(' right after a matched parameterized function's name is the natural "now its arguments" gesture.
-	// Routed through the CONFIRM rather than tryBeginValueCallStaging so every mode stages it the way that mode
-	// should: a statement slot, a value chain, and a dot-call mid-MemberSelect (which has to carry its receiver
-	// path -- a Function candidate's own receiverPath is empty until confirmCompose fills it from m_memberPath).
-	// Typed text required, same as every other resolve-off-a-candidate gesture -- without it, '(' still opens a
-	// group in a chain compose (handled further below).
+	// '(' after a typed, matched parameterized function starts its arguments. It goes through the confirm, so each mode
+	// stages the call itself (a dot-call carries its receiver path there). Without typed text, '(' opens a group.
 	if (c == '(' && composing && !m_pendingWord.empty() && hasCandidateList())
 	{
 		const Candidate* picked = selectedCandidate();
@@ -6212,10 +5640,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 	}
 
-	// '.' over a TYPED-and-matched binding object ("physics" + '.') dots into its member/function list -- any
-	// stage that offers BindingObject candidates supports it (see refreshCandidates). Typed text only, so a
-	// stray '.' can never resolve the highlighted default; elsewhere the character falls through (e.g. as a
-	// float literal's decimal point).
+	// '.' over a typed, matched binding object enters its member list. Typed text only, so a stray '.' never resolves the default.
 	if (c == '.' && composing && !m_pendingWord.empty() && hasCandidateList())
 	{
 		const Candidate* picked = selectedCandidate();
@@ -6224,10 +5649,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			enterMemberSelect(picked->refSymbol);
 			return;
 		}
-		// A CHAINABLE VARIABLE dots into its members/functions the same way ("v." -> x/y/z/length()..., a
-		// foreach's "e." -> pos/rot/exists()...) -- as a value (Kind::Variable) or at a statement's start
-		// (Kind::Reassign, the member-assign lead-in). Engine-object-typed LOCALS qualify as well as structs:
-		// only sidebar bindings arrive as Kind::BindingObject, handled just above.
+		// A chainable variable dots into its members the same way. Only sidebar bindings arrive as Kind::BindingObject.
 		if (picked != nullptr && (picked->kind == Candidate::Kind::Variable || picked->kind == Candidate::Kind::Reassign)
 			&& picked->refSymbol != nullptr
 			&& m_composeMode != ComposeMode::MemberSelect && dslIsChainableType(declaredTypeOf(picked->refSymbol)))
@@ -6235,8 +5657,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			enterMemberSelect(picked->refSymbol);
 			return;
 		}
-		// A chainable MEMBER matched mid-MemberSelect extends the chain ("self.pos." -> x/y/z/length()...,
-		// "self.physics." -> applyImpulse()...).
+		// A chainable member matched mid-MemberSelect extends the chain.
 		if (picked != nullptr && picked->kind == Candidate::Kind::Member
 			&& m_composeMode == ComposeMode::MemberSelect && dslIsChainableType(picked->declareType))
 		{
@@ -6265,8 +5686,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		return;
 	}
 
-	// '"' opens a string literal in any value compose (in-place edits included via beginCompose); the block
-	// above then swallows every character until the closing quote.
+	// '"' opens a string literal in a value compose. The block above then takes every character up to the closing quote.
 	if (c == '"')
 	{
 		if (!composing)
@@ -6287,7 +5707,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			m_forSeedFresh = true; // the space after the for-loop's ',': the seed has not been answered yet
 			return;
 		}
-		// "foreach int x in list", "return x" on a seeded return: the box already holds the word typed out of habit.
+		// A keyword typed out of habit ("in", "at", "return") is dropped from the box.
 		if (((m_composeMode == ComposeMode::ForEachSource || m_composeMode == ComposeMode::IfExistSource) && m_pendingWord == "in")
 			|| (m_composeMode == ComposeMode::IfExistKey && m_pendingWord == "at")
 			|| (m_composeMode == ComposeMode::ReturnValue && m_pendingWord == "return"))
@@ -6296,29 +5716,26 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			refreshCandidates();
 			return;
 		}
-		// Nothing typed and nothing chosen: a space between two words of a line, never a vote for the highlighted default.
-		// Tab is the key that accepts it.
+		// A space never accepts the highlighted default. Tab does.
 		if (hasCandidateList() && m_pendingWord.empty() && !m_candidateNavigated && !m_candidates.empty())
 			return;
-		// Space advances stages WITHIN a line but never finishes one -- only Enter commits (see confirmCompose)
-		// -- so a space typed while reaching for "&&", an operator, or just out of habit can't cut a line short.
+		// Space advances a stage within the line and never commits it, so a stray space cannot cut the line short.
 		confirmCompose(/*allowCommit*/ false);
 		return;
 	}
 
-	// A value right after the assignment's operator stage ("a =\"text\"", "a (b + 1)") takes the highlighted operator.
+	// A string or group typed right after the assignment operator takes the highlighted operator.
 	if (m_composeMode == ComposeMode::ReassignOp && (c == '"' || c == '('))
 		confirmCompose();
 
-	// "float x=1": the '=' a declaration's name is followed by already belongs to the box, so it just moves on.
+	// The '=' after a declaration's name belongs to the box, so it only advances the stage.
 	if (c == '=' && (m_composeMode == ComposeMode::DeclareName || m_composeMode == ComposeMode::ForVarName) && !m_pendingWord.empty())
 	{
 		confirmCompose(/*allowCommit*/ false);
 		return;
 	}
 
-	// A written-out assignment to a member ("self.pos.y += 1", "self.pos.y=1"): the operator character over a matched
-	// writable member starts the same ReassignOp stage a plain variable's does.
+	// An assignment operator typed over a matched writable member starts the ReassignOp stage, as for a plain variable.
 	if (m_composeMode == ComposeMode::MemberSelect && m_memberReturnMode == ComposeMode::FilterCandidates
 		&& isAssignOperatorChar(c) && !m_pendingWord.empty())
 	{
@@ -6330,8 +5747,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 	}
 
-	// No character resolves an untouched default into a value: an operator or a separator on an empty term ("for int i =
-	// 0", "foo()") is scaffolding the box already shows, and only Tab / Enter accept what is highlighted.
+	// An operator or separator on an empty term is scaffolding, not a choice: only Tab and Enter accept the highlighted default.
 	if (isChainComposeMode() && (isOperatorChar(c) || c == ',' || c == ')') && m_pendingWord.empty() && !m_candidateNavigated
 		&& !m_exprHasPendingGroup && m_exprStack.back().terms.size() == m_exprStack.back().ops.size()
 		&& !(m_composeMode == ComposeMode::CallArgValue && c == ')' && m_callStack.back().argChains.size()
@@ -6345,8 +5761,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	if (m_composeMode == ComposeMode::MemberSelect && (c == ',' || c == ')') && m_pendingWord.empty())
 		return;
 
-	// "if (a > 0)": parentheses around one comparison hold nothing a chain term could. They only say what the keyword
-	// already does, so the comparator drops them and the ')' is ignored like any other scaffolding.
+	// Parentheses around one comparison ("if (a > 0)") carry nothing a chain term could: the comparator drops them.
 	if (m_composeMode == ComposeMode::ConditionLeft && isOperatorChar(c) && m_exprStack.size() == 2 && m_exprStack[0].terms.empty())
 	{
 		ExprFrame inner = oc::move(m_exprStack.back());
@@ -6354,16 +5769,11 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		m_exprStack.back() = oc::move(inner);
 	}
 
-	// Building a new function's parameter list free-types "type name" pairs -- ')' always closes the list right
-	// now (finalizing the in-progress parameter first if it has a name), and ',' (only meaningful once a name
-	// is being typed) finalizes the current parameter and starts the next one's type pick. Neither is a valid
-	// identifier/compose character, so both are special-cased here rather than falling into the generic
-	// filtering below and being silently dropped. Both modes are only ever entered via a prior confirm (never
-	// beginCompose()'s first keystroke), so composing is already guaranteed true here.
+	// In a parameter list ')' closes the list, finalizing a named parameter first, and ',' starts the next parameter.
+	// Neither is a compose character, so both are handled here instead of falling into the filter below.
 	if (m_composeMode == ComposeMode::FunctionDeclareName && c == '(')
 	{
-		// '(' after the function's name reads as "start the parameter list" -- same as Space/Enter (the
-		// confirm still refuses an empty or colliding name, exactly like it would there).
+		// '(' after the function name starts the parameter list, as Space or Enter does.
 		confirmCompose();
 		return;
 	}
@@ -6376,16 +5786,12 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	{
 		if (c == '-')
 		{
-			// '-' starts appending the return syntax: "name(...) -> <type>" -- picking the type commits the
-			// whole function with it (the '>' needn't be typed; the prefix supplies the full arrow). A
-			// re-authored function whose RESULT is consumed somewhere can't change its return type, so the
-			// stage doesn't open there (commitFunctionRedeclare would refuse the change anyway); statement-only
-			// callers ignore the result, so they don't block it.
+			// '-' opens the return type. A function whose result is used by a call cannot change it, so the stage stays closed.
 			if (m_flowEditLine == nullptr || m_flowEditLine->head() == nullptr
 				|| !AutoCompleteRules::isFunctionResultUsed(m_flowEditLine->head(), m_document.file))
 				enterCompose(ComposeMode::FunctionDeclareReturnType, functionDeclarePrefix() + ") -> ");
 		}
-		return; // nothing else means anything between the ')' and the commit/arrow
+		return;
 	}
 	if (m_composeMode == ComposeMode::FunctionParamName)
 	{
@@ -6416,18 +5822,15 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 	}
 
-	// '&'/'|' after a resolved condition term chains another with &&/||: at ConditionRight the whole comparison
-	// commits as a chain term ("if i > 0 && |"); at ConditionLeft a BOOL-valued pick chains bare ("if canJump()
-	// && |"). The flow loops back to ConditionLeft for the next term; Space/Enter still confirms the whole
-	// chain wherever it's valid. Requires typed text matching the candidate, so the second '&' of a doubled
-	// "&&" (empty box) is harmlessly ignored.
+	// '&' or '|' chains another condition term. At ConditionRight the comparison commits as a term; at ConditionLeft
+	// a bool pick chains bare. The flow loops back to ConditionLeft. The second '&' of "&&" is ignored.
 	if ((m_composeMode == ComposeMode::ConditionRight || m_composeMode == ComposeMode::ConditionLeft)
 		&& (c == '&' || c == '|'))
 	{
 		const bool chainInput = !m_pendingWord.empty() || m_exprHasPendingGroup
 			|| (!m_exprStack.empty() && !m_exprStack[0].terms.empty());
 		if (!chainInput)
-			return; // the doubled '&' of "&&" (or nothing typed yet) -- harmlessly ignored
+			return;
 		const DSLOperator logicalOp = (c == '&') ? DSLOperator::And : DSLOperator::Or;
 		if (m_composeMode == ComposeMode::ConditionRight)
 		{
@@ -6452,10 +5855,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		return;
 	}
 
-	// Typing an assignment-operator character over a matched Reassign candidate in the statement compose turns
-	// it into a reassignment with that operator: "i" then '+' reads as "i +=..." (the ReassignOp stage, the
-	// typed character already filtering the six operators). Space-confirming the candidate instead authors a
-	// plain `=` directly, as before.
+	// An assignment operator typed over a matched Reassign candidate starts a reassignment with that operator. Space authors a plain '='.
 	if (m_composeMode == ComposeMode::FilterCandidates && isAssignOperatorChar(c))
 	{
 		const Candidate* picked = selectedCandidate();
@@ -6468,16 +5868,11 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 	}
 
-	// Typing a comparison character right after a condition's FIRST operand (if/elseif/while's ConditionLeft,
-	// or a for-loop's init value -- the stage right before ITS comparator) resolves that operand and jumps
-	// straight into picking the comparator, with the typed character already filtering it -- "height<" reads
-	// as "height, then <" without an intervening Space. ConditionLeft advances DIRECTLY (never through
-	// confirmCompose, whose bool-pick path would commit a bare bool -- '=' over a bool candidate must mean
-	// "compare it": `b == ...`); a refusal (nothing matched, invalid components) drops the keystroke.
+	// A comparison character after a condition's first operand resolves it and opens the comparator stage. ConditionLeft
+	// advances directly, not through confirmCompose, whose bool pick would commit. A refused resolve drops the key.
 	if ((m_composeMode == ComposeMode::ConditionLeft || m_composeMode == ComposeMode::ForConditionLeft) && isOperatorChar(c))
 	{
-		// The left side (a possibly-compound chain, "i + 2") resolves and the comparator stage opens with the
-		// typed character already filtering it. A capture that refuses (open paren, nothing typed) drops the key.
+		// The left side (a possibly compound chain) resolves here. A capture that refuses drops the key.
 		PendingExprChain left;
 		if (captureComposedChain(left))
 		{
@@ -6498,8 +5893,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	}
 	if (m_composeMode == ComposeMode::ForVarValue && isOperatorChar(c))
 	{
-		// The init clause resolves and the condition opens seeded with the loop variable as its left side,
-		// the comparator character pre-typed -- "for int i = n-1 <" reads straight through.
+		// The init clause resolves, and the condition opens with the loop variable as its left side.
 		PendingExprChain init;
 		if (!captureComposedChain(init))
 			return;
@@ -6510,49 +5904,34 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		return;
 	}
 
-	// A "this value is done" keystroke (',' / ')') really targets the stage the value belongs to -- which, while
-	// a member chain is being dotted, is the SUSPENDED one underneath, not MemberSelect itself. confirmCompose
-	// resolves the member into that stage and advances it in the same keystroke, so both read through
-	// identically whether the argument ended on a plain value or on "self.pos.x".
+	// A ',' or ')' targets the stage the value belongs to. While a member chain is dotted, that is the suspended stage.
 	const ComposeMode valueStageMode = (m_composeMode == ComposeMode::MemberSelect && m_memberReturnMode != ComposeMode::None)
 		? m_memberReturnMode : m_composeMode;
 
-	// ',' right after a for-loop clause's value confirms it and advances to the next clause -- "for int i = 0,"
-	// then "i < 5," read straight through, no Space needed. A confirm that refuses (nothing matched) leaves the
-	// mode unchanged; the keystroke drops.
+	// ',' after a for-loop clause's value confirms it and advances to the next clause. A refused confirm drops the keystroke.
 	if ((valueStageMode == ComposeMode::ForVarValue || valueStageMode == ComposeMode::ForConditionValue) && c == ',')
 	{
 		confirmCompose();
 		return;
 	}
 
-	// Staging a parameterized call's arguments: ',' or ')' at the OUTERMOST level of the CURRENT argument's own
-	// expression confirms it (same as Space/Enter -- ')' on the last argument commits the whole call). While an
-	// inner paren is still open WITHIN this argument's own expression (e.g. composing "(a + b)" as one
-	// argument), both fall through instead -- ')' closes that paren via the generic chain-mode handling below,
-	// a ',' there isn't valid syntax and simply gets dropped like anywhere else.
+	// In a call's argument list, ',' or ')' at the outermost level of the argument confirms it. Inside an open
+	// inner paren they fall through to the chain handling below.
 	if (valueStageMode == ComposeMode::CallArgValue && (c == ',' || c == ')') && m_exprStack.size() == 1)
 	{
-		// ',' advances to the next argument, ')' closes the call. The distinction is load-bearing for a VARIADIC
-		// callee, whose argument count never says when the list is done (see the CallArgValue confirm).
+		// ',' advances to the next argument and ')' closes the call. A variadic callee needs ')' to end the list.
 		confirmCompose(/*allowCommit*/ c == ')');
 		return;
 	}
 
-	// NOT composing: two in-place expression edits start from a bare keystroke on a committed span. An operator
-	// character over an Expression's own OPERATOR span (matched to that operator's class, so `<` on a `+` still
-	// falls through) begins replacing just that operator; an ARITHMETIC operator over any numeric-typed VALUE
-	// span begins inserting a new term right after it (see beginEditExprInsert for the splice-vs-wrap shapes).
+	// Not composing: a typed operator over a committed operator span replaces it when the class matches. An arithmetic
+	// operator over a numeric value inserts a term after it.
 	if (!composing)
 	{
 		const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 		if (span != nullptr && span->symbol != nullptr)
 		{
-			// ')' on the LAST operand of a parenthesized group steps the selection OUT to the group's own ')'
-			// span -- "after the parens" -- so the natural next keystroke (an operator) continues the chain
-			// past the group instead of inside it. Pressing ')' again steps out one more level when the group
-			// itself sits last inside an enclosing group (the ')' span's slot is the group's own position, so
-			// the same rule applies to it unchanged).
+			// ')' on the last operand of a group selects the group's own ')' span, so an operator continues the chain after it.
 			if (c == ')' && span->slot.kind == SlotRef::Kind::ExpressionOperand)
 			{
 				const DSLSymbol::Expression& parentChain = oc::get<DSLSymbol::Expression>(span->slot.parent->data);
@@ -6580,10 +5959,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			}
 			else if (c == '-' && span->slot.kind == SlotRef::Kind::FunctionReturnType)
 			{
-				// '-' on a committed header's return-type span starts the "-> type" pick, same as it does
-				// right after the ')' in the staged flow -- the arrow comes from the compose prefix; the '-'
-				// itself isn't text (typing a letter there always composed the type already; this makes the
-				// arrow-shaped keystroke work too).
+				// '-' on a header's return-type span starts the "-> type" pick. The '-' itself is not typed text.
 				beginCompose();
 				return;
 			}
@@ -6591,9 +5967,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 				&& (span->slot.kind == SlotRef::Kind::FlowControlCondition || span->slot.kind == SlotRef::Kind::CallArgumentValue
 					|| span->slot.kind == SlotRef::Kind::VariableDeclarationInitialValue || span->slot.kind == SlotRef::Kind::ExpressionOperand))
 			{
-				// Gated on the slot's element type: arithmetic on a Bool/String value (`canJump() + ...`)
-				// makes no sense -- and vector values compose as comma components, not chains -- so those
-				// keystrokes fall through and get dropped by the filters below.
+				// Only Int and Float slots take it. Other keys fall through and are dropped by the filters below.
 				const DSLType type = AutoCompleteRules::expectedTypeForSlot(span->slot, m_document.file);
 				if (type == DSLType::Int || type == DSLType::Float)
 				{
@@ -6606,43 +5980,29 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		}
 	}
 
-	// Composing a scalar DeclareValue/ReassignValue, or an in-place EditExpr segment -- an arbitrary-length
-	// compound expression with parenthesized grouping (see the class comment). '(' (only at the very start of a
-	// fresh term) opens a nested group; ')' (only if a paren is actually open) closes the innermost one;
-	// +,-,*,/,% commit whatever term is currently resolved (a matched candidate, or a just-closed group) and
-	// start composing the next one. None of these are compose/identifier/vector-component characters, so all
-	// are intercepted here rather than falling into the generic filtering below where they'd just be silently
-	// dropped. m_composePrefix is always fully rebuilt from m_exprStack after each of these
-	// (exprComposePrefixFromStack), never hand-patched.
+	// Composing a value chain: '(' opens a group at the start of a term, ')' closes the innermost open group, and
+	// +-*/% commit the current term. m_composePrefix is always rebuilt from m_exprStack, never patched by hand.
 	if (isChainComposeMode())
 	{
-		// A matched parameterized-Function candidate resolves through argument staging before it can act as a
-		// term: '(' (the natural call gesture), an operator, or ')' over it opens the sub-flow instead.
+		// A matched parameterized function opens argument staging for '(', an operator or ')' before it acts as a term.
 		if ((c == '(' || c == ')' || isArithmeticOperatorChar(c)) && tryBeginValueCallStaging())
 			return;
 
-		// A COMPARATOR typed over a matched candidate in a BOOL-typed value turns it into a comparison's left
-		// operand ("bool b = i < 5"): the ConditionOp/Right stages take over with the typed character already
-		// filtering the comparator, and their confirm commits the comparison AS the value
-		// (m_conditionValueReturnMode -> commitComparisonValue). Whole-value only -- never mid-chain/grouped.
-		// The bool comparator/'&&' VALUE entries below only apply to the value modes -- the condition stages
-		// have their own comparator/logical handling in the earlier blocks, so they read as Void here.
+		// A comparator over a bool value makes the value a comparison's left operand. Whole value only, never inside a group.
+		// The condition stages handle their own comparators, so their types read as Void here.
 		DSLType composedType = (m_composeMode == ComposeMode::DeclareValue) ? m_pendingDeclareType
 			: (m_composeMode == ComposeMode::ReassignValue) ? reassignTargetType()
 			: (m_composeMode == ComposeMode::EditExpr) ? m_editValueType
 			: DSLType::Void;
 		if (m_composeMode == ComposeMode::ReturnValue)
 		{
-			// a bool function's return supports the same comparator continuation ("return i < 5")
 			const SyntaxSpan* span = currentSpan(m_formatted, m_cursorLine, m_cursorSpan);
 			if (span != nullptr && span->slot.line != nullptr)
 				composedType = AutoCompleteRules::enclosingFunctionReturnType(*span->slot.line, m_document.file);
 		}
 		if (isOperatorChar(c) && composedType == DSLType::Bool)
 		{
-			// The whole chain composed so far ("x + 1") becomes the comparison's LEFT side and the comparator
-			// stage opens with the typed character filtering it -- the Condition* stages take over, committing
-			// back through this value mode (m_conditionValueReturnMode).
+			// The composed chain becomes the comparison's left side. The comparator stage opens with the typed character.
 			PendingExprChain left;
 			if (captureComposedChain(left))
 			{
@@ -6656,8 +6016,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			return;
 		}
 
-		// '&'/'|' over a composed BOOL chain starts a logical chain with it as a bare first term
-		// ("b = canJump() && |") -- same handover to the Condition* stages.
+		// '&' or '|' over a composed bool chain starts a logical chain with it as the first term.
 		if ((c == '&' || c == '|') && composedType == DSLType::Bool
 			&& composedChainPeekType() == DSLType::Bool) // checked BEFORE capturing -- a refusal must not consume
 		{
@@ -6672,7 +6031,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			return;
 		}
 
-		// A leading '-' on an empty term is a negative literal ("a = -1"), the one sign the language has.
+		// A leading '-' on an empty term is a negative literal.
 		if (c == '-' && m_pendingWord.empty() && !m_exprHasPendingGroup && !m_candidateNavigated)
 		{
 			m_pendingWord += c;
@@ -6680,8 +6039,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			return;
 		}
 
-		// The term the typed operator/`)` acts on: a just-closed parenthesized group, or the matched candidate -- which
-		// something typed or an arrow key must have chosen: an operator never resolves an untouched default.
+		// The term an operator or ')' acts on: a just-closed group, or the matched candidate. An untouched default never counts.
 		const bool haveTerm = m_exprHasPendingGroup
 			|| (selectedCandidate() != nullptr && (!m_pendingWord.empty() || m_candidateNavigated));
 		auto takeCurrentTerm = [&]() -> PendingExprTerm
@@ -6711,7 +6069,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			m_exprPendingGroup = PendingExprTerm{ true, Candidate{}, oc::move(closed.terms), oc::move(closed.ops) };
 			m_exprHasPendingGroup = true;
 			m_pendingWord.clear();
-			m_candidates.clear(); // nothing is being typed right after a ')' -- no list until an operator continues the chain
+			m_candidates.clear(); // no list until an operator continues the chain
 			m_composePrefix = exprBasePrefix() + exprComposePrefixFromStack();
 			return;
 		}
@@ -6724,12 +6082,11 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 			return;
 		}
 		if (m_exprHasPendingGroup)
-			return; // right after a group resolves, only an operator or an enclosing ')' means anything
+			return; // after a group resolves, only an operator or ')' applies
 	}
 
-	// Renaming a VariableDeclaration is identifier-only too, but that mode only gets set by beginCompose()
-	// itself -- for the very FIRST keystroke (composing not started yet), peek at what's selected so this
-	// keystroke is judged by the SAME rule beginCompose() is about to apply, not the general one.
+	// A rename is identifier-only, and only beginCompose() sets that mode. On the first keystroke, peek at the selection
+	// so this key follows the same rule.
 	bool willBeRename = false;
 	if (!composing)
 	{
@@ -6739,16 +6096,12 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 				|| (peekSpan->symbol->type == ST::FunctionDeclaration && peekSpan->slot.kind == SlotRef::Kind::LineHead));
 	}
 
-	// ConditionOp and vec2/3/4's DeclareValue only ever get entered via a prior confirm (never beginCompose()'s
-	// first keystroke), so there's no "peek ahead" concern here the way Rename needs one below. Same for every
-	// For* mode.
+	// ConditionOp and the For* modes are only entered via a confirm, so they need no peek.
 	if (m_composeMode == ComposeMode::ConditionOp || m_composeMode == ComposeMode::ForConditionOp)
 	{
 		if (!isOperatorChar(c))
 		{
-			// Anything non-comparator after TYPED operator text commits the matched comparator and starts the
-			// right side with this character -- "n<x" reads straight through, no Space needed. An empty box
-			// refuses (the highlighted default must never commit off a stray letter); the keystroke drops.
+			// A non-comparator after typed operator text commits the comparator and starts the right side. An empty box refuses.
 			if (m_pendingWord.empty())
 				return;
 			confirmCompose();
@@ -6765,7 +6118,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	{
 		if (!isAssignOperatorChar(c))
 		{
-			// Same continuation for the increment operator: "i+=n" commits the "+=" and starts the step.
+			// An operator typed over the increment's value confirms it. Then the next character starts the step.
 			if (m_pendingWord.empty())
 				return;
 			confirmCompose();
@@ -6781,8 +6134,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	{
 		if (!isAssignOperatorChar(c))
 		{
-			// Typing the VALUE right after the operator ("i+=1"): confirm the matched operator and let this
-			// character start the value; nothing matched leaves the keystroke dropped.
+			// A value character after the operator confirms the operator and starts the value.
 			confirmCompose();
 			if (m_composeMode == ComposeMode::ReassignValue && isComposeChar(c))
 			{
@@ -6795,7 +6147,7 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	else if (m_composeMode == ComposeMode::ReplaceOperator)
 	{
 		if (!isArithmeticOperatorChar(c) && !isOperatorChar(c) && c != '&' && c != '|')
-			return; // the union of all four operator classes' characters -- anything else means nothing here
+			return; // any operator character
 	}
 	else if (m_composeMode == ComposeMode::DeclareName || m_composeMode == ComposeMode::Rename || willBeRename
 		|| m_composeMode == ComposeMode::FunctionDeclareName || m_composeMode == ComposeMode::FunctionParamName
@@ -6805,15 +6157,15 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 		if (!isIdentifierChar(c, m_pendingWord.empty()))
 		{
 			setNotice("'" + oc::string(1, c) + "' cannot be part of a name.");
-			return; // not a valid (or valid-so-far) identifier character -- e.g. a leading digit, or '.'
+			return; // no leading digit or '.'
 		}
 	}
 	else if (!isComposeChar(c))
 	{
-		// Scaffolding the box already shows is typed out of habit; anything else gets a word.
+		// Scaffolding the box already shows is typed by habit, so it gets no notice.
 		if (c != '=' && c != ',' && c != ')' && c != '>')
 			setNotice("'" + oc::string(1, c) + "' means nothing at this position. " + composeHint());
-		return; // not a valid identifier/number character -- ignore rather than corrupt the composed text
+		return;
 	}
 
 	if (!composing)
@@ -6821,19 +6173,16 @@ void ScriptEditor::handleKeyEvent(const SDL_Event& evt)
 	if (m_composeMode != ComposeMode::None)
 	{
 		if (!m_pendingWord.empty() && m_pendingWord.front() == '"')
-			return; // a CLOSED string literal takes no more characters -- confirm/operate on it, or Backspace in
+			return; // a closed string literal takes no more characters
 		if (forSeedFresh && m_composeMode == ComposeMode::ForConditionLeft)
-			m_pendingWord.clear(); // the seed was a suggestion, and this is the answer ("for int i = 0, n > i, ...")
+			m_pendingWord.clear(); // the typed key answers the seed, which was only a suggestion
 		m_pendingWord += c;
 		if (hasCandidateList())
 			refreshCandidates();
 	}
 }
 
-// The canonical VariableDeclaration/FunctionDeclaration `symbol` refers to: itself, if it already is one; the
-// declaration a VariableReference points to; or the callee a FunctionCall targets. nullptr for anything else (a
-// Constant, an Expression's operator, a FlowControl keyword, ...) -- those aren't "the same thing" anywhere
-// else in the document, so there's nothing to highlight against.
+// The declaration a symbol refers to: itself for a declaration, the target of a reference or call. nullptr for anything else.
 DSLSymbol* ScriptEditor::referenceHighlightTarget(DSLSymbol* symbol) const
 {
 	if (symbol == nullptr)
@@ -6854,10 +6203,9 @@ DSLSymbol* ScriptEditor::referenceHighlightTarget(DSLSymbol* symbol) const
 
 namespace
 {
-	// Syntax palette (VS-dark-ish): flow keywords purple, declaration keywords blue, types teal, functions
-	// yellow, variables light blue, numbers green, strings orange, operators/glue dim, placeholders dimmer.
-	constexpr ImVec4 kColFlowKeyword{ 0.773f, 0.525f, 0.753f, 1.0f }; // if/elseif/else/while/for/return/break, `end`
-	constexpr ImVec4 kColDeclKeyword{ 0.337f, 0.612f, 0.839f, 1.0f }; // "function"/"ref" glue words, true/false
+	// ---- Syntax palette ----
+	constexpr ImVec4 kColFlowKeyword{ 0.773f, 0.525f, 0.753f, 1.0f };
+	constexpr ImVec4 kColDeclKeyword{ 0.337f, 0.612f, 0.839f, 1.0f };
 	constexpr ImVec4 kColType{ 0.306f, 0.788f, 0.690f, 1.0f };
 	constexpr ImVec4 kColFunction{ 0.863f, 0.863f, 0.667f, 1.0f };
 	constexpr ImVec4 kColVariable{ 0.612f, 0.863f, 0.996f, 1.0f };
@@ -6867,8 +6215,7 @@ namespace
 	constexpr ImVec4 kColPunct{ 0.65f, 0.65f, 0.65f, 1.0f };
 	constexpr ImVec4 kColPlaceholder{ 0.48f, 0.48f, 0.48f, 1.0f };
 
-	// `syntheticEnd` overrides everything: an `end` line's single span points at its block's HEADER symbol
-	// (possibly a FunctionDeclaration), but the word itself is a flow keyword.
+	// An `end` line's span points at its block header, so `syntheticEnd` forces the flow keyword color.
 	ImVec4 syntaxSpanColor(const SyntaxSpan& span, bool syntheticEnd)
 	{
 		if (syntheticEnd || span.symbol == nullptr)
@@ -6879,7 +6226,7 @@ namespace
 			return kColFlowKeyword;
 		case ST::TypeDeclaration:
 			return kColType;
-		case ST::FunctionDeclaration: // the name span -- or the return-type span, whose text is a type name
+		case ST::FunctionDeclaration:
 			return span.slot.kind == SlotRef::Kind::FunctionReturnType ? kColType : kColFunction;
 		case ST::FunctionCall:
 			return kColFunction;
@@ -6903,9 +6250,7 @@ namespace
 		}
 	}
 
-	// One colored run of text on the current visual line. `firstPiece` chains subsequent runs with
-	// SameLine(0,0), so a whole line renders as adjacent items with zero spacing -- column math elsewhere
-	// (highlights, click hit-testing) stays character-based and unaffected.
+	// One colored run on the current line. Runs chain with SameLine(0, 0); column math elsewhere stays character-based.
 	void drawPiece(const char* begin, const char* end, const ImVec4& color, bool& firstPiece)
 	{
 		if (begin >= end)
@@ -6918,8 +6263,7 @@ namespace
 		ImGui::PopStyleColor();
 	}
 
-	// Unspanned glue is punctuation ('=', parens, commas, "->", spacing) -- except the keyword words hiding in
-	// it: "function " and "ref " render as glue, and deserve their keyword color.
+	// Unspanned glue is punctuation, except the words "function" and "ref" in it, which take the keyword color.
 	void drawGlue(const char* begin, const char* end, bool& firstPiece)
 	{
 		const char* p = begin;
@@ -6945,9 +6289,7 @@ namespace
 		}
 	}
 
-	// The column range [fromCol, toCol) of `line`, syntax-colored: spans in their symbol's color, the glue
-	// between them via drawGlue. Always emits at least one item so the ImGui line advances and callers can
-	// chain more pieces after it with SameLine.
+	// Colors the column range [fromCol, toCol). Always emits one item, so the ImGui line advances.
 	void drawHighlightedRange(const SyntaxLine& line, int fromCol, int toCol, bool& firstPiece)
 	{
 		const bool syntheticEnd = (line.sourceLine == nullptr);
@@ -7002,9 +6344,7 @@ void ScriptEditor::renderTextArea()
 
 	const bool composing = m_composeMode != ComposeMode::None;
 
-	// Every OTHER occurrence of whatever variable/function is currently selected -- outlined in a distinct
-	// color from the cursor's own fill+outline highlight (drawn per-line below). Suppressed while composing:
-	// the underlying identity may be about to change.
+	// Other occurrences of the selected variable or function, outlined. Off while composing: the identity may change.
 	DSLSymbol* highlightTarget = nullptr;
 	if (!composing)
 	{
@@ -7013,7 +6353,7 @@ void ScriptEditor::renderTextArea()
 			highlightTarget = referenceHighlightTarget(selectedSpan->symbol);
 	}
 
-	// Fixed for this frame (font/scale don't change mid-loop) -- measured once instead of once per line.
+	// Measured once per frame, not per line.
 	const float indentUnitWidth = ImGui::CalcTextSize("    ").x;
 
 	int selectedFirst = 0, selectedLast = -1;
@@ -7036,7 +6376,7 @@ void ScriptEditor::renderTextArea()
 			for (int s = 0; s < static_cast<int>(line.spans.size()); ++s)
 			{
 				if (i == m_cursorLine && s == m_cursorSpan)
-					continue; // the active selection already has its own highlight
+					continue; // the cursor's span has its own highlight
 				const SyntaxSpan& hspan = line.spans[s];
 				if (referenceHighlightTarget(hspan.symbol) != highlightTarget)
 					continue;
@@ -7053,11 +6393,7 @@ void ScriptEditor::renderTextArea()
 		{
 			const int spanIdx = oc::clamp(m_cursorSpan, 0, static_cast<int>(line.spans.size()) - 1);
 			const SyntaxSpan& span = line.spans[spanIdx];
-			// A staged re-declare's or widened reassignment's compose box covers the ENTIRE line, not just the
-			// selected span -- those flows re-author the whole statement (see m_redeclareTarget /
-			// m_reassignEditExpr), so nothing of the old line should show around the box. A reopened group's
-			// box covers the group's full "(...)" column range instead (m_composeCover*, set by
-			// beginReopenGroup); whole-line wins when a step-back transitions from one flow into the other.
+			// A re-declare or widened reassignment composes the whole line; a reopened group covers its "(...)" columns.
 			const bool wholeLineCompose = composing
 				&& (m_redeclareTarget != nullptr || m_reassignEditExpr != nullptr || m_flowEditLine != nullptr);
 			const bool coverCompose = composing && !wholeLineCompose && m_composeCoverStart >= 0;
@@ -7065,16 +6401,11 @@ void ScriptEditor::renderTextArea()
 			const int selEnd = wholeLineCompose ? static_cast<int>(line.text.size()) : coverCompose ? m_composeCoverEnd : span.endCol;
 			const float preWidth = ImGui::CalcTextSize(line.text.data(), line.text.data() + selStart).x;
 
-			// While composing, the selected span's own text is replaced by the LIVE composed text (what's
-			// been resolved so far, plus what's being typed right now) -- rendered inline, in the same
-			// highlight rectangle, rather than a separate floating box (see AutoCompleteRules' candidate
-			// list, still shown below via renderAutocompletePopup).
+			// While composing, the live text is drawn inline in the same highlight rectangle.
 			const oc::string composedText = composing ? (m_composePrefix + m_pendingWord + "|") : oc::string();
 			const float hiWidth = composing
 				? oc::max(6.0f, ImGui::CalcTextSize(composedText.c_str()).x)
-				// A blank statement-placeholder line has a zero-width span (see Syntax's Placeholder
-				// rendering) -- keep it visible instead of collapsing to an invisible sliver, same as a text
-				// cursor on an empty line.
+				// A blank placeholder line has a zero-width span; keep the box visible.
 				: oc::max(6.0f, ImGui::CalcTextSize(line.text.data() + selStart, line.text.data() + selEnd).x);
 
 			const ImVec2 rectMin(lineOrigin.x + indent + preWidth, lineOrigin.y);
@@ -7086,14 +6417,11 @@ void ScriptEditor::renderTextArea()
 
 			if (composing)
 			{
-				// The surrounding committed text keeps its syntax colors; the live composed text stays the
-				// default color -- in-progress input reads distinctly inside its highlight box.
 				bool firstPiece = true;
 				drawHighlightedRange(line, 0, selStart, firstPiece);
 				ImGui::SameLine(0.0f, 0.0f);
 				ImGui::TextUnformatted(composedText.c_str());
-				bool postFirst = false; // already mid-line -- the post pieces chain themselves (and an empty
-				                        // post range must NOT leave a dangling SameLine)
+				bool postFirst = false; // mid-line: an empty post range must not leave a dangling SameLine
 				drawHighlightedRange(line, selEnd, static_cast<int>(line.text.size()), postFirst);
 				continue;
 			}
@@ -7103,8 +6431,7 @@ void ScriptEditor::renderTextArea()
 		drawHighlightedRange(line, 0, static_cast<int>(line.text.size()), firstPiece);
 	}
 
-	// Click to select the nearest span on the clicked line (cancels any in-progress composition first, same
-	// as keyboard navigation does).
+	// Selects the nearest span on the clicked line; cancels any compose first.
 	if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !m_formatted.empty())
 	{
 		m_statusMessage.clear();
@@ -7142,7 +6469,7 @@ void ScriptEditor::renderTextArea()
 		}
 		else
 		{
-			// Like selected text in any editor: a press inside the selection grabs it, and one that never moves is a click.
+			// A press inside the selection grabs it; a press that never moves is a click.
 			const bool inSelection = clickedLine >= selectedFirst && clickedLine <= selectedLast;
 			m_lineDrag = inSelection ? LineDrag::Move : LineDrag::Select;
 			m_lineDragStartLine = clickedLine;
@@ -7184,8 +6511,7 @@ void ScriptEditor::renderTextArea()
 			}
 			else
 			{
-				// One step per line crossed; a refusal stops here and the status line says why. The whole drag is one
-				// undo step, since trackUndo only compares when the button comes up. Nothing below reads the old lines.
+				// One step per line crossed; a refusal stops the drag. The whole drag is one undo step.
 				for (int step = 0; step < count; ++step)
 				{
 					int first = 0, last = 0;
@@ -7200,7 +6526,6 @@ void ScriptEditor::renderTextArea()
 		}
 	}
 
-	// Keep the selection in view.
 	const float caretContentY = m_cursorLine * m_lineHeight;
 	const float scrollY = ImGui::GetScrollY();
 	const float childHeight = ImGui::GetWindowHeight();
@@ -7221,12 +6546,10 @@ void ScriptEditor::renderTextArea()
 	renderErrorBox();
 }
 
-// Floats just above the cursor, where the eyes are, leaving the space below it to the candidate list. It takes no input
-// and no focus, so typing goes on through it; the next key, a click in the text or the timeout ends it.
+// Error box: floats above the cursor and takes no input or focus, so typing goes on through it.
 namespace
 {
-	// cl's output for the box: the error lines, without the path and the line number, which count the generated C++ and
-	// mean nothing next to the DSL. The whole output is in the log.
+	// The error lines of cl's output. Path and line number count the generated C++, so they are dropped.
 	oc::string summarizeCompileErrors(const oc::string& output)
 	{
 		static constexpr int c_maxLines = 5;
@@ -7305,17 +6628,14 @@ void ScriptEditor::renderErrorBox()
 	ImGui::PopStyleColor(3);
 }
 
-// Just the candidate list, floated below the cursor's own highlight rectangle -- the composed text itself
-// renders inline in that rectangle instead (see renderTextArea), not in a separate box here. Nothing to show during
-// DeclareName/Rename (free-typing an identifier, no candidates to filter against).
+// The candidate list, below the cursor's highlight. The live compose text is drawn in the highlight, not here.
 void ScriptEditor::renderAutocompletePopup()
 {
-	// An empty list with nothing typed is a resolved term waiting for an operator or a confirm: nothing was looked for.
+	// An empty list with nothing typed: a resolved term waiting for an operator or a confirm.
 	if (!hasCandidateList() || (m_candidates.empty() && m_pendingWord.empty()))
 		return;
 
-	// A long list (a vector's 23 functions, every global) shows a window of rows that follows the selection, and opens
-	// upward when it would run off the bottom of the display.
+	// A long list shows a window of rows that follows the selection.
 	static constexpr int c_maxRows = 12;
 	const int count = static_cast<int>(m_candidates.size());
 	const int rows = oc::min(count, c_maxRows);
@@ -7342,7 +6662,7 @@ void ScriptEditor::renderAutocompletePopup()
 				ImGui::GetColorU32(ImGuiCol_Header));
 		}
 		ImGui::TextUnformatted(candidate.label.c_str());
-		// What the value would be: the difference between two entries of the same name shape.
+		// Dimmed type of what the candidate yields.
 		const DSLType type = candidateValueType(candidate);
 		if (type != DSLType::Void)
 		{
@@ -7357,9 +6677,7 @@ void ScriptEditor::renderAutocompletePopup()
 
 bool ScriptEditor::isComponentMemberReferenced(DSLType memberType) const
 {
-	// Every use of a component member (self.physics, dotted into as a call receiver or a chained access) is a
-	// MemberAccess stamped with that member's own type (see DSL.ixx's MemberAccess::type), owned flat by some
-	// line (see DSL.ixx's ownership model) -- no need to walk back to which VariableDeclaration it hangs off.
+	// Matches the MemberAccess's own type, so no walk back to the owning declaration is needed.
 	for (const oc::unique_ptr<DSLCodeLine>& line : m_document.file.lines)
 		for (const oc::unique_ptr<DSLSymbol>& s : line->symbols)
 			if (s->type == ST::MemberAccess && oc::get<DSLSymbol::MemberAccess>(s->data).type == memberType)
@@ -7369,9 +6687,7 @@ bool ScriptEditor::isComponentMemberReferenced(DSLType memberType) const
 
 bool ScriptEditor::isDataFieldReferenced(const oc::string& name) const
 {
-	// A field's own MemberAccess ("self.data.<name>") is distinguished from any OTHER member sharing the same
-	// spelling (e.g. self.pos vs. a field literally named "pos") by its RECEIVER's type -- only self.data's own
-	// members ever resolve to DSLType::ScriptData.
+	// Matched by receiver type: only self.data's members resolve to ScriptData, so a same-named self.pos is no hit.
 	for (const oc::unique_ptr<DSLCodeLine>& line : m_document.file.lines)
 		for (const oc::unique_ptr<DSLSymbol>& s : line->symbols)
 			if (s->type == ST::MemberAccess)
@@ -7385,8 +6701,7 @@ bool ScriptEditor::isDataFieldReferenced(const oc::string& name) const
 
 bool ScriptEditor::isEventReferenced(const oc::string& name) const
 {
-	// The per-document twin of isDataFieldReferenced -- an event's own MemberAccess ("self.events.<name>") is
-	// distinguished by its RECEIVER resolving to DSLType::ScriptEvents.
+	// As isDataFieldReferenced, with receiver type ScriptEvents.
 	for (const oc::unique_ptr<DSLCodeLine>& line : m_document.file.lines)
 		for (const oc::unique_ptr<DSLSymbol>& s : line->symbols)
 			if (s->type == ST::MemberAccess)
@@ -7428,7 +6743,7 @@ void ScriptEditor::toggleEntryFunction(const EntryPointDef& def, bool enable)
 	if (enable)
 	{
 		if (existing != nullptr)
-			return; // already present (shouldn't happen -- the checkbox already reads as checked)
+			return; // already present; the checkbox shows it checked
 
 		auto headerPtr = oc::make_unique<DSLCodeLine>();
 		headerPtr->scopeLevel = 0;
@@ -7447,8 +6762,7 @@ void ScriptEditor::toggleEntryFunction(const EntryPointDef& def, bool enable)
 		return;
 	}
 
-	// Disable: only when nothing would be lost -- same guard/refusal convention as un-requiring a component
-	// still in use (renderSidebarPanel's checkboxes below).
+	// Disable only when nothing would be lost.
 	if (existing == nullptr)
 		return;
 	if (!isFunctionBodyDeletable(existing) || AutoCompleteRules::isFunctionReferenced(existing, m_document.file))
@@ -7459,18 +6773,13 @@ void ScriptEditor::toggleEntryFunction(const EntryPointDef& def, bool enable)
 	deleteEmptyBlock(existing);
 }
 
-// The bindings browser: an Entity section (self, its plain members, and one row per requirable component --
-// physics/audio/force -- nested UNDER self, checkbox = the script requires it, since they're only ever reached
-// as self.physics/self.audio/self.force) and an Engine section (the free functions). Auto-populated from the
-// registry; read-only apart from the require checkboxes. Un-requiring a component the script still references
-// is refused.
+// The bindings browser: an Entity section (self and its members; each requirable component nests under self with a
+// require checkbox) and an Engine section (the free functions). Read-only apart from the require checkboxes.
 void ScriptEditor::renderSidebarPanel()
 {
 	ImGui::BeginChild("##dsl_sidebar", ImVec2(m_sidebarWidth, 0.0f), ImGuiChildFlags_None);
 
-	// The open document. OPENING isn't done here at all -- double-click or drag a .dsl in the Content browser
-	// -- so this is just Save (also Ctrl+S), Reload (discard unsaved edits, re-read the file), and which file
-	// it is. The sidebar is narrow, so the label is the bare filename; the full path rides in the tooltip.
+	// The open document: Save, Reload and the file name (the full path is in the tooltip). Opening is in the Content browser.
 	{
 		const bool hasDocument = !m_document.filePath.empty();
 		ImGui::BeginDisabled(!hasDocument);
@@ -7515,34 +6824,21 @@ void ScriptEditor::renderSidebarPanel()
 			seg(kColPunct, " ");
 			seg(kColVariable, func.params[i].name);
 		}
-		// A variadic callee takes any number of extra values after its declared parameters (see
-		// BindingFunc::isVariadic) -- shown, since nothing else in the signature would say so.
+		// Variadic callees show a trailing "..." (BindingFunc::isVariadic); nothing else in the signature says so.
 		if (func.isVariadic)
 			seg(kColPunct, func.params.empty() ? "..." : ", ...");
 		seg(kColPunct, ")");
 	};
-	// Recursive (oc::function, since it calls itself): a plain data member (including struct-typed ones like
-	// "vec3 pos" -- their own shape is browsable separately, under TYPES) draws as "type name"; an ENGINE-OBJECT
-	// member (self.physics and friends) draws as its own tree node instead -- checkbox-gated when
-	// component-bound -- browsing the matching binding object's own members/functions, mirroring how the DSL
-	// itself dots into it. Struct types are deliberately excluded here even though they're also "chainable"
-	// (dslIsChainableType) -- objectFor only resolves binding OBJECTS, never structs (see ScriptBindings).
-	//
-	// `isRoot` is false once any member has been walked into, and COMPONENT members are drawn only at the root.
-	// They're self's host-cached pointers and the checkbox edits THIS script's //@@require set, so offering them
-	// under a nested Entity (self.parent) would read as "require the parent's physics", which is not a thing --
-	// another entity's components are reached with `ifexist`. The same root-only rule the candidate lists
-	// and the loader enforce (see receiverCandidates' receiverIsRoot / checkMemberUsable).
+	// Recursive: plain members draw as "type name"; engine-object members (self.physics) draw as a tree node of their binding object.
+	// Component members draw only at the root (isRoot): their checkbox edits this script's require set, and other entities
+	// are reached with ifexist. Structs are not browsed here (objectFor resolves binding objects only).
 	oc::function<void(const BindingObject&, bool)> drawObjectContents = [&](const BindingObject& object, bool isRoot)
 	{
 		for (const BindingMember& member : object.members)
 		{
 			if (dslIsEngineObjectType(member.type))
 			{
-				// A member of the object's OWN type (self.parent is an Entity, like self) draws as a plain
-				// leaf: expanding it would repeat the surface already on screen, and would keep going
-				// (parent.parent.parent...) with nothing new at any depth. Reaching that entity's members is
-				// what the DSL's own dotting is for; the sidebar is a browser, not a path builder.
+				// A member of the object's own type (self.parent) draws as a leaf: expanding it would never end.
 				const BindingObject* nested = (member.type == object.type) ? nullptr : m_bindings.objectFor(member.type);
 				if (nested == nullptr)
 				{
@@ -7589,10 +6885,7 @@ void ScriptEditor::renderSidebarPanel()
 			drawFunction(func);
 	};
 
-	// EXPORTS: one checkbox per ScriptAPI.h entry point (see toggleEntryFunction) -- checked = a matching
-	// top-level function currently exists in the document. Checking one on seeds it with its locked parameters;
-	// unchecking removes it, refused while it has a real body or is still called (same pattern as the
-	// require-component checkboxes below).
+	// EXPORTS: one checkbox per entry point (toggleEntryFunction). Checked = a matching top-level function exists.
 	ImGui::TextDisabled("EXPORTS");
 	for (const EntryPointDef& def : m_bindings.entryPoints())
 	{
@@ -7603,13 +6896,8 @@ void ScriptEditor::renderSidebarPanel()
 
 	ImGui::Spacing();
 	ImGui::Separator();
-	// SCRIPT DATA: this document's own persistent per-instance fields (self.data.<name>), authored here and
-	// serialized as .dsl "//@@data [private|public] <type> <name>" lines (ScriptLoader). Removing a field is
-	// refused (same pattern as everything else in this panel) while the script still references it.
-	//
-	// VISIBILITY is per field: Hidden (default) keeps it entirely internal, Private/Public expose it to the
-	// editor -- the Properties panel edits it live, the Entity Editor authors its initial value. Arrays can't be
-	// exposed at all (see DSLFieldVisibility), so their combo is disabled rather than silently ignored.
+	// SCRIPT DATA: the document's own per-instance fields (self.data.<name>). Visibility: Hidden keeps a field internal;
+	// Private / Public expose it to the editor. Arrays cannot be exposed, so their combo is disabled.
 	ImGui::TextDisabled("SCRIPT DATA");
 	for (size_t i = 0; i < m_document.dataFields.size(); ++i)
 	{
@@ -7642,8 +6930,7 @@ void ScriptEditor::renderSidebarPanel()
 		ImGui::PopID();
 	}
 	{
-		// The same declarable-type set typeKeywordCandidates offers (primitives + every registered struct),
-		// plus an ARRAY of each. Entity is deliberately NOT offered, in either form -- see DSLDataField.
+		// The typeKeywordCandidates set plus an array of each. Entity is not offered (see DSLDataField).
 		oc::vector<DSLType> typeOptions = { DSLType::Int, DSLType::Float, DSLType::Bool, DSLType::String };
 		for (size_t i = 0; i < m_bindings.structs().size(); ++i)
 			typeOptions.push_back(dslStructType(static_cast<int>(i)));
@@ -7751,7 +7038,6 @@ void ScriptEditor::renderSidebarPanel()
 	{
 		if (!ImGui::TreeNode(structDef.name))
 			continue;
-		// the constructor, then members, then member functions
 		firstSegment = true;
 		seg(kColType, structDef.name);
 		seg(kColPunct, "(");
@@ -7787,8 +7073,7 @@ void ScriptEditor::render()
 		m_built = true;
 	}
 
-	// An empty document is ONE blank statement line, never zero lines -- there must always be a cursor stop
-	// to type/compose on (deleting the last line otherwise leaves no way to enter anything again).
+	// Never zero lines: the cursor needs a line to compose on.
 	if (m_document.file.lines.empty())
 	{
 		auto blankLine = oc::make_unique<DSLCodeLine>();
@@ -7797,10 +7082,8 @@ void ScriptEditor::render()
 		seedStatementPlaceholder(line);
 	}
 
-	// ...and the FIRST line is always a blank one at top level. Enter inserts BELOW the cursor, so without a
-	// blank line above everything there is no position from which to add a function ahead of the first one --
-	// the top of the document would be unreachable. Re-seeded here rather than at each mutation site, so it
-	// holds however the first line came to be occupied (typing on it, deleting the one above it, a load).
+	// The first line is always a blank top-level line, so a function can be added above the first one.
+	// Re-seeded here, not at each mutation site.
 	if (!isBlankStatementDSLLine(*m_document.file.lines.front()) || m_document.file.lines.front()->scopeLevel != 0)
 	{
 		auto blankLine = oc::make_unique<DSLCodeLine>();
@@ -7808,7 +7091,7 @@ void ScriptEditor::render()
 		line.scopeLevel = 0;
 		m_document.file.lines.insert(m_document.file.lines.begin(), oc::move(blankLine));
 		seedStatementPlaceholder(line);
-		// Everything shifted down by one; the cursor has to follow, or a pending edit lands on the wrong line.
+		// Every line shifted down: the cursor and pending selection follow.
 		if (m_cursorLine >= 0)
 			++m_cursorLine;
 		if (m_pendingSelectLineEnd >= 0)
@@ -7848,21 +7131,16 @@ void ScriptEditor::render()
 
 	if (m_pendingComposeReturnValue)
 	{
-		// The cursor just landed on a freshly seeded return slot (see applyFunctionReturnChange) -- open its
-		// staged compose right away: "return |", the nudge that a function with a return type returns
-		// something. Escape simply leaves the blank statement line.
+		// Opens the return compose on the freshly seeded return slot. Escape leaves the blank statement line.
 		m_pendingComposeReturnValue = false;
 		enterChainStage(ComposeMode::ReturnValue);
 	}
 
 	m_hasFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
 	if (!m_hasFocus && m_composeMode != ComposeMode::None)
-		cancelCompose(); // panel lost focus mid-composition -- don't leave an unresolved edit hanging
+		cancelCompose(); // focus lost mid-compose: no unresolved edit is left
 
-	// Any file dragged out of the asset browser carries a SCRIPT_FILE payload for both .scr and .dsl (see
-	// AssetBrowser::isScriptFile) -- accept a drop anywhere over this window and open it here when it's a .dsl.
-	// A dropped .scr belongs in the node editor instead, so it's left alone rather than force-opened into the
-	// wrong format.
+	// A .dsl dropped anywhere on this window opens here. A dropped .scr is left to the node editor.
 	if (ImGui::BeginDragDropTargetCustom(
 		ImRect(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x,
 			ImGui::GetWindowPos().y + ImGui::GetWindowSize().y)),
@@ -7914,9 +7192,7 @@ void ScriptEditor::saveDocument()
 		Log::info("Script saved to " + path);
 		setNotice("Saved " + path + ", compiling...");
 		m_savedText = documentText();
-		// The saved file's generated-C++ header is always current (see ScriptLoader::save) -- queue it for
-		// ScriptHost to (re)compile + hot-reload, same as the node editor's "Compile & Run" (UI.cpp); drained
-		// by main.cpp via UI::takeScriptReloadRequests, which merges this queue in.
+		// Queued for ScriptHost to recompile and hot-reload. Drained by UI::takeScriptReloadRequests.
 		m_pendingReloadRequests.push_back(path);
 	}
 	else
@@ -7930,7 +7206,7 @@ void ScriptEditor::loadDocument(const oc::string& path)
 {
 	if (path.empty())
 		return;
-	cancelCompose(); // resolve any in-flight edit against the OLD document before replacing it
+	cancelCompose(); // resolve any in-flight edit before the old document is replaced
 	const ScriptLoader::LoadResult result = ScriptLoader::load(m_document, path, m_builtins, m_bindings);
 	if (!result.success)
 	{
@@ -7939,7 +7215,7 @@ void ScriptEditor::loadDocument(const oc::string& path)
 		return;
 	}
 	m_document.filePath = path;
-	// Every symbol pointer from the replaced document is dead -- reset all selection/landing state.
+	// Symbol pointers of the old document are dead: reset all selection state.
 	resetAfterDocumentReplaced();
 	m_undoStack.clear();
 	m_redoStack.clear();
@@ -7948,9 +7224,7 @@ void ScriptEditor::loadDocument(const oc::string& path)
 	Log::info("Script loaded from " + path);
 }
 
-// See the declaration in ScriptEditor.ixx. Works on the EXPANDED rendering regardless of the current view
-// mode: compact only changes text within lines, never the line structure, so m_cursorLine indexes both lists
-// identically -- and the expanded text is the only form the loader is guaranteed to parse back.
+// Works on the expanded rendering whatever the view mode; the loader is guaranteed to parse only that form.
 void ScriptEditor::copySelection()
 {
 	if (m_document.file.lines.empty())
@@ -7976,16 +7250,14 @@ void ScriptEditor::copySelection()
 	ImGui::SetClipboardText(text.c_str());
 }
 
-// See the declaration in ScriptEditor.ixx: build the WHOLE candidate document as text -- directives, every
-// current line, the clipboard spliced in at the cursor -- and reparse it through the loader. All-or-nothing by
-// construction: loadFromText leaves the document untouched on failure, so a bad paste is a log line, never a
-// half-applied edit.
+// Builds the whole document as text, the clipboard spliced in at the cursor, and reparses it. loadFromText leaves the
+// document untouched on failure, so a bad paste is never half-applied.
 void ScriptEditor::pasteClipboard()
 {
 	const char* clip = ImGui::GetClipboardText();
 	if (clip == nullptr || *clip == '\0')
 		return;
-	cancelCompose(); // lossless -- a compose never touches the document
+	cancelCompose(); // a compose never touches the document, so nothing is lost
 
 	const oc::vector<SyntaxLine> expanded = Syntax::format(m_document.file, /*compact*/ false);
 	int insertAfter = expanded.empty() ? -1 : oc::clamp(m_cursorLine, 0, static_cast<int>(expanded.size()) - 1);
@@ -7995,12 +7267,10 @@ void ScriptEditor::pasteClipboard()
 		const SyntaxLine& cur = expanded[insertAfter];
 		indent = cur.scopeLevel;
 		if (cur.sourceLine != nullptr && Syntax::isBlockOpener(cur.sourceLine->head()))
-			++indent; // below a header means inside its body -- Enter's rule
+			++indent; // below a block header: inside its body, as Enter does
 	}
 
-	// Clipboard -> (indent, body) lines: leading TABS carry the fragment's own nesting, rebased so its
-	// shallowest non-empty line lands at the insertion indent. Trailing blank lines drop (a final '\n' is not
-	// a line); interior blanks keep -- they are real blank-statement lines.
+	// Leading tabs carry the fragment's nesting, rebased to the insertion indent. Trailing blank lines drop; interior ones stay.
 	oc::vector<oc::pair<int, oc::string>> clipLines;
 	{
 		const oc::string_view all(clip);
@@ -8028,8 +7298,7 @@ void ScriptEditor::pasteClipboard()
 		for (auto& [tabs, body] : clipLines)
 			tabs = indent + oc::max(0, tabs - minTabs);
 
-		// A block header copied on its own (Ctrl+C with no selection takes just the line) arrives without its `end`, and
-		// the document has no way to hold that: `end` is synthetic. It lands as an empty block, closed here.
+		// A header copied without its `end` is closed here as an empty block: the document cannot hold an open block.
 		oc::vector<int> openBlocks;
 		for (const auto& [tabs, body] : clipLines)
 		{
@@ -8077,8 +7346,7 @@ void ScriptEditor::pasteClipboard()
 		return;
 	}
 
-	// Every symbol pointer from the replaced document is dead -- same reset as loadDocument, landing on the
-	// last pasted line.
+	// Symbol pointers are dead after the replace; land on the last pasted line.
 	resetAfterDocumentReplaced();
 	m_pendingSelectLineEnd = insertAfter + static_cast<int>(clipLines.size());
 }
@@ -8124,7 +7392,7 @@ bool ScriptEditor::documentLoads(oc::string& outError)
 {
 	const oc::string text = documentText();
 	DSL copy;
-	copy.sidebar = oc::move(m_document.sidebar); // the bindings are built once, and the loader resolves names against them
+	copy.sidebar = oc::move(m_document.sidebar); // the loader resolves names against the built bindings
 	const ScriptLoader::LoadResult result = ScriptLoader::loadFromText(copy, text, "text", m_builtins, m_bindings);
 	m_document.sidebar = oc::move(copy.sidebar);
 	if (!result.success)
@@ -8148,7 +7416,7 @@ namespace
 	}
 }
 
-// The cursor line as renderTextArea draws it, minus the colors: the same selection / compose-box column logic.
+// The cursor line as renderTextArea draws it, without colors.
 oc::string ScriptEditor::describeCursorLine() const
 {
 	if (m_cursorLine < 0 || m_cursorLine >= static_cast<int>(m_formatted.size()))
@@ -8229,6 +7497,6 @@ void ScriptEditor::linePosition(int line, float& outX, float& outY) const
 void ScriptEditor::requestOpen(const oc::string& path)
 {
 	if (path.empty() || path == m_document.filePath)
-		return; // already the active document
+		return;
 	loadDocument(path);
 }

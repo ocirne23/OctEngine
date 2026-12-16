@@ -81,15 +81,12 @@ uint32 RendererState::addMeshLodGroup(const MeshLodGroup& group)
     return m_meshLods.addGroup(group);
 }
 
-// The settings are registered (Settings::register*) before the Renderer exists as a device, so a Saved or --tweak
-// value is already in Globals::settings here: the baked state the pipelines are created with is handed over below,
-// up front. EVERY reload listener returns while !m_initialized (a later loadSaved / override may fire it before the
-// device and the pipelines exist). The Renderer lives until exit, so it never removes its listeners.
+// Every reload listener returns while !m_initialized: a Saved or --tweak value can fire it before the device and the
+// pipelines exist. The Renderer lives until exit and never removes its listeners.
 void RendererState::attachSettingsListeners()
 {
     EngineSettings& s = Globals::settings;
     const auto reRecord = [this]() { setHaveToRecordCommandBuffers(); };
-    // The lit fragment variants' baked defines: GPU idle + static mesh pipeline reload + re-record.
     const auto reloadLitShaders = [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
@@ -98,16 +95,12 @@ void RendererState::attachSettingsListeners()
         setHaveToRecordCommandBuffers();
     };
 
-    // "Shadows/Debug mode" is the SHADOW_DEBUG define on the lit fragment variants.
     m_staticMeshGraphicsPipeline.setShadowDebugMode(s.shadow.debugMode);
     Tweak::onChange(s.shadow.debugMode, this, [this, reloadLitShaders]() {
         m_staticMeshGraphicsPipeline.setShadowDebugMode(m_shadowParams.debugMode);
         reloadLitShaders();
     });
-    // THE GRASS BLADE MESH's sections are the rings' worst cases (grassRingLayout): the blades per cell, the base cell,
-    // the range, the thinning and the LOD distances size them. GPU idle, rebuild where a section changed, re-record (the
-    // draw binds the buffer; the same tweaks and "Simple shading distance" also move the draws' split between the two
-    // grass pipelines).
+    // The grass blade mesh is sized by these tweaks: GPU idle, rebuild it, re-record.
     const auto onGrassMesh = [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
@@ -118,7 +111,7 @@ void RendererState::attachSettingsListeners()
     for (const float* value : { &s.grass.patchSize, &s.grass.range, &s.grass.rangeFade, &s.grass.thinStart, &s.grass.thinExponent,
         &s.grass.lod1Distance, &s.grass.lod2Distance, &s.grass.lod3Distance, &s.grass.simpleShadingDistance })
         Tweak::onChange(*value, this, onGrassMesh);
-    // The cloud toggles are baked defines (g_cloudShaders): a change reloads every shader.
+    // Cloud toggles are baked defines (g_cloudShaders).
     syncCloudDefines();
     const auto onCloudDefines = [this]() {
         if (!syncCloudDefines() || !m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
@@ -131,8 +124,7 @@ void RendererState::attachSettingsListeners()
     Tweak::onChange(s.clouds.checkerboard, this, onCloudDefines);
     Tweak::onChange(s.clouds.debugMode, this, onCloudDefines);
     Tweak::onChange(s.clouds.powder, this, onCloudDefines);
-    // The terrain relief's two BAKED switches: TERRAIN_POM (the terrain fragment shaders) and the tessellation (the
-    // cull's TERRAIN_TESS_ROUTE + whether the tess pipeline exists and its draws are recorded).
+    // Baked relief switches: TERRAIN_POM and tessellation.
     m_staticMeshGraphicsPipeline.setTerrainRelief(s.terrain.texParallaxEnabled, s.terrain.texTessEnabled);
     m_indirectCullComputePipeline.setTerrainTess(s.terrain.texTessEnabled);
     const auto onTerrainRelief = [this]() {
@@ -148,12 +140,11 @@ void RendererState::attachSettingsListeners()
     };
     Tweak::onChange(s.terrain.texParallaxEnabled, this, onTerrainRelief);
     Tweak::onChange(s.terrain.texTessEnabled, this, onTerrainRelief);
-    // The sky draw is in the cached static mesh secondary. So are its draw groups' debug labels.
+    // The sky draw and the debug labels are in the cached static mesh secondary.
     Tweak::onChange(s.sky.enabled, this, reRecord);
     Tweak::onChange(s.renderer.labelStaticMeshDraws, this, reRecord);
-    Tweak::onChange(s.foliage.voxelMarchRate, this, reRecord); // the voxel march's shading rate: set in its cached draws
-    // The master + GI toggles are baked into the cached GI secondary; the master, "RT Sun" and "RT Lights"
-    // also into the lit fragments (LIT_RT_*).
+    Tweak::onChange(s.foliage.voxelMarchRate, this, reRecord);
+    // Baked into the cached GI secondary and the lit fragments (LIT_RT_*).
     m_staticMeshGraphicsPipeline.setRtShadows(s.rt.effectiveSunShadow(), s.rt.effectiveLightShadows());
     const auto onRtShadows = [this, reloadLitShaders]() {
         m_staticMeshGraphicsPipeline.setRtShadows(m_rtParams.effectiveSunShadow(), m_rtParams.effectiveLightShadows());
@@ -163,7 +154,7 @@ void RendererState::attachSettingsListeners()
     Tweak::onChange(s.rt.giEnabled, this, reRecord);
     Tweak::onChange(s.rt.rtLightShadows, this, onRtShadows);
     Tweak::onChange(s.rt.rtSunShadow, this, onRtShadows);
-    // RTAO: every knob is baked into the cached secondary; "Alpha Test" is a define of its pipeline.
+    // RTAO knobs are baked into the cached secondary; alphaTest reloads its pipeline.
     Tweak::onChange(s.rtao.enabled, this, reRecord);
     Tweak::onChange(s.rtao.rays, this, reRecord);
     Tweak::onChange(s.rtao.radius, this, reRecord);
@@ -184,8 +175,7 @@ void RendererState::attachSettingsListeners()
     Tweak::onChange(s.taa.taaEnabled, this, reRecord);
     Tweak::onChange(s.taa.taaFeedback, this, reRecord);
     Tweak::onChange(s.taa.taaOceanFeedback, this, reRecord);
-    // The DLSS mode sets the render resolution: GPU idle + the render-size targets re-created (initDeviceAndSwapchain
-    // sizes them from the registered value).
+    // Render resolution: GPU idle, then the render-size targets are re-created.
     const auto onRenderResolution = [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
@@ -194,7 +184,6 @@ void RendererState::attachSettingsListeners()
     Tweak::onChange(s.dlss.mode, this, onRenderResolution);
     Tweak::onChange(s.dlss.preset, this, reRecord);
     Tweak::onChange(s.dlss.mipBias, this, onRenderResolution);
-    // Motion blur and bloom ride the cached secondaries (push constants) or gate them: every change re-records.
     Tweak::onChange(s.motionBlur.enabled, this, reRecord);
     Tweak::onChange(s.motionBlur.shutter, this, reRecord);
     Tweak::onChange(s.motionBlur.maxRadius, this, reRecord);
@@ -206,20 +195,17 @@ void RendererState::attachSettingsListeners()
     Tweak::onChange(s.bloom.knee, this, reRecord);
     Tweak::onChange(s.bloom.radius, this, reRecord);
     Tweak::onChange(s.bloom.levels, this, reRecord);
-    // The composite push constants.
     Tweak::onChange(s.post.exposureEV, this, reRecord);
     Tweak::onChange(s.post.tonemapper, this, reRecord);
     Tweak::onChange(s.post.autoExposure, this, reRecord);
-    // "Debug Mode" = the LIGHT_GRID_DEBUG define on the lit fragments (the LOD params are read by the CPU build
-    // every frame: no listener).
+    // Debug mode is a define of the lit fragments (the LOD params are read every frame: no listener).
     m_staticMeshGraphicsPipeline.setLightGridDebugMode(s.lightGrid.debugMode);
     Tweak::onChange(s.lightGrid.debugMode, this, [this, reloadLitShaders]() {
         m_staticMeshGraphicsPipeline.setLightGridDebugMode(m_lightGridParams.debugMode);
         reloadLitShaders();
     });
-    // Wireframe is baked pipeline state (polygonMode): the lit shader reload pattern.
+    // Wireframe is baked pipeline state (polygonMode).
     Tweak::onChange(s.renderer.wireframe, this, reloadLitShaders);
-    // "Anisotropy": a new scene texture sampler; the re-record writes it into every texture slot.
     Tweak::onChange(s.renderer.anisotropyLevel, this, [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
@@ -227,15 +213,14 @@ void RendererState::attachSettingsListeners()
         setHaveToRecordCommandBuffers();
     });
     Tweak::onChange(s.renderer.vsync, this, [this]() { if (m_initialized) recreateSwapchain(); });
-    // "Terrain/Water" Diffusion is a baked define on the wetness compute shader.
+    // Baked define of the wetness compute shader.
     Tweak::onChange(s.renderer.terrainWetDiffusion, this, [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
         m_terrainWetnessPipeline.reloadShaders();
         setHaveToRecordCommandBuffers();
     });
-    // The GI grid shape is a #define in every probe-sampling shader: GPU idle, the SH clipmap re-allocated, EVERY
-    // shader reloaded (reloadShaders waits + re-records). GIProbePipeline::initialize allocates from the registered value.
+    // The grid shape is a #define in every probe-sampling shader: GPU idle, re-allocate the SH clipmap, reload all shaders.
     const auto onGiGrid = [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
@@ -247,7 +232,7 @@ void RendererState::attachSettingsListeners()
     Tweak::onChange(s.gi.grid.dimLog2Y, this, onGiGrid);
     Tweak::onChange(s.gi.grid.dimLog2Z, this, onGiGrid);
     Tweak::onChange(s.gi.grid.focusOffsetY, this, onGiGrid);
-    // The irradiance volume: only the volume images and the defines change - the probe history stays.
+    // Only the volume images and defines change; the probe history stays.
     const auto onGiVolume = [this]() {
         if (!m_initialized || Globals::device.graphicsQueueWaitIdle() != vk::Result::eSuccess)
             return;
@@ -256,7 +241,7 @@ void RendererState::attachSettingsListeners()
     };
     Tweak::onChange(s.gi.grid.volume, this, onGiVolume);
     Tweak::onChange(s.gi.grid.volumeRes, this, onGiVolume);
-    // The debug probes' colour mode and radius are push constants of the cached debug secondary.
+    // Push constants of the cached debug secondary.
     Tweak::onChange(s.gi.debugMode, this, reRecord);
     Tweak::onChange(s.gi.debugRadius, this, reRecord);
 }

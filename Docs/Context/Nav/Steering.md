@@ -7,7 +7,7 @@ the scored fan of 16 headings, stalled and unstick handling, live-target trackin
 pressure fields, and the "Game/Nav" steering tweaks.
 
 **Code:** `GameUnitComponent` (`resolveNavTarget`, `tickSteering`, `steerHeading` in
-[GameUnitComponent.cpp](../../../Code/Entity/Private/Components/Game/GameUnitComponent.cpp)); `CostWindow` in
+`Code/Entity/Private/Components/Game/GameUnitComponent.cpp`); `CostWindow` in
 `Code/Nav/Private/Field.ixx`. Tweaks: "Game/Nav", "Game/Enemies".
 
 **See also:**
@@ -104,7 +104,7 @@ radius the unit marches lane-friendly toward the target.
 
 ## Tweaks: `Game/Nav`
 
-`GameUnitParams` / `GameNpcSettings` in [Settings/Public/Game.ixx](../../../Code/Settings/Public/Game.ixx), registered in
+`GameUnitParams` / `GameNpcSettings` in `Code/Settings/Public/Game.ixx`, registered in
 `Code/Settings/Private/Game.cpp`. The fields' own `Nav/*` tweaks are in [CONTEXT.md](CONTEXT.md).
 
 | Tweak | Default | | Tweak | Default |

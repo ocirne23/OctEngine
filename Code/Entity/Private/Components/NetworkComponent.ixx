@@ -6,14 +6,13 @@ import Core.glm;
 import Core.Transform;
 import File;
 
-// Snapshot record flags (the wire's per-record `recFlags` byte, mirrored into `targetFlags`).
-// A decoder that meets a bit it doesn't know drops the message - it cannot know the record's size.
+// Snapshot record flags (the wire's per-record `recFlags` byte, mirrored into `targetFlags`). Unknown bits drop the message.
 export constexpr uint8 NetRecFlag_Physics = 1 << 0; // record carries body WORLD pose + velocities (else entity LOCAL pos/rot)
 export constexpr uint8 NetRecFlag_Asleep  = 1 << 1; // the server's body is asleep: hard-sync once and sleep too
-export constexpr uint8 NetRecFlag_Forced  = 1 << 2; // owner must accept this correction (claims were rejected); non-owners ignore it
-export constexpr uint8 NetRecFlag_Arbitrated = 1 << 3; // player-vs-player contact: the server solver owns the pose - the owner softly corrects toward it while still steering (claims are velocity intent)
-export constexpr uint8 NetRecFlag_ServerPlayer = 1 << 4; // the SERVER's own player body: observers use the remote-player interp ring and never apply the interaction grace (locally shoving an actively-steered body only fabricates divergence)
-export constexpr uint8 NetRecFlag_Game = 1 << 5; // record carries the 5-byte GAME blob (GameUnitComponent state: health/energy/output/materials/flags) - see NetworkManager's packGameStateBlob
+export constexpr uint8 NetRecFlag_Forced  = 1 << 2; // owner must accept this correction (claims were rejected)
+export constexpr uint8 NetRecFlag_Arbitrated = 1 << 3; // player-vs-player contact: the server solver owns the pose
+export constexpr uint8 NetRecFlag_ServerPlayer = 1 << 4; // the SERVER's own player body: observers use the remote-player interp ring
+export constexpr uint8 NetRecFlag_Game = 1 << 5; // record carries the 5-byte GAME blob (GameUnitComponent state)
 
 // Which simulation drives this entity, seen from the LOCAL process (derived, never stored):
 // the same entity reads LocalOwner on the client that owns it and RemoteOwner on the server/everyone else.
@@ -36,9 +35,8 @@ export enum class EClaimResult : uint8
     RejectedTeleport, // displacement over the hard cap regardless of elapsed time
 };
 
-// Snapshot history for a REMOTE-OWNED entity, replayed a couple of ticks behind (see
-// NetworkComponent::update). Slots carry their own tick for ring-wrap and loss validation. Owned by
-// NetworkManager for stable addresses; written main-thread, read from workers.
+// Snapshot history of a REMOTE-OWNED entity, replayed a couple of ticks behind. Owned by NetworkManager; written on the
+// main thread, read from workers.
 export struct NetSnapshotRecord
 {
     uint32 tick = 0;
@@ -55,9 +53,7 @@ export struct NetSnapshotRing
     uint32 count = 0;
 };
 
-// The owner's sampled intent, streamed with each claim. Symmetric: the owning client's controller
-// writes it locally, the server stores the latest accepted one on its twin so server-side gameplay
-// can read the player's input without extra plumbing.
+// The owner's sampled intent, streamed with each claim; the server keeps the latest accepted one on its twin.
 export constexpr uint32 NetInputButton_Jump = 1 << 0;
 export struct NetInputState
 {
@@ -69,45 +65,36 @@ export struct NetInputState
 // Connected-peer slots the per-entity send state is indexed by (the manager's MaxClients must fit).
 export constexpr uint32 NetMaxPeerSlots = 32;
 
-// Mutable per-entity sync state, heap-allocated only inside a session so single-player spawns of
-// networked prefabs pay nothing. THREADING: NetworkManager writes it on the main thread (receive()
-// before the parallel entity pass, send() after); NetworkComponent::update reads/writes only its
-// own entity's copy from job workers.
+// Mutable per-entity sync state, heap-allocated only inside a session. NetworkManager writes it on the main thread;
+// NetworkComponent::update reads and writes only its own entity's copy, from workers.
 export struct NetEntityState
 {
     // ---- shared by both roles ----
     NetInputState input; // owner writes its sampled intent here; the server mirrors the latest accepted one
 
-    // Ownership TRANSFER (server-decided, proximity-based - see NetworkManager::updateOwnershipTransfers):
-    // ownership acquired via OwnerChange rather than the entity's Spawn. On the server it marks a
-    // release candidate (reverts to server-owned once away from the owner's PRIMARY bodies); on the
-    // owning client it marks "not my primary entity" - player control drives only primaries, while
-    // the claim stream carries both.
+    // Ownership acquired via OwnerChange (NetworkManager::updateOwnershipTransfers), not the Spawn. On a client it marks
+    // "not my primary entity": player control drives only primaries.
     bool transferredOwnership = false;
 
-    // awake since the last asleep record: send one final record at rest. Both roles use it (server
-    // for snapshots, owning client for claims), so it stays outside the union
+    // Awake since the last asleep record: send one final record at rest. Both roles use it, so it stays outside the union.
     bool sleepDirty = true;
 
-    // ---- role-exclusive: a process is ONE role for its whole life, so exactly one member is ever
-    // active. Reading the other one is a bug. ----
+    // ---- role-exclusive: a process is ONE role for its whole life. Reading the other member is a bug. ----
 
     struct ServerState
     {
-        // validation state (meaningful only for client-owned entities)
+        // validation state (client-owned entities)
         uint32 lastClaimSeq = 0;         // newest claim seq seen (dedups the redundant resends)
         uint32 lastAcceptedClaimSeq = 0;
-        // metres of displacement still spendable, refilled at maxClaimSpeed per second of wall
-        // clock: bounds total movement over any window regardless of how many packets arrive in it
+        // displacement budget, refilled at maxClaimSpeed per second of wall clock
         float claimBudget = 0.0f;
         double claimBudgetTime = 0.0;
-        glm::vec3 lastAcceptedClaimPos = glm::vec3(0.0f); // displacement-budget anchor: what was last ACCEPTED, not the live twin (contacts/corrections perturb it)
+        glm::vec3 lastAcceptedClaimPos = glm::vec3(0.0f); // displacement-budget anchor: the last ACCEPTED pose
         EClaimResult lastClaimResult = EClaimResult::None;
         uint16 violations = 0;           // rejected-claim count (saturating) - cheat telemetry
         uint32 forcedUntilTick = 0;      // while serverTick < this, this entity's snapshot records carry NetRecFlag_Forced
 
-        // newest ACCEPTED claim, re-emitted by snapshot ticks in place of the twin's pose (see
-        // sendSnapshotTick) - the twin's pose age wobbles with clock drift and reads as pulsing
+        // newest ACCEPTED claim, re-emitted by snapshot ticks in place of the twin's pose (which would pulse)
         glm::vec3 claimStreamPos = glm::vec3(0.0f);
         glm::quat claimStreamRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         glm::vec3 claimStreamLinVel = glm::vec3(0.0f);
@@ -118,31 +105,18 @@ export struct NetEntityState
 
         float releaseTimer = 0.0f; // seconds spent outside the owner's release radius
 
-        // ARBITRATION (see NetworkManager::stealOwnershipOnContact):
-        // primaries: while serverTick < arbitratedUntilTick (player-vs-player contact, refreshed per
-        // contact) the twin's pose is solver-owned - claims apply as bounded velocity nudges and the
-        // owner's records carry NetRecFlag_Arbitrated. Objects: the last two DISTINCT clients to
-        // touch, with the net time of each touch (an age is netTime - stamp: no per-frame aging
-        // walk) - both fresh = CONTESTED, the object reverts to server ownership until the window
-        // decays (single-owner transfer behavior resumes after).
+        // Arbitration (NetworkManager::stealOwnershipOnContact). Primaries: while serverTick < arbitratedUntilTick the
+        // twin is solver-owned. Objects: the last two distinct touching clients, with their touch times; both fresh = contested.
         uint32 arbitratedUntilTick = 0;
         uint32 contestClients[2] = { 0, 0 };
         double contestTimes[2] = { -1.0e9, -1.0e9 };
         uint32 contestedUntilTick = 0;
 
-        // This entity is the SERVER's own primary (its player body, marked via
-        // NetworkManager::setServerPrimary): it acts as a transfer SOURCE - re-claims transferred
-        // objects it approaches, exactly like a client's primary acquires - and is never itself
-        // handed to a client by the proximity transfer.
+        // The server's own primary (NetworkManager::setServerPrimary): a transfer source, never handed to a client.
         bool serverPrimary = false;
 
-        // ---- SNAPSHOT SEND STATE (see NetworkManager::sendSnapshotTick) ----
-        // OBSERVED once per tick for every entity: the record as it would go on the wire, compared
-        // with the previous observation - any difference (awake body, sleep edge, moved transform,
-        // flag or game-blob change) stamps changedTick. Sending is then PER PEER: a peer receives
-        // the observed record when changedTick > sentTick[its slot], thinned by the cadence of the
-        // entity's distance to THAT peer's player, or on its keyframe rotation; sentTick[slot] then
-        // takes the tick. A slot is zeroed across every entity when a new peer takes it.
+        // ---- Snapshot send state (NetworkManager::sendSnapshotTick) ----
+        // Observed every tick; any change stamps changedTick. Per peer, sent when changedTick > sentTick[slot].
         uint32 changedTick = 0;
         uint32 sentTick[NetMaxPeerSlots] = {};
         glm::vec3 obsPos = glm::vec3(FLT_MAX); // FLT_MAX: the first observation always counts as a change
@@ -155,27 +129,23 @@ export struct NetEntityState
 
     struct ClientState
     {
-        // owner-side: next outgoing claim sequence (the redundancy ring lives in the manager -
-        // only a handful of entities are ever locally owned)
+        // owner-side: next outgoing claim sequence (the redundancy ring lives in the manager)
         uint32 claimSeq = 0;
 
-        // seconds of correction suspension left because one of OUR claim-driven bodies is (or just
-        // was) touching this server-owned body - corrections would fight the player's push with the
-        // server's RTT-old pre-push state (see NetSyncParams::interactionRadius)
+        // seconds of correction suspension left after one of OUR bodies touched this server-owned body (NetSyncParams::interactionRadius)
         float localInteractionGrace = 0.0f;
 
-        // latest server state, written by NetworkManager::receive on the main thread BEFORE the
-        // (parallel) entity pass - update() only reads it, so no synchronization is needed
+        // latest server state, written by NetworkManager::receive on the main thread before the entity pass
         glm::vec3 targetPos = glm::vec3(0.0f);   // body WORLD pos when NetRecFlag_Physics, else entity LOCAL pos
         glm::quat targetRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         glm::vec3 targetLinVel = glm::vec3(0.0f);
         glm::vec3 targetAngVel = glm::vec3(0.0f); // radians/second about each world axis
-        uint32 serverTick = 0;          // tick of the applied record (per-entity stale-drop for reordered packets)
-        uint32 lastAppliedTick = 0;     // one-shot latch: velocities/sleep apply once per new snapshot
+        uint32 serverTick = 0;          // tick of the applied record (stale-drop for reordered packets)
+        uint32 lastAppliedTick = 0;     // velocities and sleep apply once per new snapshot
         float timeSinceSnapshot = 0.0f;
-        // remote-owned entities: interpolation playback state (see NetSnapshotRing above)
+        // remote-owned entities: interpolation playback
         NetSnapshotRing* remoteBuffer = nullptr; // manager-owned, set by handleSnapshot (main thread)
-        float playbackTick = 0.0f;               // fractional tick the observer is currently displaying
+        float playbackTick = 0.0f;               // fractional tick the observer is displaying
         uint8 targetFlags = 0;          // NetRecFlag bits of the applied record
         bool hasTarget = false;
     };
@@ -198,25 +168,20 @@ export struct NetEntityState
 static_assert(std::is_trivially_destructible_v<NetEntityState::ServerState>
     && std::is_trivially_destructible_v<NetEntityState::ClientState>);
 
-// Marks the entity as networked state ("Component Network" in .pre is pure PRESENCE - netIds are
-// minted only by the server). A client's component either carries the server's id, or stays
-// LOCAL-INERT with netId 0 (client-local content, never synced). update() runs client-side only and
-// corrects toward the latest target by the "Network/Correction" thresholds. DYNAMIC bodies sync the
-// BODY through the thread-safe PhysicsWorld queue - PhysicsComponent::update rewrites entity.pos/rot
-// from the body right after, so correcting the entity directly would be overwritten. Kinematic and
-// static bodies use the entity-transform path.
+// Networked state ("Component Network" in .pre is pure PRESENCE; the server mints netIds). update() corrects a client
+// toward the latest target. Dynamic bodies are corrected through the PhysicsWorld queue, since PhysicsComponent::update
+// would overwrite entity.pos/rot. Kinematic and static bodies use the entity transform.
 export struct NetworkComponent
 {
     static constexpr EComponentID getId() { return EComponentID_Network; }
 
     uint32 netId = 0;         // 0 = local-inert (client-local content / single player); anything else is server-minted
-    uint32 ownerClientId = 0; // 0 = server-owned; else the clientId whose claims drive this entity (set via NetworkManager::setOwner, carried in the Spawn message - never authored)
+    uint32 ownerClientId = 0; // 0 = server-owned; else the clientId whose claims drive this entity (never authored)
 
-    // null outside a session (role None, or a local-inert registration). NetworkManager only
-    // touches registered components so it never null-checks; update() and outside readers must.
+    // null outside a session. update() and outside readers must null-check.
     oc::unique_ptr<NetEntityState> state;
 
-    // Local, ServerOwned, LocalOwner or RemoteOwner - from THIS process's perspective (see the enum)
+    // Local, ServerOwned, LocalOwner or RemoteOwner, from this process's perspective
     ENetAuthority authority() const;
 
     struct SpawnInfo {}; // presence only - ids are assigned in code (see registerEntity), never authored

@@ -8,20 +8,10 @@ import :Layout;
 import :MeshLodRegistry; // IndexRangeFreeList
 import :TreeRecords;     // the API types: TreeRecordTypeGpu, the ground layout, TreeRecordStats
 
-// WORLD TREE RECORDS on the GPU (Procedural TreeWorld; Docs/Context/Procedural/Trees.md, W2): every terrain chunk's 4-byte
-// tree records in ONE fixed-size device-local pool, plus a TABLE of the resident chunks per frame slot. The far-tree
-// volume's bake reads them (W4: EVERY tree of the volume comes from the records - tree_volume_splat.cs in detail near
-// the camera, tree_volume_records.cs / tree_volume_far.cs as mass per column beyond).
-//
-// * The pool never grows (a growth would copy or drain): its size is a setting, and a chunk that does not fit is
-//   refused. reset() with a new size drains the GPU - a user action, never a streaming one.
-// * A chunk's range is written ONCE through the staging ring, into blocks no frame reads: a removed chunk's blocks are
-//   reused only NUM_FRAMES_IN_FLIGHT frames after its removal - by then every frame whose table still listed it is done.
-// * The table: host-visible per frame slot, rewritten for the CURRENT slot (after beginFrame's fence wait) when it
-//   changed since that slot was last written.
-//
-// ONE thread at a time, after beginFrame and before present (which reads it): Procedural TreeWorld drives it from its
-// "TreeWorld pool" job, which main.cpp joins before present (and TreeSystem before setTypes).
+// World tree records on the GPU: every terrain chunk's tree records in ONE fixed-size device-local pool, plus a
+// per-slot table of the resident chunks (see TreeRecords.md). The pool never grows; a removed chunk's blocks are
+// reused only NUM_FRAMES_IN_FLIGHT frames after its removal.
+// ONE thread at a time, after beginFrame and before present. TreeWorld's pool job drives it.
 export struct TreeRecordChunkGpu // MIRRORED in tree_volume_records.cs.glsl
 {
     glm::ivec2 coord{ 0 };
@@ -30,9 +20,7 @@ export struct TreeRecordChunkGpu // MIRRORED in tree_volume_records.cs.glsl
 };
 static_assert(sizeof(TreeRecordChunkGpu) == 16);
 
-// The CHUNK MAP: a toroidal grid of mapSize^2 entries (a power of two over the ring's diameter), indexed by the chunk
-// coordinate & (mapSize - 1): the coordinate (to check) and where its ground lies in the pool. A position's chunk ->
-// its ground, whichever chunk's tree stands there (a bush past its chunk's edge, a column next to the trees).
+// Chunk map: a toroidal grid indexed by chunk coord & (mapSize - 1), giving the chunk's ground in the pool.
 export struct TreeRecordMapGpu // MIRRORED in tree_record.inc.glsl
 {
     glm::ivec2 coord{ INT32_MIN };
@@ -45,28 +33,24 @@ export class TreeRecordPool final
 public:
     static constexpr uint32 BLOCK_RECORDS = 64; // the allocation unit (256 bytes)
 
-    // (Re)creates the pool at `bytes` - every chunk is dropped. A size change drains the GPU (the old pool may be read).
-    // ringRadius (chunks) sizes the chunk map.
+    // Drops every chunk. A size change drains the GPU. ringRadius (chunks) sizes the chunk map.
     void reset(uint64 bytes, uint64 frame, uint32 ringRadius);
-    // Uploads a chunk's ground (TREE_RECORD_GROUND_WORDS) and its records (any number, 0 too: its ground still serves
-    // its neighbours' trees); the handle, or UINT32_MAX when the pool has no room.
+    // Uploads a chunk's ground and records (0 records is fine). Returns the handle, or UINT32_MAX when the pool is full.
     uint32 add(glm::ivec2 coord, oc::span<const uint32> ground, oc::span<const uint32> records);
     void remove(uint32 handle, uint64 frame);
-    // The record types' far view (TreeSystem, at a world spawn; empty = none). A change drains the GPU (rare).
+    // Record types for the far view (empty = none). A change drains the GPU.
     void setTypes(oc::span<const TreeRecordTypeGpu> types);
     Buffer& types() { return m_types; }
     uint32 numTypes() const { return m_numTypes; }
-    // Once per frame after beginFrame: the deferred frees whose frames are done, and the current slot's table.
-    // holdSince: a far-volume bake that started on that frame is still running over several frames (UINT64_MAX: none) -
-    // it works from a snapshot of the table, so a chunk removed since then keeps its blocks until NUM_FRAMES_IN_FLIGHT
-    // frames after the bake ended.
+    // Once per frame after beginFrame. holdSince: the start frame of a running far-volume bake (UINT64_MAX: none); the
+    // blocks it reads stay held until NUM_FRAMES_IN_FLIGHT frames after the bake ends.
     void update(uint32 frameSlot, uint64 frame, uint64 holdSince);
     TreeRecordStats stats() const;
 
     Buffer& records() { return m_records; }
     Buffer& table(uint32 frameSlot) { return m_tables[frameSlot]; }
     uint32 tableCount(uint32 frameSlot) const { return m_tableCounts[frameSlot]; }
-    // The CPU copy of what the slot's table holds (the far volume picks its detail chunks from it).
+    // CPU copy of the slot's table (the far volume picks its detail chunks from it).
     oc::span<const TreeRecordChunkGpu> tableCpu(uint32 frameSlot) const { return m_tableCpu[frameSlot]; }
     Buffer& map(uint32 frameSlot) { return m_maps[frameSlot]; }
     oc::span<const TreeRecordMapGpu> mapCpu() const { return m_mapMirror; } // the chunk map as of now
@@ -107,7 +91,7 @@ private:
     oc::array<uint32, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_tableCounts{};
     oc::array<bool, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_tableDirty{};
     oc::array<oc::vector<TreeRecordChunkGpu>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_tableCpu;
-    // The chunk map: its CPU mirror, written whole into the current slot's buffer with the table.
+    // CPU mirror of the chunk map, uploaded whole with the table.
     uint32 m_mapSize = 0;
     oc::vector<TreeRecordMapGpu> m_mapMirror;
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_maps;

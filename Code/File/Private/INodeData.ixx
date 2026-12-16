@@ -23,8 +23,6 @@ public:
 
     virtual uint32 getNumChildrenRecursive() const = 0;
 
-    //virtual oc::unique_ptr<INodeData> findChild(oc::initializer_list<const char*> hierarchy) const = 0;
-
     virtual oc::vector<oc::string> getChildrenNames() const = 0;
 
     virtual uint32 getNumMeshes() const = 0;

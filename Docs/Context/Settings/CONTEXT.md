@@ -12,10 +12,10 @@ Depends on Core only; Threading and Audio link it, so every library above them h
 
 | Piece | File | What |
 |---|---|---|
-| `Settings.Tweaks` | [Tweaks.ixx](../../../Code/Settings/Public/Tweaks.ixx) | `TweakRegistry` (the rows, groups, flags, Saved / Synced, overrides, locks, listeners) + the `Tweak::` helpers |
-| `Settings` (umbrella) | [Settings.ixx](../../../Code/Settings/Public/Settings.ixx), [Settings.cpp](../../../Code/Settings/Private/Settings.cpp) | `EngineSettings` + `Globals::settings` + `Settings::registerAll()` |
-| `Settings.<Domain>` | `Public/<Domain>.ixx` + `Private/<Domain>.cpp` | one domain's plain-data types and its `Settings::register<X>(X&)` |
-| `Settings.fwd` | [Settings.fwd.ixx](../../../Code/Settings/Public/Settings.fwd.ixx) | forward declarations of the Render, Clutter and Threading types, for interfaces (see "Forward declarations") |
+| `Settings.Tweaks` | `Code/Settings/Public/Tweaks.ixx` | `TweakRegistry` (the rows, groups, flags, Saved / Synced, overrides, locks, listeners) + the `Tweak::` helpers |
+| `Settings` (umbrella) | `Code/Settings/Public/Settings.ixx`, `Code/Settings/Private/Settings.cpp` | `EngineSettings` + `Globals::settings` + `Settings::registerAll()` |
+| `Settings.<Domain>` | `Code/Settings/Public/<Domain>.ixx` + `Code/Settings/Private/<Domain>.cpp` | one domain's plain-data types and its `Settings::register<X>(X&)` |
+| `Settings.fwd` | `Code/Settings/Public/Settings.fwd.ixx` | forward declarations of the Render, Clutter and Threading types, for interfaces (see "Forward declarations") |
 
 Domains: Time, Render, World, Physics, Audio, Spatial, Network, Nav, Threading, Terrain, Clutter, Trees, Rocks, Ocean,
 Force, ParticleSystem, Weather, Hud, Input, App, Game.
@@ -55,6 +55,7 @@ pair, a member in `EngineSettings`, an `export import` and a `register<X>` call 
 * **Everything registers, headless included.** The Game rows are global: their values persist across matches.
 * **Startup order** (main): `installFileHooks` (`setFileIo` + `loadSaved`) → `Settings::registerAll()` (a Saved row
   takes its saved value as it registers, an override wins over it) → `Globals::time.bindSettings(Globals::settings.time)`.
+  The registration order inside each domain is in its `Private/<Domain>.cpp` (the panel's row order follows it).
 
 ## Forward declarations (`Settings.fwd`)
 
@@ -87,7 +88,7 @@ Tweak::intVar / boolean / color3 / float3 / ...
 ### Groups (the panel's top folds)
 
 The panel's top folds are **groups**, NOT part of the category string: `TweakGroups::c_table` in
-Tweaks.ixx maps each ROOT category ("Sky" of "Sky/Clouds") to a group with a header colour —
+`Code/Settings/Public/Tweaks.ixx` maps each ROOT category ("Sky" of "Sky/Clouds") to a group with a header colour —
 Graphics / FX / System / Game — and a root listed nowhere lands in the trailing "Other" group.
 `Tweak::groups()` / `Tweak::groupIndexOf(category)` are the lookups the TweakPanel uses. **A new
 root category goes into that table**, otherwise it shows under "Other". Panel order = table order.
@@ -112,7 +113,7 @@ a Saved / Synced block (`registerVar` only checks for Saved | Synced).
 `Game/Sim LOD` (per-process performance tuning, Settings.World).
 
 **`Runtime`** marks a var that a lock never covers (below): a value its owner keeps live inside a locked section
-(the renderer's sun direction / colour, ambient, up axis, the wind, the cloud coverage). It does not count as an
+(the renderer's sun direction / colour, ambient, up axis, the wind, the cloud coverage; they stay live under the "Sky" and "Sky/Clouds" locks). It does not count as an
 explicit flag, so a `ScopedFlags` default still applies to it. **To make a tweak live** (editable while its section is
 locked): flag it `Runtime`. Its own UBO value being `UboLive` is not enough - any LOCKABLE value that also reads it
 keeps the row under the lock (`clouds_coverage` was live, but `clouds_upperCoverage` read the row too).
@@ -159,6 +160,6 @@ run, and `--tweak "@lock/<name>=0|1"` (a section) / `"@lock/<Category/Name>=0|1"
 ### The IO hooks and the saved values (`tweaks.cfg`)
 
 `setFileIo(read, write)`: this library cannot see File (it sits right above Core), so main injects
-`FileSystem::readFileStr` / `writeFileStr` (`installFileHooks` in `App/Session.ixx`, before `registerAll`). Saved values
+`FileSystem::readFileStr` / `writeFileStr` (`installFileHooks` in `Code/App/Session.ixx`, before `registerAll`). Saved values
 live in `Assets/Local/tweaks.cfg`, written back debounced after a change. Without the hooks the registry keeps working
 in memory and Saved is inert.

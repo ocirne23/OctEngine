@@ -11,9 +11,7 @@ import Force;
 import Nav;
 import Settings; // GameUnitParams (Settings.Game) + Globals::settings
 
-// AUTHORITY: update() simulates only when this instance is not a network client; clients are state
-// containers the mirrors write into. Cross-entity writes are atomic (damage/heal/addLoad), lookup is
-// spatial only - nothing holds entity lists; the game drains the report queues below.
+// Authority: update() simulates only off network clients. Cross-entity writes are atomic (damage/heal/addLoad); lookup is spatial only.
 export struct GameUnitComponent
 {
     static constexpr EComponentID getId() { return EComponentID_GameUnit; }
@@ -29,13 +27,13 @@ export struct GameUnitComponent
         uint8 shotKind = 0;
     };
     static void takeFireRequests(oc::vector<FireRequest>& out);
-    // Per-unit lane requests are affordable because NavSystem::requestSeedPath dedups by proximity.
+    // NavSystem::requestSeedPath dedups by proximity, so per-unit requests are cheap.
     struct SeedRequest
     {
         glm::vec3 from{ 0.0f };
         glm::vec3 to{ 0.0f };
         uint8 team = 1;
-        bool stuck = false; // seeded as the weaker "stuck" lane
+        bool stuck = false; // the weaker "stuck" lane
     };
     static void takeSeedRequests(oc::vector<SeedRequest>& out);
     struct DeathRecord // the barracks frees exactly this much of its population cap
@@ -50,10 +48,7 @@ export struct GameUnitComponent
         glm::vec3 to{ 0.0f };
     };
     static void takeHits(oc::vector<HitRecord>& out);
-    // SOUND CUES for the game's sound system (Game:Sound), from the unit and the projectile components. Reported from any
-    // thread, on every role. BOUNDED: between two drains a kind keeps MaxSoundCues positions; a report over that is
-    // only counted, so 30 000 deaths in one frame cost 30 000 atomic adds and 48 queue entries.
-    // (There is no "hurt" cue: a unit that takes a hit makes no sound of its own; the hit does.)
+    // Sound cues for Game:Sound. Reported from any thread, on every role. Bounded: between drains a kind keeps MaxSoundCues positions.
     enum class ESoundCue : uint8 { UnitReveal, UnitDeath, ShotFired, LobFired, ShotImpact, SplashImpact, Count };
     struct SoundCue
     {
@@ -63,7 +58,7 @@ export struct GameUnitComponent
     };
     static constexpr uint32 MaxSoundCues = 48;
     static void reportSound(ESoundCue kind, const glm::vec3& pos, float size = 1.0f);
-    // counts: every report of the kind since the last drain, the ones over the bound included.
+    // counts: every report since the last drain, the ones over the bound included.
     static void takeSoundCues(oc::vector<SoundCue>& out, uint32 counts[(int)ESoundCue::Count]);
     static int liveCount(); // non-puppet instances; a unit at 0 hp counts until its destroy drains
 
@@ -77,20 +72,20 @@ export struct GameUnitComponent
         float shieldOutput = 0.8f;
         float moveSpeed = 4.0f;
         float accel = 15.0f;          // soft on purpose: steering loses the shoving match vs bubbles
-        float attackRange = 1.5f;     // melee reach measured to the victim's meleeRadius ring
-        float attackInterval = 1.0f;  // melee is discrete: one hit of attackDamage per interval
+        float attackRange = 1.5f;     // melee reach to the victim's meleeRadius ring
+        float attackInterval = 1.0f;  // one discrete hit per interval
         float attackDamage = 6.0f;
         float playerDamage = 10.0f;   // per hit on a PLAYER capsule
-        float structureDamage = -1.0f; // per bite on a STRUCTURE, before params.structureBiteMult; < 0 = attackDamage (the siege units author more)
+        float structureDamage = -1.0f; // per bite on a STRUCTURE, before params.structureBiteMult; < 0 = attackDamage
         float emitterDrain = 1.0f;    // energy/s this unit costs the nearest active enemy emitter
         bool ranged = false;
         float standoffRange = 16.0f;
         float fireInterval = 3.0f;
         uint8 shotKind = 0;           // 0 direct, 1 splash lob
         bool alwaysDisplayHealth = false;
-        bool fieldBlocked = false;    // an enemy field pushes this unit even where params.fieldPush is off (a unit with a bubble only)
+        bool fieldBlocked = false;    // an enemy field pushes this unit even where params.fieldPush is off
         float heightLimit = 0.0f;     // 0 = params.heightLimit, > 0 = own ceiling, < 0 = NONE (flying)
-        glm::vec3 color{ -1.0f };     // x >= 0: the unit's colour on EVERY render node of its subtree (a shared model prefab has none)
+        glm::vec3 color{ -1.0f };     // x >= 0: colour on every render node of the subtree
     };
 
     uint32 team = 1;
@@ -115,13 +110,11 @@ export struct GameUnitComponent
     }
     float bodyRadius = 0.5f;    // planar collider radius; the nav line-of-sight tests use it
 
-    // PUPPET (player capsules): a pure state carrier, update() runs no sim. GamePlayer writes it and
-    // the entity sync's game blob moves it owner -> server -> other clients.
+    // Puppet (player capsule): a pure state carrier; update() runs no sim.
     bool puppet = false;
-    float pendingDamage = 0.0f; // damage inbox: units drain it in their own tick (shield-first),
-                                // puppets' is routed to the owning GamePlayer by the game
-    float pendingShadowDamage = 0.0f; // ... the part that hurts a SHADOW too (damage's throughShadow: a cannon shell)
-    float pendingShieldDrain = 0.0f;  // battery energy taken by deflected shots and barracks units in the bubble (drainShield; tickField applies it)
+    float pendingDamage = 0.0f; // damage inbox, drained in the unit's own tick (shield first)
+    float pendingShadowDamage = 0.0f; // the part that hurts a shadow too
+    float pendingShieldDrain = 0.0f;  // battery energy taken by drainShield; tickField applies it
     float materialsFrac = 0.0f; // players: carried construction stock (server-authoritative)
     bool collapsed = false;     // latched at empty battery; only a heal lifts it
     bool deathReported = false;
@@ -167,22 +160,16 @@ export struct GameUnitComponent
     void damage(float amount, bool throughShadow = false);
     float takePendingDamage(); // main thread: drain the puppet inbox (both parts)
     bool alive() const { return health > 0.0f; }
-    // The bubble is GONE: the battery is empty and the collapse has shrunk it to nothing (authority; a client never
-    // runs the collapse, so it says false there). Its emitter is then switched off - World's bubble gate reads this.
+    // Battery empty and the collapse finished (authority only). World's bubble gate reads this.
     bool shieldGone() const { return energy <= 0.0f && m_shieldFade <= 0.0f; }
-    void heal(float amount); // atomic inbox; applied in the unit's own tick (keeps `energy` single-writer)
-    // The same: a deflected shot's cost to the battery (GameProjectileComponent's FieldDeflect), and a barracks unit standing
-    // in the bubble (tickCombat).
-    void drainShield(float amount);
+    void heal(float amount); // atomic inbox; applied in the unit's own tick (single writer of `energy`)
+    void drainShield(float amount); // atomic: a deflected shot's cost, or a barracks unit in the bubble
     float pendingHeal = 0.0f;
     static void applyTeamTint(Entity& entity); // main thread; idempotent (spawn + replicated team)
     uint8 tintState = 0; // 0 authored, 1 friendly green, 2 authored (restored after a re-team)
-    // SHADOW FORM (params.shadowTeam): a unit of that team is SOLID only in an opposing field or in daylight. While not
-    // solid it takes no direct damage (its inbox is dropped) and turrets do not pick it. Written by its own tickField,
-    // read by other entities' ticks (a stale read is one tick old).
+    // Shadow form (params.shadowTeam): solid only in an opposing field or in daylight. Written by its own tickField.
     bool solid = true;
-    // THE SLOW TEAM (params.slowTeam): its units walk at slowMult x their MoveSpeed, and at fieldSlowMult x that while
-    // they stand in an opposing field (inField, set by tickField) - a field does not push them, it holds them back.
+    // Slow team (params.slowTeam): walks at slowMult x MoveSpeed, and fieldSlowMult x that in an opposing field.
     bool inField = false;
     float speedScale() const
     {
@@ -200,26 +187,22 @@ private:
         glm::vec3 pos{ 0.0f };
         glm::vec2 here{ 0.0f };     // pos.xz
         bool fields = false;        // the Nav fields are on
-        // Read ONCE at the top: every queued command builds on it, so a later SetLinearVelocity
-        // never re-applies a climb the height limit cancelled.
-        glm::vec3 vel{ 0.0f };
+        glm::vec3 vel{ 0.0f };      // read once: every queued command builds on it
         glm::vec3 impulse{ 0.0f };  // the tick's field push, issued by applyPush as ONE ApplyImpulse
         bool routing = false;
         bool haveWalkTarget = false;
         bool walkIsOrder = false;   // a route waypoint or a move order, not a hunted enemy
-        bool walkIsTarget = false;  // the walk target IS an enemy (Nav source, local search, engage): a ranged unit fires only at one
+        bool walkIsTarget = false;  // the walk target is an enemy: a ranged unit fires only at one
         glm::vec3 walkTarget{ 0.0f };
-        bool navResolved = false;   // a Nav team field settled the target (the local re-search stays off)
-        bool navSteer = false;      // navResolved AND the descent is usable (it is zero AT a source)
+        bool navResolved = false;   // a Nav team field settled the target
+        bool navSteer = false;      // navResolved and the descent is usable
         bool navTracking = false;   // target within targetTrackRadius
         glm::vec2 navDir{ 0.0f };
         float stopRange = 0.0f;     // hold this far from the walk target
-        bool inEnemyBubble = false; // stamped-radius signal - the shield-less fallback when the bake is off
+        bool inEnemyBubble = false; // the shield-less fallback when the bake is off
         int8 sheltered = -1;        // isSheltered's answer this tick (-1 = not asked yet)
     };
-    // SHELTERED: the point it stands on is owned by a bubble of its OWN team (the baked field: its team's field is the
-    // strongest there and over the iso value) - no enemy field or light cone reveals it there. With no bake: its own
-    // bubble while its battery holds. Asked lazily, once a tick (one bake sample).
+    // Sheltered: its own team's bubble owns the point it stands on; no enemy field or light cone reveals it. Asked lazily, once a tick.
     bool isSheltered(Tick& t);
     void tickDeathCue(const Entity& entity);                  // every role, before the client gate
     void tickModel(Entity& entity, float deltaSec);           // every role too: works off the position delta
@@ -241,21 +224,20 @@ private:
     oc::string m_shortName = "UNIT";
     float m_retargetTimer = 0.0f;
     float m_fireTimer = 0.0f;
-    float m_attackTimer = 0.0f; // clamps at 0 with no victim in reach, so the first hit on arrival lands at once
-    float m_lastHealth = 0.0f;  // the death cue: compared on EVERY role (replicated drops count too)
+    float m_attackTimer = 0.0f; // clamps at 0 with no victim in reach
+    float m_lastHealth = 0.0f;  // the death cue, compared on every role
     float m_bodyTop = 1.0f;     // the collider's top over the entity origin
-    glm::vec2 m_modelLastPos{ 0.0f }; // tickModel: the MODEL is the child with a HumanoidAnimatorComponent
+    glm::vec2 m_modelLastPos{ 0.0f }; // tickModel: the model is the child with a HumanoidAnimatorComponent
     float m_modelYaw = 0.0f;
-    glm::vec2 m_modelForward{ 1.0f, 0.0f }; // of m_modelYaw: the aligned test needs no trig
+    glm::vec2 m_modelForward{ 1.0f, 0.0f }; // of m_modelYaw
     bool m_hasModelPos = false;
-    bool m_modelResting = false; // standing, and the model reported its rest pose: tickModel returns at the top
+    bool m_modelResting = false; // standing, and the model reported its rest pose
     bool m_hasSnowFeet = false;  // tickSnow: m_snowFeet holds the feet of the last stamp
     glm::vec3 m_snowFeet{ 0.0f };
     float m_snowIdle = 0.0f;     // tickSnow: s standing since the last re-stamp
     uint32 m_rng = 0;           // per-unit LCG, worker-safe
     float m_pressureTimer = 0.0f; // stalled time (displacement checkpoints)
-    // ABSOLUTE sim time, not a countdown: a throttled tick's delta is clipped by "Max catch-up",
-    // and the request cadence must not depend on the SIM LOD tier.
+    // Absolute sim time, not a countdown: the request cadence must not depend on the SIM LOD tier.
     float m_seedDue = 0.0f;
     float m_ignoreFlowTimer = 0.0f;
     glm::vec2 m_stuckAnchor{ 0.0f };

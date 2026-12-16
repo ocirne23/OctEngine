@@ -14,45 +14,7 @@ namespace
 
 	// Bump when the file layout or ANYTHING that shapes a unit's content changes (the settings are in the hash).
 	constexpr uint32 RIVER_UNIT_MAGIC = 0x55525652; // 'RVRU'
-	constexpr uint32 RIVER_UNIT_VERSION = 46; // 2: soft unit walls, ERiverEnd::Edge. 3: breach profile. 4: path smoothing.
-	                                          // 5: upstream-first profile, no backwater floor. 6: W-aware simplify.
-	                                          // 7: crossing segments meet on the tile boundary, outlet Q blend. 8: meanders.
-	                                          // 9: the W ground clamp on the final path. 10: the edge reroute.
-	                                          // 11: deep small basins are ponds, not cut (RiverRouting).
-	                                          // 12: crossing segments aligned to the edge's normal at the crossing.
-	                                          // 13: the meander pull-back smoothed over half a wavelength, no cap.
-	                                          // 14: the meander's steepness factor smoothed the same way.
-	                                          // 15: the outlet Q blend only where the fine Q is at least half the coarse.
-	                                          // 16: no soft wall within 32 px of an inlet.
-	                                          // 17: end lakes (a river ending in a sink / running dry floods one)
-	                                          // 18: end lakes only where held, else carved; Edge ends pulled back to one
-	                                          // 19: segments end at their first point in an end lake
-	                                          // 20: the lake size limit (RiverRouting)
-	                                          // 21: a capped basin's drain tree rebuilt; end lakes stop at other channels
-	                                          // 22: a capped basin's lake is its largest pool
-	                                          // 23: another river's channel ends an end lake's flood
-	                                          // 24: the end-lake cut samples the pieces, not only the points
-	                                          // 25: an end lake never stands above its river's water; the cut keeps the water
-	                                          // 26: the ground clamp keeps the lake / sea floor
-	                                          // 27: a carved end lake's own compact, noisy flood
-	                                          // 28: its centre moved off the unit's edges
-	                                          // 29: farther
-	                                          // 30: the edge cap (a lake stays under the unit-edge pixels it touches)
-	                                          // 31: waterfalls (shapeFalls)
-	                                          // 32: RiverPoint_Lip marks a waterfall's lip
-	                                          // 33: RiverPoint_Gorge marks its plunge gorge
-	                                          // 34: the fall's max length scales with Q
-	                                          // 35: the lip's run 0.6 px (the sheet leans forward)
-	                                          // 36: a steep run too long to fall is skipped whole
-	                                          // 37: the sea channel
-	                                          // 38: the coarse sea tiles' coast, the sea rescue
-	                                          // 39: the sea rescue's minimax path
-	                                          // 40: ... in the coarse route's corridor, a max length
-	                                          // 41: ... from the river's main stem (the branch point), not the exit
-	                                          // 42: ... the path wanders (noise in the length cost)
-	                                          // 43: the lake channel, the lake outlet channel
-	                                          // 44: an inlet on a sea pixel starts a segment (the sea channel)
-	                                          // 46: every inlet's drain path is a channel (needsUpstream), two-sided Q blend
+	constexpr uint32 RIVER_UNIT_VERSION = 46;
 
 	struct UnitHeader
 	{
@@ -265,10 +227,7 @@ namespace
 		uint8 gorge = 0; // in its plunge gorge (shapeFalls): the water lowered below the lip
 	};
 
-	// THE PATH SMOOTHING: a D8 path is long straight runs at 0 / 45 / 90 degrees with sharp kinks, which no corner cutting
-	// inside a pixel hides. Resampled at 1 px of arc length, then a Gaussian average of the plan position along it
-	// (sigma in px). The window shrinks SYMMETRICALLY toward the ends, so the end points (junctions, crossings, mouths)
-	// stay exactly where they are and the smoothing ramps in from them. W and Q stay with their arc position.
+	// Smooths a D8 path: resampled at 1 px, then a Gaussian in plan along it. The window shrinks toward the ends, so the end points stay put.
 	void smoothPath(oc::vector<ChainPoint>& pts, float sigma)
 	{
 		if (sigma <= 0.0f || pts.size() < 3)
@@ -321,15 +280,8 @@ namespace
 		return x;
 	}
 
-	// THE MEANDERS: a smoothed D8 path still runs straight wherever the flow did, and real rivers almost never do. A
-	// sideways swing along the 1 px resampled path: two sines over an ACCUMULATED phase (the wavelength follows the
-	// channel width as it changes, so the phase never jumps), "Meander wavelength" x the width apart, "Meander
-	// amplitude" x the width wide, the phase from `seed`. It fades to 0 within half a wavelength of each end (junctions,
-	// crossings and mouths stay put) and shrinks toward 30 % as the water surface steepens past "Meander slope" (a
-	// mountain stream is straighter). Small streams wind tighter and wider in widths ("Meander small amplitude" /
-	// "small wavelength" up to "Meander full Q", log Q). Then it is KEPT ON THE VALLEY FLOOR: where the swung point's ground stands more
-	// than the channel's depth above the point's own, the swing there halves (up to three times, else none), and that
-	// scale is box-smoothed along the path so a pull-back does not kink. W and Q stay with their arc position.
+	// Meanders: a sideways swing of the 1 px path, two sines over an accumulated phase (the phase never jumps as the width changes).
+	// It fades to 0 at the ends and shrinks as the water steepens. Its valley-floor pull-back is box-smoothed along the path.
 	void meander(oc::vector<ChainPoint>& pts, const RiverUnitConfig& cfg, const oc::vector<float>& elev,
 	             const oc::vector<uint8>& mask, int32 W, uint32 seed, float nr)
 	{
@@ -357,8 +309,6 @@ namespace
 		const float ph2 = (float)(hashU32(seed ^ 0x5BD1E995u) & 0xFFFF) / 65535.0f * 6.2831853f;
 		float phase = 0.0f;
 		float slope = 0.0f;
-		// SMALL STREAMS wind tighter and wider (in widths): from "Channel min Q" up to "Meander full Q" (log Q) the swing
-		// goes from x "Meander small amplitude" to x 1 and the wavelength from x "Meander small wavelength" to x 1.
 		const float logMin = std::log(glm::max(cfg.channelMinQ, 1e-4f));
 		const float logSpan = glm::max(std::log(glm::max(cfg.meanderFullQ, 1e-4f)) - logMin, 1e-3f);
 		for (size_t k = 0; k < n; k++)
@@ -385,8 +335,7 @@ namespace
 			normal[k] = glm::vec2(-dir.y, dir.x);
 		}
 
-		// Keep it on the valley floor: the largest of 1, 3/4, 1/2, 1/4 of the swing whose ground stands at most the channel's
-		// depth above the point's own (else none) ...
+		// Valley floor: the largest of 1, 3/4, 1/2, 1/4 of the swing whose ground stays within the channel's depth.
 		for (size_t k = 0; k < n; k++)
 		{
 			if (off[k] == 0.0f)
@@ -405,11 +354,8 @@ namespace
 				}
 			}
 		}
-		// ... and the steepness factor too - BOTH SMOOTHED over half a meander wavelength (the samples are 1 px apart): a
-		// pull-back eases in over a bend. Both jumped between neighbouring samples - the steepness with the breach
-		// profile's staircase of flats and drops (0.3 / 1 per sample), the pull-back by halves, kept by a cap at each
-		// sample's own limit - and every jump moved the swing sideways at once: Z-shaped jogs wherever it was large (seen
-		// 2026-10-09). A swing smoothed a little past its limit only climbs the bank; the ground clamp after keeps its water down.
+		// The steepness factor and the pull-back are smoothed over half a wavelength: a per-sample jump makes Z-shaped jogs.
+		// A swing smoothed a little past its limit only climbs the bank; the ground clamp keeps the water down.
 		oc::vector<float> smoothScale(n);
 		for (size_t k = 0; k < n; k++)
 		{
@@ -435,13 +381,8 @@ namespace
 		}
 	}
 
-	// THE GROUND CLAMP, after all the path shaping: the profile's W was walked along the raw D8 pixels, and the smoothing
-	// and the meanders then move the path sideways with W tied to its arc position. Where the moved path lies over LOWER
-	// ground (the downhill side of a slope, across a bend) W stood above it - water in the air, which the carve cannot
-	// fix (it only lowers). So on the FINAL path W may stand at most the channel's depth above the ground under it, and
-	// it never rises downstream again (a running min). Off the unit's tiles the ground is unknown: no clamp there. Never
-	// under `floor` (the lake's level / the sea's, as the profile): over a lake's bed the clamp pulled a river ending in
-	// it 38 model m under the lake's surface, and the lake's sheet stood over it (2026-10-09).
+	// The ground clamp, after all the path shaping: on the FINAL path W stands at most the channel's depth above the ground under
+	// it, and never rises downstream. Never under `floor` (a lake's level or the sea's). Off the unit's tiles: no clamp.
 	void clampToGround(oc::vector<ChainPoint>& pts, const RiverUnitConfig& cfg, const oc::vector<float>& elev,
 	                   const oc::vector<uint8>& mask, int32 W, float floor)
 	{
@@ -465,18 +406,11 @@ namespace
 		}
 	}
 
-	// THE WATERFALLS (the user, 2026-10-10: a straight drop, not a smooth slope), on the FINAL points (after the shaping and
-	// the simplify, which would spread a step again): a run of pieces steeper than "Fall slope", at most "Fall max length"
-	// px long, that drops at least "Fall min height" becomes a FALL at its TOP - the water keeps its level to the lip,
-	// drops there over c_fallLipPx to the run's lowest level and runs on at that level to the run's end. The carve cuts the
-	// stretch below the lip down to it: a plunge gorge cut back into the slope, as a real fall's. (At the BOTTOM the water
-	// would stand over the falling ground above it - the carve only lowers.) The lip's piece is that short, so the carve's
-	// per-piece blend steps down inside it and the water ribbon stands near vertical; the flags see its slope as a fall. A
-	// longer steep run stays sloped rapids: a fall there would carve a long canyon.
+	// Waterfalls, on the FINAL points (after the simplify, which would spread a step again): a steep run becomes a straight drop at
+	// its TOP, so the water keeps its level to the lip. A longer steep run stays sloped rapids: a fall there would carve a canyon.
 	void shapeFalls(const oc::vector<ChainPoint>& in, const RiverUnitConfig& cfg, float nr, oc::vector<ChainPoint>& out)
 	{
-		// The lip's run (native px): more than the terrain mesh's vertex spacing (~2 m), so the ground's face under the
-		// drop - steeper, from the same top - stays behind the sheet (RiverTerrain::apply).
+		// The lip's run is more than the terrain mesh's vertex spacing, so the ground's face under the drop stays behind the sheet.
 		constexpr float c_fallLipPx = 0.6f;
 		out.clear();
 		const size_t n = in.size();
@@ -499,8 +433,7 @@ namespace
 				runPx += plan(j, j + 1);
 				j++;
 			}
-			// The water cuts the gorge: its longest length scales with the discharge at the lip (a stream cuts none - its
-			// steep run must be all but a step already).
+			// The longest length scales with the discharge at the lip: a stream cuts no gorge.
 			const float maxLen = cfg.fallMaxLength * oc::clamp(in[k].q / oc::max(cfg.fallFullQ, 1e-3f), 0.0f, 1.0f);
 			if (j > k && runPx <= maxLen && in[k].w - in[j].w >= cfg.fallMinHeight)
 			{
@@ -522,9 +455,7 @@ namespace
 			}
 			else
 			{
-				// Not a fall: the WHOLE run stays sloped. (Stepping one point on, a long steep run's tail came under the
-				// max length and fell halfway down the slope - its gorge cut into the hillside, the fall buried in it and
-				// the water above it standing over the gorge's wall, 2026-10-10.)
+				// Not a fall: the WHOLE run stays sloped (a fall on its tail would cut its gorge into the hillside).
 				const size_t to = oc::max(j, k + 1);
 				for (size_t m = k + 1; m <= to; m++)
 					out.push_back(in[m]);
@@ -719,9 +650,7 @@ namespace Procedural
 		markSea(g);
 		CoarseLookup coarse{ net, TerrainGenV3::coarseTilePixels() };
 
-		// THE COAST the coarse network sees: in a tile whose coarse pixel is SEA, every pixel under 0 is sea too. markSea
-		// seeds only below "Sea depth" (V3's sea-level film is not sea), and a shallow coastal tile then had no sea at all:
-		// the coarse river ended in it, the fine one found no water and ran back out through a soft wall (2026-10-10).
+		// The coast: in a tile whose coarse pixel is sea, every pixel under 0 is sea too (markSea seeds only below "Sea depth").
 		for (int32 lt = 0; lt < N; lt++)
 			for (int32 lc = 0; lc < N; lc++)
 			{
@@ -766,9 +695,6 @@ namespace Procedural
 						g.runoff[(size_t)(lt * TP + r) * W + (size_t)(lc * TP + c)] *= scale;
 			}
 
-		// THE GROWTH: a channel's width and depth rise from 0 at "Channel min Q" to the hydraulic geometry at min Q + "Fade
-		// Q", so a stream fades in at its head and out where its water drains away (dry land, a sink) instead of starting
-		// and stopping at full size.
 		const auto growth = [&cfg](float q) { return smoothstep01((q - cfg.channelMinQ) / oc::max(cfg.fadeQ, 1e-4f)); };
 		const auto depthOf = [&cfg, &growth](float q) { return cfg.depthC * std::pow(oc::max(q, 0.0f), 0.4f) * growth(q); };
 		const auto halfWidthOf = [&cfg, &growth](float q) { return 0.5f * cfg.widthA * std::sqrt(oc::max(q, 0.0f)) * growth(q); };
@@ -925,10 +851,7 @@ namespace Procedural
 				}
 			}
 
-		// The soft walls: every edge pixel of the present region (the unit's edge, or beside a missing tile) that is
-		// not a crossing, ordered "Edge wall" metres higher than its ground - but NONE within c_inletGuardPx of an inlet:
-		// the border pixels beside it were soft seeds too, and where the ground just inside rose more than the wall the
-		// arriving river ran straight back out beside where it came in - one pixel long, ending at the edge (2026-10-09).
+		// Soft walls: every other edge pixel, "Edge wall" m above its ground, but none near an inlet (or the arriving river runs back out).
 		constexpr int32 c_inletGuardPx = 32;
 		oc::unordered_set<int32> hardSeeds;
 		for (const DrainageSeed& s : seeds)
@@ -970,16 +893,8 @@ namespace Procedural
 		DrainageResult d;
 		routeDrainage(g, seeds, d);
 
-		// THE EDGE REROUTE (the user, 2026-10-09): the coarse network decides where water crosses a unit's edge, the fine
-		// routing where it really goes - over a ridge higher than "Edge wall" a big river left through the SOFT wall (it
-		// ended at the border) while the coarse crossing a few tiles along the same edge got almost nothing, and the
-		// NEIGHBOUR, which injects the coarse Q there, started a full-size river from nothing. So an outlet whose fine water
-		// falls short (under half its coarse Q) takes the largest soft exit on the SAME unit edge within c_rerouteAlong px
-		// carrying at least c_rerouteShare of it: the exit's water runs on to the outlet along the least-climb path inside
-		// the unit (within c_rerouteBand px of the edge; the profile's breach cuts the rim, the outlet's Q blend matches the
-		// Q). The path's pixels take the exit's rank, so whatever joins them is profiled first. The water keeps the exit's
-		// level through the rim (a gorge); the NEIGHBOUR carries that lower level on from its inlet (RiverTerrain's inlet
-		// match), so the two meet without a step.
+		// The edge reroute (RiverUnits.md): an outlet whose fine water falls short takes the largest soft exit on the same edge,
+		// and its water is carried on to the outlet along the least-climb path inside the unit. The path takes the exit's rank.
 		{
 			constexpr int32 c_rerouteAlong = 3 * 256;
 			constexpr int32 c_rerouteBand = 48;
@@ -1089,8 +1004,7 @@ namespace Procedural
 					if (p == exitIdx)
 						break;
 				}
-				// The breach keeps the exit's level through the rim: past c_rerouteMaxRim the gorge (and the neighbour's
-				// matched gorge downstream) would be a canyon - the fine and coarse drainage really disagree there; leave it.
+				// Past c_rerouteMaxRim the breach gorge would be a canyon: leave it.
 				if (rim - baseElev > c_rerouteMaxRim)
 					continue;
 				oc::reverse(route.begin(), route.end());
@@ -1106,14 +1020,8 @@ namespace Procedural
 			}
 		}
 
-		// THE SEA RESCUE (the user, 2026-10-10: rivers should end in the sea or a lake, carving if they must): a soft exit
-		// still carrying at least "Sea rescue min Q" - a river leaving where the coarse network has no crossing, so the
-		// neighbour never carries it on and it ended at the unit's edge - is sent along the LOWEST-RIM path inside the unit
-		// to a sea or lake pixel (a minimax search: the key is the highest ground on the way, then the length; never over
-		// the border or a missing tile - a least-climb search took a 325 model m ridge where a way round was lower), when
-		// that rim stands at most "Sea rescue max rim" over the exit's ground: the breach profile cuts it, and the river
-		// ends in the sea (its sea channel) or the lake. As the edge reroute, the receivers and outflows along the path
-		// are rewritten and its pixels take the exit's rank.
+		// The sea rescue: a soft exit still carrying "Sea rescue min Q" goes along the LOWEST-RIM path inside the unit to a sea or lake
+		// pixel (a minimax search, never over the border). The path's receivers and outflows are rewritten as the edge reroute's.
 		if (cfg.seaRescueMinQ > 0.0f)
 		{
 			bool anyTarget = false;
@@ -1129,10 +1037,7 @@ namespace Procedural
 			{
 				if (!anyTarget || d.receiver[exitIdx] >= 0 || d.outflow[exitIdx] < cfg.seaRescueMinQ)
 					continue;
-				// THE DIRECTION from the coarse network: from the exit's tile, its flow directions tile by tile to a coarse
-				// sea / lake tile in the unit. The fine search keeps to those tiles and the ones round them (a CORRIDOR:
-				// room to go round a hill, not the whole unit). A coarse route that leaves the unit or ends dry sends the
-				// water elsewhere: no rescue.
+				// The direction: the coarse flow route from the exit to a sea or lake tile, widened to a corridor the fine search stays in.
 				corridor.assign((size_t)N * N, 0);
 				{
 					int32 lt = (exitIdx / W) / TP, lc = (exitIdx % W) / TP;
@@ -1171,11 +1076,8 @@ namespace Procedural
 					prev.assign(NP, -1);
 				}
 				oc::vector<int32> touched;
-				// THE BRANCH POINT: started from the exit itself, the river ran on to the border and turned back along the
-				// rescue path - a wide dead end at the edge (2026-10-10). Every pixel of its MAIN STEM (upstream from the exit
-				// along the largest inflow, while it carries at least half the exit's water, to the max length) is a start;
-				// the search keys on the highest ABSOLUTE ground on the way, so the branch is wherever the lowest ridge is
-				// reached soonest, and the stem below it loses the water (falls under "Channel min Q": no dead end).
+				// The branch point: every pixel of the river's main stem (upstream from the exit) is a start, so the path leaves from the
+				// stem where the lowest ridge is reached soonest. The stem below it loses the water (no dead end at the edge).
 				const float exitQ = d.outflow[exitIdx];
 				stem.clear();
 				stem.push_back(exitIdx);
@@ -1204,10 +1106,7 @@ namespace Procedural
 				constexpr double c_lengthScale = 1.0e4;
 				constexpr double c_rimOffset = 10000.0;
 				const auto rimKey = [&](float elev) { return std::ceil((double)elev + c_rimOffset); };
-				// THE WANDER: past the ridge every way has the same key, so the plain shortest one won - long straight D8 runs
-				// the path smoothing only rounded, and over the steep ground of a cut the meander stays small (2026-10-10). A
-				// step's length costs x (1 + c_wanderAmount x a value noise over c_wanderPx cells, in global pixels): the
-				// cheapest way curves round the noise's highs, a natural line.
+				// The wander: a step's length costs x (1 + c_wanderAmount x value noise), so the path curves instead of running straight.
 				constexpr float c_wanderPx = 24.0f;
 				constexpr float c_wanderAmount = 1.5f;
 				const auto wander = [&](int32 i)
@@ -1333,10 +1232,8 @@ namespace Procedural
 		oc::vector<uint8> inC(NP, 0);
 		for (size_t i = 0; i < NP; i++)
 			inC[i] = g.mask[i] && !g.sea[i] && d.lakeOf[i] < 0 && d.rank[i] >= 0 && d.outflow[i] >= cfg.channelMinQ;
-		// EVERY INLET'S DRAIN PATH is a channel (to the sea, a lake or the first channel): the upstream unit's fine routing
-		// can bring a big river to a crossing whose coarse link carries under "Channel min Q" (26 m3/s at a 0.8 link,
-		// 2026-10-10) - no channel started there and the river stopped at the unit edge. Such a segment is `needsUpstream`:
-		// RiverTerrain's inlet match keeps it (at the arriving river's size) only where an upstream river reaches it.
+		// Every inlet's drain path is a channel: a big river can arrive at a crossing whose coarse link is under "Channel min Q".
+		// Such a segment is `needsUpstream` (RiverTerrain's inlet match keeps it only where an upstream river reaches it).
 		for (const auto& [ii, ice] : inlets)
 			for (int32 p = ii, step = 0; p >= 0 && step < (int32)NP; p = d.receiver[p], step++)
 			{
@@ -1351,9 +1248,7 @@ namespace Procedural
 		oc::vector<int32> starts;
 		oc::vector<uint8> isStart(NP, 0);
 		for (size_t i = 0; i < NP; i++)
-			// An inlet ON A SEA PIXEL starts a segment too (it ends in the sea at once, the sea channel carries it out): the
-			// sea is marked per unit (the spread below 0 sees only this unit), so on a coastal flat just under 0 the same
-			// crossing was land upstream and sea here - the river ran to the unit edge and stopped (2026-10-10).
+			// An inlet on a sea pixel starts a segment too: the sea is marked per unit, so one crossing can be land upstream and sea here.
 			if ((inC[i] && (donors[i] != 1 || inlets.count((int32)i))) || (g.mask[i] && g.sea[i] && inlets.count((int32)i)))
 			{
 				isStart[i] = 1;
@@ -1419,10 +1314,7 @@ namespace Procedural
 				}
 				c = r;
 			}
-			// THE SEA CHANNEL (the user, 2026-10-10): the chain stopped at the FIRST sea pixel - on a wide coastal flat at about
-			// 0 the water met an ocean almost 0 deep there and the river seemed to stop. It runs on into the sea down the
-			// steepest way until the sea floor is "Sea channel depth" deep (at most "Sea channel max length" px), its level
-			// falling from 0 to minus that (below), so the carve cuts a channel out to deep water and the ocean fills it.
+			// The sea channel: runs on into the sea down the steepest way until the floor is "Sea channel depth" deep (its level falls to that).
 			size_t seaFrom = SIZE_MAX; // the first index of that run past the mouth
 			if (end == ERiverEnd::Sea && cfg.seaChannelDepth > 0.0f && cfg.seaChannelMaxLength > 0.0f)
 			{
@@ -1455,11 +1347,7 @@ namespace Procedural
 				if (chain.size() == seaFrom)
 					seaFrom = SIZE_MAX;
 			}
-			// THE LAKE CHANNEL (the user, 2026-10-10): the chain stopped at a lake's FIRST pixel, and the drawn ground (the
-			// tiles' detail over the routing's raw pixels) stood a little above the level at the shore - land with trees
-			// between the river's end and the open water. It runs on into the SAME lake down the steepest way until the raw
-			// ground is "Lake channel depth" under the level (at most "Lake channel max length" px), at the lake's level
-			// (the segment's floor), so the carve cuts a channel through the shore into the lake bed.
+			// The lake channel: runs on into the same lake until the ground is "Lake channel depth" under the level.
 			size_t lakeFrom = SIZE_MAX; // the first index of that run past the shore
 			if (end == ERiverEnd::Lake && cfg.lakeChannelDepth > 0.0f && cfg.lakeChannelMaxLength > 0.0f)
 			{
@@ -1495,10 +1383,7 @@ namespace Procedural
 					lakeFrom = SIZE_MAX;
 			}
 
-			// AN EDGE END (the fine water left through a soft wall, where the coarse network has no crossing): the neighbour
-			// knows nothing of it, so it cannot run on. It ends c_edgeBackPx inside instead, as an open end - an end lake's
-			// candidate, else a fade-out (2026-10-09: a big river ran into the border of a flat valley, the neighbour's
-			// stream into the same point from the other side).
+			// An edge end: the neighbour cannot run on, so it ends c_edgeBackPx inside as an open end.
 			if (end == ERiverEnd::Edge)
 			{
 				constexpr int32 c_edgeBackPx = 8;
@@ -1517,10 +1402,7 @@ namespace Procedural
 				}
 			}
 
-			// THE LAKE OUTLET CHANNEL (the user, 2026-10-10): a river LEAVING a lake started at the first pixel past the
-			// lake's exit, the shore's drawn ground left standing between the open water and it. When its start takes a
-			// lake pixel's water, the chain runs BACK into that lake down the steepest way (as the lake channel, under the
-			// same limits), at the lake's level, so the carve cuts the outlet through the shore.
+			// The lake outlet channel: a river leaving a lake runs back into it, so the carve cuts the outlet through the shore.
 			size_t lakeHead = 0;   // the chain's first pixels, in the lake it leaves
 			float headLevel = 0.0f;
 			if (cfg.lakeChannelDepth > 0.0f && cfg.lakeChannelMaxLength > 0.0f)
@@ -1578,12 +1460,7 @@ namespace Procedural
 				}
 			}
 
-			// The profile, pure BREACH semantics, profiled upstream first: the water starts at the lowest of its own
-			// bed + depth, the water its tributaries bring and (an inlet) its crossing's level, then follows bed + depth
-			// downstream but NEVER rises - a rim in its way is cut through (the carve's gorge), never filled up to. Only
-			// the sea (level 0) and a lake (its level) floor it. The first version floored every segment at the level
-			// its downstream segment STARTED at: in a filled basin that start is the rim, so whole rivers stood at rim
-			// height over the basin floor (seen 2026-10-08).
+			// The profile, upstream first, breach semantics: it never rises downstream. Only the sea (level 0) and a lake floor it.
 			const size_t n = chain.size();
 			const int32 last = chain.back();
 			const CrossingEnd* inlet = nullptr;
@@ -1593,13 +1470,7 @@ namespace Procedural
 			if (end == ERiverEnd::Outlet)
 				outlet = &outlets[last];
 
-			// OUTLET AGREEMENT: the downstream unit's inlet carries the coarse link's Q, this side its own fine Q - and
-			// width, depth and the valley follow Q, so the bed jumped at the unit edge. The last stretch blends into
-			// the crossing's Q, so both sides reach the boundary with the same one. ONLY where the two are close (the fine
-			// Q at the outlet at least half the coarse one): blended from far below, a small stream swelled into a big river
-			// in 24 px at the unit edge (2026-10-09) - it keeps its own size instead, and the neighbour's inlet grows from
-			// it (RiverTerrain's inlet match). Nor from far ABOVE (at most twice the coarse one): a big river shrank to the
-			// crossing's small Q at the edge - the neighbour's inlet takes its size instead (2026-10-10).
+			// Outlet agreement: the last stretch blends into the crossing's Q, only where the fine Q is within half to twice the coarse one.
 			constexpr float c_crossBlendPx = 24.0f;
 			const bool blendQ = outlet && d.outflow[last] >= 0.5f * outlet->q && d.outflow[last] <= 2.0f * outlet->q;
 			qChain.resize(n);
@@ -1668,10 +1539,7 @@ namespace Procedural
 				meander(pts, cfg, g.elev, g.mask, W, gx * 0x9E3779B1u ^ gz * 0x85EBCA77u, nr);
 			}
 			chaikin(pts, 2);
-			// THE CROSSING'S DIRECTION: both units put a crossing segment's end on the same boundary point, but each came
-			// in at its own angle - the channel kinked there. Both can agree on the EDGE'S NORMAL there, so the stretch
-			// within c_alignPx of the crossing is pulled onto the line through the boundary point along it (fully at the
-			// point, fading out with the distance): the two sides meet in one direction.
+			// Crossing direction: the stretch within c_alignPx of the crossing is pulled onto the edge's normal, so the two sides meet in one direction.
 			{
 				constexpr float c_alignPx = 16.0f;
 				const auto align = [&](bool atStart, int32 borderPixel, float edgeX, float edgeZ)
@@ -1744,17 +1612,8 @@ namespace Procedural
 			unit->segments.push_back(seg);
 		}
 
-		// THE END LAKES (the user, 2026-10-09: rivers should end in the sea or a lake): a perennial river ending in a sink
-		// (its coarse tile drains nowhere), running dry or pulled back from a soft edge floods a TERMINAL LAKE at its end -
-		// a priority flood from its last pixel, lowest ground first, so the lake takes the terrain's own shape, up to
-		// "End lake size" px per m3/s arriving (at most c_endLakeMaxPx). Never into the unit's edge band, the sea or another
-		// lake (a lake cut off at the edge would end at a wall the neighbour cannot see): those are only its shore.
-		// HELD: the flood rose over a rim with every shore pixel above its level - the lake fills to there. Where the
-		// ground holds none of at least half the size (the flood ran down a slope, or out into the edge band / the sea)
-		// the lake is CARVED: the flood's pixels at the level just under their lowest shore pixel, and RiverTerrain digs
-		// the ground under that level - never deeper than "End lake max depth". Its pixels become an ordinary lake (the
-		// lake runs below: the water, the carve's lake water, the fog, the wetness, the debug hatching) and the segment
-		// ends in it - not fading out. Where none forms the river keeps its fade-out (RiverTerrain).
+		// End lakes: a perennial river ending in a sink, running dry or cut back from a soft edge floods a terminal lake at its end
+		// (a priority flood, lowest ground first, never into the edge band, the sea or another lake). Held by a rim, else carved.
 		oc::vector<uint8> carvedLakes; // per d.lakes index
 		const size_t firstEndLake = d.lakes.size();
 		if (cfg.endLakeArea > 0.0f && !openEnds.empty())
@@ -1766,8 +1625,7 @@ namespace Procedural
 			oc::vector<uint8> visited(NP, 0);
 			oc::vector<uint8> member(NP, 0);
 			oc::vector<int32> touched, members;
-			// ANOTHER RIVER'S CHANNEL is shore, never lake: covered, it ended in the lake and the river after it started
-			// from nothing past the shore. A channel pixel joins only when it drains to this end (memo: 1 = yes, 2 = no).
+			// Another river's channel is shore, never lake: a channel pixel joins only when it drains to this end (memo: 1 yes, 2 no).
 			oc::vector<uint8> drains(NP, 0);
 			oc::vector<int32> drainsTouched, walk;
 			int32 endPixel = -1;
@@ -1846,7 +1704,7 @@ namespace Procedural
 						break;
 					open.pop();
 					// Another river's channel ENDS the flood: only skipped, the lake grew round it on both sides and the
-					// river ran through the lake on a strip of shore (2026-10-09).
+					// river ran through the lake on a strip of shore.
 					if (inC[p] && !drainsToEnd(p))
 					{
 						if (top.first <= level)
@@ -1890,7 +1748,7 @@ namespace Procedural
 				else
 				{
 					// THE CARVED SHAPE: the ground holds no lake here, so the lowest ground alone was the pixels under one
-					// contour - on an even slope a straight shore, moving with "End lake size" (2026-10-09). The flood runs
+					// contour - on an even slope a straight shore, moving with "End lake size". The flood runs
 					// again with a cost for the distance from the end (c_compactM per px) and a fixed value noise
 					// (c_shapeNoiseM over c_shapeNoisePx cells, in global pixels): a compact, uneven lake round the end,
 					// still along the low ground where the ground has any shape.
@@ -1992,7 +1850,7 @@ namespace Procedural
 					carved = true;
 				}
 				// NEVER ABOVE THE ARRIVING WATER: the river's profile breaches rims, so at its end it can run in a gorge
-				// far under the ground the flood saw - a lake at that ground stood 138 model m over the river (2026-10-09).
+				// far under the ground the flood saw - a lake at that ground stood 138 model m over the river.
 				// Lower, the pixels over the level are dug (carved); past "End lake max depth" of digging, no lake.
 				if (level > e.water)
 				{
@@ -2030,7 +1888,7 @@ namespace Procedural
 		// The lowest ground first fills up the river's own valley: the end lake covers its last stretch (and whatever
 		// joined it there), whose surface stood over the lake's. Every segment ends where it first enters an end lake -
 		// sampled along its pieces every half pixel, the end point moved there: the simplified points are sparse, and a
-		// straight reach crossed a whole lake with no point inside it (2026-10-09); one starting in one is gone. Its water
+		// straight reach crossed a whole lake with no point inside it; one starting in one is gone. Its water
 		// stays its own (raised to the lake's level, a river in a breach gorge stood far over its ground).
 		if (d.lakes.size() > firstEndLake)
 			for (RiverSegment& s : unit->segments)

@@ -3,10 +3,7 @@ module Procedural;
 import Core;
 import :Diffusion.Laplacian;
 
-// Precision: the double/float mixing below mirrors the reference exactly. Java evaluates `-0.5 * x * x /
-// (sigma*sigma)` in double (the literal promotes) but computes `sigma*sigma` in float first; the windowed
-// regression accumulates FLOAT products into DOUBLE sums. Both are reproduced literally. This TU is
-// /fp:precise so none of it gets reassociated.
+// Precision: the float/double mixing mirrors the reference exactly (this TU is /fp:precise). Do not reassociate or change widths.
 namespace Procedural::Diffusion
 {
 	namespace
@@ -16,8 +13,7 @@ namespace Procedural::Diffusion
 			return v < lo ? lo : (v > hi ? hi : v);
 		}
 
-		// Java's Math.round(double) is floor(x + 0.5) - NOT std::lround, which rounds half away from zero
-		// and so disagrees for negatives. Everything here is positive, but be explicit rather than lucky.
+		// Java Math.round: floor(x + 0.5). Not std::lround, which disagrees for negatives.
 		int32 javaRound(double x)
 		{
 			return (int32)std::floor(x + 0.5);
@@ -32,9 +28,7 @@ namespace Procedural::Diffusion
 		{
 			const float srcR = (((float)r + 0.5f) * (float)src.h / (float)dstH) - 0.5f;
 			const int32 r0raw = (int32)std::floor(srcR);
-			// The weight comes from the UNCLAMPED coordinate, then the indices clamp. At a border the two
-			// taps coincide and (1-w)*v + w*v == v, so it degenerates to replicate padding regardless of the
-			// odd-looking weight. Do not reorder.
+			// The weight comes from the UNCLAMPED coordinate, then the indices clamp: at a border the taps coincide (replicate padding). Do not reorder.
 			const float wr = srcR - (float)r0raw;
 			const int32 r0 = clampi(r0raw, 0, src.h - 1);
 			const int32 r1 = clampi(r0raw + 1, 0, src.h - 1);
@@ -59,8 +53,7 @@ namespace Procedural::Diffusion
 	Grid bilinearResizeExtrapolated(const Grid& src, int32 dstH, int32 dstW)
 	{
 		const int32 sH = src.h, sW = src.w;
-		// The reference silently reads out of bounds when the ratio isn't integral (newH - 2*padH < dstH).
-		// It's latent there only because lc=8 divides everything in the shipped config. Fail loudly instead.
+		// The reference reads out of bounds for a non-integral ratio; assert instead.
 		assert(dstH % sH == 0 && dstW % sW == 0);
 
 		Grid padded(sH + 2, sW + 2);
@@ -68,8 +61,7 @@ namespace Procedural::Diffusion
 			for (int32 c = 0; c < sW; c++)
 				padded.at(r + 1, c + 1) = src.at(r, c);
 
-		// Rows first from src, then columns from the already-row-padded array - so the corners end up
-		// doubly extrapolated. That's what the reference does.
+		// Rows first, then columns from the row-padded array: corners are extrapolated twice, as in the reference.
 		for (int32 c = 1; c <= sW; c++)
 		{
 			padded.at(0, c) = (sH > 1) ? 2 * src.at(0, c - 1) - src.at(1, c - 1) : src.at(0, c - 1);
@@ -99,7 +91,7 @@ namespace Procedural::Diffusion
 
 	oc::vector<float> gaussianKernel1D(float sigma)
 	{
-		const int32 ks = ((int32)(sigma * 2.0f) / 2) * 2 + 1; // matches PyTorch gaussian_blur
+		const int32 ks = ((int32)(sigma * 2.0f) / 2) * 2 + 1;
 		assert(ks > 0);
 		oc::vector<float> k((size_t)ks);
 		const int32 half = ks / 2;
@@ -107,8 +99,7 @@ namespace Procedural::Diffusion
 		for (int32 i = 0; i < ks; i++)
 		{
 			const float x = (float)(i - half);
-			// Java: -0.5 (a double literal) promotes the product to double, but sigma*sigma is evaluated in
-			// float first and only then widened.
+			// sigma*sigma is evaluated in float first, as in the reference.
 			k[(size_t)i] = (float)std::exp(-0.5 * (double)x * (double)x / (double)(sigma * sigma));
 			sum += k[(size_t)i];
 		}
@@ -129,7 +120,7 @@ namespace Procedural::Diffusion
 			{
 				float sum = 0.0f;
 				for (int32 ki = 0; ki < ks; ki++)
-					sum += src.at(r, clampi(c + ki - pad, 0, W - 1)) * kernel1D[(size_t)ki]; // replicate, not reflect
+					sum += src.at(r, clampi(c + ki - pad, 0, W - 1)) * kernel1D[(size_t)ki];
 				tmp.at(r, c) = sum;
 			}
 
@@ -182,15 +173,12 @@ namespace Procedural::Diffusion
 		outTSea = Grid(outH, outW);
 		outBeta = Grid(outH, outW);
 
-		// O(outH * outW * win^2) brute force, as in the reference. It stays cheap because this runs on the
-		// COARSE grid (outH/outW are single digits), not at native resolution - don't be tempted by an
-		// integral-image rewrite, which would change the summation order for no real gain.
+		// Brute force is cheap on the COARSE grid. An integral image would change the summation order.
 		for (int32 r = 0; r < outH; r++)
 		{
 			for (int32 c = 0; c < outW; c++)
 			{
-				// Double accumulators are load-bearing: muE2 - muE*muE catastrophically cancels in float
-				// once elevations reach the thousands of metres.
+				// Double accumulators: muE2 - muE*muE cancels catastrophically in float at elevations of thousands of metres.
 				double muT = 0, muE = 0, muE2 = 0, muET = 0, sumW = 0;
 				for (int32 dr = 0; dr < win; dr++)
 				{
@@ -214,7 +202,7 @@ namespace Procedural::Diffusion
 
 				const double varE = muE2 - muE * muE;
 				const double covET = muET - muE * muT;
-				// varE < 1.0 m^2 means there's no elevation signal to regress against.
+				// varE < 1 m^2: no elevation signal to regress against.
 				double beta = (varE < 1.0 || sumW < (double)(fallbackThreshold * (float)n))
 					? (double)fallbackBeta
 					: (covET / (varE + eps));

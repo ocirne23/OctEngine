@@ -86,8 +86,7 @@ void AnimStateMachine::update(float deltaSeconds)
 
     m_timeInState += deltaSeconds;
 
-    // Evaluate transitions in declaration order (any-state ones included). The first whose source/exit-time
-    // gate and conditions all pass fires.
+    // Declaration order, any-state transitions included. The first whose gate and conditions pass fires.
     for (const Transition& t : m_transitions)
     {
         if (!t.fromAny && t.from != m_current)
@@ -99,7 +98,6 @@ void AnimStateMachine::update(float deltaSeconds)
         if (!conditionsMet(t.conditions))
             continue;
 
-        // Consume any triggers this transition tested.
         for (const AnimCondition& c : t.conditions)
             if (c.type == AnimCondition::Type::Trigger)
                 m_triggers[c.param] = false;
@@ -118,9 +116,7 @@ void AnimStateMachine::update(float deltaSeconds)
     }
 }
 
-// Namespace scope, not a function-local static: the build is /Zc:threadSafeInit-, so a local static
-// first reached from two threads at once is a race - and this one is reachable from the script
-// animator thunk, which runs on job workers in the parallel entity pass.
+// Namespace scope: /Zc:threadSafeInit- leaves function-local statics unguarded, and the script animator thunk runs on job workers.
 static const oc::string g_noStateName = "<none>";
 
 const oc::string& AnimStateMachine::getCurrentStateName() const

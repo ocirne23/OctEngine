@@ -1,12 +1,10 @@
 module;
 
-// 1 (default): script entry points run under the SEH guards below -- a hardware fault in script code disables
-// the script instead of crashing the engine. 0: the invokers call the entry points raw (a script fault then
-// crashes like any other engine fault -- e.g. to get a clean crash dump at the faulting instruction).
+// Fault containment (SEH) on MSVC; raw calls elsewhere. Set to 0 for a clean crash dump at the faulting instruction.
 #ifdef _MSC_VER
 #define OC_SCRIPT_FAULT_CONTAINMENT 1
 #else
-#define OC_SCRIPT_FAULT_CONTAINMENT 0 // Linux: no SEH (__try / __except); a faulting script takes the process down
+#define OC_SCRIPT_FAULT_CONTAINMENT 0 // Linux: no SEH (__try / __except)
 #endif
 
 #if OC_SCRIPT_FAULT_CONTAINMENT
@@ -26,17 +24,10 @@ import :ScriptEventManager;
 import Script;
 
 // ---- SEH fault containment ----
-// A script is generated C++, but it runs author logic: an integer divide by zero, INT_MIN / -1, or a stale
-// pointer held across frames raises a hardware exception that would kill the whole engine. Every entry-point
-// call goes through the invokers below instead: the fault is caught with STRUCTURED exception handling (no
-// C++ exceptions involved -- works with /EH off, and on x64 the __try is table-based, zero cost until a fault
-// actually fires), the module is marked `faulted`, and requirementsMet then skips it at every entry point --
-// including OnDestroy, since the script's own state may be half-written at the fault -- until a successful
-// recompile clears the flag. The __try helpers must stay free of objects with destructors (C2712), so they
-// only return the exception code and the plain C++ wrappers below them do the logging.
+// The __try helpers must stay free of objects with destructors (C2712): they return the exception code only,
+// and the plain wrappers below them log it.
 namespace
 {
-    // The ABI's opaque stand-in for Entity (see OcEntity in ScriptAPI.h): the same pointer.
     OcEntity* toAbi(Entity* entity) { return reinterpret_cast<OcEntity*>(entity); }
 
 #if OC_SCRIPT_FAULT_CONTAINMENT
@@ -44,29 +35,27 @@ namespace
     {
         switch (code)
         {
-        case 0xC0000005: // access violation (a stale Entity* / component pointer)
-        case 0xC0000006: // in-page error
-        case 0xC000001D: // illegal instruction
-        case 0xC000008C: // array bounds exceeded
-        case 0xC000008D: // float denormal operand   -- the six float faults only exist if someone unmasks
-        case 0xC000008E: // float divide by zero        the FP control word; masked (the default, and what
-        case 0xC000008F: // float inexact result        the engine wants) float math produces inf/NaN and
-        case 0xC0000090: // float invalid operation     never raises
-        case 0xC0000091: // float overflow
-        case 0xC0000092: // float stack check
-        case 0xC0000093: // float underflow
-        case 0xC0000094: // integer divide by zero -- the common one
-        case 0xC0000095: // integer overflow (INT_MIN / -1)
-        case 0xC0000096: // privileged instruction
+        case 0xC0000005:
+        case 0xC0000006:
+        case 0xC000001D:
+        case 0xC000008C:
+        // The float faults fire only if the FP control word is unmasked; the engine keeps them masked.
+        case 0xC000008D:
+        case 0xC000008E:
+        case 0xC000008F:
+        case 0xC0000090:
+        case 0xC0000091:
+        case 0xC0000092:
+        case 0xC0000093:
+        case 0xC0000094:
+        case 0xC0000095:
+        case 0xC0000096:
             return EXCEPTION_EXECUTE_HANDLER;
         }
-        // Everything else keeps its normal path: breakpoints/single-step stay with the debugger, C++
-        // exceptions (0xE06D7363) stay fatal as they are today, and stack overflow stays fatal because the
-        // guard page is spent -- continuing after it would fault unrecoverably anyway.
+        // Breakpoints, C++ exceptions and stack overflow stay fatal.
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
-    // OnSpawn and OnDestroy share one shape, so one invoker serves both.
     unsigned long sehInvoke(ScriptOnSpawnFn fn, Entity* entity, void* data)
     {
         __try { fn(&Globals::scriptContext, toAbi(entity), data); }
@@ -92,8 +81,7 @@ namespace
         return 0;
     }
 #else
-    // Containment off: raw calls, same signatures so the wrappers below don't change. Never returns nonzero,
-    // so reportScriptFault and the `faulted` gate are dead paths (the flag then simply never sets).
+    // Containment off: raw calls with the same signatures.
     unsigned long sehInvoke(ScriptOnSpawnFn fn, Entity* entity, void* data)                    { fn(&Globals::scriptContext, toAbi(entity), data); return 0; }
     unsigned long sehInvoke(ScriptUpdateFn fn, Entity* entity, float deltaSeconds, void* data) { fn(&Globals::scriptContext, toAbi(entity), deltaSeconds, data); return 0; }
     unsigned long sehInvoke(ScriptOnEventFn fn, Entity* entity, int eventIdx, void* data)      { fn(&Globals::scriptContext, toAbi(entity), eventIdx, data); return 0; }
@@ -114,8 +102,7 @@ namespace
     }
 }
 
-// Every entry point runs under a ThreadLocalScope: a script tick NEVER parks (the per-thread query
-// ring and RNG in ScriptContext depend on it) - a thunk that waits asserts here in debug.
+// Every entry point runs under a ThreadLocalScope: a script tick never parks (the per-thread query ring and RNG depend on it).
 
 bool invokeScriptOnSpawn(const ScriptModule* module, Entity& entity, void* scriptData)
 {
@@ -170,7 +157,7 @@ bool invokeScriptOnPhysicsEvent(const ScriptModule* module, Entity& entity, Enti
 void ScriptComponent::spawn(Entity& entity, const SpawnInfo& info, const Transform& base)
 {
 	enabled = info.enabled;
-	initialValues = info.initialValues; // kept for re-application after any later reallocation
+	initialValues = info.initialValues;
 
 	if (info.scriptPath.empty())
 		return;
@@ -179,8 +166,7 @@ void ScriptComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfo
         if (!loaded)
             return;
 
-        // Logged once here; the refusal itself is requirementsMet(), re-checked at every entry point. Latching
-        // it would outlive the edit that fixes it -- a hot-reload never re-runs spawn.
+        // Logged once here; requirementsMet() re-checks at every entry point.
         if (const uint32 missing = loaded->requiredComponents & ~uint32(entity.getTypeBits()))
         {
             oc::string names;
@@ -199,21 +185,16 @@ void ScriptComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfo
     if (scriptModule->onEvent)
         Globals::scriptEvents.registerListener(scriptModule, &entity, scriptData.get());
 
-	// OnSpawn runs even for a frozen entity: it is the script's constructor, not a tick. Unmet //@@require
-	// suppresses it -- a constructor is exactly where a script reaches for its components -- and update()
-	// then runs it late, the first frame the entity does qualify.
+	// OnSpawn runs even when frozen. Unmet //@@require defers it to update().
 	if (requirementsMet(entity))
 	{
-		onSpawnRan = true; // set even without an OnSpawn entry: it marks "this script has begun on this entity"
+		onSpawnRan = true;
 		if (scriptModule->onSpawn)
 			invokeScriptOnSpawn(scriptModule, entity, scriptData.get());
 	}
 }
 
-// The block is REUSED while size and layout both match -- that is what makes a reload free for arrays: the
-// handles survive, so the engine-side contents do. A mismatch releases the old arrays first (once the block
-// goes nothing can reach those handles again) and clears onSpawnRan, so the script reconstructs into the
-// fresh one. Runs at spawn AND live, since a hot-reload mutates the ScriptModule in place, never re-spawning.
+// The block is reused while size and layout match. A mismatch releases the old arrays and clears onSpawnRan.
 bool ScriptComponent::syncScriptData(Entity& entity)
 {
     if (!scriptModule || (scriptModule->dataSize == scriptDataSize && scriptModule->dataLayoutId == scriptDataLayoutId))
@@ -225,9 +206,7 @@ bool ScriptComponent::syncScriptData(Entity& entity)
     scriptData = scriptDataSize ? oc::make_unique<uint8[]>(scriptDataSize) : nullptr;
     onSpawnRan = false;
 
-    // Required-component pointers (//@@require) occupy the FRONT of ScriptData, one 8-byte slot per set bit in
-    // ascending EComponentID order, so "scriptData-><name>" reads an already-resolved pointer. EVERY id the
-    // mask can carry needs a branch: a missing one shifts every later component into the wrong slot.
+    // Required-component pointers occupy the front of ScriptData, in ascending EComponentID order. Every id needs a branch.
     if (scriptData && scriptModule->requiredComponents)
     {
         void** slot = reinterpret_cast<void**>(scriptData.get());
@@ -245,26 +224,18 @@ bool ScriptComponent::syncScriptData(Entity& entity)
         if (scriptModule->requiredComponents & (1u << EComponentID_GameProjectile)) *slot++ = getComponent<GameProjectileComponent>(&entity);
     }
 
-    // The block was just zeroed, so the authored values have to go back in -- otherwise a hot-reload that
-    // touched //@@data would silently reset every one of them. AFTER the require slots, which occupy the front
-    // of the block and are never fields.
     applyInitialValues();
     return true;
 }
 
-// Text -> bytes, by each field's own type. Deliberately tolerant: a name that no longer exists in the script, or
-// text that doesn't parse, is skipped rather than guessed at -- an authored value for a since-renamed field
-// should quietly stop applying, never land on whatever field now occupies that offset.
 void ScriptComponent::applyInitialValues()
 {
     if (initialValues.empty() || scriptData == nullptr || scriptModule == nullptr
         || scriptModule->dataFields == nullptr || scriptModule->numDataFields <= 0)
         return;
-    // ScriptModule carries the table as void* (it doesn't depend on the script ABI) -- typed once, here.
     const OcScriptField* fields = static_cast<const OcScriptField*>(scriptModule->dataFields);
 
-    // Comma-separated floats for the vector/quat kinds, so an authored value reads the way every other vector
-    // in the .pre format does ("1, 2, 3"). A short or unparseable list leaves the field alone.
+    // Comma-separated floats; a short or unparseable list leaves the field alone.
     const auto parseFloats = [](const oc::string& text, float* out, int count)
     {
         int parsed = 0;
@@ -298,8 +269,7 @@ void ScriptComponent::applyInitialValues()
         case OC_FIELD_INT:   *reinterpret_cast<int*>(slot) = std::atoi(authored.value.c_str()); break;
         case OC_FIELD_FLOAT: *reinterpret_cast<float*>(slot) = std::strtof(authored.value.c_str(), nullptr); break;
         case OC_FIELD_BOOL:  *reinterpret_cast<bool*>(slot) = (authored.value == "true" || authored.value == "1"); break;
-        // The block holds a const char* into ENGINE-interned storage, never into this component's own string --
-        // the block outlives any particular InitialFieldValue (and a reload replaces the whole vector).
+        // Engine-interned storage: the block outlives any InitialFieldValue.
         case OC_FIELD_STRING:
             *reinterpret_cast<const char**>(slot) = Globals::scriptContext.internString(authored.value.c_str());
             break;
@@ -312,8 +282,7 @@ void ScriptComponent::applyInitialValues()
     }
 }
 
-// The live-path wrapper: the event manager holds the ScriptData pointer it was registered with, so a
-// reallocation has to re-register or every fired event writes into freed memory.
+// The event manager holds the ScriptData pointer; a reallocation must re-register or events write into freed memory.
 void ScriptComponent::syncScriptDataLive(Entity& entity)
 {
     if (syncScriptData(entity) && scriptModule->onEvent)
@@ -325,9 +294,6 @@ void ScriptComponent::syncScriptDataLive(Entity& entity)
 
 bool ScriptComponent::requirementsMet(const Entity& entity) const
 {
-    // Also the fault gate: a module that hardware-faulted (see the SEH invokers above) stops qualifying at
-    // every entry point at once -- OnDestroy included, since its data may be half-written -- until a
-    // successful recompile clears the flag.
     return scriptModule == nullptr
         || (!scriptModule->faulted && (scriptModule->requiredComponents & ~uint32(entity.getTypeBits())) == 0);
 }
@@ -339,16 +305,13 @@ void ScriptComponent::update(Entity& entity, float deltaSeconds)
     syncScriptDataLive(entity); // the module may have been recompiled under us since spawn
     if (!requirementsMet(entity))
         return;
-    //ProfileScope profileScope("ScriptComponent::update", EProfileCategory::Entity);
 
-    // Late construction: an entity that didn't satisfy the //@@require set at spawn -- or whose script has
-    // since dropped the requirement it was missing -- runs OnSpawn the first frame it qualifies. Without this
-    // a script fixed mid-session stays half-initialized on everything already spawned until it is respawned.
+    // Late construction: OnSpawn runs the first frame the entity qualifies.
     if (!onSpawnRan)
     {
         onSpawnRan = true;
         if (scriptModule->onSpawn && !invokeScriptOnSpawn(scriptModule, entity, scriptData.get()))
-            return; // faulted in its constructor -- don't run the first Update on half-built state
+            return; // faulted in its constructor: no Update on half-built state
     }
 
     if (!scriptModule->update || entity.isFrozen())
@@ -399,9 +362,7 @@ void ScriptComponent::destroy(Entity& entity, const SpawnInfo& info)
     if (!scriptModule)
         return;
 
-    // Paired with OnSpawn HAVING RUN, or a script edited mid-life tears down what it never built. The
-    // requirement is checked on top: a skipped teardown beats reaching for a component it was refused
-    // (the script's arrays are released below either way).
+    // Paired with OnSpawn having run; skipped while a requirement is unmet.
     if (scriptModule->onDestroy && onSpawnRan && requirementsMet(entity))
         invokeScriptOnDestroy(scriptModule, entity, scriptData.get());
 
@@ -415,8 +376,7 @@ void ScriptComponent::detachListener(Entity& entity)
         Globals::scriptEvents.unregisterListener(scriptModule, &entity, /*waitForDispatches*/ true);
 }
 
-// Arrays are released here rather than in destroy(): destroy() is the SCRIPT's teardown hook (it runs
-// OnDestroy, which may still read them) and isn't reached on every path that frees a component.
+// Not in destroy(): OnDestroy may still read the arrays, and destroy() is not reached on every path.
 ScriptComponent::~ScriptComponent()
 {
     releaseScriptArrays(*this);
@@ -432,8 +392,7 @@ void writeScriptSpawnInfo(const ScriptComponent::SpawnInfo& info, AssetNode& out
     if (!info.scriptPath.empty())
         out.set("Path", info.scriptPath);
     out.set("Enabled", info.enabled);
-    // The AUTHORED initial values only (the Entity Editor's). A live edit from the Properties panel writes the running block and never reaches SpawnInfo, so
-    // it deliberately isn't saved here.
+    // Authored values only.
     if (!info.initialValues.empty())
     {
         AssetNode& dataNode = out.addChild("Data");

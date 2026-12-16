@@ -4,11 +4,8 @@ import Core;
 import Core.glm;
 import Core.Log;
 
-// A lightweight, global registry of "tweakable" variables. The Settings library registers every tweak once
-// (Settings::registerAll, the variables are members of Globals::settings) together with how it should be presented;
-// the UI's TweakPanel iterates the registry and renders the appropriate widget. Pointers are non-owning: the
-// registered variable must outlive the registration. A system that must REACT to a change attaches a listener to the
-// variable (Tweak::onChange(variable, owner, fn)) - the registration itself knows nothing of the systems.
+// Global registry of tweakable variables. Settings registers them; the UI's TweakPanel renders them. Pointers are
+// non-owning. Reactions to a change are listeners (Tweak::onChange), not part of the registration.
 
 export enum class ETweakType : uint8
 {
@@ -23,13 +20,8 @@ export enum class ETweakType : uint8
 	Enum,    // int index into enumNames
 };
 
-// Optional behavior flags. Saved: the value persists to Assets/Local/tweaks.cfg - loaded at
-// startup (TweakRegistry::loadSaved from main), written back debounced whenever a change is
-// detected. Synced: in a network session the SERVER's value broadcasts to clients on change and
-// at join (NetworkManager watches syncGeneration()). Identity is "Category/Name" - renaming a
-// flagged tweak orphans its saved value (harmless: unknown keys are kept but never applied).
-// Runtime: a LOCK never covers it (see TweakLock) - a value its owner keeps live in a locked section (the sun
-// direction, the wind). It does not count as an explicit flag, so a ScopedFlags block default still applies.
+// Flags. Saved: persisted to Assets/Local/tweaks.cfg. Synced: the server's value broadcasts to clients.
+// Runtime: never covered by a lock. Identity is "Category/Name"; renaming a flagged tweak orphans its value.
 export enum class ETweakFlags : uint8
 {
 	None    = 0,
@@ -40,16 +32,9 @@ export enum class ETweakFlags : uint8
 export constexpr ETweakFlags operator|(ETweakFlags a, ETweakFlags b) { return ETweakFlags(uint8(a) | uint8(b)); }
 export constexpr bool anyFlag(ETweakFlags a, ETweakFlags b) { return (uint8(a) & uint8(b)) != 0; }
 
-// A LOCK covers whole tweak SECTIONS: its owner (the renderer bakes locked values into the shaders as constants)
-// names the categories it covers. A row belongs to the NEAREST lock category above it, so "Sky/Clouds" (its own
-// lock) is not covered by "Sky"'s; ETweakFlags::Runtime rows are never covered. EVERY covered row has its OWN
-// locked state (the TweakPanel's lock button on the row, drawn read-only while locked); the section's toggle on
-// its fold sets all of its rows. A row registered later takes the section's last state. Nothing is saved: every run
-// starts at the owner's default; `--tweak "@lock/<name>=0|1"` overrides a section, `"@lock/<Category/Name>=0|1"` a row.
-//
-// An owner asks whether a VALUE is locked by its source variables' ADDRESSES (sourceState: the row that holds each),
-// and hears about every change through a change listener (addChangeListener): a lock click fires the lock's onChange,
-// a row's value change fires notifyChanged.
+// A LOCK covers whole tweak SECTIONS (the owner bakes locked values into shaders). A row belongs to the NEAREST lock
+// category above it. Each covered row has its own locked state. Lock state is not saved.
+// Owners ask sourceState(address) and hear changes through addChangeListener.
 export struct TweakLock
 {
 	oc::string name;

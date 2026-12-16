@@ -5,20 +5,11 @@ import Core.glm;
 import Core.Log;
 import :Sound;
 
-// THE SYNTHESIZED SOUNDS: the game has its full set of sounds with no sound file. Each sound is a few LAYERS mixed on a
-// canvas, from these building blocks:
-//   thump    a burst of low noise into a damped low resonance: the weight of a hit, a shot, an explosion
-//   noise    white / pink / brown noise through a filter that glides: slaps, air, rumble, crackle
-//   modal    a struck body: noise that dies away, through a bank of resonances (wood, stone, metal, a tube)
-//   vocal    irregular breathy pulses through three formants that move: a creature's grunt and growl
-//   reverb   a room for the whole canvas (comb + allpass network), so nothing sounds as if it came from a wire
-// THE RULE: NOISE IS THE SOURCE, A FILTER GIVES IT ITS PITCH. A pure sine, a sine whose pitch slides, and a regular
-// tremolo are what makes a synthesized sound read as an old game console, so no layer is one: a thump has no pitch
-// slide, a struck body is never a sum of sines, a voice's pulses are never regular. The only tones are the birds, the
-// crickets and the owl (whistle: a real whistle is a tone; it carries breath and its pitch is not steady).
-// A LOOP mixes its events with a wrap (an event that runs over the end continues at the start) and runs every
-// filter and the reverb twice around, keeping the second round: the loop has no seam.
-// Run once, at GameSound's first update. Everything is 48 kHz (the engine's rate: no resampling at pitch 1).
+// THE SYNTHESIZED SOUNDS: every game sound is made here, with no sound file. Each is a few layers mixed on a canvas,
+// then a room and finish. The building blocks and each sound's design: Docs/Context/Game/SoundSynth.md.
+// No layer is a pure sine or a regular tremolo: noise is the source, a filter gives it its pitch (SoundSynth.md).
+// A LOOP mixes its events with a wrap and runs every filter and the reverb twice around, keeping the second round.
+// Run once, at GameSound's first update. Everything is 48 kHz.
 
 namespace
 {
@@ -91,9 +82,7 @@ namespace
                 b2 = 0.57000f * b2 + w * 1.0526913f;
                 return (b0 + b1 + b2 + w * 0.1848f) * 0.25f;
             }
-            // BROWN NOISE WITH NO SUB-BASS: the slope starts at 40 Hz (the leak), and what is under 30 Hz is taken out
-            // again (drift follows it). A plain integrator (a leak at 15 Hz) put a third to a half of a sound's energy
-            // UNDER 40 Hz - nothing to hear, but the speaker moves with it and the whole sound wobbles.
+            // Brown noise with no sub-bass: `drift` removes what is under ~30 Hz (SoundSynth.md, the 35 Hz rule).
             brown = brown * 0.99476f + w * 0.02f;
             drift += (brown - drift) * 0.0039f;
             return (brown - drift) * 9.0f;
@@ -105,9 +94,8 @@ namespace
 
     // ---- Layers ----
 
-    // THE WEIGHT of a blow: a short burst of low noise into a damped resonance between hz0 and hz1 (it rings for a
-    // cycle or two: a thud, never a note), with duller noise around it that dies over `decay`. Peak 1.
-    // strike = how long the burst is; drive saturates it.
+    // The weight of a blow: a low noise burst into a damped resonance (a thud, never a note). Peak 1.
+    // strike = burst length; drive = saturation.
     Buf thump(float dur, float hz0, float hz1, float strike, float decay, float drive)
     {
         Buf out(framesOf(dur));
@@ -155,10 +143,8 @@ namespace
 
     struct Mode { float hz, gain, decay; };
 
-    // A STRUCK BODY: noise that dies away (the strike and what it leaves in the body), through one resonance per mode.
-    // The noise keeps driving every resonance while it rings, so a mode is a narrow band of noise whose level and
-    // phase wander - what a real board or stone does - and never a sine. maxQ bounds how narrow (how near a tone).
-    // scale moves all pitches, ring all decays. Peak 1.
+    // A struck body: noise through one resonance per mode, so a mode is a narrow noise band, never a sine.
+    // maxQ bounds how narrow. scale moves pitches, ring scales decays. Peak 1.
     Buf modal(oc::span<const Mode> modes, float dur, float scale = 1.0f, float ring = 1.0f, float maxQ = 22.0f)
     {
         Buf out(framesOf(dur), 0.0f);
@@ -209,9 +195,7 @@ namespace
         return out;
     }
 
-    // A whistled note from hz0 to hz1 under a smooth envelope (a bird, a cricket's pulse, an owl). A real whistle is a
-    // tone, but not a clean one: the pitch is never steady, and breath - a narrow band of noise at the same pitch -
-    // goes with it.
+    // A whistled note from hz0 to hz1: an unsteady pitch with a breath band at the same pitch.
     Buf whistle(float dur, float hz0, float hz1, float vibHz = 0.0f, float vibDepth = 0.0f, float harmonic = 0.15f)
     {
         Buf out(framesOf(dur));
@@ -234,15 +218,12 @@ namespace
         return out;
     }
 
-    // THE VOICE of a creature. The keys give, at their times: the pitch, the three formants (the shape of the mouth),
-    // the loudness, the breath (noise in the source) and the roughness (every second pulse weaker: a growl).
+    // A creature's voice. Keys at their times: pitch, three formants, loudness, breath, roughness (a growl).
     struct VocalKey { float t, pitch, f1, f2, f3, amp, breath, rough; };
 
     Buf vocal(Rng& rng, oc::span<const VocalKey> keys, float pitchScale = 1.0f, float timeScale = 1.0f, float drive = 2.2f)
     {
-        // THE SOURCE is a throat, not an oscillator: soft pulses (the folds open for 40 % of a period: little above the
-        // first formants, so no buzz) whose length and strength change from one to the next by `rough`, and breath -
-        // noise that is always there and gets louder with every pulse. The formants are wide (a mouth, not a bell).
+        // The source is a throat, not an oscillator (SoundSynth.md, vocal).
         Buf out(framesOf(keys.back().t * timeScale));
         Svf f1, f2, f3, body;
         Noise breathNoise;
@@ -259,20 +240,17 @@ namespace
             const float u = glm::clamp((t - a.t) / glm::max(b.t - a.t, 1e-4f), 0.0f, 1.0f);
             const float rough = glm::mix(a.rough, b.rough, u);
             const float breath = glm::mix(a.breath, b.breath, u);
-            drift += (rng.bi() * 0.06f - drift) * 0.0015f; // the pitch is never steady
+            drift += (rng.bi() * 0.06f - drift) * 0.0015f;
             phase += glm::mix(a.pitch, b.pitch, u) * pitchScale * (1.0f + drift) * periodScale / c_sr;
             if (phase >= 1.0f)
             {
                 phase -= 1.0f;
-                periodScale = 1.0f + rng.bi() * rough * 0.18f; // the next pulse: longer or shorter, weaker or stronger
+                periodScale = 1.0f + rng.bi() * rough * 0.18f;
                 strength = 1.0f - rng.uni() * rough * 0.55f;
             }
             const float open = phase < 0.4f ? std::sin(0.5f * c_tau * phase / 0.4f) : 0.0f;
             const float pulse = open * open * strength;
-            // MOSTLY BREATH, a little pulse. The pulses come 60 - 130 times a second, and a level that is chopped at that
-            // rate is what the ear hears as ROUGH, as a jitter (seen in the waveform of the first version: a row of
-            // separate spikes). So the breath is always there at more than half its level, and the pulses only lean on it.
-            // (The noise is about a third of the pulse's size at the same factor: hence the 3.)
+            // Breath is always there and the pulses only lean on it: a pulse-rate chop is heard as roughness (SoundSynth.md).
             const float source = pulse * 0.06f + breathNoise.next(rng, Pink) * 3.0f * (0.75f + breath * 0.5f + pulse * 0.25f);
             if ((i & 7) == 0)
             {
@@ -320,7 +298,7 @@ namespace
             v = std::tanh(v * drive) * norm;
     }
 
-    [[maybe_unused]] void tremolo(Buf& b, float hz, float depth, bool square) // no sound uses it now
+    [[maybe_unused]] void tremolo(Buf& b, float hz, float depth, bool square)
     {
         for (size_t i = 0; i < b.size(); ++i)
         {
@@ -329,11 +307,7 @@ namespace
         }
     }
 
-    // An uneven level: random values `hz` times a second, with straight lines between them. Where a regular tremolo
-    // would sound like a machine (a saw, a gurgle).
-    // KEEP hz UNDER 20. A level that changes 30 - 150 times a second is not heard as a change of level: it is heard as
-    // ROUGHNESS, a jitter in the sound itself. The same holds for pulses, bursts and clicks: a few a second are events,
-    // hundreds a second are a texture, and the range between is a rattle. Every sound here stays out of it.
+    // Uneven level: random values `hz` times a second, straight lines between. KEEP hz UNDER 20 (SoundSynth.md, the chop rule).
     void flutter(Buf& b, Rng& rng, float hz, float depth)
     {
         const float step = hz / c_sr;
@@ -358,7 +332,7 @@ namespace
             top = glm::max(top, glm::abs(v));
         return top;
     }
-    void level(Buf& b) // to a peak of 1: a layer's gain in the mix then means the same for every layer
+    void level(Buf& b) // to a peak of 1
     {
         const float scale = 1.0f / peakOf(b);
         for (float& v : b)
@@ -367,10 +341,9 @@ namespace
 
     // ---- The creature sounds ----
 
-    // VARIETY: no two variants of a sound are the same sound at another pitch. Each one rolls its own layers from its
-    // own random stream, and `kind` picks the character, so a set of variants covers every character.
+    // Each variant rolls its own layers from its own random stream; `kind` picks the character.
 
-    // The pitches and the mouth of a voice, moved a little: every throat is its own.
+    // Moves a voice's pitch and formants a little: every throat is its own.
     template <size_t N>
     void varyVoice(Rng& rng, VocalKey (&keys)[N], float pitchAmount, float formantAmount)
     {
@@ -410,8 +383,7 @@ namespace
         return out;
     }
 
-    // A DEATH GRUNT: the last breath goes out (0.2 - 0.4 s) and the body goes down. Not a scream either.
-    // kind: 0 a grunt that falls, 1 a short one, 2 a long breath out, 3 a gurgle.
+    // A death grunt (SoundSynth.md). kind: 0 a grunt that falls, 1 a short one, 2 a long breath out, 3 a gurgle.
     Buf makeDeathCry(Rng& rng, float pitch, int kind = 0)
     {
         kind &= 3;
@@ -430,12 +402,11 @@ namespace
         if (kind == 3)
             flutter(out, rng, rng.range(7.0f, 11.0f), 0.6f);
         level(out);
-        // The body goes down: as much of the sound as the voice is.
         put(out, thump(0.2f, rng.range(75.0f, 105.0f), 45.0f, 0.03f, 0.06f, 2.0f), 0.2f * time, 0.8f);
         Buf cloth = noise(rng, 0.1f, Pink, Low, rng.range(900.0f, 1500.0f), 400.0f, 0.8f, 0.002f, 0.03f);
         level(cloth);
         put(out, cloth, 0.2f * time, 0.4f);
-        if (kind != 1) // the shadow comes apart: a short, soft hiss
+        if (kind != 1)
         {
             Buf hiss = noise(rng, 0.25f, Pink, High, rng.range(2500.0f, 3500.0f), rng.range(5000.0f, 6500.0f), 0.7f, 0.05f, 0.09f);
             level(hiss);
@@ -498,9 +469,8 @@ namespace
         }
     }
 
-    // What a space answers to one clap: after a short gap a few single reflections (the near walls, the ground), then
-    // the tail - noise, so dense that no single echo is in it, that dies away over the room's time, and whose highs die
-    // first (air and soft things take them). Its energy is 1, so `wet` means the same for every room.
+    // A room's answer to one clap: a few early reflections, then dense noise whose highs die first.
+    // Energy 1, so `wet` means the same for every room.
     Buf makeImpulse(float room, float damp, uint32 seed)
     {
         room = glm::clamp(room, 0.0f, 1.0f);
@@ -519,8 +489,6 @@ namespace
         for (uint32 i = tail; i < (uint32)impulse.size(); ++i)
         {
             const float t = (float)(i - tail) / c_sr;
-            // The low pass closes over the room's time; the noise under it keeps its level (the division), so only the
-            // highs go early.
             const float cutoff = glm::max(16000.0f * std::exp(-t / (time * glm::max(1.1f - damp, 0.05f))), 400.0f);
             const float a = 1.0f - std::exp(-c_tau * cutoff / c_sr);
             low += (rng.bi() - low) * a;
@@ -543,8 +511,7 @@ namespace
         uint32 frames = 0;
         uint32 channels = 1;
         bool loop = false;
-        // x every reverb's `wet`. A one-shot with a place in the world gets its ROOM at run time, from the engine's
-        // shared reverb, by its distance (GameSound::applyDistance): here it keeps only a little, for its body.
+        // Scales every reverb's `wet`. A placed one-shot gets its room at run time (GameSound::applyDistance).
         float wetScale = 1.0f;
 
         void addAt(uint32 frame, uint32 channel, float value)
@@ -572,13 +539,8 @@ namespace
             }
         }
 
-        // THE ROOM, by CONVOLUTION: the sound is convolved with an impulse response (makeImpulse: what a real space
-        // answers to one clap - a few early reflections, then dense noise that dies away, its highs first).
-        // room 0..1 = its size (the tail: 0.15 .. 2.7 s), damp = how fast the highs die, wet = how much of it.
-        // (Tried and dropped: eight comb filters and four allpasses - the classic digital reverb of the 1980s. It
-        // rings at its combs' own pitches: horizontal lines in the spectrogram, a metallic colour on every sound, and
-        // the one thing that most made the whole set sound like an old game.)
-        // A loop's tail runs over the end into the start: no seam.
+        // The room, by convolution with makeImpulse. room 0..1 = size, damp = how fast the highs die, wet = the mix.
+        // A loop's tail runs over the end into the start.
         void reverb(float room, float damp, float wet)
         {
             for (uint32 channel = 0; channel < channels; ++channel)
@@ -628,14 +590,10 @@ namespace
             }
         }
 
-        // The last step of every sound: no offset, no value that is not a number, soft edges on a one-shot, peak at 0.9.
+        // Last step of every sound: no offset, no NaN, soft edges on a one-shot, peak 0.9.
         void finish()
         {
-            // NOTHING UNDER 35 Hz leaves this file: a steep high pass (24 dB per octave) on every sound. No ear hears
-            // that band, but it takes the headroom (the peak that is set to 0.9 below is then mostly rumble, and the
-            // sound one hears is quiet under it), it moves the speaker, and every stage after it that is not exactly
-            // linear turns it into a random wobble of what one does hear. (Measured before this: 30 - 50 % of the
-            // energy of the wind, the fire, the hum and the thunder was under 40 Hz.)
+            // The 35 Hz high pass must stay: sub-bass takes the headroom and makes later nonlinear stages wobble (SoundSynth.md).
             bool finite = true;
             for (uint32 channel = 0; channel < channels; ++channel)
             {
@@ -678,11 +636,6 @@ namespace
     };
 
     // ---- A CROWD IS A TEXTURE, NOT A SUM OF EVENTS ----
-    // Many voices at once are not heard as voices: the ear hears ONE sound with a colour (where the mouths are) and
-    // a grain (how the syllables come). So a crowd is made as that one sound - a few STREAMS that never stop, each a
-    // breath that pulses, through a mouth that moves, in bursts like syllables - and never as recorded events mixed
-    // on top of each other (tried: 60 growls or 130 hits and cries in a loop. Each event keeps its own start and
-    // shape, so the sum is a clutter of starts, or - when they are dense enough to hide the starts - a steady drone).
 
     // A value that walks between random targets, `hz` new ones a second: the unsteady hand on every knob below.
     struct Wander
@@ -701,8 +654,7 @@ namespace
         }
     };
 
-    // One stream of a crowd's voice: breath that pulses at a low, unsteady rate (rough, with no tone), through two
-    // wide formants that wander (the mouths open and shut), let through in bursts (the syllables).
+    // One stream of a crowd's voice: pulsing breath through two wandering formants, in syllable bursts.
     struct Murmur
     {
         float pitch = 70.0f;            // pulses a second
@@ -730,15 +682,14 @@ namespace
                 period = 1.0f + rng.bi() * 0.25f;
             }
             const float open = phase < 0.5f ? std::sin(c_tau * phase) : 0.0f;
-            const float source = breath.next(rng, Pink) * (0.8f + 0.2f * open * open); // a lean of the pulse, no chop (see vocal)
+            const float source = breath.next(rng, Pink) * (0.8f + 0.2f * open * open); // the pulse leans on the breath
             f1.step(source);
             f2.step(source);
             return (f1.bp + f2.bp * 0.7f) * b * b * b * 3.0f;
         }
     };
 
-    // Sparse random impulses, `rate` a second, most of them small: what a filter turns into a patter (feet) or a
-    // clatter (blows) with no single event to pick out.
+    // Sparse random impulses, `rate` a second, mostly small.
     float dust(Rng& rng, float rate)
     {
         if (rng.uni() >= rate / c_sr)
@@ -785,9 +736,8 @@ namespace
     };
 }
 
-// The synthesis is slow (seconds) and its output is the same on every run, so GameSound keeps it in a file
-// (Sound.cpp, load). The file must not outlive the code that made it: this stamp is the time THIS source file was last
-// changed, so any edit here makes the next run synthesize again. No number to bump by hand.
+// GameSound keeps the synthesis in a file (SoundSynth.md, The sound cache). This stamp is the time this source file was
+// last changed: any edit here invalidates the file. Keep all of the synthesis in this file.
 uint32 synthGameSoundStamp()
 {
     uint32 hash = 2166136261u;
@@ -821,13 +771,11 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::UnitReveal:
     {
-        // THE SIZZLE of a shadow that the light makes solid (it goes with the reveal smoke): a thin, high hiss that
-        // spits unevenly and is gone in half a second, a duller breath of steam under it, a few tiny spits. No weight,
-        // no voice: it must not read as a hit.
+        // Subtle on purpose: no weight, no voice, so it never reads as a hit (SoundSynth.md).
         const float length = rng.range(0.45f, 0.85f);
         Canvas c = begin(length + 0.1f, false, false);
         Buf hiss = noise(rng, length, White, High, rng.range(4500.0f, 6500.0f), rng.range(6500.0f, 9000.0f), 0.7f, rng.range(0.01f, 0.03f), length * rng.range(0.28f, 0.4f));
-        flutter(hiss, rng, rng.range(9.0f, 16.0f), 0.5f); // it wavers (slowly: a fast chop is a jitter, see flutter)
+        flutter(hiss, rng, rng.range(9.0f, 16.0f), 0.5f);
         level(hiss);
         c.mix(hiss, 0.0f, 1.0f);
         Buf steam = noise(rng, length, Pink, Band, rng.range(2200.0f, 3200.0f), rng.range(4000.0f, 5500.0f), 0.9f, 0.04f, length * 0.3f);
@@ -853,12 +801,11 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::ShotFired:
     {
-        // A spit: a wet pop, the mouth's resonance falling, air after it.
         Canvas c = begin(0.45f, false, false);
         c.mix(thump(0.06f, rng.range(420.0f, 640.0f), 160.0f, 0.008f, 0.018f, 1.5f), 0.0f, 0.8f);
         c.mix(noise(rng, 0.16f, White, Band, rng.range(2200.0f, 3400.0f), rng.range(500.0f, 900.0f), rng.range(1.8f, 3.5f), 0.001f, 0.04f), 0.0f, 2.0f);
         c.mix(noise(rng, 0.2f, Pink, High, 3500.0f, 5000.0f, 0.7f, 0.01f, 0.06f), 0.0f, 0.6f);
-        if (variant & 1) // a second, smaller spit right behind the first
+        if (variant & 1)
             c.mix(noise(rng, 0.1f, White, Band, rng.range(2600.0f, 3800.0f), 900.0f, 3.0f, 0.001f, 0.025f), rng.range(0.04f, 0.07f), 1.0f);
         c.reverb(0.15f, 0.5f, 0.08f);
         c.finish();
@@ -866,7 +813,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LobFired:
     {
-        // A mortar: the charge, the puff, the tube that rings.
         Canvas c = begin(0.8f, false, false);
         c.mix(thump(0.45f, rng.range(120.0f, 165.0f), rng.range(38.0f, 48.0f), 0.035f, rng.range(0.11f, 0.17f), 3.0f), 0.0f, 1.0f);
         c.mix(noise(rng, 0.3f, Brown, Low, rng.range(700.0f, 1100.0f), 250.0f, 0.8f, 0.002f, 0.08f), 0.0f, 0.8f);
@@ -877,7 +823,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::ShotImpact:
     {
-        // A splat: the hit, a few wet drops, the sizzle.
         Canvas c = begin(0.5f, false, false);
         c.mix(noise(rng, 0.1f, White, Low, rng.range(2500.0f, 4000.0f), 400.0f, rng.range(2.0f, 4.0f), 0.001f, 0.03f), 0.0f, 1.0f);
         c.mix(thump(0.08f, rng.range(190.0f, 290.0f), 90.0f, 0.01f, 0.025f, 1.5f), 0.0f, 0.6f);
@@ -893,7 +838,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::SplashImpact:
     {
-        // An explosion: the crack, the body, the weight under it, what falls back down.
         Canvas c = begin(2.0f, false, false);
         c.mix(noise(rng, 0.02f, White, High, 2500.0f, 2500.0f, 0.7f, 0.0002f, 0.006f), 0.0f, 0.8f);
         Buf body = noise(rng, 1.2f, Brown, Low, rng.range(2800.0f, 4200.0f), rng.range(110.0f, 170.0f), 0.8f, 0.002f, rng.range(0.26f, 0.38f));
@@ -912,12 +856,8 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::TurretFire:
     {
-        // The light tower's strike, as a BEAM that sweeps past: a SWOOSH. Air (a wide band of noise) whose pitch and
-        // level come up together in a few hundredths of a second and go down again, a brighter band an octave over it,
-        // a narrow band in its middle (the beam's own colour - a breath with a pitch, no tone), a soft low body.
-        // NO ATTACK: nothing starts at full level, so there is no crack, no pop and no thump (tried: a crack, a
-        // tearing noise sweep and a thump - a bolt; it read as harsh, and many towers as a row of pops).
-        // SHORT (under 0.45 s) and in a small room: a tower fires again and again.
+        // The light tower's swoosh (SoundSynth.md). Nothing starts at full level: no crack, no pop (many towers would
+        // sound as a row of pops). Short and in a small room: a tower fires again and again.
         const auto swoosh = [&](float length, float scale)
         {
             Buf out(framesOf(length));
@@ -950,16 +890,15 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         };
         Canvas c = begin(0.45f, false, false);
         c.mix(swoosh(rng.range(0.3f, 0.4f), 1.0f), 0.0f, 1.0f);
-        if (variant & 1) // a second, smaller one inside the first: the beam flickers
+        if (variant & 1)
             c.mix(swoosh(rng.range(0.2f, 0.26f), rng.range(1.15f, 1.35f)), rng.range(0.06f, 0.1f), 0.45f);
-        c.lowpassAll(6500.0f); // no hiss on top
+        c.lowpassAll(6500.0f);
         c.reverb(0.2f, 0.6f, 0.1f);
         c.finish();
         break;
     }
     case EGameSound::StructurePlaced:
     {
-        // A mallet on wood.
         Canvas c = begin(0.5f, false, false);
         if (variant & 1) // a stone set down
             c.mix(rockClack(rng), 0.0f, 0.9f);
@@ -973,8 +912,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::StructureBuilt:
     {
-        // The last piece goes in: two mallet blows, the second higher, the stone that settles, and a soft glow of air
-        // after the second (noise through a few wide resonances: a breath with a colour, not a bell).
         Canvas c = begin(1.2f, false, false);
         const float wood = rng.range(0.9f, 1.1f);
         c.mix(thump(0.15f, 100.0f, 55.0f, 0.02f, 0.05f, 2.0f), 0.0f, 0.6f);
@@ -989,7 +926,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::StructureCollapse:
     {
-        // The beams snap, the walls come down, the stones settle, the dust hangs.
         Canvas c = begin(2.6f, false, false);
         const float snaps[] = { 0.0f, 0.07f, 0.16f };
         for (const float t : snaps)
@@ -1014,9 +950,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::ThunderCrack:
     {
-        // ONE STROKE of a flash that has several: the tear and a short boom, no roll (the flash's Thunder has the
-        // roll; GameMatch::tickLightning plays one of these at the moment each LATER stroke lights up).
-        // Variants 0, 1 are near (bright), 2, 3 from the middle distance (duller, softer).
+        // One later stroke of a flash: the tear and a short boom, no roll (SoundSynth.md, Thunder). Variants 2, 3: duller.
         const bool dull = (variant / 2) % 2 == 1;
         Canvas c = begin(1.8f, false, false);
         Buf stroke;
@@ -1044,27 +978,19 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::Thunder:
     {
-        // THUNDER IS ONE SOUND HEARD MANY TIMES. The lightning channel is kilometres long, and all of it makes the same
-        // short, tearing sound at the same moment; the ear gets the nearest part first and bright, then the parts
-        // farther along and the echoes off the land and the clouds - later, quieter and duller. So: make the STROKE (the
-        // tear), then build the ROLL from copies of it, each later and more low-passed than the last. That is why real
-        // thunder rumbles in surges and is never a steady noise (tried: one low noise with a few swells - a wash).
-        // The variant is the DISTANCE (GameMatch::tickLightning picks it): 0, 1 near - the tear, the boom, a long roll;
-        // 2, 3 middle - a duller clap, then the roll; 4, 5 far - no stroke at all, the roll comes up slowly out of nothing.
+        // Thunder: one stroke, then a roll of copies of it (SoundSynth.md, Thunder). The variant is the distance
+        // (GameMatch::tickLightning picks it).
         const int reach = (variant / 2) % 3;
         const float length = reach == 0 ? 10.0f : reach == 1 ? 11.0f : 12.0f;
         Canvas c = begin(length, false, false);
 
-        // The stroke: many cracks, dense at the start, each a short burst with its own pitch, over a hiss that spits.
-        // `stretch` makes a longer one: the far end of the channel is heard smeared.
+        // The stroke: cracks over a spitting hiss. `stretch` > 1 makes a smeared copy for the roll.
         const auto makeStroke = [&](float stretch)
         {
-            // A SMEARED stroke (stretch > 1: what the roll is made of) is mostly the hiss, moving slowly, with a few long
-            // cracks: twenty-odd copies of a stroke full of short cracks were a rattle - the thunder stuttered.
             const bool smeared = stretch > 1.0f;
             Buf stroke;
             const float tear = rng.range(0.35f, 0.6f) * stretch;
-            // FEW cracks (5 - 8 in half a second): 14 - 24 of them were 30 - 50 a second, and that is a rattle.
+            // Few cracks on purpose: many of them make a rattle.
             for (int i = 0, cracks = smeared ? 2 + rng.pick(2) : 5 + rng.pick(4); i < cracks; ++i)
             {
                 const float t = std::pow(rng.uni(), 1.6f) * tear;
@@ -1083,14 +1009,10 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         };
         const Buf strokes[3] = { makeStroke(1.0f), makeStroke(2.0f), makeStroke(3.5f) };
 
-        // The roll: the stroke again and again. The later a copy, the longer (a smeared one), the duller and the quieter;
-        // a few are loud - the surges.
+        // The roll: copies of the stroke after a gap, steeply low-passed and mostly quiet; a few are surges.
         const float rollTime = length - 4.0f;
         const float brightest = reach == 0 ? 1400.0f : reach == 1 ? 700.0f : 320.0f;
         Buf roll;
-        // (Seen in the spectrogram of the first version: the copies came at once, were nearly as loud and as bright as
-        // the stroke, and the result was 2.5 s of one flat wall of noise with no stroke in it. So: a gap after the
-        // stroke, a steep low pass - twice, 24 dB an octave - and most copies far under the stroke, a few surges.)
         for (int i = 0, echoes = reach == 2 ? 26 : 18; i < echoes; ++i)
         {
             const float u = rng.uni();
@@ -1105,7 +1027,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         }
         level(roll);
 
-        // The air under it: low noise that never holds still, dying over the whole length.
         Buf bed = noise(rng, length - 0.5f, Brown, Low, reach == 0 ? 450.0f : reach == 1 ? 320.0f : 220.0f, 110.0f, 0.7f, reach == 2 ? 1.2f : 0.08f, length * 0.28f);
         Wander grain;
         for (float& sample : bed)
@@ -1134,18 +1055,16 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         c.mix(roll, reach == 2 ? 0.6f : 0.0f, reach == 0 ? 0.55f : reach == 1 ? 0.8f : 1.0f);
         c.mix(bed, 0.0f, reach == 2 ? 0.5f : 0.25f);
         if (reach == 2)
-            c.lowpassAll(450.0f); // the air has taken every high sound on the way
-        // (No saturation of the whole: with this much low sound in it, a soft clip makes the lows chop the highs.)
-        // The end is a long fade: thunder does not stop.
+            c.lowpassAll(450.0f);
+        // No soft clip on the whole: with this much low sound, a clip makes the lows chop the highs.
         for (uint32 i = 0; i < c.frames; ++i)
             out[i] *= 1.0f - glm::smoothstep(length - 3.5f, length, (float)i / c_sr);
-        c.reverb(0.85f, 0.75f, 0.2f); // a wide space that eats the highs: the stroke must not ring on as a hiss
+        c.reverb(0.85f, 0.75f, 0.2f); // a wide room that eats the highs
         c.finish();
         break;
     }
     case EGameSound::Alarm:
     {
-        // A war drum, three blows: the skin (a struck body with low resonances), the weight under it, the stick's slap.
         Canvas c = begin(1.6f, false, false);
         const float blows[] = { 0.0f, 0.22f, 0.5f };
         for (const float t : blows)
@@ -1162,7 +1081,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::PlayerHurt:
     {
-        // A blow to the body, and the breath it knocks out.
         const VocalKey grunt[] = {
             { 0.00f, 125.0f, 600.0f, 1000.0f, 2400.0f, 0.0f, 0.2f, 0.3f },
             { 0.03f, 135.0f, 650.0f, 1050.0f, 2400.0f, 1.0f, 0.3f, 0.3f },
@@ -1178,8 +1096,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopWind:
     {
-        // Air that moves: a wide band whose pitch wanders, a thin whistle in the gusts, a low body. The two sides have
-        // their own noise and their own wander, and share the gusts.
         Canvas c = begin(10.0f, true, true);
         const LoopLfo gust(rng, 1, 2, 4, 7);
         for (uint32 channel = 0; channel < 2; ++channel)
@@ -1205,7 +1121,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
                     thin.step(p);
                     low.step(brown.next(r, Brown));
                     if (pass == 1)
-                        c.addAt(i, channel, band.bp * (0.35f + 0.65f * g) + thin.bp * g * g * g * 0.5f + low.lp * 0.02f); // the low body is a trace: wind is air, not rumble
+                        c.addAt(i, channel, band.bp * (0.35f + 0.65f * g) + thin.bp * g * g * g * 0.5f + low.lp * 0.02f); // a trace
                 }
             }
         }
@@ -1214,11 +1130,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopDay:
     {
-        // A wood by day, far off: LEAVES. Smooth noise through two bands that wander between 2 and 6 kHz, with nothing
-        // above 9 kHz; the air moves it a little (the level never falls under half).
-        // (Tried: high-passed noise, x a gust curve from 0.1 to 1. Seen: most of its energy was ABOVE 5 kHz, up to
-        // 24 kHz, and it came and went by 20 dB every few seconds - a detuned radio that fades in and out, no leaf.
-        // Then: thousands of tiny ticks a second through the bands, for "a rustle with a grain" - heard as grainy.)
+        // Leaves by day, far off (SoundSynth.md, The day loop).
         Canvas c = begin(14.0f, true, true);
         const LoopLfo gust(rng, 1, 3, 4, 6);
         for (uint32 channel = 0; channel < 2; ++channel)
@@ -1238,7 +1150,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
                         low.set(2200.0f + 1400.0f * lowWander.at(u), 1.3f);
                         high.set(4200.0f + 1800.0f * highWander.at(u), 1.6f);
                     }
-                    const float hiss = r.bi(); // smooth noise: thousands of ticks a second were heard as a GRAIN
+                    const float hiss = r.bi();
                     low.step(hiss);
                     high.step(hiss);
                     air.step(pink.next(r, Pink));
@@ -1248,16 +1160,14 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
             }
         }
         c.lowpassAll(9000.0f);
-        // NO bird is in this loop: a song at the same second of every round is heard as the same song again. The
-        // birds are GameSound's perches (singBird), which never sing one song twice.
+        // No bird in this loop: a song would repeat every round. The birds are GameSound's perches (singBird).
         c.reverb(0.5f, 0.4f, 0.2f);
         c.finish();
         break;
     }
     case EGameSound::LoopNight:
     {
-        // The night's background only: a field of crickets far off, on each side its own, that swells and thins, and the
-        // night air under it. The crickets and the owl one can point at are GameSound's perches.
+        // Night background only. The crickets and the owl one can point at are GameSound's perches.
         Canvas c = begin(10.0f, true, true);
         for (uint32 channel = 0; channel < 2; ++channel)
         {
@@ -1285,10 +1195,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopBattle:
     {
-        // A FIGHT, some way off, as ONE TEXTURE (see A CROWD IS A TEXTURE): on each side of the head, the clatter of
-        // blows (sparse impulses through a few resonances that wander - no single blow to pick out), their weight (the
-        // same impulses, low), and one stream of angry voices (fast syllables, the mouths wide). The whole comes and goes
-        // in surges. Far: dull, and not loud - the near, clear events are the one-shots on top of it.
+        // A fight far off, as one texture (SoundSynth.md, The crowd loops). Near events are the one-shots on top.
         Canvas c = begin(12.0f, true, true);
         const uint32 extra = framesOf(1.5f);
         for (uint32 channel = 0; channel < 2; ++channel)
@@ -1309,7 +1216,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
             for (uint32 i = 0; i < (uint32)side.size(); ++i)
             {
                 const float s = 0.35f + 0.65f * surge.next(r, 0.4f);
-                const float d = dust(r, 7.0f); // a blow now and then: 22 a second were a rattle
+                const float d = dust(r, 7.0f); // sparse: 22 a second is a rattle
                 float v = 0.0f;
                 for (int k = 0; k < 3; ++k)
                 {
@@ -1333,9 +1240,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopHorde:
     {
-        // THE HORDE that comes, as ONE TEXTURE (see A CROWD IS A TEXTURE): the patter of very many feet (sparse impulses
-        // through low filters: a soft, uneven rumble, no single step), and three streams of low voices - each with its
-        // own pitch, mouth and tempo, slow syllables - that swell and thin by themselves, so the murmur is never level.
+        // The horde as one texture (SoundSynth.md, The crowd loops).
         Canvas c = begin(14.0f, false, true);
         const uint32 extra = framesOf(1.5f);
         Buf texture(c.frames + extra);
@@ -1357,14 +1262,13 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         ground.set(420.0f, 0.7f);
         for (uint32 i = 0; i < (uint32)texture.size(); ++i)
         {
-            // 600 small impulses a second: so many that the low filters make one soft rumble of them. (60 a second were
-            // single clicks, seen as spikes in the waveform and heard as a crackle.)
+            // 600 a second makes a rumble; 60 a second would be clicks.
             const float d = dust(r, 600.0f) * 0.3f;
             patter.step(d);
             ground.step(d);
             float v = (patter.bp * 1.2f + ground.lp * 0.35f) * (0.5f + 0.5f * swell.next(r, 0.3f));
             for (int k = 0; k < 3; ++k)
-                v += voices[k].step(r) * 2.0f * part[k].next(r, 0.25f); // each stream comes forward and steps back
+                v += voices[k].step(r) * 2.0f * part[k].next(r, 0.25f);
             texture[i] = v;
         }
         const Buf loop = closeLoop(texture, c.frames);
@@ -1377,14 +1281,8 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopHum:
     {
-        // A LANTERN OF LIGHT: a soft, steady GLOW - an open chord (D, A, D, F sharp, A, D: 294 Hz and up, nothing
-        // low), every note three tones a hair apart (they beat slowly against each other: a shimmer, the sound of a
-        // glass or a choir, not of one oscillator), each note coming forward and stepping back by itself, a breath of
-        // air on top, a wide room.
-        // HERE TONES ARE RIGHT, and narrow noise is wrong. Tried: noise through the resonances of a low chord (98 Hz
-        // and up). A narrow band of noise does not hold its level - it wobbles a few times a second, by itself - and
-        // all of it sat at 80 - 320 Hz: a low rumble that wavers, the sound of a bad transformer.
-        // Every tone has a whole number of cycles in the loop (its pitch is rounded to 1/8 Hz): no seam.
+        // The field hum: a chord of tones, not noise (SoundSynth.md, The field hum). Every tone has a whole number of
+        // cycles in the loop: no seam.
         Canvas c = begin(8.0f, false, true);
         const float chord[] = { 293.66f, 440.0f, 587.33f, 739.99f, 880.0f, 1174.66f };
         const float level[] = { 0.8f, 1.0f, 0.7f, 0.4f, 0.35f, 0.15f };
@@ -1423,7 +1321,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopFire:
     {
-        // A hearth: the roar that flickers, the dry crackle, a pop with weight now and then.
         Canvas c = begin(6.0f, false, true);
         const LoopLfo flicker(rng, 3, 7, 11, 17), flutter(rng, 5, 9, 13, 23);
         Svf roar, mid;
@@ -1436,7 +1333,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
             for (uint32 i = 0; i < c.frames; ++i)
             {
                 const float u = (float)i / (float)c.frames;
-                roar.step(brown.next(r, Pink)); // pink, not brown: a fire's roar is air (200 - 800 Hz), not a rumble
+                roar.step(brown.next(r, Pink)); // pink: the roar is air, not rumble
                 mid.step(pink.next(r, Pink));
                 if (pass == 1)
                     out[i] = roar.bp * (0.4f + 0.6f * flicker.at(u)) * 0.8f + mid.bp * flutter.at(u) * 0.8f;
@@ -1460,7 +1357,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::LoopWorks:
     {
-        // A workshop: three strikes of a chisel, a mallet, then a saw - push, pull, push, pull.
         Canvas c = begin(4.0f, false, true);
         const float strikes[] = { 0.0f, 0.45f, 0.9f };
         for (const float t : strikes)
@@ -1474,7 +1370,7 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
             const bool push = (i & 1) == 0;
             Buf stroke = noise(rng, 0.45f, White, Band, push ? 1700.0f : 2300.0f, push ? 2300.0f : 1700.0f, 1.5f, 0.06f, 0.3f);
             level(stroke);
-            flutter(stroke, rng, 12.0f, 0.5f); // the saw catches unevenly
+            flutter(stroke, rng, 12.0f, 0.5f);
             c.mix(stroke, 1.5f + 0.55f * (float)i, push ? 0.4f : 0.28f);
         }
         c.reverb(0.25f, 0.5f, 0.15f);
@@ -1483,29 +1379,25 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::BirdSong:
     {
-        // NOT a song: one NOTE. GameSound::singBird makes every song at run time from these six, each note at its own
-        // time, pitch and level, so no song is ever heard twice. All are near 3.2 kHz: the bird's own pitch (0.7 - 1.35)
-        // times the note's (0.6 - 1.7) puts them from 1.3 to 7 kHz. The canvas is short (the wood's answer is cut):
-        // a trill starts a note every 50 ms, and each one holds a voice for the canvas' length.
+        // One NOTE, not a song: GameSound::singBird builds every song at run time from these (Sound.md, Bird song).
         Buf song;
         float length = 0.3f;
-        // A FAST RUN IS ONE BUFFER (the trill and the chatter: 3, 6 and 5, 7). A cue starts on a frame, so single notes
-        // posted 50 ms apart came 33, 50 or 67 ms apart: a run with an uneven rhythm, heard as a chop. Inside a
-        // buffer every note is where it belongs, to the sample. singBird only posts things 0.13 s or more apart.
+        // A fast run is one buffer (variants 3, 6, 5, 7): a cue starts on a frame, so separate notes 50 ms apart would
+        // come at uneven times.
         switch (variant % 8)
         {
-        case 0: // a flat whistle
+        case 0:
             put(song, whistle(0.12f, 3200.0f, 3150.0f, 30.0f, 0.004f), 0.0f, 1.0f);
             length = 0.4f;
             break;
-        case 1: // a rising chirp
+        case 1:
             put(song, whistle(0.07f, 2700.0f, 3900.0f), 0.0f, 1.0f);
             break;
-        case 2: // a falling chirp
+        case 2:
             put(song, whistle(0.07f, 3800.0f, 2800.0f), 0.0f, 1.0f);
             break;
         case 3:
-        case 6: // a trill: 7 - 12 ticks at one speed, the pitch and the level sliding
+        case 6:
         {
             const float gap = rng.range(0.042f, 0.062f), slide = rng.range(0.985f, 1.015f);
             const int ticks = 7 + rng.pick(6);
@@ -1519,11 +1411,11 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
             length = t + 0.3f;
             break;
         }
-        case 4: // a long soft whistle that sinks a little
+        case 4:
             put(song, whistle(0.24f, 3300.0f, 3000.0f, 6.0f, 0.01f), 0.0f, 1.0f);
             length = 0.5f;
             break;
-        default: // 5, 7: a chatter - 5 to 9 rough pulses, uneven in time, pitch and level
+        default: // 5, 7
         {
             const int pulses = 5 + rng.pick(5);
             float t = 0.0f;
@@ -1540,14 +1432,12 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         Canvas c = begin(length, false, false);
         level(song);
         c.mix(song, 0.0f, 1.0f);
-        c.reverb(0.4f, 0.4f, 0.15f); // the wood answers
+        c.reverb(0.4f, 0.4f, 0.15f);
         c.finish();
         break;
     }
     case EGameSound::CricketBout:
     {
-        // One cricket, one bout: 1 - 3 s of chirps. The variant's random stream is the cricket: its pitch, its tempo, how
-        // many pulses a chirp has. The chirps are not on a grid.
         const float length = rng.range(1.2f, 2.8f);
         Canvas c = begin(length + 0.3f, false, false);
         const float hz = rng.range(3800.0f, 5300.0f), gap = rng.range(0.14f, 0.34f), spacing = rng.range(0.013f, 0.019f);
@@ -1563,7 +1453,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::OwlCall:
     {
-        // "hoo, hoo-hoo, hooo": low, breathy, in a wood that answers.
         Canvas c = begin(2.6f, false, false);
         const float hz = variant & 1 ? 330.0f : 372.0f;
         Buf owl;
@@ -1581,8 +1470,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
     }
     case EGameSound::WindGust:
     {
-        // One gust through the trees: the air comes up, opens and goes (a band of noise whose pitch rises and falls with
-        // its level), with the leaves on top - they catch unevenly, and late.
         const float length = rng.range(2.4f, 4.2f);
         Canvas c = begin(length, false, false);
         const float low = rng.range(220.0f, 380.0f), rise = rng.range(1.6f, 2.6f), peak = rng.range(0.3f, 0.55f);
@@ -1592,7 +1479,6 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
         for (uint32 i = 0; i < c.frames; ++i)
         {
             const float u = (float)i / (float)c.frames;
-            // Up fast, down slowly: the peak is before the middle.
             const float swell = u < peak ? glm::smoothstep(0.0f, 1.0f, u / peak) : 1.0f - glm::smoothstep(0.0f, 1.0f, (u - peak) / (1.0f - peak));
             const float late = glm::smoothstep(0.0f, 1.0f, glm::clamp((u - 0.08f) / peak, 0.0f, 1.0f)) * (u < peak + 0.1f ? 1.0f : 1.0f - glm::smoothstep(0.0f, 1.0f, (u - peak - 0.1f) / (0.9f - peak)));
             if ((i & 15) == 0)
@@ -1601,18 +1487,17 @@ void synthGameSound(EGameSound sound, int variant, oc::vector<float>& out, bool&
                 leaves.set(3200.0f + 1500.0f * swell, 1.2f);
             }
             air.step(pink.next(rng, Pink));
-            // The leaves: smooth noise through a band (see LoopDay) - not a hiss to 24 kHz, and not ticks (a grain).
+            // Leaves: smooth band noise, not a hiss and not ticks (SoundSynth.md, The day loop).
             leaves.step(white.next(rng, White));
             out[i] = air.bp * swell;
             rustle[i] = leaves.bp * late * late;
         }
-        // The leaves waver slowly and a little. (Tried: a hiss cut 9 - 16 times a second at 70 % - a chop.)
         flutter(rustle, rng, rng.range(2.5f, 4.5f), 0.3f);
         lowpass(rustle, 8000.0f);
         level(rustle);
         const float body = 1.0f / peakOf(out);
         for (uint32 i = 0; i < c.frames; ++i)
-            out[i] = out[i] * body + rustle[i] * (variant & 1 ? 0.45f : 0.2f); // an odd variant goes through more leaves
+            out[i] = out[i] * body + rustle[i] * (variant & 1 ? 0.45f : 0.2f);
         c.finish();
         break;
     }

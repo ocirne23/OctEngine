@@ -55,7 +55,7 @@ Each seam locks ONLY create/destroy — **the parallel-pass hot paths stay lock-
 | Spatial `registerEntry` / `unregisterEntry` | LOCK-FREE, and so are the `query*` beside them: the record pool's rows are `VirtualArray`s that never move (see the record pool in [Spatial CellBlocks.md](../Spatial/CellBlocks.md)). The cull kick/join window still forbids registration. |
 | `OcclusionBuffer` add/remove | `m_occluderMutex` (PhysicsComponent spawn and resume) |
 | box3d body create/destroy | The Physics-module `g_bodyLifecycleMutex` |
-| Renderer transform slots, LOD state ranges, force / particle slots, solid-colour tint HITS, skinned despawns (queued, parked at beginFrame) | LOCK-FREE (RendererVK `Util/SlotAlloc.ixx`; see "The per-entity spawn allocators" in [RendererVK Scene.md](../RendererVK/Scene.md)) |
+| Renderer transform slots, LOD state ranges, force / particle slots, solid-colour tint HITS, skinned despawns (queued, parked at beginFrame) | LOCK-FREE (`Code/RendererVK/Private/Util/SlotAlloc.ixx`; see "The per-entity spawn allocators" in [RendererVK Scene.md](../RendererVK/Scene.md)) |
 | Renderer registries — mesh/material/instance-offset tables (adds AND releases), LOD groups, skinned bundles/palettes/job ranges | ONE RECURSIVE `Renderer::m_spawnMutex`; `spawnSkinnedNode` holds it over its bundle work |
 | A NEW solid-colour material | Its own `Renderer::m_solidColorMutex` (the texture upload must not run under the spawn mutex; order `m_solidColorMutex` → `m_spawnMutex`) |
 | `MeshDataManager` range alloc/free, `TextureManager` upload/free | Mutex each |

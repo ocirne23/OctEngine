@@ -33,7 +33,7 @@ protected:
         other.m_meshIdx = UINT16_MAX;
     }
 
-    // Element units in the mega-buffers (m_vertexStride / MeshIndex), like MeshInfo's: ONE range each over every level (level 0 first).
+    // Element units in the mega-buffers: ONE range each over every level (level 0 first).
     uint32 m_firstVertex = 0;
     uint32 m_numVertices = 0;
     uint32 m_firstIndex = 0;

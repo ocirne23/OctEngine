@@ -1,7 +1,5 @@
 export module Core.Allocator;
 
-// Debug features. Either one puts an AllocationHeader in front of every block; with both off a
-// block is exactly what malloc / _aligned_malloc returned.
 #if 0 //defined(_DEBUG)
 #define CHECK_BOUNDS
 #endif
@@ -16,12 +14,8 @@ export module Core.Allocator;
 
 import Core;
 
-// Allocation tracking hooks (installed by the Memory library's MemoryTracker; Core stays
-// dependency-free). Called on EVERY allocate/deallocate that flows through the engine allocator -
-// null until installed, one relaxed load + branch of overhead. Contract: the alloc hook fires AFTER
-// a successful allocation, the free hook BEFORE the memory is actually released (so a recycled
-// address can never race its own map entry). Hook implementations must never allocate through
-// these paths themselves.
+// Tracking hooks, installed by MemoryTracker. The alloc hook fires AFTER a successful allocation, the free hook BEFORE
+// release. Hook implementations must never allocate through these paths.
 export using MemoryAllocHook = void(*)(void* ptr, size_t size);
 export using MemoryFreeHook = void(*)(void* ptr);
 export oc::atomic<MemoryAllocHook> g_memoryAllocHook = nullptr;
@@ -39,8 +33,6 @@ export inline void callMemoryFreeHook(void* ptr)
 }
 
 #ifdef ALLOCATION_HEADER
-// Sits directly before the user pointer. An over-aligned block puts it there too, with alignPad =
-// the bytes between the malloc base and the header, so both free forms work on any block.
 struct AllocationHeader
 {
     static constexpr uint32 CHECK = 0x69696969;
@@ -59,10 +51,7 @@ struct AllocationTail
 };
 #endif
 
-// The engine heap: malloc / _aligned_malloc plus the memory hooks. A block allocated over-aligned
-// (align > 16) MUST free through deallocateAligned with that same align - _aligned_malloc and malloc
-// blocks cannot be told apart. Every engine path knows the alignment at the free: the align_val_t
-// delete forms, and oc::allocator<T> (Core.OcSTL) for the EASTL containers.
+// The engine heap. A block allocated over-aligned (align > 16) MUST free through deallocateAligned with the same align.
 export OC_FWD_ATTACH class Allocator final
 {
 public:
@@ -133,8 +122,6 @@ public:
 private:
 
 #ifdef ALLOCATION_HEADER
-    // malloc returns 16-aligned memory, so a block aligned to `align` needs at most align - 16 bytes
-    // of pad in front of its header.
     void* allocateWithHeader(size_t size, size_t align)
     {
         assert((align & (align - 1)) == 0);
@@ -183,7 +170,6 @@ private:
 #endif
 };
 
-// Earliest possible static initialization for allocator
 OC_INIT_SEG(OC_SEG_CORE_ALLOCATOR)
 
 export namespace Globals
@@ -215,10 +201,8 @@ void* operator new[](std::size_t n, std::align_val_t align)
     return Globals::allocator.allocateAligned(n, (size_t)align);
 }
 
-// EASTL (the oc:: container backing -- see Core.OcSTL) DECLARES these two named/aligned operator
-// new[] forms and expects the application to define them; without them the engine does not link.
-// Only eastl::allocator reaches them (oc:: containers use oc::allocator<T>), and it frees every
-// block with plain delete[] - so an over-aligned block here could never be freed correctly.
+// EASTL declares these operator new[] forms and needs them to link. Only eastl::allocator uses them, and it frees with
+// plain delete[], so the over-aligned form must not be used.
 void* operator new[](std::size_t n, const char*, int, unsigned, const char*, int)
 {
     return Globals::allocator.allocate(n);

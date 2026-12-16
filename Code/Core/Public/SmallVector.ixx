@@ -1,7 +1,4 @@
-// oc::small_vector / oc::fixed_vector -- the engine's own contiguous containers, kept out of
-// Core.OcSTL because that file is aliases ONLY (it must stay a pure one-line-per-type mapping onto
-// whatever implementation backs oc::). This one imports it for oc::allocator / oc::move / friends,
-// so Core.OcSTL must never import back.
+// oc::small_vector / oc::fixed_vector. Kept out of Core.OcSTL, which is aliases only; this module imports it, never the reverse.
 export module Core.SmallVector;
 
 #ifdef _MSC_VER
@@ -15,10 +12,8 @@ import Core.OcSTL;
 
 export namespace oc
 {
-    // A vector whose first N elements live INSIDE the object. Growth past N spills to the heap
-    // (small_vector) or is refused (fixed_vector, AllowHeap = false -- asserts and drops, so a
-    // release build never writes out of bounds). The inline block is what earns its keep: the
-    // per-frame scratch lists that almost never exceed N do zero allocations.
+    // First N elements live inside the object. Past N it spills to the heap (small_vector), or is refused (fixed_vector,
+    // AllowHeap = false: asserts, then drops, so release builds never write out of bounds).
     template<typename T, size_t N, bool AllowHeap = true>
     class small_vector
     {

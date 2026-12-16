@@ -3,37 +3,15 @@ export module Game:Lobby;
 import Core;
 import Core.Log;
 import Core.glm;
-import Entity;  // NetworkManager
-import Network; // NetWriter/NetReader
-import UI;      // LobbyView/LobbyAction (the MainMenu's lobby page)
-import :Match;   // EPvpMap / pvpMapName (the host's arena pick)
-import :Chat;    // ChatSystem (the chat event the lobby-phase filter lets through)
+import Entity;
+import Network;
+import UI;
+import :Match;
+import :Chat;
 
-// The multiplayer PRE-GAME LOBBY: after the menu hosts or joins, players gather here, toggle
-// Ready, and any player can press Start once everyone is ready - a 3 second countdown runs, any
-// un-ready (or a new player joining) cancels it, and at zero the match launches.
-//
-// SERVER-AUTHORITATIVE over NetworkManager events (all reliable, so state never silently drops):
-//   "LbR" client->server [u8 ready]   ready toggle request
-//   "LbT" client->server [u8 team]    team pick request (PvP; server validates < numTeams)
-//   "LbG" client->server              start request (server re-validates all-ready)
-//   "LbS" server->clients [u8 flags: 1 coop | 2 countdown | 4 started][f32 remaining]
-//         [u8 numTeams][u8 pvpMap]                          - the host's PvP team count + arena
-//         [u8 count]{[u32 clientId][u8 ready][u8 team]}   - the full state, broadcast on every change
-// PVP TEAMS: the host sets "Number of teams" (2..GameMaxTeams, SetNumTeams action); every player
-// picks their own team on the lobby page (SetTeam action -> LbT on a client). A joiner lands on
-// the least-populated team; lowering the count re-seats anyone above it the same way. At launch
-// main hands the count + the roster's picks to the host's GameMatch (setLobbyTeams, before
-// spawnWorld) - it spawns one Base per team and seats each client's capsule on its pick. (Co-op has no map settings: its
-// map is the procedural terrain.)
-//   "LbX" server->clients [u8 coop]   the countdown finished: launch now
-// Clients ignore relayed LbR/LbG (a client's event also relays to the other clients) and act only
-// on the server's LbS/LbX (sender 0). A client joining an already-RUNNING game gets LbS(started)
-// from the join hook, which precedes the world replay in the reliable stream - see main.cpp's
-// dispatcher for why the client must construct its GameMatch inside that dispatch.
-//
-// Main-thread only (NetworkManager contract); holds no entity handles - a plain stack object in
-// main(). The countdown ticks on the REAL clock (the sim clock may be paused).
+// Multiplayer pre-game lobby: server-authoritative over the NetworkManager "Lb*" events. Protocol and flow: Menu.md.
+// Clients act only on the server's LbS / LbX (sender 0). Main thread only; holds no entity handles. The countdown
+// runs on the real clock.
 export class LobbySystem final
 {
 public:
@@ -42,11 +20,7 @@ public:
 
 	static bool handlesEvent(oc::string_view name) { return name.size() >= 2 && name[0] == 'L' && name[1] == 'b'; }
 
-	// Enter the lobby right after the network started (host) / the connect began (client). The
-	// client's coop flag is provisional - the first LbS overrides it with the host's mode.
-	// `local` = an OFFLINE single-player lobby: no network at all, the host is the only player, no
-	// ready check (Start launches at once) and nothing is broadcast. The page's world block (terrain
-	// seed, preview, Seed world) is the session's, not this model's.
+	// Enter the lobby once the network started (host) or the connect began (client). `local`: offline, Start launches at once.
 	void enter(bool host, bool coop, bool local = false)
 	{
 		m_host = host;
@@ -59,11 +33,10 @@ public:
 		m_pvpMap = EPvpMap::Lane;
 		if (m_host)
 		{
-			m_players.push_back({ 0, false, 0 }); // the server itself is clientId 0
+			m_players.push_back({ 0, false, 0 });
 			if (m_local)
-				return; // no network session to filter
-			// While the lobby runs, clients may only send lobby traffic (+ chat lines); GameMatch
-			// installs the game's own Gq*-only filter when it spawns.
+				return;
+			// Lobby traffic and chat only, until GameMatch installs its own filter.
 			Globals::networkManager.setEventFilter([](uint32, oc::string_view name, oc::span<const uint8> data, Entity*)
 			{
 				return (handlesEvent(name) && data.size() <= 8) || ChatSystem::allowsEvent(name, data);
@@ -71,8 +44,7 @@ public:
 		}
 	}
 
-	// Command-line game start (no lobby ran): record the running state so a menu client joining
-	// this server still gets the "game is running" signal (onClientJoined below).
+	// Command-line start (no lobby ran): records the running state for menu clients joining later.
 	void markStarted(bool coop)
 	{
 		m_state = EState::Started;
@@ -95,9 +67,7 @@ public:
 
 	bool active() const { return m_state == EState::Lobby || m_state == EState::Countdown; }
 	bool coop() const { return m_coop; }
-	// The PvP team setup for the launching GameMatch: the host's team count + every roster
-	// member's pick (clientId, team). False = not a PvP lobby (co-op seats everyone on team 0;
-	// the command-line path keeps GameMatch's defaults).
+	// PvP team setup for the launching GameMatch. False: not a PvP lobby.
 	bool teamSettings(uint8& numTeams, oc::vector<oc::pair<uint32, uint8>>& picks) const
 	{
 		if (m_coop || m_state == EState::Inactive)
@@ -108,14 +78,13 @@ public:
 			picks.push_back({ player.clientId, player.team });
 		return true;
 	}
-	EPvpMap pvpMap() const { return m_pvpMap; } // the host's arena pick (PvP; mirrored to clients)
+	EPvpMap pvpMap() const { return m_pvpMap; }
 
-	// TRUE once, server: the countdown hit zero - main spawns the game world.
+	// TRUE once, server: the countdown hit zero.
 	bool takeServerStart() { return take(m_serverStart); }
-	// TRUE once, client: the first lobby state arrived (the mode is now known) - main constructs
-	// the local GameMatch INSIDE the event dispatch (see main.cpp's dispatcher comment).
+	// TRUE once, client: the first lobby state arrived. Main builds the GameMatch inside the event dispatch.
 	bool takeClientConstruct() { return take(m_clientConstruct); }
-	// TRUE once, client: the server declared the game running - main closes the menu.
+	// TRUE once, client: the server declared the game running.
 	bool takeClientStart() { return take(m_clientStart); }
 
 	// Server roster minus itself: who needs a capsule + world replay when the match launches.
@@ -128,8 +97,7 @@ public:
 		return ids;
 	}
 
-	// Server join/left hooks (main wraps them together with GameMatch's - lobby FIRST, so a late
-	// joiner's start signal precedes the world replay in the same reliable stream).
+	// Server join/left hooks. The lobby hook runs FIRST, so a late joiner's start signal precedes the world replay.
 	void onClientJoined(uint32 clientId)
 	{
 		if (m_state == EState::Inactive)
@@ -162,15 +130,13 @@ public:
 		broadcastState();
 	}
 
-	// main's dispatcher routes every "Lb*" event here (main thread: lobby events are only fired
-	// from main and received in receive()).
 	void handleNetEvent(oc::string_view name)
 	{
 		const uint32 sender = Globals::networkManager.currentEventSender();
 		NetReader reader(Globals::networkManager.currentEventData());
 		if (m_host)
 		{
-			// requests from clients; our own broadcasts also self-dispatch here - sender 0 skips
+			// Our own broadcasts self-dispatch here (sender 0): skipped.
 			if (sender == 0)
 				return;
 			if (name == "LbR" && (m_state == EState::Lobby || m_state == EState::Countdown))
@@ -189,7 +155,6 @@ public:
 				tryStartCountdown();
 			return;
 		}
-		// client: only the server's state broadcasts matter (relayed LbR/LbG have sender != 0)
 		if (sender != 0 || m_state == EState::Inactive)
 			return;
 		if (name == "LbS")
@@ -235,8 +200,7 @@ public:
 		}
 	}
 
-	// Main thread, every frame while the menu runs: countdown tick (server = the authority,
-	// clients only tick the displayed number between LbS refreshes).
+	// Main thread, every frame while the menu runs. Clients tick only the displayed number.
 	void update(float deltaSec)
 	{
 		if (m_state != EState::Countdown)
@@ -296,7 +260,6 @@ public:
 				applyReady(0, !readyOf(0));
 			else
 			{
-				// toggle against the mirrored state; the server's LbS echo is the confirmation
 				uint8 buffer[2];
 				NetWriter writer(buffer);
 				writer.write<uint8>(readyOf(Globals::networkManager.localClientId()) ? 0 : 1);
@@ -307,7 +270,6 @@ public:
 		{
 			if (m_local)
 			{
-				// Nobody to wait for: launch now (takeServerStart, the same path the countdown takes).
 				m_state = EState::Started;
 				m_serverStart = true;
 				Log::info("Lobby: local start");
@@ -331,8 +293,6 @@ public:
 		}
 		else if (action.type == LobbyAction::EType::SetNumTeams && m_host && !m_coop)
 		{
-			// Host only. Anyone seated above the new count is re-seated on the least-populated
-			// team; a team-layout change mid-countdown cancels it (everyone should see it).
 			const int numTeams = glm::clamp(action.numTeams, 2, c_maxTeams);
 			if (numTeams == m_numTeams)
 				return;
@@ -351,7 +311,7 @@ public:
 				return;
 			m_pvpMap = map;
 			if (m_state == EState::Countdown)
-				cancelCountdown(); // the arena changed under the countdown
+				cancelCountdown();
 			broadcastState();
 		}
 	}
@@ -360,14 +320,14 @@ private:
 
 	enum class EState : uint8 { Inactive, Lobby, Countdown, Started };
 
-	// The PvP team-count ceiling (= the Game layer's GameMaxTeams / the Force system's cap).
+	// PvP team-count ceiling (= GameMaxTeams).
 	static constexpr int c_maxTeams = 8;
 
 	struct Player
 	{
 		uint32 clientId = 0;
 		bool ready = false;
-		uint8 team = 0; // PvP pick (always 0 in co-op)
+		uint8 team = 0;
 	};
 
 	static bool take(bool& flag)
@@ -400,8 +360,7 @@ private:
 		}
 	}
 
-	// PvP: the team with the fewest seated players (lowest index on a tie) - where a joiner and a
-	// re-seated player land. Co-op is always team 0.
+	// PvP: the team with the fewest seated players (lowest index on a tie). Co-op: team 0.
 	uint8 leastPopulatedTeam() const
 	{
 		if (m_coop)
@@ -429,7 +388,7 @@ private:
 				player.team = team;
 			}
 		if (m_state == EState::Countdown)
-			cancelCountdown(); // the team layout changed under the countdown
+			cancelCountdown();
 		broadcastState();
 	}
 
@@ -492,13 +451,13 @@ private:
 	oc::vector<Player> m_players;
 	EState m_state = EState::Inactive;
 	bool m_host = false;
-	bool m_local = false; // see enter
+	bool m_local = false;
 	bool m_coop = false;
-	bool m_haveState = false;       // client: the first LbS arrived
-	bool m_serverStart = false;     // see takeServerStart
-	bool m_clientConstruct = false; // see takeClientConstruct
-	bool m_clientStart = false;     // see takeClientStart
+	bool m_haveState = false;
+	bool m_serverStart = false;
+	bool m_clientConstruct = false;
+	bool m_clientStart = false;
 	float m_countdown = 0.0f;
-	int m_numTeams = 2; // PvP: the host's team count (2..c_maxTeams). Mirrored in LbS.
-	EPvpMap m_pvpMap = EPvpMap::Lane; // PvP: the host's arena pick. Mirrored in LbS.
+	int m_numTeams = 2;
+	EPvpMap m_pvpMap = EPvpMap::Lane;
 };

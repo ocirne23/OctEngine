@@ -139,11 +139,10 @@ namespace Procedural
 		readRange(*species, "Scale", out.scale);
 		if (const AssetNode* n = species->find("Kind"))
 			out.bush = iequals(n->asString(), "Bush");
-		// A bush's leaves face out, not up: its modules start at the ground and already point up and out.
 		if (out.bush)
 			out.leafDomeSky = 0.0f;
 		if (const AssetNode* n = species->find("Climate"))
-			for (size_t i = 0; i < n->numValues(); ++i) // a bush may list several (space-separated)
+			for (size_t i = 0; i < n->numValues(); ++i)
 				out.climate += (i > 0 ? " " : "") + n->asString(i);
 		readInt(*species, "Weight", out.weight);
 		out.weight = glm::clamp(out.weight, 1, 8);
@@ -354,8 +353,8 @@ namespace Procedural
 		{
 			TreePlacementDesc& p = out.placement;
 			readFloat(*placement, "Density", p.density);
-			readRange(*placement, "Temperature", p.temperature);     // min max (one value: exactly that)
-			readRange(*placement, "Precipitation", p.precipitation); // min max
+			readRange(*placement, "Temperature", p.temperature);
+			readRange(*placement, "Precipitation", p.precipitation);
 			readFloat(*placement, "ClimateWidth", p.climateWidth);
 			readValueVar(*placement, "Cluster", p.clusterSize, p.clusterCoverage);
 			readFloat(*placement, "MaxSlope", p.maxSlope);
@@ -363,7 +362,7 @@ namespace Procedural
 			readFloat(*placement, "Spacing", p.spacing);
 		}
 
-		// Clamp what would break the generator; everything else is the author's call.
+		// Clamp only what would break the generator.
 		out.trunkCount = glm::clamp(out.trunkCount, 1, 64);
 		out.moduleCount = glm::clamp(out.moduleCount, 1, 256);
 		out.slots = glm::clamp(out.slots, 0, 128);
@@ -428,7 +427,7 @@ namespace Procedural
 		out.lodErrorScale = glm::max(out.lodErrorScale, 0.0f);
 		out.variantCount = glm::clamp(out.variantCount, 1, 64);
 		out.billboardDistance = glm::max(out.billboardDistance, 0.0f);
-		out.billboardFadeWidth = glm::clamp(out.billboardFadeWidth, 1.0f, 1023.0f); // the material packs 10 bits
+		out.billboardFadeWidth = glm::clamp(out.billboardFadeWidth, 1.0f, 1023.0f);
 		out.billboardAlbedoScale = glm::clamp(out.billboardAlbedoScale, 0.0f, 8.0f);
 		out.farAlbedoScale = glm::clamp(out.farAlbedoScale, 0.0f, 8.0f);
 		if (out.farColor.x >= 0.0f)
@@ -438,7 +437,7 @@ namespace Procedural
 		while (billboardSize < out.billboardSize && billboardSize < 2048)
 			billboardSize *= 2;
 		out.billboardSize = billboardSize;
-		out.clusterLeafSize = glm::clamp(out.clusterLeafSize, 0.02f, 0.6f); // Pinnate leaflets are tiny
+		out.clusterLeafSize = glm::clamp(out.clusterLeafSize, 0.02f, 0.6f);
 		out.clusterLeafWidth = glm::clamp(out.clusterLeafWidth, 0.1f, 0.6f);
 		out.leafCup = glm::clamp(out.leafCup, 0.0f, 1.0f);
 		out.leafVeins = glm::clamp(out.leafVeins, 0.0f, 1.0f);

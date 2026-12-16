@@ -1,38 +1,19 @@
-// VulkanMemoryAllocator implementation translation unit.
-//
-// This is a plain (non-module) global-module source file: it compiles the VMA implementation once so
-// its symbols have external linkage and can be linked by the :Allocator module impl unit (which includes
-// the same header without VMA_IMPLEMENTATION). Keeping the implementation out of a module unit avoids
-// giving VMA's symbols module linkage.
-//
-// Static Vulkan functions: the renderer links vulkan-1.lib and uses vulkan-hpp's static dispatcher, so
-// VMA can call the core entry points directly rather than loading them dynamically.
+// VulkanMemoryAllocator implementation. A plain (non-module) TU, so VMA's symbols keep external linkage.
+// VMA calls the core Vulkan entry points directly (vulkan-1.lib, static dispatch).
 #define VMA_STATIC_VULKAN_FUNCTIONS 1
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 0
 
-// Debug builds only: pad every allocation with guard bytes and fill them with a known pattern that is
-// validated when the allocation is freed (and via vmaCheckCorruption). This catches GPU-side overruns
-// past a buffer/image into a neighbouring allocation. Costs extra memory + a little time, so it is gated
-// on NDEBUG (the project defines NDEBUG in non-debug configs via forceinclude.h).
+// Debug builds: guard bytes around each allocation, checked on free (catches GPU overruns into a neighbour).
 #ifndef NDEBUG
     #define VMA_DEBUG_MARGIN 32
     #define VMA_DEBUG_DETECT_CORRUPTION 1
 
-    // VMA_DEBUG_MARGIN inserts guard/alignment blocks that, together with the buffer-image granularity,
-    // can leave a TLSF memory block reporting IsEmpty() == false at teardown even when every allocation
-    // has actually been freed (m_AllocCount == 0): a small leading free block never merges into the null
-    // block, so its offset stays != 0. VMA's "some allocations were not freed" check is VMA_ASSERT_LEAK,
-    // which would abort the process on that benign case. Downgrade it to non-fatal - genuine allocation
-    // leaks are still surfaced: DebugLogAllAllocations prints each live allocation (VMA_LEAK_LOG_FORMAT)
-    // and GpuAllocator::destroy() dumps the full stats string whenever any allocation is really still alive.
+    // VMA_ASSERT_LEAK is non-fatal: a TLSF block can read non-empty after every allocation is freed. Real leaks still
+    // print (DebugLogAllAllocations, GpuAllocator::destroy).
     #define VMA_ASSERT_LEAK(expr) ((void)0)
 #endif
 
-// Print every allocation that is still alive when its memory block is destroyed (i.e. leaked at
-// shutdown), including the debug name set via GpuAllocator::createBuffer/createImage. This fires just
-// before VMA's "Some allocations were not freed" assert, so the log pinpoints the leak. We route it to
-// both stderr (flushed immediately, since the assert may abort the process) and OutputDebugString so it
-// is visible in the debugger's Output window where the assert dialog also appears.
+// Logs each allocation still alive at block destruction (a leak), with its debug name, to stderr and OutputDebugString.
 #include <cstdio>
 #include <cstdarg>
 #ifdef _MSC_VER

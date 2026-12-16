@@ -47,8 +47,7 @@ void RainOcclusionPipeline::destroyImages()
     m_memory = nullptr;
 }
 
-// The image, cleared to open sky (every bit set: solid and foliage depth 1, pass 15/15) and left in GENERAL - the
-// particle sim's descriptor names it before the first trace.
+// Cleared to open sky (every bit set) and left in GENERAL: the particle sim names it before the first trace.
 void RainOcclusionPipeline::createImages(uint32 resolution)
 {
     vk::Device vkDevice = Globals::device.getDevice();
@@ -149,7 +148,7 @@ void RainOcclusionPipeline::setActive(bool active)
         m_pipelineBuilt = true;
     }
     createImages(RendererVKLayout::RAIN_OCCLUSION_RESOLUTION);
-    // The storage image changes only here; the TLAS (its handle can change) is written per record.
+    // The storage image changes only here; the TLAS is written per record.
     const vk::DescriptorImageInfo imageInfo{ .imageView = m_view, .imageLayout = vk::ImageLayout::eGeneral };
     for (DescriptorSet& set : m_sets)
     {
@@ -172,8 +171,7 @@ void RainOcclusionPipeline::reloadShaders()
 void RainOcclusionPipeline::record(vk::CommandBuffer cmd, uint32 frameIdx, vk::AccelerationStructureKHR tlas, const glm::mat4& viewProj, uint64 terrainRay)
 {
     assert(m_active && "RainOcclusionPipeline::record while inactive");
-    // The whole image is rewritten: its old contents are discarded. The source scope (every earlier compute read on the
-    // queue) covers the previous frame's particle sim, which is what lets ONE image serve both frame slots.
+    // Whole image rewritten. The source scope covers the previous frame's particle sim, so one image serves both slots.
     const vk::ImageMemoryBarrier2 toWrite{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead,

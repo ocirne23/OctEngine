@@ -83,17 +83,11 @@ namespace
 
     bool runPackBuild(const PackBuildOptions& options);
 
-    // --pack-build [out.dat]: builds or updates .dat packs (File:PackBuilder). Without a path, every Pack of the pack
-    // config (Assets/dat.cfg, or --pack-config <file>), or only --pack-name <name>. With a path, one pack of
-    // --pack-source <dir> (default Assets/) with the default options. Switches for both:
-    //   --pack-full          always a full rewrite (no in-place update)
-    //   --pack-zstd [level]  zstd for the files it shrinks (never .dds / .vsc: they are read in ranges)
-    //   --pack-rehash        also hash files whose size + mtime match
-    //   --pack-exclude <p>   leave out a path prefix (repeatable, on top of the others)
+    // --pack-build [out.dat]: builds or updates packs. Flags: CommandLine.md.
     bool buildPack(int argc, char* argv[])
     {
         FileSystem::unmountAll(); // a full rewrite cannot replace a mapped pack
-        // Without Assets/ the source "." is the executable's folder: the update would drop every file from the packs.
+        // Without Assets/, "." is the executable's folder: an update would drop every file from the packs.
         const char* source = argValue(argc, argv, "--pack-source");
         if (!FileSystem::assetsFolderIsRoot() && !source)
         {
@@ -323,7 +317,7 @@ namespace
     };
 }
 
-// True when a one-shot tool's flag is on the command line. main asks before FileSystem::initialize: a tool works on Assets/, not on the packs next to the exe.
+// True when a one-shot tool's flag is on the command line. Asked before FileSystem::initialize: tools work on Assets/.
 export bool isCommandLineTool(int argc, char* argv[])
 {
     for (int i = 1; i < argc; ++i)
@@ -333,9 +327,7 @@ export bool isCommandLineTool(int argc, char* argv[])
     return false;
 }
 
-// --pack <path>[@priority] (repeatable; without @, the priority the pack was built with), --packs (every .dat next to
-// the executable, as FileSystem::initialize does by itself unless the working directory holds Assets/), --pack-only (no loose files),
-// --disk-priority <n>. main calls it right after FileSystem::initialize, before the first asset or settings read.
+// Pack mount flags (CommandLine.md). Called right after FileSystem::initialize, before the first asset or settings read.
 export void mountCommandLinePacks(int argc, char* argv[])
 {
     for (int i = 1; i < argc; ++i)
@@ -366,9 +358,8 @@ export void mountCommandLinePacks(int argc, char* argv[])
     }
 }
 
-// Runs the tool whose flag is on the command line and exits with 0 (success) or 1. Returns when there is none.
-// main calls it after FileSystem::initialize and before anything else initializes, so the exit skips the global
-// destructors: they assume a live renderer (~StagingManager destroys its fences on the device).
+// Runs the tool whose flag is on the command line and exits 0 (success) or 1. Returns when there is none.
+// The exit skips the global destructors: they assume a live renderer.
 export void runCommandLineTool(int argc, char* argv[])
 {
     for (int i = 1; i < argc; ++i)

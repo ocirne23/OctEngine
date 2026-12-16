@@ -4,12 +4,10 @@ import Core;
 import Core.glm;
 
 import :Layout;
-import :RenderForceQueryState; // the state
+import :RenderForceQueryState;
 
-// RAII owner of a GPU forcefield query slot (move-only, like RenderMesh): the field sampled at one point. Destroying it retires the slot once the GPU has
-// drained it. create and destroy run from ANY THREAD (parallel entity spawning; the slot table is lock-free), but the renderer must be alive: the owner
-// destructs before it (InitSeg.h). setPosition and readback: between beginFrame and present. The state is in RenderForceQueryState.ixx; the multi-line
-// bodies are below the class.
+// RAII owner of a GPU forcefield query slot (move-only): the field sampled at one point. create and destroy run from ANY THREAD,
+// but the renderer must outlive the owner (InitSeg.h). setPosition and readback: between beginFrame and present.
 export class RenderForceQuery final : public RenderForceQueryState
 {
 public:

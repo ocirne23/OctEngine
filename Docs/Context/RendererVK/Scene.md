@@ -5,8 +5,8 @@
 What the outside pushes to the renderer each frame (`renderNode`, `RenderBatch`, pass masks, transforms) and the objects it owns:
 `ObjectContainer`, `RenderNode`, `RenderMesh`, `RenderMaterial` / `RenderTexture`, per-entity tint, emissive, and the sky draw.
 
-**Code:** `Public/Renderer.ixx`, `RenderNode.ixx`, `RenderMesh.ixx`, `RenderMaterial.ixx`, `RenderTexture.ixx`, `ObjectContainer.ixx`;
-`Private/RendererScene.cpp`, `Data/InstanceStream`, `Data/SkinnedMeshRegistry`, `Data/MeshLodRegistry`, `Util/SlotAlloc.ixx`.
+**Code:** `Code/RendererVK/Public/Renderer.ixx`, `Code/RendererVK/Public/RenderNode.ixx`, `Code/RendererVK/Public/RenderMesh.ixx`, `Code/RendererVK/Public/RenderMaterial.ixx`, `Code/RendererVK/Public/RenderTexture.ixx`, `Code/RendererVK/Public/ObjectContainer.ixx`;
+`Code/RendererVK/Private/RendererScene.cpp`, `Code/RendererVK/Private/Data/InstanceStream.ixx`, `Code/RendererVK/Private/Data/InstanceStream.cpp`, `Code/RendererVK/Private/Data/SkinnedMeshRegistry.ixx`, `Code/RendererVK/Private/Data/SkinnedMeshRegistry.cpp`, `Code/RendererVK/Private/Data/MeshLodRegistry.ixx`, `Code/RendererVK/Private/Data/MeshLodRegistry.cpp`, `Code/RendererVK/Private/Util/SlotAlloc.ixx`.
 
 **See also:**
 
@@ -55,7 +55,13 @@ placed). One record, so a push writes one partial line of the write-combined map
 `addLightInfo` (a `PointLight` / `SpotLight` / `AreaLight` / `BeamLight`) / `addFogVolume` / `addDecal` are lock-free too.
 **`addDebugLine` is `PerWorker`-staged**; `present()` hands the `PerWorker` to
 `DebugLinePipeline::upload`, which copies each worker list straight into the slot's mapped vertex
-buffer (one memcpy per list, no merged CPU copy) and clears it.
+buffer (one memcpy per list, no merged CPU copy) and clears it. The count rides in a mapped indirect buffer (one indirect
+draw), so the cached secondary never re-records for line-count changes. The GPU buffers are created on first use (no VRAM while off).
+
+**Decals** (`DecalPipeline`, drawn after the opaque forward draw, before particles and fog): `addDecal` claims a slot in a mapped
+per-frame buffer; the draw is ONE instanced indirect draw of 36-vertex unit cubes, front faces culled, no depth test. The fragment
+shader rebuilds the surface from the scene depth, projects it into decal space and blends premultiplied. The instance count rides
+in a mapped indirect buffer (the cached secondary never re-records). LIT decals also read the cloud shadow map and the GI volume.
 
 ### Pass masks
 
@@ -110,6 +116,11 @@ is BEST-FIT so small requests do not shred the large holes.**
 * `~ObjectContainer` frees ALL renderer resources (`Renderer::removeObjectContainer`).
 * The container keeps its own copy of the source `Skeleton`, **so animators can retarget against it at
   spawn.**
+* **Mesh names** (`ObjectContainer.cpp`): a mesh or node named `Col_*` is a collision-only proxy: physics reads it and it is
+  never instanced. `Lod<N>_<name>` meshes form an authored LOD chain under the logical name `<name>` (a plain `<name>` mesh
+  may serve as level 0). Levels above 0 are never instanced directly: the GPU cull redirects by projected size.
+* Static meshes with no authored chain get a meshopt chain at load (`SceneCache.md`). A skinned mesh gets an index-only
+  chain over its bind pose; the skin keeps the vertex order, so one chain serves every instance.
 
 ### The spawn allocators are lock-free (`Util/SlotAlloc.ixx`)
 

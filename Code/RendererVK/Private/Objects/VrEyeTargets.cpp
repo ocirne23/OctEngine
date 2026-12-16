@@ -16,7 +16,7 @@ void VrEyeTargets::create(vk::RenderPass swapchainRenderPass, vk::Extent2D exten
     destroy();
     vk::Device vkDevice = Globals::device.getDevice();
 
-    // Shared depth (the swapchain render pass declares a depth attachment; the composite doesn't use it).
+    // Shared depth: the swapchain pass declares one; the composite does not use it.
     vk::ImageCreateInfo depthInfo{
         .imageType = vk::ImageType::e2D, .format = vk::Format::eD32Sfloat, .extent = { extent.width, extent.height, 1 },
         .mipLevels = 1, .arrayLayers = 1, .samples = vk::SampleCountFlagBits::e1, .tiling = vk::ImageTiling::eOptimal,

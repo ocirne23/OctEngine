@@ -55,7 +55,7 @@ void CommandBuffer::submitGraphics(vk::Fence fence)
     };
     vk::Result result;
     {
-        // Queue calls need external synchronization; staging overflow submits can come from workers.
+        // Queue calls need external synchronization: staging overflow submits come from workers.
         std::lock_guard<std::mutex> lock(Globals::device.getGraphicsQueueMutex());
         result = Globals::device.getGraphicsQueue().submit(submitInfo, fence);
     }
@@ -86,7 +86,6 @@ void CommandBuffer::cmdUpdateDescriptorSets(vk::PipelineLayout pipelineLayout, v
             .pBufferInfo = updateInfo[i].bufferInfos.size() ? updateInfo[i].bufferInfos.data() : nullptr,
         };
     }
-    //m_commandBuffer.pushDescriptorSetKHR(bindPoint, pipelineLayout, 0, (uint32)updateInfo.size(), descriptorWrites);
     vk::Device device = Globals::device.getDevice();
     device.updateDescriptorSets((uint32)updateInfo.size(), descriptorWrites, 0, nullptr);
 }
@@ -102,7 +101,6 @@ vk::CommandBuffer CommandBuffer::begin(bool once, vk::CommandBufferInheritanceIn
     if (pInheritanceInfo && pInheritanceInfo->renderPass != VK_NULL_HANDLE)
     {
         beginInfo.flags |= vk::CommandBufferUsageFlagBits::eRenderPassContinue;
-        //beginInfo.flags |= vk::CommandBufferUsageFlagBits::eSimultaneousUse;
     }
     auto result = m_commandBuffer.begin(beginInfo);
     if (result != vk::Result::eSuccess)

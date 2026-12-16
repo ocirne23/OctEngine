@@ -34,9 +34,7 @@ bool AudioSystem::initialize()
     ma_engine_config engineConfig = ma_engine_config_init();
     engineConfig.channels = 2;
     engineConfig.sampleRate = SampleRate;
-    // EVERY volume change glides over 20 ms. miniaudio's default is 0: a new volume is one step in the signal, and a
-    // step is a click. A source whose gain is set every frame (a fade, a sound that follows the listener's distance)
-    // then clicks at the frame rate: the whole mix stutters.
+    // Volume changes glide over 20 ms: miniaudio's default of 0 makes every change a click.
     engineConfig.defaultVolumeSmoothTimeInPCMFrames = SampleRate / 50;
     if (ma_engine_init(&engineConfig, &state.engine) != MA_SUCCESS)
     {
@@ -65,8 +63,7 @@ bool AudioSystem::initialize()
     }
     m_initialized = true;
 
-    // The shared reverb (Reverb.ixx): a node with no input - the spatial sources send to it through SystemState's
-    // ring - on the endpoint. update() keeps it at the "Audio/Reverb" tweaks.
+    // Shared reverb node on the endpoint; sends arrive through SystemState's ring.
     {
         const AudioSettings& audio = Globals::settings.audio;
         state.reverb.configure((float)SampleRate, audio.reverbTime, audio.reverbTone, audio.reverbSize);
@@ -85,7 +82,7 @@ bool AudioSystem::initialize()
 
     const float& masterVolume = Globals::settings.audio.masterVolume;
     ma_engine_set_volume(&state.engine, masterVolume);
-    Tweak::removeListeners(this); // a re-initialize after shutdown attaches once
+    Tweak::removeListeners(this); // re-initialize after shutdown: attach once
     Tweak::onChange(masterVolume, this,
         [this]() { if (m_initialized) ma_engine_set_volume(&audioState().engine, Globals::settings.audio.masterVolume); });
 
@@ -99,9 +96,9 @@ void AudioSystem::shutdown()
     if (!m_initialized)
         return;
     SystemState& state = audioState();
-    m_oneShotPool.clear(); // releases its sources from the registry
+    m_oneShotPool.clear();
     for (oc::unique_ptr<SourceState>& source : state.sources)
-        destroySourceState(*source); // sources still held by user handles; those handles no-op after this
+        destroySourceState(*source); // user handles to these become no-ops
     state.sources.clear();
     state.buffers.clear();
     if (state.reverbNodeValid)
@@ -129,7 +126,6 @@ void AudioSystem::update(const Camera& camera, const glm::vec3& listenerVelocity
     for (oc::unique_ptr<SourceState>& source : state.sources)
         updateSource(*source);
 
-    // The reverb follows its tweaks ("Audio/Reverb"): the shape only when it changed, the level always.
     const AudioSettings& audio = Globals::settings.audio;
     if (audio.reverbTime != m_reverbTime || audio.reverbTone != m_reverbTone || audio.reverbSize != m_reverbSize)
     {
@@ -285,7 +281,7 @@ AudioSource& AudioSystem::acquireOneShotSource()
             return source;
     if (m_oneShotPool.size() < MaxOneShotSources)
         return m_oneShotPool.emplace_back(createSource());
-    return m_oneShotPool[m_oneShotSteal++ % MaxOneShotSources]; // all busy: steal round-robin
+    return m_oneShotPool[m_oneShotSteal++ % MaxOneShotSources];
 }
 
 void AudioSystem::playOneShot(const AudioBuffer& buffer, const glm::vec3& position, float gain, float pitch)

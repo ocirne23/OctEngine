@@ -1,13 +1,7 @@
 export module Settings.fwd;
 
-// Forward declarations of the settings types, for an INTERFACE that only names them (a reference, a pointer, a
-// parameter). The defaults live in the domain modules' member initializers, so a default change rebuilds every
-// importer of that module: a library interface that imports Settings.fwd instead keeps its BMI, and only the .cpp
-// files that import Settings rebuild.
-//
-// A type listed here MUST be defined inside its domain module's `extern "C++"` block (attached to the global module):
-// MSVC mangles a module-attached type with its module's name, so a forward declaration of a module-attached type is a
-// DIFFERENT type, and the calls across the two views do not link. To add a domain, wrap its structs the same way.
+// Forward declarations for interfaces that only name a settings type. Each type MUST be defined inside its domain
+// module's extern "C++" block, or it is a different type to MSVC.
 export extern "C++"
 {
     // Settings.Render

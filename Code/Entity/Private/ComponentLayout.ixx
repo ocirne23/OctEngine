@@ -19,7 +19,7 @@ import :GameProjectileComponent;
 import :HumanoidAnimatorComponent;
 import :ScriptComponent;
 
-// The inline component layout: every component type's aligned size, and the byte offsets an entity's typeBits give them. getComponent (Component.ixx) reads it.
+// Aligned size of each component type, and the byte offsets an entity's typeBits give them.
 
 export constexpr uint16 MaxInlineComponentTypes = 14;
 export constexpr uint16 ComponentAlignment = 16;
@@ -124,7 +124,7 @@ export constexpr ComponentOffsets getComponentOffsets(uint16 typeBits)
     return offsets;
 }
 
-// With the offsets of the entity's typeBits computed once (the per-entity visit): no offset walk per component.
+// Takes offsets computed once per entity (getComponentOffsets), so no walk per component.
 export template <typename T>
 T* getComponent(EntityState* entity, const ComponentOffsets& offsets)
 {

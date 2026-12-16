@@ -69,7 +69,7 @@ void EntityEditor::appendPreviewNode(const EntityDocNode& node, const Transform&
 		appendPreviewRender(node.render, world, tint, ownPickId, nodeHighlighted);
 	if (node.humanoid && node.humanoid->rig)
 	{
-		// The rest pose of the bone model, parent before child like the rig's own placement.
+		// Rest pose of the bone model.
 		const auto& bones = node.humanoid->rig->bones;
 		oc::small_vector<Transform, 16> boneWorlds;
 		boneWorlds.resize(bones.size());
@@ -101,7 +101,7 @@ void EntityEditor::buildPreviewScene()
 	if (!m_previewPicks.empty())
 	{
 		m_previewBoundsCenter = (boundsMin + boundsMax) * 0.5f;
-		m_previewBoundsRadius = glm::length(boundsMax - boundsMin) * 0.5f / glm::sqrt(3.0f); // a sphere inside the box corners reads better than one around them
+		m_previewBoundsRadius = glm::length(boundsMax - boundsMin) * 0.5f / glm::sqrt(3.0f);
 	}
 	else
 	{
@@ -390,7 +390,7 @@ void EntityEditor::renderPreview()
 		const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
 		const glm::mat4 invViewProj = glm::inverse(viewProj);
 		const glm::vec2 ndc = (mouse - imageMin) / imageSize * 2.0f - 1.0f;
-		const glm::vec4 farPoint = invViewProj * glm::vec4(ndc, 0.0f, 1.0f); // reversed-Z: z 0 is the far plane
+		const glm::vec4 farPoint = invViewProj * glm::vec4(ndc, 0.0f, 1.0f);
 		const glm::vec3 rayDir = glm::normalize(glm::vec3(farPoint) / farPoint.w - cameraPos);
 		float bestRadius = FLT_MAX;
 		uint64 bestId = m_root->id;
@@ -410,7 +410,7 @@ void EntityEditor::renderPreview()
 	}
 
 	// ---- Submit, and show last frame's image ----
-	const float pixelScale = glm::min(2.0f, float(Renderer::ENTITY_PREVIEW_TARGET_SIZE) / glm::max(imageSize.x, imageSize.y)); // 2:1 + bilinear = the antialiasing
+	const float pixelScale = glm::min(2.0f, float(Renderer::ENTITY_PREVIEW_TARGET_SIZE) / glm::max(imageSize.x, imageSize.y));
 	const glm::uvec2 pixelSize(glm::max(imageSize * pixelScale, glm::vec2(1.0f)));
 	m_previewFrame.viewProj = viewProj;
 	m_previewFrame.cameraPos = cameraPos;

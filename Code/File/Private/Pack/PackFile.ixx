@@ -6,9 +6,7 @@ import Core.BitPathTrie;
 import :NativeFile;
 import :PackFormat;
 
-// One mounted .dat pack: the file memory mapped read-only, the TOC used in place (no copy, no parse beyond the
-// header checks). Every const member is safe to call from any number of threads at once. Internal to File (not
-// exported): FileSystem and PackBuilder are its only users.
+// One mounted .dat pack: memory-mapped, TOC used in place. Const members are thread-safe. Internal to File.
 class PackFile final
 {
 public:

@@ -22,10 +22,7 @@ EntityArchetype makeEntityArchetype(uint16 typeBits)
     return EntityArchetype{ uint16(getEntityAllocSize(typeBits)), typeBits };
 }
 
-// The entity owns NO name storage: Globals::entityNames maps the entity pointer to its owned copy -
-// but ONLY for a name set after the spawn. A freshly spawned entity's name is its template's
-// displayName, read straight from the template (which outlives every entity spawned from it:
-// World's caches, retired lists and keepTemplateAlive), so a spawn makes no name allocation.
+// A name set after the spawn lives in Globals::entityNames. Otherwise the name is the template's displayName.
 void Entity::setName(oc::string_view newName)
 {
     Globals::entityNames.set(this, newName);
@@ -67,8 +64,7 @@ const Entity* Entity::getCullOwner() const
     return nullptr;
 }
 
-// Whether a spawn under `parent` is covered by a RootOnly ancestor. By template mode, not by entry:
-// an ancestor still in its spawn registers only after its children.
+// Judged by template mode, not by entry: an ancestor still spawning registers after its children.
 static bool hasRootOnlyAncestor(const Entity* parent)
 {
     for (const Entity* p = parent; p; p = p->getParent())
@@ -77,8 +73,7 @@ static bool hasRootOnlyAncestor(const Entity* parent)
     return false;
 }
 
-// A MOVER (RenderNode::setMover: no shelter for the snow site map): an entity that moves by itself - a unit, a shot, a
-// skinned or bone model, a body that is not static - or one under a "Mover true" ancestor (what the game moves).
+// A mover moves by itself (unit, shot, skinned or bone model, non-static body) or sits under a "Mover true" ancestor.
 static bool spawnsAsMover(const Entity* entity)
 {
     constexpr uint16 moving = (1u << EComponentID_Animator) | (1u << EComponentID_GameUnit) | (1u << EComponentID_GameProjectile)
@@ -193,7 +188,6 @@ static uint32 spatialRenderPassMask(SpatialHandle handle)
 
 void EntityState::updateSelf(RenderBatch& renderBatch, float deltaSeconds, const Transform& parentWorld, uint32 cullPassMask, oc::vector<EntityUpdateNode>& outChildren)
 {
-    // ProfileScope profileScope("Entity::updateSelf", EProfileCategory::Entity);
     Renderer& renderer = renderBatch.renderer();
     const ComponentOffsets offsets = getComponentOffsets(typeBits);
 
@@ -251,7 +245,7 @@ void EntityState::updateSelf(RenderBatch& renderBatch, float deltaSeconds, const
     uint32 passMask = RendererVKLayout::PASS_ALL;
     uint32 childCullPassMask = cullPassMask;
     Sphere renderBounds;
-    bool haveRenderBounds = false; // the spatial update's bounds, handed to the push (the texture streaming's screen size)
+    bool haveRenderBounds = false; // the spatial update's bounds, handed to the push
     if (spatialEntry.isValid())
     {
         const bool cullRoot = cullMode == EEntityCullMode::RootOnly;
@@ -275,7 +269,7 @@ void EntityState::updateSelf(RenderBatch& renderBatch, float deltaSeconds, const
     }
     else if (cullPassMask != EntityCullPass_Own && cullMode != EEntityCullMode::None)
         passMask = cullPassMask;
-    if (render && passMask != 0 && render->node.getPassMask() != 0) // a node pass mask of 0 = its owner HID the mesh (RenderNode::setPassMask)
+    if (render && passMask != 0 && render->node.getPassMask() != 0) // pass mask 0: hidden by its owner
     {
         if (haveRenderBounds)
             renderBatch.push(render->node, passMask, renderBounds);
@@ -304,8 +298,7 @@ void EntityState::updateSelf(RenderBatch& renderBatch, float deltaSeconds, const
             outChildren.push_back({ child.get(), world, childCullPassMask });
 }
 
-// Recursive alloc size of the template's entity + its whole SceneComponent child tree, lazily cached on
-// the template (idempotent, so the racy relaxed store is benign - every writer stores the same value).
+// Recursive alloc size of the template's tree, cached on the template (every racing writer stores the same value).
 static uint32 getTreeAllocSize(const EntitySpawnTemplate& tmpl)
 {
     const uint32 cached = oc::atomic_ref<uint32>(tmpl.treeAllocSize).load(oc::memory_order_relaxed);
@@ -324,8 +317,7 @@ static uint32 getTreeAllocSize(const EntitySpawnTemplate& tmpl)
     return size;
 }
 
-// NetworkComponents over the template's entity + its whole SceneComponent child tree, lazily
-// cached like getTreeAllocSize (idempotent racy relaxed store).
+// NetworkComponent count over the template's tree, cached like getTreeAllocSize.
 static uint32 getTreeNetworkCount(const EntitySpawnTemplate& tmpl)
 {
     const uint32 cached = oc::atomic_ref<uint32>(tmpl.treeNetworkCount).load(oc::memory_order_relaxed);
@@ -346,20 +338,16 @@ static uint32 getTreeNetworkCount(const EntitySpawnTemplate& tmpl)
 
 EntityPtr Entity::create(const EntitySpawnTemplate& tmpl, const Transform& transform, uint8 initialFlags)
 {
-    // One allocation for the whole prefab tree: root + every recursive child. The spawn recursion
-    // (SceneComponent::spawn -> the create overload below) carves each entity's slice from the cursor;
-    // slices free themselves individually on destroy.
+    // One allocation for the whole prefab tree; the create overload below carves each entity's slice.
     uint8* treeCursor = static_cast<uint8*>(Globals::entityAllocator.allocate(getTreeAllocSize(tmpl)));
-    // PARALLEL SPAWNING + server id contiguity: a replicated tree's netIds must mint back-to-back
-    // (the client adopts base + cursor in DFS order), so a server tree that mints MORE THAN ONE id
-    // holds the manager's register lock across the whole tree spawn. A single-component tree -
-    // every unit/projectile prefab - mints atomically inside registerEntity and stays parallel.
+    // A server tree minting more than one netId holds the register lock for the whole spawn: the client adopts
+    // base + cursor in DFS order. Single-component trees stay parallel.
     const bool lockNetIds = getTreeNetworkCount(tmpl) > 1
         && Globals::networkManager.role() == ENetRole::Server;
     if (lockNetIds)
         Globals::networkManager.beginTreeRegistration();
     if (tmpl.global)
-        initialFlags |= EEntityFlag_Global; // root only: the recursion below never passes it to children
+        initialFlags |= EEntityFlag_Global; // root only
     EntityPtr root = EntityState::create(tmpl, transform, initialFlags | EEntityFlag_RootAllocation, treeCursor, nullptr);
     if (lockNetIds)
         Globals::networkManager.endTreeRegistration();
@@ -372,15 +360,15 @@ EntityPtr EntityState::create(const EntitySpawnTemplate& tmpl, const Transform& 
     treeCursor += tmpl.archetype.allocSize; // per-entity sizes are 16-aligned, so a straight bump stays aligned
 
     if (parent && parent->isFrozen())
-        initialFlags |= EEntityFlag_Frozen; // frozen is a subtree state; a child spawns into it already set
+        initialFlags |= EEntityFlag_Frozen; // Frozen is a subtree state: a child spawns into it already set
 
     Entity* entity = ::new (buffer) Entity();
-    entity->parent = parent; // linked before components spawn (see declaration)
+    entity->parent = parent; // linked before components spawn
     entity->pos = transform.pos;
     entity->scale = transform.scale;
     entity->rot = transform.quat;
 
-    entity->spawnTemplate = &tmpl; // also the name: getName falls back to tmpl.displayName (no registry entry, no allocation)
+    entity->spawnTemplate = &tmpl; // also the name source (see Entity::getName)
     entity->typeBits = tmpl.archetype.typeBits;
     entity->flags = initialFlags | EEntityFlag_ContiguousAllocation; // slice owned by the tree block until broken
     entity->setEnabled(tmpl.enabled);
@@ -394,19 +382,12 @@ EntityPtr EntityState::create(const EntitySpawnTemplate& tmpl, const Transform& 
             entity->createComponent(EComponentID(i), offset, tmpl.spawnInfos[idx++].get(), transform, treeCursor);
             offset += EntityComponentDetail::inlineSizes[i];
         }
-    if (spawnsAsMover(entity)) // before the first push: the flag rides every push of the node
+    if (spawnsAsMover(entity)) // before the first push
         markMoverNodes(entity);
 
-    // Spatial registration for EVERY entity (parallel-spawn safe: registerEntry is lock-free). Bounds from
-    // the render node when there is one (skinned inflated by the culling config), else a point at
-    // the spawn position. A tree CHILD spawns in its parent's space (its node too, until its first visit places it), so
-    // its bounds go through the ancestors' transforms: the entry must be where the entity IS. A child whose entry is indexed
-    // before its first visit is selected only by a real stamp (a Global root's children, World::simLodSelected), and an
-    // entry at the local position - next to the world origin - never gets one: the child is never visited and never
-    // placed (a loaded base whose buildings showed only their root mesh). Headless has no render nodes, so every entry
-    // there is a point.
-    // CullMode: None registers nothing, and neither does anything spawned under a RootOnly
-    // ancestor; the RootOnly root itself registers over its whole subtree (already spawned above).
+    // Every entity registers spatially. A tree child's bounds go through its ancestors' transforms: an entry at the
+    // local position is never stamped, so the child is never visited or placed.
+    // CullMode None registers nothing, and so does anything under a RootOnly ancestor.
     if (tmpl.cullMode == EEntityCullMode::RootOnly && !hasRootOnlyAncestor(parent))
     {
         assert(!glm::any(glm::isnan(transform.pos)) && !glm::any(glm::isinf(transform.pos)) && "spawn at a non-finite position");
@@ -425,9 +406,7 @@ EntityPtr EntityState::create(const EntitySpawnTemplate& tmpl, const Transform& 
         if (const RenderComponent* render = getComponent<RenderComponent>(entity); render && render->node.isValid())
         {
             const Sphere bounds = render->node.getWorldBounds();
-            // A node whose bounds are not usable yet (no mesh bounds, a degenerate sphere) reports
-            // a negative or non-finite radius: keep the spawn point instead of tripping the
-            // index's `radius >= 0` assert - the first visit re-places the entry from real bounds.
+            // Unusable bounds (negative or non-finite radius): keep the spawn point; the first visit re-places it.
             const bool usable = bounds.radius >= 0.0f && std::isfinite(bounds.radius)
                 && !glm::any(glm::isnan(bounds.pos)) && !glm::any(glm::isinf(bounds.pos));
             if (usable)
@@ -452,16 +431,11 @@ void EntityState::destroy(Entity* entity)
 {
     constexpr uint8 rootContiguous = EEntityFlag_RootAllocation | EEntityFlag_ContiguousAllocation;
 
-    // Intact allocation root: verify every member is owned solely by its parent's children list before
-    // committing to the one-chunk free - an externally referenced member would outlive this teardown.
-    // On failure the allocation splits: each child subtree re-checks at its own death, so only the path
-    // to the offending member degrades to per-entity freeing.
-    // (Residual hole: a script OnDestroy grabbing a ref to a sibling member mid-teardown.)
+    // An intact allocation root frees the whole block only when every member is solely owned; otherwise it splits.
     if ((entity->flags & rootContiguous) == rootContiguous && !contiguousTreeSolelyOwned(entity))
         breakContiguousAllocationFromRoot(entity);
 
-    // PARALLEL DESTRUCTION: stop receiving global script events BEFORE anything is torn down (and
-    // wait for dispatches already in flight on other workers to finish with this entity).
+    // Stop global script events before teardown; waits for in-flight dispatches.
     if (ScriptComponent* script = getComponent<ScriptComponent>(entity))
         script->detachListener(*entity);
 
@@ -481,8 +455,7 @@ void EntityState::destroy(Entity* entity)
 
     Globals::entityNames.erase(entity);
     entity->~Entity();
-    // Intact tree: members skip their own free (their slices belong to the root's block, reclaimed in
-    // the root's one deallocate). Broken/standalone entities free their own exact-size slice.
+    // Intact tree members skip their own free: the root's one deallocate reclaims the block.
     if (!ownedByTreeBlock)
         Globals::entityAllocator.deallocate(entity, size);
 }
@@ -716,14 +689,14 @@ void Entity::reparentEntity(Entity* newParent)
 
     EntityPtr keepAlive(this);
     if ((flags & EEntityFlag_ContiguousAllocation) && !(flags & EEntityFlag_RootAllocation))
-    { // Moving within the same allocation keeps the tree intact, any other destination leaves it.
+    {
         Entity* oldRoot = findAllocationRoot(parent);
         Entity* newRoot = (newParent && hasComponent<SceneComponent>(newParent) && !isSelfOrDescendant(newParent, this))
                         ? findAllocationRoot(newParent) : nullptr;
         if (!oldRoot || oldRoot != newRoot)
             breakContiguousAllocation(this);
     }
-    detachKeepAllocation(this); // break decision made above; reparenting a whole allocation root never breaks
+    detachKeepAllocation(this); // break decision made above
 
     if (newParent && !hasComponent<SceneComponent>(newParent))
     {
@@ -742,12 +715,12 @@ void Entity::reparentEntity(Entity* newParent)
     if (newParent)
     {
         getComponent<SceneComponent>(newParent)->addChild(oc::move(keepAlive));
-        // The arrival was never part of any ancestor's suspend walk, so those latches are now stale.
+        // The arrival was never in an ancestor's suspend walk: clear those latches.
         for (Entity* p = newParent; p; p = p->parent)
             p->setPhysicsSuspended(false);
     }
 
-    // Frozen is a subtree state, so the moved subtree adopts its new parent's (root = never frozen).
+    // Frozen is a subtree state: the moved subtree adopts its new parent's.
     if (isFrozen() != (newParent && newParent->isFrozen()))
         setFrozen(!isFrozen());
 }

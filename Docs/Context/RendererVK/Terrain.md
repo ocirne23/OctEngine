@@ -6,8 +6,8 @@ How the renderer draws the streamed terrain mesh: the world-scale params that Pr
 height-field ray march that stands in for a terrain BLAS, and the near-camera tessellation. What the ground LOOKS like and the water
 on it are in the docs below.
 
-**Code:** `Data/TerrainResources.ixx` / `.cpp`, `Pipeline/StaticMeshGraphicsPipeline.ixx` / `.cpp`, `RendererUbo.cpp`,
-`RendererSettings.cpp` (under `Code/RendererVK/Private/`); `Assets/Shaders/Terrain/`: `instanced_indirect_terrain.vs.glsl` / `.fs.glsl`,
+**Code:** `Code/RendererVK/Private/Data/TerrainResources.ixx` / `Code/RendererVK/Private/Data/TerrainResources.cpp`, `Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.ixx` / `Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.cpp`, `Code/RendererVK/Private/RendererUbo.cpp`,
+`Code/RendererVK/Private/RendererSettings.cpp` (under `Code/RendererVK/Private/`); `Assets/Shaders/Terrain/`: `instanced_indirect_terrain.vs.glsl` / `.fs.glsl`,
 `terrain_tess.tcs.glsl` / `.tes.glsl`, `terrain_ray.inc.glsl`, `terrain_height.inc.glsl`; `Code/Settings/Public/Terrain.ixx`.
 Tweaks: "Terrain/Tessellation", "Shadows/Debug mode" (the march's step view).
 
@@ -86,6 +86,7 @@ gather, `traceScene`, the film's mirror.
 * One host-visible buffer per frame slot, `uploadTerrainRayFrame` in present: the base chunks around the scene focus out to "RT/TLAS
   Range" + a chunk, at most 65 per axis, each with the finest drawn node over it (`setTerrainRayNodes`, every frame from
   `TerrainStreamer::update`; a frame without a call marches nothing). A ray past it misses, as past the TLAS range.
+  A LOD hand-over keeps two resident nodes over a chunk: the table takes the finer one.
 * **No descriptor**: a device address, `u_present_terrainRay.xy` (the preamble enables `GL_EXT_buffer_reference` and `_uvec2` in every
   shader); `pc_terrainRay` in the rain occlusion, which binds no frame UBO (`#define TERRAIN_RAY_TABLE`). The table holds the vertex
   mega-buffer's address, and reads through it are not bounds-checked: the march clamps every index.

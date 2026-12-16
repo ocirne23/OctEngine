@@ -99,8 +99,7 @@ glm::vec2 FlowField::sampleArea(const glm::vec2& xz, int radiusCells, const Team
     return count > 0 ? sum / (Scale * float(count)) : glm::vec2(0.0f);
 }
 
-// Per-step multiplier for a half-life: 0.5^(dt/halfLife) - the frame-rate-independent form of a
-// "x% per frame" decay.
+// Frame-rate independent decay: 0.5^(dt / halfLife).
 static float fadeStep(float deltaSec, float halfLifeSec)
 {
     return std::exp2(-deltaSec / glm::max(halfLifeSec, 1e-3f));
@@ -115,10 +114,7 @@ void FlowField::beginStep(float deltaSec, uint32 keepFrames, float halfLifeSec, 
     m_stepRaster = raster;
     m_stepMaxSpeed = maxSpeed;
     m_touch.drain([&](uint64 key) { m_chunks.getOrCreate(key).touchedFrame = m_frame; });
-    // The buffer just written becomes the READ buffer; the next WRITE buffer starts as the read
-    // buffer decayed, so a lane keeps its direction for a while after the units passed. Eviction
-    // runs HERE (the step never writes touchedFrame, so before/after is the same set) - the map
-    // must not mutate once the fan-out starts reading across chunks.
+    // Eviction runs here: the map must not mutate once the fan-out reads across chunks.
     m_write ^= 1u;
     const uint32 cutoff = m_frame > keepFrames ? m_frame - keepFrames : 0;
     m_chunks.eraseIf([&](uint64, Chunk& chunk) { return chunk.touchedFrame < cutoff; });
@@ -137,14 +133,13 @@ void FlowField::stepChunk(uint64 key, Chunk& chunk)
         glm::vec2 v(chunk.vx[read][i], chunk.vz[read][i]);
         if (raster && raster->isBlocked(base + glm::ivec2(i & (ChunkCells - 1), i >> ChunkBits)))
         {
-            // A wall cell holds NOTHING: whatever landed there before the cell was built over
-            // is dropped, so nothing can ever carry momentum back out of a wall.
+            // A wall cell holds nothing.
             chunk.vx[m_write][i] = 0;
             chunk.vz[m_write][i] = 0;
             continue;
         }
         v *= m_stepDecay;
-        if (m_stepMaxSpeed > 0.0f) // a milling crowd must not out-shout a seeded lane
+        if (m_stepMaxSpeed > 0.0f)
         {
             const float cap = m_stepMaxSpeed * Scale;
             const float len = glm::length(v);
@@ -184,15 +179,12 @@ void FlowField::seedPath(oc::span<const glm::vec2> path, float speed, float radi
     {
         const glm::ivec2 c = cellOf(p);
         if (raster && raster->isBlocked(c))
-            return; // never seed flow into a wall - nothing can stand there to follow it
+            return; // never seed flow into a wall
         Chunk& chunk = m_chunks.getOrCreate(chunkKey(chunkOf(c)));
         chunk.touchedFrame = m_frame;
         const uint32 i = cellIndex(c);
-        // Max magnitude, EXCEPT when the plan disagrees with what is there: re-seeding the same
-        // route is idempotent and a strong live lane is never weakened, but a re-plan that goes a
-        // DIFFERENT way must win even where a milling crowd's own splats sum higher than the lane
-        // speed - otherwise a group's periodic re-seed silently writes nothing exactly where the
-        // group is standing.
+        // Max magnitude, except a re-plan that disagrees with the field overrides it. Otherwise a periodic re-seed
+        // writes nothing where a crowd's own splats sum higher.
         for (uint32 b = 0; b < 2; ++b)
         {
             const glm::vec2 cur(chunk.vx[b][i], chunk.vz[b][i]);
@@ -207,10 +199,7 @@ void FlowField::seedPath(oc::span<const glm::vec2> path, float speed, float radi
             }
         }
     };
-    // Segment directions up front: the WRITTEN vector near a junction is a blend of the two
-    // segments meeting there, easing over c_turnBlend metres on each side. The polyline itself is
-    // untouched (a rounded path could cut a wall corner) - only the flow VECTORS turn gradually,
-    // so a 90 deg corner in the route reads as an arc to anything following it.
+    // Flow vectors blend across each junction over c_turnBlend metres. The polyline itself is untouched.
     static constexpr float c_turnBlend = 2.0f;
     oc::fixed_vector<glm::vec2, 64> dirs;
     oc::fixed_vector<float, 64> lens;
@@ -230,8 +219,6 @@ void FlowField::seedPath(oc::span<const glm::vec2> path, float speed, float radi
         const glm::vec2 a = path[s], dir = dirs[s];
         for (float t = 0.0f; t <= len; t += CellSize * 0.5f)
         {
-            // Half-weight toward the neighbouring segment AT the junction, fading to none
-            // c_turnBlend metres away - the two sides of a corner meet at the bisector.
             glm::vec2 v = dir;
             if (s > 0 && t < c_turnBlend)
                 v += dirs[s - 1] * (0.5f * (1.0f - t / c_turnBlend));
@@ -240,10 +227,7 @@ void FlowField::seedPath(oc::span<const glm::vec2> path, float speed, float radi
             const float vl = glm::length(v);
             v = vl > 1e-3f ? v / vl : dir;
             const glm::vec2 p = a + dir * t;
-            // NEVER write a vector that aims at a wall. At a one-cell gap the junction blend points
-            // diagonally, i.e. at the wall BESIDE the opening, and the flow term is strong enough
-            // that units then follow it into that wall instead of through the gap. Fall back to the
-            // pure segment direction, then to the straight line to the segment's end.
+            // Never write a vector that aims at a wall: units would follow it into the wall, not through a gap.
             if (raster && raster->isBlocked(cellOf(p + v * CellSize)))
             {
                 if (!raster->isBlocked(cellOf(p + dir * CellSize)))
@@ -257,14 +241,10 @@ void FlowField::seedPath(oc::span<const glm::vec2> path, float speed, float radi
                 }
             }
             const glm::vec2 side(-v.y, v.x);
-            // CONSTRICTION BOOST: where the lane squeezes between walls the surrounding cells hold
-            // no flow to support it and a crowd waiting at the mouth is splatting its own, so the
-            // one cell that matters is written harder than the open stretches.
+            // Constriction boost: a lane squeezed between walls has no surrounding flow to support it.
             const bool squeeze = raster && (raster->isBlocked(cellOf(p + side * CellSize))
                 || raster->isBlocked(cellOf(p - side * CellSize)));
-            // FOCUS: blocked lateral cells hand their share to the surviving ones, so a wide lane
-            // squeezing past a wall concentrates its strength on the centre instead of thinning
-            // out (capped - a one-cell gap must not write an absurd magnitude).
+            // Blocked lateral cells hand their share to the open ones, capped at 2x.
             int open = 0;
             for (int l = -lateral; l <= lateral; ++l)
                 if (!(raster && raster->isBlocked(cellOf(p + side * (float(l) * CellSize)))))
@@ -367,7 +347,7 @@ bool PressureField::lowestNearby(const glm::vec2& xz, int radiusCells, const Tea
                 cachedCoord = nc;
                 cached = m_chunks.find(chunkKey(nc));
             }
-            // Slight preference for nearer cells on ties (an absent chunk = zero pressure).
+            // An absent chunk reads zero; a nearer cell wins ties.
             const float v = (cached ? cached->p[buffer][cellIndex(n)] : 0.0f) + 0.001f * float(dx * dx + dz * dz);
             if (v < best)
             {
@@ -388,12 +368,10 @@ void PressureField::beginStep(float deltaSec, const TeamField* raster, float dif
     m_stepFloor = propagationFloor;
     m_stepRaster = raster;
     m_touch.drain([&](uint64 key) { m_chunks.getOrCreate(key).touchedFrame = m_frame; });
-    // Evict FIRST - one frame later than evicting on this step's result, invisible at any sane
-    // keep window - so the map never mutates while the fan-out reads across chunks.
+    // Evict before the fan-out, so the map never mutates while the chunks read each other.
     const uint32 cutoff = m_frame > keepFrames ? m_frame - keepFrames : 0;
     m_chunks.eraseIf([&](uint64, Chunk& chunk) { return chunk.touchedFrame < cutoff; });
-    // SERIAL snapshot for the quiet-skip: during the parallel step a neighbour's peak/touchedFrame
-    // are being rewritten by its own task (and would be post-step values anyway).
+    // Serial snapshot for the quiet-skip: a neighbour's peak/touchedFrame are rewritten during the parallel step.
     for (uint32 slot = 0; slot < m_chunks.capacity(); ++slot)
         if (m_chunks.slotKey(slot) != InvalidChunkKey)
         {
@@ -408,15 +386,11 @@ void PressureField::stepChunk(uint64 key, Chunk& chunk, const CellVisit* onActiv
     static constexpr float c_eps = 0.02f;
     static constexpr glm::ivec2 c_n4[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
     const TeamField* raster = m_stepRaster;
-    // The buffer units wrote this frame (injections landed on top of last frame's diffused state)
-    // is the SOURCE; the step writes the other buffer, which endStep() then makes current.
     const uint32 src = m_write;
     const uint32 dst = m_write ^ 1u;
     const glm::ivec2 coord = chunkFromKey(key);
     const glm::ivec2 base = coord * ChunkCells;
-    // Everything this chunk can touch, resolved ONCE: its four neighbour chunks and the five
-    // matching raster chunks (the raster uses the same cell/chunk lattice, so a cell's cost is
-    // a plain array index).
+    // Neighbour chunks resolved once. The raster shares the chunk lattice, so a cell's cost is a plain index.
     Chunk* nbr[4];
     const TeamField::Chunk* rasterNbr[4];
     for (int d = 0; d < 4; ++d)
@@ -427,9 +401,7 @@ void PressureField::stepChunk(uint64 key, Chunk& chunk, const CellVisit* onActiv
     }
     const TeamField::Chunk* rasterSelf = raster ? raster->chunks().find(key) : nullptr;
 
-    // QUIET SKIP: a chunk that held nothing last step, took no injection this frame and has no
-    // active neighbour cannot produce anything - zero its output and move on. Most chunks of a
-    // large field are quiet most of the time, which is what makes the whole pass cheap.
+    // Quiet skip: no activity last step, no injection and no active neighbour means zero output.
     bool quiet = !chunk.prevActive;
     for (int d = 0; d < 4 && quiet; ++d)
         if (nbr[d] && nbr[d]->prevActive)
@@ -441,8 +413,7 @@ void PressureField::stepChunk(uint64 key, Chunk& chunk, const CellVisit* onActiv
         return;
     }
 
-    // Neighbour resolution by INDEX: inside the chunk it is i+-1 / i+-16, only the border
-    // steps into the neighbour chunk fetched above.
+    // Inside the chunk a neighbour is an index offset; only border cells use the fetched neighbour chunk.
     struct Neighbour { const Chunk* p; const TeamField::Chunk* r; int i; };
     const auto neighbourAt = [&](int d, int i, int cx, int cz) -> Neighbour
     {
@@ -466,8 +437,8 @@ void PressureField::stepChunk(uint64 key, Chunk& chunk, const CellVisit* onActiv
         const float here = chunk.p[src][i];
         if (rasterSelf && rasterSelf->cost[i] == TeamField::Blocked)
         {
-            chunk.p[dst][i] = 0.0f; // walls hold no pressure (and reflect it: neighbours read
-            continue;               // their own value where the neighbour is a wall)
+            chunk.p[dst][i] = 0.0f; // walls hold no pressure
+            continue;
         }
         float nv[4];
         float lap = 0.0f;
@@ -477,7 +448,7 @@ void PressureField::stepChunk(uint64 key, Chunk& chunk, const CellVisit* onActiv
             const bool wall = n.r && n.r->cost[n.i] == TeamField::Blocked;
             nv[d] = wall ? here : (n.p ? n.p->p[src][n.i] : 0.0f); // no-flux: a wall reads as us
             if (wall || glm::abs(nv[d]) < m_stepFloor)
-                continue; // below the floor: too faint to propagate, and it may not drain us
+                continue; // below the floor: neither propagates nor drains
             lap += nv[d] - here;
         }
         const float v = (here + m_stepDiffusion * lap) * m_stepDecay;
@@ -485,11 +456,10 @@ void PressureField::stepChunk(uint64 key, Chunk& chunk, const CellVisit* onActiv
         peak = glm::max(peak, glm::abs(v));
         if (glm::abs(v) <= c_eps)
             continue;
-        if (onActiveCell) // the gradient is already in hand - see the header
+        if (onActiveCell) // gradient already in hand
             (*onActiveCell)(cellCenter(base + glm::ivec2(cx, cz)),
                 glm::vec2(nv[0] - nv[1], nv[2] - nv[3]) / (2.0f * CellSize));
-        // Growth: pressure at a border cell wants to cross into a chunk that may not exist.
-        // Queued through the worker-safe touch queue; the chunk exists before the next step.
+        // Growth: a border cell queues the missing neighbour chunk; it exists before the next step.
         if (cx == 0 && !nbr[1]) m_touch.push(chunkKey(coord + c_n4[1]));
         if (cx == ChunkCells - 1 && !nbr[0]) m_touch.push(chunkKey(coord + c_n4[0]));
         if (cz == 0 && !nbr[3]) m_touch.push(chunkKey(coord + c_n4[3]));
@@ -505,9 +475,7 @@ void PressureField::seedPath(oc::span<const glm::vec2> path, float amount, float
 {
     if (path.size() < 2 || amount <= 0.0f)
         return;
-    // A GAP is a strictly ONE-CELL opening: both IMMEDIATE lateral neighbours blocked. A wider
-    // probe also fired on 2-wide gaps and on diagonal wall staircases (walls near both sides but
-    // no real constriction), deepening troughs all over such layouts.
+    // A gap is exactly one cell: both immediate lateral neighbours blocked. Wider probes over-fire.
     const auto dig = [&](const glm::vec2& p, const glm::vec2& along)
     {
         const glm::ivec2 c = cellOf(p);
@@ -518,7 +486,7 @@ void PressureField::seedPath(oc::span<const glm::vec2> path, float amount, float
         {
             const glm::ivec2 sideCell = glm::abs(along.x) > glm::abs(along.y) ? glm::ivec2(0, 1) : glm::ivec2(1, 0);
             if (raster->isBlocked(c + sideCell) && raster->isBlocked(c - sideCell))
-                depth *= 1.0f + squeezeGain * 4.0f; // the depth the old probe gave a one-cell gap
+                depth *= 1.0f + squeezeGain * 4.0f;
         }
         Chunk& chunk = m_chunks.getOrCreate(chunkKey(chunkOf(c)));
         chunk.touchedFrame = m_frame;

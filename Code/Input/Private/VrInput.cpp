@@ -21,7 +21,6 @@ namespace
         return false;
     }
 
-    // OpenXR name fields are fixed char arrays; copy with truncation + null-termination.
     void copyName(char* dst, size_t cap, const char* src)
     {
         size_t i = 0;
@@ -35,7 +34,7 @@ namespace
 bool VrInput::initialize(IVrSession* vrSession)
 {
     if (!vrSession)
-        return false; // VR disabled / no runtime
+        return false; // VR disabled or no runtime
     m_vrSession = vrSession;
     m_instance = (XrInstance)vrSession->xrInstance();
     m_session = (XrSession)vrSession->xrSession();
@@ -62,7 +61,7 @@ bool VrInput::initialize(IVrSession* vrSession)
     if (!makeAction("move", "Move", XR_ACTION_TYPE_VECTOR2F_INPUT, m_moveAction)) return false;
     if (!makeAction("turn", "Turn", XR_ACTION_TYPE_VECTOR2F_INPUT, m_turnAction)) return false;
 
-    // Per-hand pose / analog / button actions (distinct actions per hand rather than subaction paths).
+    // One action per hand, not subaction paths.
     char nameBuf[XR_MAX_ACTION_NAME_SIZE];
     char locBuf[XR_MAX_LOCALIZED_ACTION_NAME_SIZE];
     auto makeHandAction = [&](const char* base, const char* localizedBase, uint32 hand, XrActionType type, XrAction& out) -> bool
@@ -88,9 +87,7 @@ bool VrInput::initialize(IVrSession* vrSession)
         return p;
     };
 
-    // Suggested bindings per controller profile. Each profile lists only the inputs it actually exposes
-    // (empty = skipped) so one unsupported path doesn't fail the whole profile's suggestion. The runtime
-    // activates whichever profile matches the connected device.
+    // Empty paths are skipped, so one unsupported path does not fail the whole profile.
     struct Binding { XrAction action; const char* path; };
     auto suggest = [&](const char* profile, oc::initializer_list<Binding> list)
     {
@@ -112,7 +109,6 @@ bool VrInput::initialize(IVrSession* vrSession)
 
     const uint32 L = (uint32)EVrHand::Left, R = (uint32)EVrHand::Right;
 
-    // Oculus Touch (Quest/Rift): X/Y on left, A/B on right.
     suggest("/interaction_profiles/oculus/touch_controller", {
         { m_moveAction,           "/user/hand/left/input/thumbstick" },
         { m_turnAction,           "/user/hand/right/input/thumbstick" },
@@ -128,7 +124,6 @@ bool VrInput::initialize(IVrSession* vrSession)
         { m_secondaryAction[R],   "/user/hand/right/input/b/click" },
     });
 
-    // Valve Index: A/B on both controllers.
     suggest("/interaction_profiles/valve/index_controller", {
         { m_moveAction,           "/user/hand/left/input/thumbstick" },
         { m_turnAction,           "/user/hand/right/input/thumbstick" },
@@ -144,7 +139,7 @@ bool VrInput::initialize(IVrSession* vrSession)
         { m_secondaryAction[R],   "/user/hand/right/input/b/click" },
     });
 
-    // Windows Mixed Reality: squeeze is a click (bool->float conversion), no A/B/X/Y face buttons.
+    // Windows Mixed Reality: squeeze is a click, and there are no face buttons.
     suggest("/interaction_profiles/microsoft/motion_controller", {
         { m_moveAction,           "/user/hand/left/input/thumbstick" },
         { m_turnAction,           "/user/hand/right/input/thumbstick" },
@@ -162,20 +157,20 @@ bool VrInput::initialize(IVrSession* vrSession)
     if (!xrOk(xrAttachSessionActionSets(m_session, &attachInfo), "xrAttachSessionActionSets"))
         return false;
 
-    // Pose action spaces (created after attach): identity offset, located against the reference space each frame.
+    // Created after the action set is attached.
     for (uint32 hand = 0; hand < HAND_COUNT; ++hand)
     {
         XrActionSpaceCreateInfo spaceInfo{ XR_TYPE_ACTION_SPACE_CREATE_INFO };
         spaceInfo.action = m_poseAction[hand];
-        spaceInfo.poseInActionSpace.orientation.w = 1.0f; // identity
+        spaceInfo.poseInActionSpace.orientation.w = 1.0f;
         if (!xrOk(xrCreateActionSpace(m_session, &spaceInfo, &m_poseSpace[hand]), "xrCreateActionSpace"))
             return false;
     }
 
-    // VIEW reference space for the head pose (separate from the renderer's own; used for head-relative locomotion).
+    // VIEW space for the head pose, separate from the renderer's reference space.
     XrReferenceSpaceCreateInfo viewSpaceInfo{ XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
     viewSpaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
-    viewSpaceInfo.poseInReferenceSpace.orientation.w = 1.0f; // identity
+    viewSpaceInfo.poseInReferenceSpace.orientation.w = 1.0f;
     xrOk(xrCreateReferenceSpace(m_session, &viewSpaceInfo, &m_viewSpace), "xrCreateReferenceSpace(VIEW)");
 
     m_enabled = true;
@@ -200,7 +195,7 @@ void VrInput::update()
     syncInfo.activeActionSets = &activeSet;
     const XrResult sync = xrSyncActions(m_session, &syncInfo);
     if (sync == XR_SESSION_NOT_FOCUSED || !XR_SUCCEEDED(sync))
-        return; // not focused yet (or lost): leave everything zeroed/inactive
+        return; // not focused: everything stays zeroed
 
     auto readVec2 = [&](XrAction action, glm::vec2& out) -> bool
     {

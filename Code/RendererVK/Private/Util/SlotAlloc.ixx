@@ -2,12 +2,9 @@ export module RendererVK:SlotAlloc;
 
 import Core;
 
-// The LOCK-FREE slot primitives behind the spawn path's allocators (transform slots, LOD state ranges, the
-// emitter / query slot tables): parallel entity spawning claims and frees slots on any worker without a mutex.
+// Lock-free slot primitives for the spawn path's allocators: parallel spawns claim and free slots on any worker.
 
-// A stack of uint32 slot indices (a Treiber stack). The links live in a caller-owned array of atomics indexed by
-// slot; the head's high 32 bits are a tag that every push and pop bumps, so a pop that read a stale link (the slot
-// was popped and pushed again meanwhile) fails its CAS (ABA).
+// Treiber stack of slot indices. The head's high 32 bits are an ABA tag that every push and pop bumps.
 export class SlotStack final
 {
 public:
@@ -55,8 +52,7 @@ private:
     oc::atomic<uint64> m_head{ EMPTY };
 };
 
-// A growable array whose elements NEVER move: fixed-size pages behind a fixed page table. A reader on one worker
-// never sees a reallocation another worker's growth caused. Only a new page takes a mutex.
+// Growable array whose elements never move (fixed pages behind a fixed table). Only a new page takes a mutex.
 export template<typename T, uint32 PAGE_SHIFT = 12, uint32 MAX_PAGES = 4096>
 class PagedArray final
 {
@@ -105,9 +101,8 @@ private:
     std::mutex m_pageMutex;
 };
 
-// Slot RANGES [base, base + count) from a bump cursor, recycled per range SIZE: one lock-free SlotStack per count
-// up to MAX_POOLED, a mutex-guarded list above it (rare). Freed ranges are never split or merged - a respawn of the
-// same model asks for the same count again. The high-water mark is what a backing GPU buffer must hold.
+// Slot ranges [base, base + count) from a bump cursor, recycled per size. Freed ranges are never split or merged.
+// The high-water mark is what the backing GPU buffer must hold.
 export class SlotRangeAllocator final
 {
 public:

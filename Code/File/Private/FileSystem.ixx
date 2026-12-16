@@ -8,49 +8,24 @@ import :NativeFile;
 
 class PackFile;
 
-// THE filesystem seam. Every file/IO operation in the engine goes through here - <filesystem> and
-// <fstream> are NOT exported from Core, so no other library can touch the disk behind its back.
-// Paths are plain UTF-8 std::strings (no std::filesystem::path leaking into consumers); the pure
-// PATH helpers at the bottom are string math, not IO, and carry no thread restriction.
-//
-// MAIN-THREAD POLICY: every IO call asserts when it runs on the main thread - disk latency there
-// is a frame hitch. Work that legitimately blocks the main thread (startup, an explicit user
-// action in the editor, save/load) must say so by declaring a scope:
-//
-//     const FileSystem::AllowMainThreadIO allowIo;   // RAII, nestable, thread-local
-//     const oc::string text = FileSystem::readFileStr(path);
-//
-// or per call with the trailing `allowMainThread` flag where a scope would be noise. Worker
-// threads are never restricted. NOTE (/GT fiber-safe TLS): the scope is thread_local, so a fiber
-// that PARKS inside one and resumes on another worker leaves the scope behind - keep the scope
-// tight around the actual call, never around a job wait.
-//
-// PACKS: .dat packs (File:PackBuilder) mount into the same paths. Every read and query below looks a
-// path up in the mounts by priority - the disk is one of them (priority 0, can be disabled) - and
-// the first that has the file serves it. Writes always go to the disk, and a path this process wrote,
-// removed or renamed is served from the disk from then on, so it never reads back a stale packed copy.
-// Only paths under Assets/ (relative, or absolute below it) are looked up in packs.
+// THE filesystem seam: all engine IO goes through here (<filesystem> and <fstream> are not exported from Core).
+// MAIN-THREAD POLICY: every IO call asserts on the main thread. Blocking work there declares AllowMainThreadIO
+// or passes `allowMainThread`. The scope is thread_local: a fiber that parks inside it resumes without it, so keep it
+// tight around the call, never around a job wait.
+// Pure PATH helpers (bottom) are string math with no thread rule.
 export OC_FWD_ATTACH class FileSystem final
 {
 public:
 
-    // Picks the root that relative paths resolve against. The working directory never changes. Main thread, at startup - exempt by nature.
-    // First match wins:
-    // 1. the working directory holds Assets/ (or is Assets/): Assets/ is the root, nothing mounts
-    // 2. .dat files next to the executable: they mount (mountPacksIn), the executable's folder is the root
-    // 3. Assets/ above the working directory or the executable: Assets/ is the root, nothing mounts
-    // 4. nothing: the executable's folder is the root; an error unless mountExecutablePacks is false
-    // With Assets/ as the root it also registers Dependencies/Dll/.
-    // mountExecutablePacks false skips step 2: the one-shot tools work on Assets/, not on a pack.
+    // Picks the root that relative paths resolve against (see Packs.md). Main thread, at startup.
     static bool initialize(bool mountExecutablePacks = true);
 
-    // True when Assets/ is the root (steps 1 and 3 above).
+    // True when Assets/ is the root.
     static bool assetsFolderIsRoot();
 
     // The root as an absolute path, '/' separated, no trailing '/'.
     static oc::string rootPath();
-    // path as an absolute path (a relative one is relative to the root), for an API outside FileSystem: a child
-    // process, a third-party file loader.
+    // Absolute path (a relative one is relative to the root), for an API outside FileSystem (child process, third-party loader).
     static oc::string resolve(oc::string_view path);
 
     // The folder of the running executable, '/' separated, no trailing '/'.
@@ -66,14 +41,10 @@ public:
         AllowMainThreadIO& operator=(const AllowMainThreadIO&) = delete;
     };
 
-    // True on the thread that called initialize(). Public so callers can branch (e.g. queue the
-    // work to a job instead of blocking) rather than just silencing the assert.
+    // True on the thread that called initialize(). Lets a caller branch (queue to a job) instead of blocking.
     static bool isMainThread();
 
-    // The same main-thread assert the API below runs, exposed for File's OWN internals: the
-    // asset/cache readers stream binary ranges through std::ifstream directly (mesh streaming
-    // seeks, cooked-scene ranges), which no read-it-all API can express - they call this at their
-    // IO entry points so the policy still covers them.
+    // The main-thread assert, for File's own readers that stream through std::ifstream.
     static void assertIoThread(bool allowMainThread = false);
 
     // ---- reads / writes ----
@@ -107,8 +78,7 @@ public:
     static bool remove(const oc::string& path, bool allowMainThread = false);
     static uint64 removeAll(const oc::string& path, bool allowMainThread = false);
     static bool rename(const oc::string& from, const oc::string& to, bool allowMainThread = false);
-    // Stamps `to` with `from`'s modification time (ScriptHost marks a built DLL as up-to-date
-    // with its source this way).
+    // Stamps `to` with `from`'s modification time.
     static bool copyLastWriteTime(const oc::string& from, const oc::string& to, bool allowMainThread = false);
     static bool copyFile(const oc::string& from, const oc::string& to, bool overwrite, bool allowMainThread = false);
 
@@ -142,20 +112,16 @@ public:
     static oc::string extension(oc::string_view path);      // ".ext" (with the dot), lowercase-preserving
     static oc::string replaceExtension(oc::string_view path, oc::string_view ext);
     static oc::string normalize(oc::string_view path);      // lexically normal, forward slashes
-    // Relative path computed PURELY from the strings - no disk access, unlike relativePath() which
-    // resolves both sides through weakly_canonical. Correct when both are already absolute+canonical
-    // (which is what the asset browser holds), and the right choice for anything per-frame.
+    // Pure string math, no disk access (relativePath() resolves the disk). Use this per frame.
     static oc::string lexicallyRelative(oc::string_view path, oc::string_view base);
     static bool isAbsolute(oc::string_view path);
     static bool pathEquals(oc::string_view a, oc::string_view b); // separator- and case-insensitive (Windows)
 
     // ---- packs ----
 
-    // Mounts a .dat pack. A higher priority wins; the disk has DISK_PRIORITY_DEFAULT, so the default puts the pack
-    // above the loose files, and a negative one makes it the fallback below them. Equal priorities: the later
-    // mount wins. mountPoint: the Assets-relative folder the pack's root appears at ("" = Assets/ itself).
-    // Either one left out = the value the pack was built with (dat.cfg's Priority / MountPoint).
-    // Mounting maps the file and reads only its header; any thread, but not while reads of the same pack run.
+    // Mounts a .dat pack. Higher priority wins; equal priority: the later mount wins. mountPoint: the Assets-relative
+    // folder the pack root appears at ("" = Assets/). A left-out priority or mountPoint = the value the pack was built with.
+    // Any thread, but not while reads of the same pack run.
     static constexpr int32 DISK_PRIORITY_DEFAULT = 0;
     static constexpr int32 PACK_PRIORITY_DEFAULT = 100;
     static bool mountPack(const oc::string& packPath, oc::optional<int32> priority = {},
@@ -191,9 +157,7 @@ private:
     ~FileSystem() {};
 };
 
-// Random-access reads of one file, from a pack or the disk: what the streamers use for byte ranges (mip ranges,
-// mesh attribute arrays). Open once, then read() any range from any thread - reads are positional, nothing is
-// shared. A packed file keeps its pack mapped until the reader closes, even across an unmount.
+// Positional byte-range reads of one file from a pack or the disk, from any thread. A packed reader keeps its pack mapped until close.
 export class FileReader final
 {
 public:
@@ -214,8 +178,7 @@ public:
 
     bool read(uint64 offset, void* dst, uint64 bytes) const;
     bool readAll(oc::vector<uint8>& out) const;
-    // The whole file in memory without a copy: a raw packed file points into the mapping, a compressed one into
-    // its decompressed buffer. Empty for a file on the disk.
+    // The whole file without a copy. Empty for a file on the disk.
     oc::span<const uint8> view() const;
 
 private:

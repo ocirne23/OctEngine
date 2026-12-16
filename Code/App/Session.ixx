@@ -146,11 +146,10 @@ export void installFileHooks()
 
 export class Session
 {
-    // The free-fly camera's start.
-    // TEMPORARY (the ground fog's test spot). The start to put back: { 8319.5f, 72.7f, 1801.4f }, { -0.74f, -0.20f, -0.64f }.
+    // Free-fly camera start (--camera overrides it).
     static inline const glm::vec3 START_POS{ -8474.1f, 127.6f, 12411.3f };
     static inline const glm::vec3 START_DIR{ 1.00f, 0.07f, 0.04f };
-    // The co-op game's start in the sandbox world: the player's spawn, and the Base site is found around it.
+    // Co-op start in the sandbox world: the player's spawn. The Base site is found around it.
     static inline const glm::vec3 COOP_START_POS{ 8319.5f, 72.7f, 1801.4f };
     static inline const glm::vec3 COOP_START_DIR{ -0.74f, -0.20f, -0.64f };
 
@@ -166,8 +165,7 @@ public:
         if (Globals::rendererVK.isVrEnabled()) // the renderer is up before the session exists
             m_vrCameraController.initialize(glm::vec3(-1.0f, Globals::rendererVK.isVrStageSpace() ? 0.0f : 1.0f, 0.0f));
     }
-    // The controls take the camera by reference, so they are constructed AFTER the session and
-    // linked back here.
+    // Controls are constructed after the session (they take the camera by reference) and attach here.
     void attachControls(InputControls& controls) { m_controls = &controls; }
     void attachWindow(Window& window) { m_window = &window; }
     FreeFlyCameraController& cameraController() { return m_cameraController; }
@@ -245,7 +243,6 @@ public:
         {
             TweakRegistry::get().setOverride("Terrain/Enabled=1");
             TweakRegistry::get().setOverride("Ocean/Enabled=1");
-            //Globals::world.addRootEntity(Globals::world.spawnAssetFile("Entities/sponza.pre", Transform(), true));
             if (Globals::networkManager.role() == ENetRole::Server)
                 Globals::world.addRootEntity(Globals::world.spawnAssetFile("Entities/Debug/networkTest.pre", Transform(glm::vec3(0, 0, 0)), true));
         }
@@ -257,14 +254,10 @@ public:
         m_game.emplace(true, startCoop);
         if (m_game->sandboxWorld())
         {
-            // Co-op in the sandbox world: the same terrain + ocean switch as the sandbox (exitToMenu's unseedWorld
-            // turns them off again), on the sandbox's seed ("Terrain/Seed") - and the player starts at the co-op start
-            // (COOP_START_POS; --camera overrides it). A world the lobby seeded starts at its pick, which seeding moved
-            // to the origin.
+            // Co-op in the sandbox world: terrain and ocean on, on the sandbox seed (see Menu.md).
             TweakRegistry::get().setOverride("Terrain/Enabled=1");
             TweakRegistry::get().setOverride("Ocean/Enabled=1");
-            // A SCENARIO starts at the save's own spot (its PlayerPos): the load puts the player and the Base back where
-            // they stood, which can be kilometres from the co-op start - that land must be the one that streams in.
+            // A scenario starts at the save's PlayerPos: that land must be the one that streams in.
             glm::vec3 start = COOP_START_POS;
             if (m_options.cameraStart)
                 start = m_options.cameraStart->first;
@@ -280,15 +273,13 @@ public:
             }
             const glm::vec3 dir = m_options.cameraStart ? m_options.cameraStart->second : COOP_START_DIR;
             m_game->setWorldAnchor(m_worldSeeded ? glm::vec3(0.0f, 30.0f, 0.0f) : start, dir);
-            // The game's coarse ground: the terrain-data bake's CPU copy (4 m texels, kilometres around the camera) - for
-            // the places its ground ray finds no collider (a wave's spawn site, the units of the far tick).
+            // Coarse ground for places with no collider (the terrain-data bake's CPU copy).
             m_game->setGroundSource([](float x, float z, float fallback)
                 {
                     float height;
                     return Globals::terrain.surfaceHeightAt(x, z, height) ? height : fallback;
                 });
-            // The survey: the trees and the rocks in a circle (the Base's land, where Timber / Mine / Field tiles fit) - the
-            // tree world's records; main.cpp calls GameMatch::surveyHarvest where they are readable.
+            // Harvest survey of the trees and rocks (main.cpp calls surveyHarvest where the records are readable).
             m_game->setHarvestSource([](float x, float z, float radius, void (*visit)(void* user, float x, float z, float wood, float stone, float weight), void* user)
                 {
                     return Globals::trees.surveyHarvest(glm::vec2(x, z), radius, visit, user);
@@ -309,7 +300,7 @@ public:
         m_controls->resetForMenu();
         m_game.reset();
         Globals::world.clearRootEntities();
-        unseedWorld(); // Terrain/Ocean off; a seeded world's seed, origin and ring back to the sandbox's
+        unseedWorld();
         m_terrainPreview.reset();
         m_previewUiImage = nullptr;
         m_previewUiGeneration = 0;
@@ -430,8 +421,7 @@ public:
 
     void updateCamera(Camera& camera, double deltaSec)
     {
-        // The third-person game's mouse look holds the window in RELATIVE mouse mode - released for every menu, a
-        // focused panel or the chat line (the viewport loses focus), and given back when the viewport is focused again.
+        // Game mouse look uses relative mouse mode; released for menus, panels and chat.
         const bool capture = gameRunningOnScreen() && !Globals::ui.isEscapeMenuOpen() && m_game->wantsMouseCapture()
             && Globals::input.isWindowHasFocus() && Globals::ui.isViewportFocused();
         if (capture != m_mouseCaptured && m_window)
@@ -536,8 +526,7 @@ private:
         }
         if (action.type == MainMenuAction::EType::None)
             return;
-        // LOAD SCENARIO: offline co-op, as the co-op button, then the save loads (GameMatch::runScenario waits for the
-        // Base site by itself) - the menu's --game --coop --scenario <path>.
+        // Load scenario: offline co-op, then the save (Menu.md, Load scenario).
         if (action.type == MainMenuAction::EType::StartScenario)
         {
             if (!startNetworkFor(ELaunchMode::Single, true, oc::string()))
@@ -558,15 +547,13 @@ private:
             return;
         if (startCoop && mode == ELaunchMode::Single)
         {
-            // Offline co-op goes STRAIGHT into the world at the default spawn (the sandbox's seed and camera start):
-            // the local lobby's world block (preview, "Seed world") is not used on this path.
+            // Offline co-op skips the lobby's world block (Menu.md).
             startWorldAndGame(true, true);
             Globals::ui.setMainMenuActive(false);
         }
         else if (startGame)
         {
-            // Every game pick goes through the lobby: multiplayer to gather players, offline
-            // (local) for the world block - terrain seed, preview map, "Seed world".
+            // Every game pick goes through the lobby (Menu.md).
             m_lobby.enter(mode != ELaunchMode::Client, startCoop, mode == ELaunchMode::Single);
             Globals::ui.openMainMenuLobby();
         }
@@ -597,12 +584,8 @@ private:
         }
         if (m_lobby.takeServerStart())
         {
-            // A seeded world has every tile it may need on disk (Start waited for the seeder), so the
-            // 2.28 GB of diffusion weights go before the match: the streamer keeps serving the caches
-            // and nothing infers in game. The next preview or the sandbox reloads them.
-            // Co-op in the sandbox world plays third person - the view reaches the horizon - so it keeps the WHOLE
-            // world: the seeded area only came first. The ring goes back to its size, the generated bounds come off
-            // and the models stay, so the chunks past the area generate live like the sandbox's.
+            // A seeded world's diffusion weights are unloaded before the match (nothing infers in game). Co-op keeps the whole
+            // world: the ring goes back to its size and the generated bounds come off.
             const bool fullWorld = m_lobby.coop();
             if (m_worldSeeded && fullWorld)
             {
@@ -619,12 +602,8 @@ private:
         }
     }
 
-    // ---- The local lobby's world block (the terrain seed preview + "Seed world") ----
-    // The preview is Procedural's TerrainPreview (a session member: it owns a job and a generator,
-    // nothing an entity reaches). Seeding the world is four tweak OVERRIDES - seed, origin X/Z,
-    // Terrain + Ocean enabled - the same switch the sandbox throws, so the streamer builds the
-    // full-detail ring around the pick while the lobby is still up (the world shows behind the
-    // menu) and the page's bar follows TerrainStreamer::streamStatus until it settles.
+    // ---- The local lobby's world block (Menu.md: Seed world) ----
+    // Seeding sets tweak overrides (seed, origin, Terrain and Ocean enabled). The preview is Procedural's TerrainPreview.
     void serviceWorldAction(const LobbyAction& action)
     {
         if (action.type == LobbyAction::EType::GeneratePreview)
@@ -647,8 +626,7 @@ private:
                 m_originBeforeSeed = glm::vec2(Globals::settings.terrain.originX, Globals::settings.terrain.originZ);
                 m_seedBeforeSeed = Globals::settings.terrain.seed;
             }
-            // The ring covers the playable area and no more: the streamer builds meshes live over
-            // the seeded tiles, and chunks past the area would pull cold tiles on the fly.
+            // The ring covers the playable area only: chunks past it would pull cold tiles on the fly.
             const int ringRadius = glm::clamp((int)glm::ceil(halfSize / (float)glm::max(Globals::terrain.chunkSize(), 1)), 1, 64);
             TweakRegistry& tweaks = TweakRegistry::get();
             tweaks.setOverride(oc::format("Terrain/Seed={}", m_terrainPreview.seed()));
@@ -658,8 +636,7 @@ private:
             tweaks.setOverride("Terrain/Enabled=1");
             tweaks.setOverride("Ocean/Enabled=1");
             m_terrainSeeder.start(m_terrainPreview.seed(), Globals::terrain.v3MetersPerPixel(), origin, halfSize);
-            // The streamer must not touch anything past the seeded tiles: the bounds gate its ring and
-            // turn every full-detail sample outside them into a coarse one.
+            // The bounds keep the streamer off anything past the seeded tiles.
             glm::vec2 boundsMin, boundsMax;
             if (m_terrainSeeder.engineCoverage(boundsMin, boundsMax))
                 Globals::terrain.setGeneratedBounds(true, boundsMin, boundsMax);
@@ -677,8 +654,7 @@ private:
         TweakRegistry& tweaks = TweakRegistry::get();
         tweaks.setOverride("Terrain/Enabled=0");
         tweaks.setOverride("Ocean/Enabled=0");
-        // Back to the sandbox's world: the origin, ring and bounds it had before seeding (never a fixed (0, 0) -
-        // the sandbox's origin is the "Terrain/Origin" tweaks, and co-op plays on the same spot).
+        // Restores the sandbox's origin, ring and bounds from before seeding (not (0, 0)).
         if (m_worldSeeded)
         {
             tweaks.setOverride(oc::format("Terrain/Seed={}", m_seedBeforeSeed));
@@ -695,8 +671,7 @@ private:
     {
         using EState = Procedural::TerrainPreview::EState;
         m_terrainPreview.update();
-        // Before any preview the seed field shows the sandbox's own seed ("Terrain/Seed"): not seeding at all plays
-        // on exactly that world.
+        // Before any preview the seed field shows the sandbox seed ("Terrain/Seed").
         world.terrainSeed = m_terrainPreview.state() == Procedural::TerrainPreview::EState::Idle && !m_terrainPreview.image()
             ? (uint32)Globals::settings.terrain.seed : m_terrainPreview.seed();
         switch (m_terrainPreview.state())
@@ -709,7 +684,7 @@ private:
         }
         world.previewProgress = m_terrainPreview.progress();
         world.previewStatus = m_terrainPreview.statusText();
-        // The image crosses to the UI's own type ONCE per generation (UI cannot import Procedural).
+        // Converted to the UI's own type once per generation (UI cannot import Procedural).
         if (const oc::shared_ptr<const Procedural::TerrainPreview::Image> image = m_terrainPreview.image())
         {
             if (image->generation != m_previewUiGeneration)
@@ -733,7 +708,7 @@ private:
         world.seededPick = m_worldSeededPick;
         if (!m_worldSeeded)
             return;
-        // The bar is the TILE seeding (the diffusion work); the terrain mesh streams live around it.
+        // The bar tracks the tile seeding (the diffusion work).
         using ESeed = Procedural::TerrainSeeder::EState;
         m_terrainSeeder.update();
         world.seededSettled = m_terrainSeeder.state() == ESeed::Done;

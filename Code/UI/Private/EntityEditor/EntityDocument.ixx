@@ -5,8 +5,7 @@ import Core.Transform;
 import Entity;
 import File;
 
-// THE ENTITY EDITOR'S DOCUMENT: one node per entity of a .pre, as plain values. Nothing here is in the world: no spawn, no body, no script run, no render node.
-// A value type on purpose: an undo step is a copy, and the preview walks it directly.
+// Entity Editor document: one node per entity of a .pre, as plain values. Not in the world. An undo step is a copy.
 export struct EntityDocNode
 {
     uint64 id = 0; // stable across undo; the tree's selection and open state key on it
@@ -17,8 +16,7 @@ export struct EntityDocNode
     bool mover = false;  // "Mover true": the game moves it (no snow shelter); kept through a save
     EEntityCullMode cullMode = EEntityCullMode::PerEntity;
 
-    // Non-empty: a `Prefab <name>` reference. It saves as the reference plus the overrides above; its components and children stay in the document so that the
-    // preview shows them, but they are read-only and never written. Unpacking = clearing this, which makes them an inline part of this file.
+    // Non-empty: a `Prefab <name>` reference. Its components and children are read-only, kept for the preview. Unpacking clears this.
     oc::string prefabRef;
 
     bool hasScene = false;
@@ -46,7 +44,7 @@ export struct EntityDocNode
     GameStructureComponent::SpawnInfo gameStructure;
     GameProjectileComponent::SpawnInfo gameProjectile;
     ScriptComponent::SpawnInfo script;
-    oc::shared_ptr<const HumanoidAnimatorComponent::SpawnInfo> humanoid; // no editor section for the bones: carried through, null = none
+    oc::shared_ptr<const HumanoidAnimatorComponent::SpawnInfo> humanoid; // carried through, not editable here
 
     oc::vector<EntityDocNode> children;
 
@@ -58,6 +56,6 @@ export oc::string serializeEntityDoc(const EntityDocNode& root, const oc::string
 export EntityDocNode* findDocNode(EntityDocNode& root, uint64 id);
 export EntityDocNode* findDocParent(EntityDocNode& root, uint64 id); // null for the root itself
 export bool docSubtreeContains(const EntityDocNode& root, uint64 id);
-export void assignDocIds(EntityDocNode& node, uint64& nextId); // new ids for the whole subtree: a paste or a duplicate
+export void assignDocIds(EntityDocNode& node, uint64& nextId); // new ids for the whole subtree
 // What would not work at spawn: a name that resolves to nothing, a component missing what it needs. One line each, appended to `out`.
 export void collectDocProblems(const EntityDocNode& node, oc::vector<oc::string>& out);

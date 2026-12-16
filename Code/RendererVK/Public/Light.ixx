@@ -33,15 +33,12 @@ export OC_FWD_ATTACH struct AreaLight : RendererVKLayout::LightInfo
     }
 };
 
-// A BEAM: a straight line of light of any length (a lamp tube, or a column kilometres tall). `pos` is its CENTRE.
-// It lights surfaces within `lightRange` of the line, with ONE shadow ray at a fixed point of the line (no jitter, so
-// no noise), and the fog apply draws its glow in the air in closed form (the first RendererState::MAX_BEAM_COLUMNS
-// beams of a frame, no shadow rays). The fog froxels, GI and particles see it as a point at the centre.
+// A straight line of light of any length; `pos` is its centre. Lights surfaces within `lightRange` of the line (one shadow ray).
+// Its air glow is drawn in closed form (Lighting.md, beam lights). The fog, GI and particles see it as a point at the centre.
 export struct BeamLight : RendererVKLayout::LightInfo
 {
     BeamLight() = default;
-    // tipFade (m): the glow in the air fades out over this length toward the END the direction points at (0 = a hard end).
-    // It rides in `rotation`, which a beam does not use; the light on surfaces does not fade.
+    // tipFade (m): the air glow fades out over this length toward the end the direction points at. Stored in `rotation`.
     BeamLight(const glm::vec3& pos, float lightRange, const glm::vec3& color, float intensity, const glm::vec3& direction, float beamRadius, float length,
         float tipFade = 0.0f)
     {
@@ -49,7 +46,7 @@ export struct BeamLight : RendererVKLayout::LightInfo
         this->radius = -lightRange; // negative marks this as a beam light
         this->color = color * intensity;
         this->width = beamRadius;
-        this->direction = glm::normalize(direction) * length; // full length encoded in the direction's magnitude; doBeamLight halves it for the half-extent
+        this->direction = glm::normalize(direction) * length; // magnitude = full length
         this->rotation = glm::max(tipFade, 0.0f);
     }
 };

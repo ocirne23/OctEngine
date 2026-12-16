@@ -38,8 +38,7 @@ public:
     glm::vec2 getTurnAxis() const { return m_turnAxis; }  // right stick: x = yaw
     const VrHandState& getHand(EVrHand hand) const { return m_hands[(uint32)hand]; }
 
-    // Headset pose in the tracking (LOCAL / play) space, i.e. relative to the play-space origin. Compose the
-    // play-space transform (as the renderer does) for world space. Used for head-relative locomotion.
+    // Headset pose in the tracking (LOCAL / play) space. Compose the play-space transform for world space.
     bool isHeadPoseValid() const { return m_headPoseValid; }
     glm::quat getHeadOrientation() const { return m_headOrientation; }
     glm::vec3 getHeadPosition() const { return m_headPosition; }
@@ -48,7 +47,7 @@ private:
 
     static constexpr uint32 HAND_COUNT = (uint32)EVrHand::Count;
 
-    IVrSession* m_vrSession = nullptr; // not owned (renderer-owned); provides live display time + handles
+    IVrSession* m_vrSession = nullptr; // not owned
     XrInstance m_instance = XR_NULL_HANDLE;
     XrSession m_session = XR_NULL_HANDLE;
     XrSpace m_referenceSpace = XR_NULL_HANDLE; // owned by the renderer; not destroyed here

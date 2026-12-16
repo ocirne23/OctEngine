@@ -11,8 +11,7 @@ export float sunVisibleFraction(const glm::vec3& sunDir, const glm::vec3& moonDi
 export void computeSunCascades(const Camera& camera, float aspect, const glm::vec3& sunDir, float focusDistance,
     float shadowFar, float splitLambda, float casterPad, glm::mat4(&outViewProj)[RendererVKLayout::NUM_SHADOW_CASCADES]);
 
-// Radical inverse in an arbitrary base; (Halton(2), Halton(3)) gives the low-discrepancy sub-pixel jitter
-// sequence used by the TAA accumulation.
+// Radical inverse: (Halton(2), Halton(3)) is the sub-pixel jitter of the TAA accumulation.
 float radicalInverse(uint32 i, uint32 base)
 {
     float invBase = 1.0f / (float)base;
@@ -27,11 +26,7 @@ float radicalInverse(uint32 i, uint32 base)
     return result;
 }
 
-// Solar eclipse: fraction of the sun's disc (plus its glow halo, which acts as an extended light
-// source) the moon leaves visible. 1 = no overlap, 0 = totality, with the annular 1 - rm^2/rs^2
-// floor when the moon is smaller than sun + corona. Radii and separation are chord lengths
-// (sqrt(2-2cos) == the angle for discs this small); the partial phase uses a smoothstep area
-// approximation (within a few percent of the exact circle-circle lens area).
+// Solar eclipse: the visible fraction of the sun's disc and glow (1 = no overlap, 0 = totality). Smoothstep partial phase.
 float sunVisibleFraction(const glm::vec3& sunDir, const glm::vec3& moonDir,
     float cosSunRadius, float cosMoonRadius, float sunGlow)
 {
@@ -42,17 +37,8 @@ float sunVisibleFraction(const glm::vec3& sunDir, const glm::vec3& moonDir,
     return glm::mix(contained, 1.0f, glm::smoothstep(fabsf(rs - rm), rs + rm, d));
 }
 
-// Cascade distribution knobs (ShadowParams tweaks, "Shadows" panel):
-//   shadowFar:    max distance from the camera that receives sun shadows. Lower = every cascade
-//                 covers less ground = higher resolution everywhere (at the cost of range).
-//   splitLambda:  0 = evenly spaced splits (uniform), 1 = logarithmic (splits bunch up close to
-//                 the camera). Higher = more shadow-map resolution near the camera.
-//   casterPad:    up-sun depth-slab extension per cascade - see the comment at its use.
-//   focus:        null = the classic camera-frustum slices (the shader picks by distance to the camera).
-//                 Set = the ORIGIN of the whole distribution (Renderer::setSceneFocus, the game's
-//                 player): cascade c is the SPHERE of radius splits[c + 1] around it, nested, and the
-//                 shader picks by distance to that point (u_sceneFocus) - so shadowFar and the split
-//                 scheme are metres from the player, and a camera hanging in empty sky is irrelevant.
+// Cascade split knobs (SunShadows.md): shadowFar, splitLambda, casterPad, and focus (null = camera slices,
+// set = nested spheres around the scene focus).
 void computeSunCascades(const Camera& camera, float aspect, const glm::vec3& sunDir, const glm::vec3* focus,
     float shadowFar, float splitLambda, float casterPad, glm::mat4(&outViewProj)[RendererVKLayout::NUM_SHADOW_CASCADES])
 {
@@ -89,8 +75,7 @@ void computeSunCascades(const Camera& camera, float aspect, const glm::vec3& sun
         float radius = 0.0f;
         if (focus)
         {
-            // Focused: the cascade IS the pick sphere - everything within splits[c + 1] of the focus, so
-            // the shader's distance pick and this coverage agree exactly (nested, no frustum slicing).
+            // Focused: the cascade is the pick sphere, so the shader's pick and this coverage agree.
             center = *focus;
             radius = dists[1];
         }
@@ -115,11 +100,7 @@ void computeSunCascades(const Camera& camera, float aspect, const glm::vec3& sun
         }
         radius = ceilf(radius * 16.0f) / 16.0f;
 
-        // How far up-sun a caster can be above this cascade and still be captured. Extends only the
-        // near side of the depth slab (the far plane stays tight to the bounding sphere), so the only
-        // cost is depth precision over a longer range (D16: one step = the slab / 65536). It must exceed the tallest
-        // caster's height above the cascade; too small and casters get clipped out of the depth map,
-        // making their shadows pop/disappear as the cascade slab slides with camera motion.
+        // Up-sun reach of the depth slab (near side only). Too small clips casters out of the map, and their shadows pop.
         const float zPad = casterPad;
         // L points towards the sun, so the light sits up-sun of the scene looking back along -L.
         const glm::vec3 eye = center + L * (radius + zPad);
@@ -136,10 +117,7 @@ void computeSunCascades(const Camera& camera, float aspect, const glm::vec3& sun
         lightProj[3][1] += off.y;
 
         glm::mat4 viewProj = lightProj * lightView;
-        // Stash per-cascade scalars in the matrix's structurally-zero bottom row: far distance in
-        // m[0][3], world texel size (ortho width / resolution) in m[1][3], ortho depth range (world
-        // units, converts normalized depth gaps back to world for the PCSS penumbra) in m[2][3].
-        // Shaders mask these back to the canonical [0,0,0,1] bottom row before using the matrix.
+        // Per-cascade scalars sit in the matrix's zero bottom row (far, texel size, depth range); shaders mask them back.
         viewProj[0][3] = dists[1];
         viewProj[1][3] = (2.0f * radius) / res;
         viewProj[2][3] = 2.0f * radius + zPad;

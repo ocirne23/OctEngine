@@ -8,7 +8,6 @@ namespace Procedural
 {
 	namespace
 	{
-		// Integer hash: map a lattice coordinate + seed to a well-mixed 32-bit value.
 		uint32 hashCoord(int32 ix, int32 iy, uint32 seed)
 		{
 			uint32 h = seed + 0x9e3779b9u;
@@ -21,9 +20,7 @@ namespace Procedural
 			return h;
 		}
 
-		// THE GRADIENT TABLE: the 65536 directions gradient() picks from (the hash's low 16 bits as an angle), computed
-		// ONCE - a cos and a sin per lattice corner were about a third of every fbm (the terrain detail, the climate
-		// wander, the tree placement's patches). Namespace scope, built in static init, before any job samples (512 KB).
+		// Gradient table, built once in static init, before any job samples.
 		struct GradientTable
 		{
 			glm::vec2 dirs[65536];
@@ -51,7 +48,6 @@ namespace Procedural
 		const float fx = x - (float)ix;
 		const float fy = y - (float)iy;
 
-		// Quintic smoothstep fade
 		const float u = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
 		const float v = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
 
@@ -68,7 +64,6 @@ namespace Procedural
 
 		const float nx0 = glm::mix(n00, n10, u);
 		const float nx1 = glm::mix(n01, n11, u);
-		// Gradient noise output is ~[-0.707, 0.707]; scale to ~[-1, 1].
 		return glm::mix(nx0, nx1, v) * 1.41421356f;
 	}
 
@@ -79,7 +74,6 @@ namespace Procedural
 		const float fx = x - (float)ix;
 		const float fy = y - (float)iy;
 
-		// Quintic fade + its derivative.
 		const float u = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
 		const float v = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
 		const float du = 30.0f * fx * fx * (fx - 1.0f) * (fx - 1.0f);
@@ -111,7 +105,7 @@ namespace Procedural
 		for (uint32 i = 0; i < octaves; ++i)
 		{
 			const glm::vec3 n = noise2Dd(x * frequency, y * frequency);
-			dsum += glm::vec2(n.y, n.z); // accumulated slope (Quilez: unscaled across octaves)
+			dsum += glm::vec2(n.y, n.z);
 			sum += amplitude * n.x / (1.0f + glm::dot(dsum, dsum));
 			norm += amplitude;
 			amplitude *= persistence;
@@ -139,7 +133,7 @@ namespace Procedural
 		for (uint32 i = 0; i < octaves; ++i)
 		{
 			float n = 1.0f - std::fabs(noise2D(x * frequency, y * frequency));
-			n *= n; // sharpen the ridges
+			n *= n;
 			sum += n * amplitude;
 			norm += amplitude;
 			amplitude *= persistence;

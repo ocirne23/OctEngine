@@ -2,15 +2,9 @@ export module Core.LPMultiMap;
 
 import Core;
 
-// Hash map using open addressing with linear probing for collision resolution. All entries are
-// stored inline in one flat, contiguous array (no per-entry heap allocation / node chaining),
-// which keeps lookups cache-friendly. Erased entries are marked as tombstones so that probe
-// sequences for other keys are not broken; tombstones are purged whenever the table grows, or
-// compacted in place if growing isn't otherwise needed. Capacity is always a power of two so the
-// home bucket for a hash can be computed with a bitmask instead of a modulo. Duplicate keys are
-// allowed: insert()/emplace() always add a new entry, while equalRange(), count() and erase(key)
-// traverse or remove every entry that shares a key. insertOrAssign() and operator[] are the
-// exceptions, each only ever touching a single (the first found) entry per key.
+// Open-addressing hash map: linear probing over one flat array, tombstones for erased slots, power-of-two capacity.
+// Duplicate keys are allowed: insert()/emplace() always add an entry, and equalRange(), count() and erase(key) visit them
+// all. insertOrAssign() and operator[] touch only the first matching entry.
 export template<
 	typename Key,
 	typename Value,
@@ -84,11 +78,7 @@ private:
 		SlotPtr m_pEnd  = nullptr;
 	};
 
-	// Iterates every entry whose key compares equal to a target key by walking the probe
-	// sequence starting at that key's home bucket. Stops at the first Empty slot; tombstones
-	// and occupied slots holding a different key are skipped over rather than stopping
-	// iteration, since a matching entry may have been pushed further along the sequence by an
-	// earlier collision.
+	// Walks one key's probe sequence. Stops at the first Empty slot; skips tombstones and other keys.
 	template<bool IsConst>
 	class KeyIteratorImpl
 	{
@@ -149,7 +139,7 @@ private:
 		KeyEqual m_keyEqual{};
 	};
 
-	// Lightweight begin()/end() view over a run of equal keys, returned by equalRange().
+	// begin()/end() view over the entries of one key, from equalRange().
 	template<bool IsConst>
 	class KeyRange
 	{
@@ -258,9 +248,7 @@ public:
 		m_tombstones = 0;
 	}
 
-	// Always inserts a new entry, even if 'key' already exists - duplicate keys are allowed, so
-	// unlike insertOrAssign()/operator[] this never looks for (or overwrites) an existing match.
-	// Use equalRange()/find() afterwards to look up or enumerate entries sharing a key.
+	// Always inserts, even if 'key' exists. Read entries sharing a key with equalRange() or find().
 	iterator insert(const Key& key, const Value& value) { return emplace(key, value); }
 	iterator insert(const Key& key, Value&& value)      { return emplace(key, oc::move(value)); }
 
@@ -274,8 +262,7 @@ public:
 		return iterator(pSlot, endSlot());
 	}
 
-	// Assigns to the first existing entry matching 'key', or inserts a new one if there is no
-	// match; never creates a second entry for a key that is already present.
+	// Assigns the first matching entry, or inserts one. Never a second entry for a present key.
 	template<typename... Args>
 	oc::pair<iterator, bool> insertOrAssign(const Key& key, Args&&... args)
 	{
@@ -291,8 +278,7 @@ public:
 		return { iterator(pSlot, endSlot()), true };
 	}
 
-	// Gets the value of the first entry matching 'key', default-constructing (and inserting) one
-	// if there is no match. As with insertOrAssign(), this only ever touches a single entry.
+	// Value of the first matching entry; default-constructs and inserts one if absent.
 	Value& operator[](const Key& key)
 	{
 		auto [pSlot, found] = prepareSlotForUpsert(key);
@@ -305,9 +291,7 @@ public:
 		return pSlot->entry()->second;
 	}
 
-	// Erases every entry matching 'key' and returns how many were removed. Walks the same probe
-	// sequence as findSlotForLookup(), but keeps going (skipping past mismatches and tombstones)
-	// instead of stopping at the first match, since duplicate entries may be present.
+	// Erases every matching entry; returns how many.
 	size_t erase(const Key& key)
 	{
 		if (m_slots.empty())
@@ -337,11 +321,7 @@ public:
 		return iterator(m_slots.data() + index, endSlot()); // ctor skips forward past the now-deleted slot
 	}
 
-	// Erases the entry currently referenced by a key-scoped iterator (see equalRange()) and
-	// returns an iterator to the next entry sharing that same key, if any. Distinct from
-	// erase(iterator) because KeyIterator is a different type from iterator: it only walks one
-	// key's probe chain rather than the whole table, so advancing past the erased slot means
-	// resuming that same key-scoped traversal rather than the full-table one.
+	// Erases the entry at a key-scoped iterator; returns the iterator to the next entry with that key.
 	KeyIterator erase(KeyIterator it)
 	{
 		const size_t index = it.m_index;
@@ -366,8 +346,7 @@ public:
 
 	// ---- Lookup ----
 
-	// Returns the first entry matching 'key' encountered along its probe sequence, or end() if
-	// there is no match. If duplicate keys are present, use equalRange() to reach the others.
+	// First matching entry in probe order, or end().
 	iterator find(const Key& key)
 	{
 		if (m_slots.empty())
@@ -384,9 +363,7 @@ public:
 		return index == kInvalidIndex ? end() : const_iterator(&m_slots[index], endSlot());
 	}
 
-	// Returns a range over every entry whose key compares equal to 'key' (see KeyIteratorImpl
-	// above for how the traversal itself works). Since insert()/emplace() allow duplicate keys,
-	// this may yield more than one entry, in the order they occupy the shared probe sequence.
+	// Every entry whose key equals 'key', in probe order.
 	KeyRange<false> equalRange(const Key& key)
 	{
 		if (m_slots.empty())
@@ -403,7 +380,7 @@ public:
 
 	bool contains(const Key& key) const { return !m_slots.empty() && findSlotForLookup(key) != kInvalidIndex; }
 
-	// Counts every entry matching 'key' by walking its probe sequence (see erase() above).
+	// Counts the matching entries.
 	size_t count(const Key& key) const
 	{
 		if (m_slots.empty())
@@ -423,8 +400,7 @@ public:
 		return result;
 	}
 
-	// Returns the value of the first entry matching 'key' (see find()); asserts if there is no
-	// match.
+	// Value of the first matching entry; asserts if absent.
 	Value& at(const Key& key)
 	{
 		iterator it = find(key);
@@ -458,9 +434,7 @@ private:
 
 	size_t slotIndexForHash(size_t hash) const { return hash & (m_slots.size() - 1); }
 
-	// Returns the index of the occupied slot holding 'key', or kInvalidIndex if not present.
-	// Probing stops at the first Empty slot: tombstones (Deleted) never terminate a probe
-	// sequence, since a key may have been pushed past them by an earlier collision.
+	// Index of the occupied slot holding 'key', or kInvalidIndex. Tombstones do not end a probe.
 	size_t findSlotForLookup(const Key& key) const
 	{
 		const size_t mask = m_slots.size() - 1;
@@ -477,10 +451,7 @@ private:
 		return kInvalidIndex;
 	}
 
-	// Returns the first empty/tombstone slot along key's probe sequence (reusing the earliest
-	// tombstone seen, if any), without regard to whether an existing entry already matches 'key'
-	// - duplicate keys are allowed, so a new entry is simply placed at the next free slot in the
-	// same probe chain as any existing entries for that key.
+	// First empty or tombstone slot on key's probe sequence. Duplicates land in the same chain.
 	size_t findSlotForNewEntry(const Key& key) const
 	{
 		const size_t mask = m_slots.size() - 1;
@@ -494,9 +465,7 @@ private:
 		return kInvalidIndex;
 	}
 
-	// Returns { index, found }: if found, index names the slot holding the first existing entry
-	// matching 'key'; otherwise it names the first empty/tombstone slot along the probe sequence
-	// (reusing the earliest tombstone seen, if any).
+	// { index, true } for the first matching entry, else { first free slot, false }.
 	oc::pair<size_t, bool> findSlotForUpsert(const Key& key) const
 	{
 		const size_t mask = m_slots.size() - 1;
@@ -521,8 +490,7 @@ private:
 		return { firstAvailable, false };
 	}
 
-	// Grows the table if needed, then returns the slot a new entry for 'key' should occupy. Used
-	// by insert()/emplace(), which allow duplicate keys and so never check for a match.
+	// Grows if needed; returns the slot for a new entry (no match check).
 	Slot* prepareSlotForInsert(const Key& key)
 	{
 		growIfNeeded();
@@ -534,9 +502,7 @@ private:
 		return &slot;
 	}
 
-	// Grows the table if needed, then locates the slot 'key' belongs in for an upsert: an
-	// existing matching entry if one exists, otherwise a free slot. Used by insertOrAssign() and
-	// operator[], which only ever touch a single entry per key.
+	// Grows if needed; returns the matching slot, or a free one.
 	oc::pair<Slot*, bool> prepareSlotForUpsert(const Key& key)
 	{
 		growIfNeeded();
@@ -565,8 +531,7 @@ private:
 		}
 		else if ((float)(m_size + m_tombstones + 1) > (float)m_slots.size() * kMaxLoadFactor)
 		{
-			// If real occupancy alone would still fit under the load factor, this rehash is only
-			// needed to purge tombstones, so it compacts at the same capacity instead of growing.
+			// Compact at the same capacity when only tombstones need purging.
 			const bool needsMoreRoom = (float)(m_size + 1) > (float)m_slots.size() * kMaxLoadFactor;
 			rehash(needsMoreRoom ? m_slots.size() * 2 : m_slots.size());
 		}

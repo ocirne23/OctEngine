@@ -3,7 +3,7 @@
 The test tool for the Script Editor's typing flows: simulated key programs, traces, screenshots, random keys, and the typing
 regression file.
 
-**Code:** `Code/Tools/ScriptEditorSim/` (`main.cpp`, `SimUIModule.ixx`); the editor itself in `Code/UI/Private/ScriptEditor/`;
+**Code:** `Code/Tools/ScriptEditorSim/` (`Code/Tools/ScriptEditorSim/main.cpp`, `Code/Tools/ScriptEditorSim/SimUIModule.ixx`); the editor itself in `Code/UI/Private/ScriptEditor/`;
 the regression file `Assets/Scenarios/script-editor-typing.txt`.
 
 **See also:** [UI Panels](../UI/Panels.md) (the Script Editor panel), [DslCompiler](../DslCompiler/CONTEXT.md) (the language),
@@ -22,8 +22,8 @@ Build/Code/Tools/ScriptEditorSim/Debug/ScriptEditorSim.exe <options>
 
 ## How it is built
 
-* **The editor's source files compile into this exe a second time.** `SimUIModule.ixx` is a one-line `export module UI`
-  that stands in for `UI.ixx`, so nothing else of the UI library (which imports the renderer) compiles here. Every
+* **The editor's source files compile into this exe a second time.** `Code/Tools/ScriptEditorSim/SimUIModule.ixx` is a one-line `export module UI`
+  that stands in for `Code/UI/Public/UI.ixx`, so nothing else of the UI library (which imports the renderer) compiles here. Every
   change to the editor is a change to the engine's editor: there is no copy.
 * `ScriptEditor` has a small test surface (`loadText`, `documentText`, `documentLoads`, `describeState`,
   `describeStateShort`).

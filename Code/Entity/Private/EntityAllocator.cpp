@@ -20,16 +20,16 @@ EntityAllocator::~EntityAllocator()
     m_chunks.clear();
 }
 
-// Called with m_chunkLock held. Re-checks the active chunk so racing losers don't each add one.
+// Called with m_chunkLock held. Re-checks the active chunk so racing losers do not add one each.
 EntityAllocator::Chunk* EntityAllocator::addChunkLocked(uint32 minSize, Chunk* expectedActive)
 {
     Chunk* current = m_activeChunk.load(oc::memory_order_acquire);
     if (current != expectedActive)
-        return current; // another thread already replaced it
+        return current;
 
     constexpr uint32 headerSize = alignUp(sizeof(Chunk), ALIGNMENT);
     const uint32 payloadSize = minSize > CHUNK_SIZE ? minSize : CHUNK_SIZE;
-    uint8* memory = static_cast<uint8*>(Globals::allocator.allocate(headerSize + payloadSize)); // 16-byte aligned
+    uint8* memory = static_cast<uint8*>(Globals::allocator.allocate(headerSize + payloadSize));
     Chunk* chunk = new (memory) Chunk{ .offset = 0, .size = payloadSize, .base = memory + headerSize };
 
     m_chunks.push_back(chunk);
@@ -43,7 +43,7 @@ void* EntityAllocator::allocate(uint32 size)
     assert(size > 0 && size <= MAX_BLOCK_SIZE);
     size = alignUp(size, ALIGNMENT);
 
-    // recycled block of the exact size: lock-free tagged pop (tag defeats ABA on concurrent pop/push)
+    // Lock-free tagged pop; the tag defeats ABA.
     oc::atomic<uint64>& freeList = m_freeLists[size / ALIGNMENT - 1];
     uint64 head = freeList.load(oc::memory_order_acquire);
     while (headPtr(head))
@@ -62,14 +62,13 @@ void* EntityAllocator::allocate(uint32 size)
             const uint32 offset = chunk->offset.fetch_add(size, oc::memory_order_relaxed);
             if (offset + size <= chunk->size)
                 return chunk->base + offset;
-            // chunk exhausted (tail bytes wasted, bounded by one claim per racing thread)
+            // Chunk exhausted; its tail is wasted.
         }
 
         while (m_chunkLock.test_and_set(oc::memory_order_acquire))
             _mm_pause();
         {
-            // The 1 MB chunk is attributed here, not to whichever spawn happened to exhaust the
-            // previous one (the very first is the "Terrain" empty entity in main).
+            // Charged here, not to the spawn that exhausted the previous chunk.
             ProfileScope scope("EntityAllocator chunk", EProfileCategory::Entity);
             addChunkLocked(size, chunk);
         }
@@ -82,7 +81,6 @@ void EntityAllocator::deallocate(void* ptr, uint32 size)
     assert(size > 0 && size <= MAX_BLOCK_SIZE);
     size = alignUp(size, ALIGNMENT);
 
-    // lock-free tagged push
     oc::atomic<uint64>& freeList = m_freeLists[size / ALIGNMENT - 1];
     FreeBlock* block = static_cast<FreeBlock*>(ptr);
     uint64 head = freeList.load(oc::memory_order_relaxed);

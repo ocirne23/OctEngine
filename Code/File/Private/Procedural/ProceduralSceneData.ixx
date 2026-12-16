@@ -11,12 +11,8 @@ import :ProceduralNodeData;
 
 export oc::unique_ptr<ISceneData> createProceduralLoader();
 
-// Generates a single procedural shape scene from a shape name.
-// Supported values for the 'filePath' parameter of initialize():
-//   "cube"   - axis-aligned unit cube  (extent +-0.5)
-//   "plane"  - unit quad in the XZ plane, normal +Y
-//   "sphere" - UV sphere with unit diameter
-// The 'mergeNodes' and 'preTransformVertices' parameters are unused.
+// Single-mesh procedural scene. initialize()'s filePath is a shape name: "cube" (extent +-0.5), "plane" (unit XZ quad), "sphere" (unit diameter).
+// mergeNodes and preTransformVertices are unused.
 export class ProceduralSceneData final : public ISceneData
 {
 public:

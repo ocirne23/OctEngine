@@ -15,10 +15,8 @@ NavSystem::~NavSystem()
     waitAll();
 }
 
-// The per-team BUILD jobs only: the flow/pressure step job is a post-update job, so by the time any
-// caller gets here (clear() from ~GameMatch, or this system's own dtor) main has left its loop and
-// already run the final joinPostUpdateJobs - and a batch still sitting unkicked in the queue is
-// dropped by JobSystem::shutdown without ever being invoked.
+// Build jobs only. The step job is a post-update job, already joined by the time this runs; a batch still unkicked
+// is dropped by JobSystem::shutdown.
 void NavSystem::waitAll()
 {
     const auto waitSlot = [](TeamSlot& slot)
@@ -138,20 +136,14 @@ const TeamField* NavSystem::goalField(uint64 key) const
     return it != m_goals.end() ? it->second->published.get() : nullptr;
 }
 
-// The A* is the expensive half (thousands of expansions plus the string pull) and used to run on
-// main; it now runs as a job that touches only the plan and the IMMUTABLE raster it holds a
-// reference to. The cheap half - writing the lane - stays on main in applySeedPlans, which keeps
-// the write contract unchanged: seeds write the same flow/pressure chunk buffers the step job
-// writes, and need no fence against it, because the step job only ever runs in the present window
-// (queued by update(), kicked before present, joined before the next update) and no game code runs
-// on main there.
+// The A* runs as a job over the immutable raster; the lane is written on main in applySeedPlans. The step job only
+// runs in the present window, so the lane writes need no fence against it.
 bool NavSystem::seedPath(uint32 team, const glm::vec3& from, const glm::vec3& to, float speed,
     float laneWidth, float clearance)
 {
     if (!m_raster.published || team >= MaxTeams)
         return false;
-    // Pooled: an applied plan comes back here with its path capacity (applySeedPlans); only the
-    // very first requests allocate.
+    // Pooled: applied plans return here with their path capacity.
     oc::unique_ptr<SeedPlan> recycled;
     if (!m_seedPlanPool.empty())
     {
@@ -173,9 +165,7 @@ bool NavSystem::seedPath(uint32 team, const glm::vec3& from, const glm::vec3& to
     NavSystem* self = this;
     Globals::jobSystem.submit([self, plan]
     {
-        // The A*'s working set is this THREAD's (pure scratch, never drained - so a thread_local,
-        // not a PerWorker): findPath has no wait inside, so the fiber stays on this worker for
-        // exactly the span it is in use; the pin asserts should that ever change.
+        // Thread-local scratch: findPath never waits, so the ThreadLocalScope pin is legal.
         {
             static thread_local TeamField::PathScratch pathScratch;
             const ThreadLocalScope tlsPin;
@@ -183,10 +173,8 @@ bool NavSystem::seedPath(uint32 team, const glm::vec3& from, const glm::vec3& to
         }
         if (!plan->found || plan->range <= 0.0f)
             return;
-        // The A* runs to the real destination (a truncated SEARCH would pick the wrong way round
-        // an obstacle), but only the first "Seed range" metres are WRITTEN: a lane far ahead of
-        // the group is stale by the time anyone gets there, and the group re-seeds from where it
-        // actually is.
+        // The search runs to the real destination, but only the first "Seed range" metres are written: a lane far ahead
+        // is stale by the time the group gets there.
         oc::vector<glm::vec2>& path = plan->path;
         float remaining = plan->range;
         for (size_t i = 0; i + 1 < path.size(); ++i)
@@ -206,7 +194,7 @@ bool NavSystem::seedPath(uint32 team, const glm::vec3& from, const glm::vec3& to
 
 void NavSystem::applySeedPlans()
 {
-    const TeamField* raster = m_raster.published.get(); // the CURRENT raster: the write skips walls, and a plan may predate a publish
+    const TeamField* raster = m_raster.published.get(); // current raster: a plan may predate a publish
     for (size_t i = 0; i < m_seedPlans.size();)
     {
         SeedPlan& plan = *m_seedPlans[i];
@@ -218,15 +206,11 @@ void NavSystem::applySeedPlans()
         if (plan.found)
         {
             m_flow[plan.team].seedPath(plan.path, plan.speed, plan.laneWidth * 0.5f, raster);
-            // ... and carve a pressure TROUGH along the same route: pressure is where "attraction"
-            // lives (the steering reads -grad p and the flow is pushed by -grad p), so the lane
-            // pulls units and surrounding flow into itself instead of only existing where it was
-            // drawn.
+            // Also carve a pressure trough along the route: the steering and the flow push both read -grad p.
             if (m_settings.seedTrough > 0.0f)
                 m_pressure[plan.team].seedPath(plan.path, m_settings.seedTrough, plan.laneWidth * 0.5f, raster, m_settings.seedSqueeze);
         }
-        // In order: a later re-plan that disagrees must win over an earlier one. The plan object goes
-        // back to the pool (its raster reference released now, so a retired field can be reused).
+        // In order, so a later re-plan that disagrees wins. Released to the pool with its raster reference dropped.
         oc::unique_ptr<SeedPlan> done = oc::move(m_seedPlans[i]);
         m_seedPlans.erase(m_seedPlans.begin() + i);
         done->raster.reset();
@@ -243,21 +227,15 @@ bool NavSystem::requestSeedPath(uint32 team, const glm::vec3& from, const glm::v
     const float area = glm::max(m_settings.seedArea, 0.5f);
     const float areaSq = area * area;
     const glm::ivec2 home(int32(glm::floor(f.x / area)), int32(glm::floor(f.y / area)));
-    // Suppressed when a recent plan of this team started within `area` of here AND went to within
-    // `area` of the same destination: a crowd walking the same way is one plan, a unit heading
-    // somewhere else is not blocked by it. The test is a DISTANCE (a bucket border used to let two
-    // plans through), but the candidates come from the 3x3 buckets around the start - bucket size
-    // IS the radius, so nothing within range can sit outside that neighbourhood, and the cost per
-    // request is constant no matter how many plans are alive.
+    // Suppressed when a recent plan of this team started within `area` of here and went within `area` of the same
+    // destination. Candidates come from the 3x3 buckets; the bucket size is the radius.
     for (int dz = -1; dz <= 1; ++dz)
         for (int dx = -1; dx <= 1; ++dx)
         {
             const auto it = m_seedBuckets.find(seedBucketKey(team, home + glm::ivec2(dx, dz)));
             if (it == m_seedBuckets.end())
                 continue;
-            // Read-only: retiring is the expiry queue's job (removing here would break the
-            // append-only order it relies on). A stamp that expired since the last update is
-            // simply skipped - at most one frame's worth ever sits here.
+            // Read-only: retiring is the expiry queue's job. An expired stamp still here is skipped.
             for (const SeedStamp& stamp : it->second)
                 if (m_time - stamp.time < m_settings.seedCooldown
                     && glm::dot(stamp.from - f, stamp.from - f) < areaSq
@@ -265,17 +243,16 @@ bool NavSystem::requestSeedPath(uint32 team, const glm::vec3& from, const glm::v
                     return false;
         }
     const uint64 key = seedBucketKey(team, home);
-    m_seedBuckets[key].push_back(SeedStamp{ f, t, m_time }); // stamped even when the plan below
-    m_seedExpiry.push_back(oc::pair<float, uint64>(m_time, key)); // fails: a hopeless pair must
-    ++m_seedsThisFrame;                                          // not retry every frame
+    m_seedBuckets[key].push_back(SeedStamp{ f, t, m_time }); // stamped even if the plan below fails, so it is not retried
+    m_seedExpiry.push_back(oc::pair<float, uint64>(m_time, key));
+    ++m_seedsThisFrame;
     return seedPath(team, from, to, speed, laneWidth, clearance);
 }
 
 void NavSystem::kickBuild(TeamSlot& slot, float deltaSec)
 {
     slot.buildSources = slot.sources;
-    // Reuse the field retired by the last publish (pooled chunks, sized table, wave vectors) unless
-    // a seed-path job still reads it; see TeamSlot.
+    // Reuse the retired field unless a seed-path job still reads it.
     if (slot.retired && slot.retired.use_count() == 1)
         slot.pending = oc::move(slot.retired);
     else
@@ -291,9 +268,7 @@ void NavSystem::kickBuild(TeamSlot& slot, float deltaSec)
     NavSystem* self = this;
     TeamSlot* slotPtr = &slot;
     const uint32 chunks = buildStepBudget(slot, deltaSec);
-    // STEPPED: this job rasterizes, seeds and solves the first chunk budget; update() then submits
-    // one step job per frame (the budget recomputed per frame) until the front is exhausted, and
-    // publishes.
+    // Stepped: this job rasterizes, seeds and solves the first budget. update() submits one step per frame.
     Globals::jobSystem.submit([self, slotPtr, params, chunks]
     {
         slotPtr->pending->beginBuild(self->m_buildObstacles, slotPtr->buildSources, params);
@@ -311,9 +286,7 @@ void NavSystem::submitBuildStep(TeamSlot& slot, float deltaSec)
 
 uint32 NavSystem::buildStepBudget(const TeamSlot& slot, float deltaSec) const
 {
-    // chunks per frame = last total / (frames in the spread) = last total * dt / spread. Rounded
-    // UP so the build lands within the spread rather than one frame late; a build that grew since
-    // last time just runs a few extra frames at the same slice.
+    // Last total * dt / spread, rounded up so the build lands within the spread.
     if (slot.lastBuildChunks == 0 || m_settings.buildSpread <= 0.0f)
         return UINT32_MAX / 2; // no history (first build) or spread off: one step
     const float perFrame = (float)slot.lastBuildChunks * glm::max(deltaSec, 1e-4f) / m_settings.buildSpread;
@@ -331,13 +304,9 @@ void NavSystem::tickSlot(TeamSlot& slot, float deltaSec)
         slot.sourcesDirty = false;
         return;
     }
-    // A dirty source list rebuilds no sooner than the interval either: with thousands of moving
-    // unit sources the list is dirty EVERY frame, which chained builds back to back. Only a slot
-    // with nothing published yet skips the wait.
+    // A dirty list waits for the interval too; thousands of moving sources would otherwise chain builds back to back.
     const bool due = ((slot.sourcesDirty || slot.periodic) && slot.timer <= 0.0f) || !slot.published;
-    // A rebuild of a published field can wait a frame: not on a physics-step frame that a
-    // step-free frame follows (JobSystem::deferFromPhysicsFrame) - the first chunk's job would
-    // land on the workers next to the solver tasks. A slot with nothing published kicks at once.
+    // A rebuild of a published field waits out a physics-step frame, so its first job does not land next to the solver.
     if (due && !m_obstaclesDirty && (!slot.published || !Globals::jobSystem.deferFromPhysicsFrame()))
         kickBuild(slot, deltaSec);
 }
@@ -358,19 +327,18 @@ void NavSystem::update(float deltaSec)
                 submitBuildStep(slot, deltaSec); // the stepped build: this frame's slice
                 return;
             }
-            slot.lastBuildChunks = slot.pending->buildSolvedChunks(); // sizes the next build's slices
+            slot.lastBuildChunks = slot.pending->buildSolvedChunks();
             slot.building = false;
-            slot.retired = oc::move(slot.live); // the field being replaced: the next build's target
+            slot.retired = oc::move(slot.live);
             slot.live = oc::move(slot.pending);
-            slot.published = slot.live;         // releases the old const handle, so `retired` reads as free
+            slot.published = slot.live;
             slot.pending.reset();
         }
     };
     ++m_frame;
     m_time += deltaSec;
     m_seedsThisFrame = 0;
-    // Retire expired seed stamps: the queue is in time order and each bucket is append-only, so
-    // the front of the queue always names the oldest stamp of that bucket. Nothing is scanned.
+    // Retire expired seed stamps. The queue is in time order, so its front is the oldest stamp of that bucket.
     while (!m_seedExpiry.empty() && m_time - m_seedExpiry.front().first >= m_settings.seedCooldown)
     {
         const auto it = m_seedBuckets.find(m_seedExpiry.front().second);
@@ -382,13 +350,13 @@ void NavSystem::update(float deltaSec)
         }
         m_seedExpiry.pop_front();
     }
-    applySeedPlans(); // the lanes whose A* jobs finished: written here, outside the pass, before the step job is queued
+    applySeedPlans(); // finished plans are written here, before the step job is queued
     for (TeamSlot& slot : m_teams)
         publish(slot);
     publish(m_raster);
     for (auto& [key, slot] : m_goals)
         publish(*slot);
-    // Expire goals nobody set for a while (only idle ones - a building slot waits its turn).
+    // Expire idle goals; a building slot waits its turn.
     for (auto it = m_goals.begin(); it != m_goals.end();)
     {
         TeamSlot& slot = *it->second;
@@ -426,30 +394,16 @@ void NavSystem::update(float deltaSec)
     for (const TeamSlot& slot : m_teams)
         m_publishedCount += slot.published ? 1u : 0u;
 
-    // 3. Flow + pressure steps: the whole block runs as ONE POST-UPDATE JOB - queued here, kicked by
-    // main just before present, joined at the top of the next frame. That window (present, the frame
-    // mark, the fence/vsync wait) is the one stretch where no game code runs on main, so the job has
-    // the fields to itself: NOTHING waits on it and no writer can overlap it, where the old
-    // same-frame kick had to be fenced by finishSteps() before the entity pass and by a counter wait
-    // inside seedPath. The entity pass therefore samples fields built from the PREVIOUS frame's
-    // splats and seeds - a frame of staleness bought for a step that costs main nothing.
+    // 3. Flow + pressure steps: one post-update job, kicked before present and joined before the next frame's
+    // entity-change drains. The entity pass samples fields one frame behind the splats.
     m_stepDelta = deltaSec;
     Globals::jobSystem.submitPostUpdate([this] { runFieldSteps(); }, { "Nav field steps", EProfileCategory::Game },
-        EJobPriority::Normal, 0, JobSystem::EPostUpdateBatch::Sim); // Sim batch: joined before the next frame's entity-change drains, not at its top
+        EJobPriority::Normal, 0, JobSystem::EPostUpdateBatch::Sim);
 }
 
-// PER-CHUNK parallel across ALL teams: each field's serial pre-work (drain/flip/evict/gather/
-// snapshot) runs first, then every team's chunks go into ONE fan-out per phase - two barriers
-// total instead of one per field, and one team's lone big field no longer serializes behind the
-// empty ones. The flow phase must fully settle before the pressure phase: the pressure push splats
-// ATOMICALLY into the flow write buffers, which the flow tasks write plainly. Pressure PUSHES the
-// flow (v += -grad p): a jam bends the stream upstream of it and a seeded trough sucks the
-// surrounding lanes in; the push rides the diffusion step itself, which hands each active cell's
-// gradient to the callback instead of a second pass re-resolving neighbours.
-// Runs on a JOB FIBER: the nested parallelFors park it, so everything here is STACK locals or
-// members of the system (one step job in flight - the item lists are kept members so their
-// capacity survives across steps); a thread_local would be shared with whatever job the worker
-// picks up meanwhile - the standing Nav rule.
+// Per-chunk across all teams: one fan-out per phase. The flow phase must settle before the pressure phase, because
+// the pressure push splats atomically into the flow write buffers. Runs on a job fiber, so everything is stack
+// locals or members, never thread_local.
 void NavSystem::runFieldSteps()
 {
     const float deltaSec = m_stepDelta;
@@ -479,8 +433,6 @@ void NavSystem::runFieldSteps()
             if (gain > 0.0f)
                 for (size_t i = first; i < pressureItems.size(); ++i)
                     pressureItems[i].push = &pushes[t];
-            // A pre-emption point per team gather (the beginSteps walk every chunk serially);
-            // the Low parallelFors below yield between items on their own.
             Globals::jobSystem.preemptionPoint();
         }
         struct Ctx
@@ -520,7 +472,7 @@ void NavSystem::clear()
         slot.sources.clear();
         slot.buildSources.clear();
         slot.published.reset();
-        slot.live.reset();    // a full clear frees the rotated fields too
+        slot.live.reset();
         slot.retired.reset();
         slot.sourcesDirty = false;
     };
@@ -562,10 +514,7 @@ void NavSystem::drawDebug(const glm::vec3& focus,
 
     if (settings.debugMode == 2)
     {
-        // FLOW + PRESSURE of `team` in one view. Pressure = a filled-looking cell (a diamond +
-        // vertical bar, height and colour yellow->red by value); flow = an arrow per cell (length +
-        // colour cyan->magenta by strength) drawn on top. Chunk outlines: pressure dim red, flow dim
-        // cyan.
+        // Pressure columns with flow arrows drawn over them.
         const PressureField& pressure = m_pressure[team];
         const uint32 pbuf = pressure.readBuffer();
         const uint32 poutline = packColor(0.5f, 0.2f, 0.2f);
@@ -586,13 +535,12 @@ void NavSystem::drawDebug(const glm::vec3& focus,
                 const glm::vec2 c = cellCenter(base + glm::ivec2(i & (ChunkCells - 1), i >> ChunkBits));
                 if (glm::dot(c - f, c - f) > r2)
                     continue;
-                // Log scale so a jam does not flatten the map; SIGNED: jams rise yellow->red,
-                // seeded troughs hang below in cyan->blue.
+                // Log scale. Signed: jams rise, troughs dip.
                 const float t = glm::clamp(std::log1p(glm::abs(v)) / std::log1p(20.0f), 0.0f, 1.0f);
-                const uint32 col = v >= 0.0f ? packColor(1.0f, 1.0f - 0.8f * t, 0.1f)   // jam: yellow -> red
-                                             : packColor(0.25f, 0.45f - 0.35f * t, 1.0f); // trough: light -> deep blue
-                const float h = (0.3f + 4.0f * t) * (v >= 0.0f ? 1.0f : -0.35f); // troughs dip
-                const float e = 0.3f + 0.6f * t; // diamond half-size grows with pressure
+                const uint32 col = v >= 0.0f ? packColor(1.0f, 1.0f - 0.8f * t, 0.1f)
+                                             : packColor(0.25f, 0.45f - 0.35f * t, 1.0f);
+                const float h = (0.3f + 4.0f * t) * (v >= 0.0f ? 1.0f : -0.35f);
+                const float e = 0.3f + 0.6f * t;
                 // Diamond on the ground + a bar + a diamond at the top: reads as a column.
                 const glm::vec3 g0(c.x - e, y, c.y), g1(c.x, y, c.y - e), g2(c.x + e, y, c.y), g3(c.x, y, c.y + e);
                 line(g0, g1, col); line(g1, g2, col); line(g2, g3, col); line(g3, g0, col);
@@ -604,8 +552,7 @@ void NavSystem::drawDebug(const glm::vec3& focus,
         const FlowField& flow = m_flow[team];
         const uint32 fbuf = flow.readBuffer();
         const uint32 foutline = packColor(0.15f, 0.45f, 0.2f); // flow chunks: dim green
-        // Yardstick = the per-cell cap the field itself enforces ("Nav/Flow max"), so arrow length
-        // and colour mean the same thing from frame to frame and place to place.
+        // Scaled against the field's own per-cell cap ("Nav/Flow max"), so arrows mean the same everywhere.
         const float flowScale = 1.0f / glm::max(settings.flowMaxSpeed, 0.1f);
         flow.chunks().forEach([&](uint64 key, const FlowField::Chunk& chunk)
         {
@@ -633,9 +580,7 @@ void NavSystem::drawDebug(const glm::vec3& focus,
                 const float ya = y + 0.06f;
                 const glm::vec2 tail = centre - dir * len * 0.4f;
                 const glm::vec2 tip = centre + dir * len * 0.6f;
-                // A line-list arrow is nearly invisible at RTS camera distance, so the shaft is
-                // drawn as a THICK bar (parallel offsets) and the head as a filled triangle of
-                // stacked chords - same primitive, an order of magnitude more readable.
+                // Thick shaft and a filled head: a plain line arrow is nearly invisible at RTS distance.
                 const float halfW = 0.05f + 0.05f * t;
                 for (int o = -1; o <= 1; ++o)
                 {

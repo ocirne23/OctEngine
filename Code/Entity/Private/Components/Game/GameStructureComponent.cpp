@@ -56,9 +56,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
     const bool client = Globals::networkManager.role() == ENetRole::Client;
     if (client && machineKind != EMachineKind::Searchlight)
         return;
-    // Any OTHER team's bubble over the point drains health - a blueprint under it un-builds. By the DEPTH in the bubble:
-    // nothing at its shell, the full rate where its field is twice the iso value - so the edge of a small demon bubble
-    // (the Bulwark's) barely touches a building, the core of a Titan's drains at the full rate.
+    // A foreign bubble over the point drains health by depth in it.
     if (!invulnerable && !client)
     {
         const ForceSystem::FieldSample territory = Globals::forceSystem.sampleBakedField(entity.pos, team);
@@ -75,14 +73,12 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
 
     if (machineKind == EMachineKind::Barracks)
     {
-        entity.setProfiled(); // latched here: machineKind is stamped by the game AFTER spawn
+        entity.setProfiled(); // machineKind is stamped after spawn, so the profile latches here
         BarracksData& b = barracks;
-        // THE FOOD STORE is the build bar (its capacity = the unit's cost; the carriers fill it): full = a unit. The epsilon
-        // covers a fill that lands a rounding step short of the cap.
-        constexpr int c_food = NumStores - 1;
+        constexpr int c_food = NumStores - 1; // the food store is the build bar: full = a unit
         if (b.population + (int)b.spawnPop <= b.popCap && store[c_food] >= b.spawnCost - 0.01f)
         {
-            store[c_food] = glm::max(store[c_food] - b.spawnCost, 0.0f); // refunded by the game on spawn fail
+            store[c_food] = glm::max(store[c_food] - b.spawnCost, 0.0f);
             b.population += b.spawnPop;
             const std::lock_guard<std::mutex> lock(g_structureEventMutex);
             g_spawnRequests.push_back(structureId);
@@ -90,9 +86,6 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
     }
     else if (machineKind == EMachineKind::Medic && store[0] > 0.0f)
     {
-        // The light is paid PER HEALTH HEALED: a full heal of a unit costs "Medic full heal cost (x unit cost)" x its
-        // spawn energy, so no damaged unit = no draw. A heal the store cannot pay in full is cut to what it can.
-        // (The unit's health is its own tick's: one tick old here, so a heal can overpay by at most one tick's step.)
         entity.setProfiled();
         const glm::vec3 pos = entity.pos;
         const float amount = params.medicHealRate * deltaSec;
@@ -105,10 +98,10 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
                 return;
             const glm::vec3 d = other->pos - pos;
             if (d.x * d.x + d.z * d.z > params.medicRange * params.medicRange)
-                return; // the sphere query is a broadphase on bounds
+                return;
             float heal = glm::min(amount, glm::max(u->healthMax - u->health, u->energyMax - u->energy));
             if (heal <= 0.0f)
-                return; // not damaged: nothing to heal, nothing to pay
+                return;
             const float costPerHealth = u->healthMax > 0.0f ? u->buildCost * costMult / u->healthMax : 0.0f;
             if (costPerHealth > 0.0f)
             {
@@ -120,9 +113,6 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
     }
     else if (machineKind == EMachineKind::Searchlight)
     {
-        // The cone turns to the nearest enemy in range (a shadow too: the cone is what makes it solid) and shines while
-        // the store pays. The damage and the reveal are the UNITS' (GameUnitParams::lightCones, published by the game
-        // from yaw + lit), so this runs on a client too: the same aim from the mirrored units, no draw.
         entity.setProfiled();
         SearchlightData& sl = searchlight;
         const glm::vec3 pos = entity.pos;
@@ -148,7 +138,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
         {
             const float want = std::atan2(toTarget.y, toTarget.x);
             float diff = want - sl.yaw;
-            diff -= glm::two_pi<float>() * glm::round(diff / glm::two_pi<float>()); // the short way round
+            diff -= glm::two_pi<float>() * glm::round(diff / glm::two_pi<float>());
             const float step = glm::radians(params.searchlightTurnDegPerSec) * deltaSec;
             sl.yaw += glm::clamp(diff, -step, step);
         }
@@ -161,7 +151,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
     else if (machineKind == EMachineKind::Turret)
     {
         entity.setProfiled();
-        // The store is the reload bar: capacity = one shot, intake capped to shotEnergy / fireInterval.
+        // The store is the reload bar: capacity = one shot.
         if (store[0] >= capacity[0] - 0.01f)
         {
             const glm::vec3 pos = entity.pos;
@@ -173,7 +163,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
                 Entity* other = reinterpret_cast<Entity*>(user);
                 const GameUnitComponent* u = getComponent<GameUnitComponent>(other);
                 if (!u || u->puppet || u->team == team || !u->alive() || !u->solid)
-                    return; // turrets never target player capsules (known gap), nor a demon in its shadow form
+                    return; // known gap: turrets never target player capsules
                 const glm::vec3 d = other->pos - pos;
                 if (glm::dot(d, d) < bestDistSq)
                 {
@@ -201,8 +191,6 @@ float GameStructureComponent::damage(float amount, bool retaliate)
     float back = 0.0f;
     if (warded)
     {
-        // THE WARDS: Retaliate sends its share of the whole hit back, Resist takes its share off, and the Absorb shield
-        // takes what is left first. The game pays the wards for resisted / retaliated (and for the shield's regrowth).
         WallData& w = wall;
         oc::atomic_ref<uint32>(w.struck).store(1u, oc::memory_order_relaxed);
         back = retaliate ? amount * w.retaliate : 0.0f;

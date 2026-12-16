@@ -8,22 +8,13 @@ import :ScriptBindings;
 import :ScriptLang;
 import :ScriptLoader;
 
-// The .dsl parser: the exact inverse of ScriptLang.cpp's renderSymbol/Syntax::format. Every statement shape it
-// accepts is one the renderer emits (expanded view); the grammar mirrors are kept side by side per construct so
-// a renderer change has one obvious place to land here too. Expression structure is rebuilt the way the editor
-// authors it (see DSL.ixx): operators split by CLASS level -- logical (&&/||) lowest, then at most ONE
-// comparison, then one FLAT arithmetic chain -- with explicit parentheses as the only nesting, preserved
-// verbatim as `grouped` chains (a lone "(a)" and doubled "((x))" both round-trip). Constants adopt the type of
-// the slot they sit in (a declaration's declared type, a parameter's type, the comparison's other side),
-// matching what the editor's compose flows would have produced in the same position.
+// The .dsl parser, the inverse of ScriptLang.cpp's renderer. It accepts only the shapes the renderer emits.
+// Operators split by class: logical, then at most one comparison, then one flat arithmetic chain.
 
 namespace
 {
 	using ST = DSLSymbol::SymbolType;
 
-	// Every DSL line is prefixed "//@" (not a bare "//") so ordinary C++ comments in the future transpiled
-	// output can never be mistaken for DSL content; the block markers double the '@' ("//@@dsl"/"//@@end")
-	// since a DSL `end` line itself serializes as "//@end".
 	constexpr const char* kBlockEnd = "//@@end";
 
 	// ---- tokens ----
@@ -40,8 +31,7 @@ namespace
 		return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
 	}
 
-	// One source line (indentation already stripped, never a '#' comment) -> tokens. False = a character that
-	// can't appear in rendered DSL text, with `error` set.
+	// One source line to tokens. False with `error` set on a character that cannot appear in DSL text.
 	bool tokenizeLine(const oc::string& text, oc::vector<Token>& out, oc::string& error)
 	{
 		static const char* const kMultiChar[] = { "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=" };
@@ -60,17 +50,14 @@ namespace
 				size_t j = i + 1;
 				while (j < text.size() && isIdentChar(text[j]))
 					++j;
-				// A trailing "[]" belongs to the identifier: an ARRAY type reads as one word ("int[]"), so
-				// typeFromKeyword's suffix check is the only place that knows about brackets and nothing else
-				// in the grammar has to tokenize them. They appear nowhere else -- there's no index syntax.
+				// A trailing "[]" belongs to the identifier (array types are one word).
 				if (j + 1 < text.size() && text[j] == '[' && text[j + 1] == ']')
 					j += 2;
 				out.push_back({ Token::Kind::Identifier, text.substr(i, j - i) });
 				i = j;
 				continue;
 			}
-			// A '.' starts a number only in value position -- never right after a name or ')', where it's
-			// member access ("self.pos" vs a bare ".5" literal).
+			// A '.' after a name or ')' is member access, not the start of a number.
 			const bool dotStartsNumber = c == '.' && i + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 1])) != 0
 				&& (out.empty() || (out.back().kind == Token::Kind::Symbol && out.back().text != ")"));
 			if (std::isdigit(static_cast<unsigned char>(c)) != 0 || dotStartsNumber)
@@ -167,8 +154,7 @@ namespace
 
 	// ---- token-span helpers ----
 
-	// Whether `tok` can END a term -- what makes a following +/- a binary operator instead of a literal's sign
-	// ("a - 1" splits, the "-1" in "vec3(0, -1, 0)" doesn't).
+	// Whether tok can end a term: decides binary +/- from a literal's sign.
 	bool endsTerm(const Token& tok)
 	{
 		return tok.kind != Token::Kind::Symbol || tok.text == ")";
@@ -207,8 +193,7 @@ namespace
 		return out;
 	}
 
-	// Depth-0 comma splits -- call-argument and for-clause separators. Always yields at least one (possibly
-	// empty) part; callers that mean "no parts at all" check for an empty input span first.
+	// Depth-0 comma splits. Always yields at least one part (possibly empty).
 	oc::vector<oc::span<const Token>> splitAtCommas(oc::span<const Token> t)
 	{
 		oc::vector<oc::span<const Token>> out;
@@ -246,12 +231,9 @@ namespace
 		oc::vector<oc::unique_ptr<DSLCodeLine>> outLines;
 		oc::vector<DSLSymbol*> userFunctions;  // pass-1 FunctionDeclaration heads, document order
 		oc::vector<DSLSymbol*> scopeVars;      // the current function's parameters + locals so far (reset per function)
-		// Names bound by an enclosing `ifexist` that are no longer READABLE (an else branch pruned them
-		// from scopeVars) but must still not be redeclared: the generated C++ scopes the condition
-		// declaration across the whole if/else, so a redeclaration there would silently shadow it.
+		// ifexist names that are no longer readable here but must not be redeclared (C++ scopes them over the if/else).
 		oc::vector<oc::string> reservedNames;
-		// The open block headers enclosing the line being parsed -- owned here (not by the load driver) so
-		// statement parsers can ask what they're nested inside; see checkContainerNotIterated.
+		// Open block headers around the line being parsed.
 		oc::vector<DSLSymbol*> openBlocks;
 
 		DSLType currentReturnType = DSLType::Void;
@@ -270,8 +252,7 @@ namespace
 			return nullptr;
 		}
 
-		// Same construction as ScriptEditor::pushSymbol: the symbol is owned by `line`, appended in creation
-		// order -- children before parents, which is exactly the post-order convention (see DSL.ixx).
+		// Symbols are appended in creation order: children before parents (post-order).
 		DSLSymbol* push(DSLCodeLine& line, ST type, DSLSymbol::Data data)
 		{
 			auto symbol = oc::make_unique<DSLSymbol>();
@@ -346,17 +327,11 @@ namespace
 			return nullptr;
 		}
 
-		// A reference to a component-bound member (self.physics and friends) is the HOST-CACHED pointer for this
-		// script's own entity, so it's legal only directly on `self` (a sidebar binding, reached with no member
-		// path walked -- `self.parent.physics` and `e.physics` are other entities and would silently read self's
-		// component instead), and only when the file's "//@@require" set names it. The loader-side twin of
-		// receiverCandidates' editor gating; `ifexist` is how another entity's component is reached.
+		// A component member is legal only directly on self, and only when //@@require names it.
 		bool checkMemberUsable(const oc::string& ownerName, const oc::string& memberName, const BindingMember& member,
 			const DSLSymbol* rootDecl, bool receiverIsRoot)
 		{
-			// A self-only member (see BindingMember::selfOnly) belongs to the SCRIPT, not to whichever entity it
-			// was read through -- its emit ignores the receiver, so reaching it off another entity would
-			// silently resolve to this script's own. Only `self` itself, with no member path walked.
+			// selfOnly members belong to the script: legal only on self with no path.
 			if (member.selfOnly && (rootDecl == nullptr || rootDecl->line != nullptr || !receiverIsRoot))
 				return fail("'" + ownerName + "." + memberName + "' belongs to this script's own entity"
 					+ (member.requiredComponent != DSLType::Void
@@ -367,8 +342,7 @@ namespace
 			return true;
 		}
 
-		// A numeric literal adopts the slot's expected type when it IS numeric -- the same Constant the editor's
-		// compose flow would have produced there ("force = 1" makes a Float "1") -- else its own shape decides.
+		// A numeric literal takes the slot's expected type when that type is numeric.
 		DSLSymbol* buildNumberConstant(const oc::string& text, DSLType expected, DSLCodeLine& line)
 		{
 			const DSLType type = (expected == DSLType::Int || expected == DSLType::Float)
@@ -379,9 +353,7 @@ namespace
 			return push(line, ST::Constant, DSLSymbol::Constant{ type, text });
 		}
 
-		// Expression grammar, split by operator CLASS (mirroring how the editor authors chains -- see the file
-		// comment): parseExpression = logical level, parseComparison = at most one comparison, parseArithmetic =
-		// one flat chain, parseTerm = a single value (literal/variable/call/member/parenthesized group).
+		// Grammar levels: parseExpression (logical), parseComparison, parseArithmetic (flat), parseTerm (one value).
 
 		DSLSymbol* parseExpression(oc::span<const Token> t, DSLCodeLine& line, DSLType expected)
 		{
@@ -475,9 +447,7 @@ namespace
 
 			const Token& first = t[0];
 
-			// "(...)" covering the whole span: an authored group, preserved VERBATIM as a `grouped` chain -- a
-			// lone "(a)" wraps into a one-operand group and "((x))" into two nested ones, never stripped as
-			// redundant (they're the edit anchors later chain edits hang off, see DSL.ixx).
+			// A parenthesized span is kept as a grouped chain, even when redundant (they are edit anchors).
 			if (first.kind == Token::Kind::Symbol && first.text == "(" && matchParen(t, 0) == static_cast<int>(t.size()) - 1)
 			{
 				DSLSymbol* inner = parseExpression(t.subspan(1, t.size() - 2), line, expected);
@@ -509,10 +479,7 @@ namespace
 					DSLSymbol* decl = findVariable(first.text);
 					if (decl == nullptr)
 						return failValue("unknown identifier '" + first.text + "'");
-					// A SIDEBAR binding (physics/audio/...) has no bare value form -- only dotting into it. Two
-					// things do have one: any LOCAL of an engine-object type (a foreach's Entity element, an
-					// ifexist binding), and `self`, which is a genuine Entity value. Told apart by the
-					// owning line + the type, same as the editor's candidate lists.
+					// Sidebar bindings have no value form, except self and locals of engine-object type.
 					if (dslIsEngineObjectType(declaredType(decl)) && decl->line == nullptr
 						&& declaredType(decl) != DSLType::Entity)
 						return failValue("'" + first.text + "' is a binding object -- it can only be dotted into");
@@ -655,10 +622,7 @@ namespace
 					DSLSymbol* value = parseExpression(valueSpan, line, expected);
 					if (value == nullptr)
 						return nullptr;
-					// The loader-side twin of the editor's ref-argument gate (see ScriptEditor's CallArgValue
-					// confirm): a `ref` parameter takes the callee's OUTPUT, so only a bare existing variable
-					// can stand there. Without this a hand-edited file reaches the transpiler and fails in cl
-					// with a reference-binding error instead of a DSL diagnostic.
+					// A ref parameter needs a bare existing variable (else cl fails with a reference-binding error).
 					if (typeSource != nullptr && oc::get<DSLSymbol::VariableDeclaration>(typeSource->data).isRef
 						&& value->type != ST::VariableReference)
 						return failValue("argument " + oc::to_string(argIndex + 1) + " of '" + callee.name
@@ -672,10 +636,7 @@ namespace
 			return push(line, ST::FunctionCall, DSLSymbol::FunctionCall{ funcSymbol, receiverRef, oc::move(built) });
 		}
 
-		// Refuses an array push/clear authored directly inside a foreach/ifexist over that same container --
-		// the loader twin of the editor filtering it out of the candidate list, reported at the offending line.
-		// The same rule ACROSS user function calls is ScriptLoader::checkContainerMutations, which runs over the
-		// whole document on both save and load (a callee body may not be parsed yet when its call is).
+		// Direct container mutation inside a foreach / ifexist over it is refused here (indirect: checkContainerMutations).
 		bool checkContainerNotIterated(const DSLSymbol* funcSymbol, const DSLSymbol* receiver)
 		{
 			if (funcSymbol == nullptr || receiver == nullptr)
@@ -697,8 +658,7 @@ namespace
 			return true;
 		}
 
-		// "type name [= value]" -> a VariableDeclaration head, registered into scopeVars. Locals and the
-		// for-loop's first clause alike.
+		// "type name [= value]": a VariableDeclaration head, registered in scopeVars.
 		DSLSymbol* parseDeclaration(oc::span<const Token> t, DSLCodeLine& line)
 		{
 			DSLType type = DSLType::Void;
@@ -707,8 +667,7 @@ namespace
 			if (t.size() < 2 || t[1].kind != Token::Kind::Identifier)
 				return failValue("expected a variable name after '" + t[0].text + "'");
 			const oc::string& name = t[1].text;
-			// The loader-side twin of the editor's isNameInScope gate -- keywords/"ctx" are reserved exactly
-			// like an actual collision (see AutoCompleteRules::isReservedWord).
+			// Reserved words are refused as names, as in the editor.
 			if (AutoCompleteRules::isReservedWord(name))
 				return failValue("'" + name + "' is reserved");
 			for (DSLSymbol* var : scopeVars)
@@ -719,10 +678,7 @@ namespace
 			for (const oc::unique_ptr<DSLSymbol>& s : sidebar)
 				if (s->type == ST::VariableDeclaration && oc::get<DSLSymbol::VariableDeclaration>(s->data).name == name)
 					return failValue("'" + name + "' is a sidebar binding");
-			// A variable can't shadow a function name either (see isNameInScope's own comment for why this is
-			// more than a style rule -- it'd make the function uncallable in the transpiled C++). Receiver-based
-			// builtins are exempt: `dot`/`length`/`push` are only reachable through a receiver, so nothing about
-			// them is shadowable (see isFunctionNameTaken).
+			// A variable may not shadow a function name (it would hide the function in the C++ output).
 			for (const oc::unique_ptr<DSLSymbol>& s : builtins)
 				if (s->type == ST::FunctionDeclaration && !oc::get<DSLSymbol::FunctionDeclaration>(s->data).requiresReceiver
 					&& oc::get<DSLSymbol::FunctionDeclaration>(s->data).name == name)
@@ -746,8 +702,7 @@ namespace
 			return decl;
 		}
 
-		// Index of the assignment operator following a (possibly dotted) target at the statement's start
-		// ("self.pos.x += ..." -> the '+=' index), or 0 when the line doesn't read as an assignment.
+		// Index of the assignment operator after a dotted target, or 0 if the line is not an assignment.
 		static size_t assignmentOpPosition(oc::span<const Token> t)
 		{
 			size_t i = (t.size() > 1 && t[0].kind == Token::Kind::Identifier && t[0].text == "ref") ? 1 : 0;
@@ -763,9 +718,7 @@ namespace
 			return 0;
 		}
 
-		// "[ref] name(.member)* <assign-op> value" -> the binary assign-class Expression head (see DSL.ixx:
-		// assignments stay exactly [target, value]); a dotted target is a member-assign statement, every hop
-		// registry-validated and the written member required writable.
+		// "[ref] name(.member)* <assign-op> value": a binary Expression head. Every hop is registry-validated.
 		DSLSymbol* parseAssignment(oc::span<const Token> t, DSLCodeLine& line)
 		{
 			if (t[0].kind == Token::Kind::Identifier && t[0].text == "ref" && t.size() > 1)
@@ -780,9 +733,7 @@ namespace
 			DSLType targetType = declaredType(rootDecl);
 			if (opAt == 1 && dslIsEngineObjectType(targetType))
 				return failValue("'" + t[0].text + "' is a binding object -- it can't be assigned to");
-			// The loader-side twin of addVariableCandidates' element-binding rule: a non-`ref` foreach/ifexist
-			// element is a COPY, so a write to it (or to one of its members) would be silently discarded at the
-			// end of the block. Entity elements are handles, not copies, so they stay writable.
+			// A non-ref foreach / ifexist element is a copy: writes to it are refused (Entity elements are handles).
 			if (!dslIsEngineObjectType(targetType)
 				&& !oc::get<DSLSymbol::VariableDeclaration>(rootDecl->data).isRef
 				&& dslIsElementBinding(rootDecl))
@@ -905,9 +856,7 @@ namespace
 			return push(line, ST::FlowControl, DSLSymbol::FlowControl{ DSLFlowControl::ForEach, sequence, elementVar });
 		}
 
-		// "ifexist" already consumed; `t` holds "[ref] <type> <name> in <container> [at <key>]". The container's
-		// own registration decides everything: whether it can be looked up at all, what type the key is, what
-		// the element yields, and whether `ref` is allowed -- see BindingObject's lookup fields.
+		// "ifexist" already consumed. The container's registration decides the key, the element type and whether ref is allowed.
 		DSLSymbol* parseIfExist(oc::span<const Token> t, DSLCodeLine& line)
 		{
 			bool isRef = false;
@@ -916,8 +865,7 @@ namespace
 				isRef = true;
 				t = t.subspan(1);
 			}
-			// The bound type is a value type, or a COMPONENT type -- the latter is fetched off an entity rather
-			// than looked up in a container, which is the only thing that differs from here on.
+			// A component type is fetched off an entity instead of looked up in a container.
 			DSLType elementType = DSLType::Void;
 			if (t.size() >= 1 && t[0].kind == Token::Kind::Identifier && !typeFromKeyword(t[0].text, elementType))
 				elementType = Globals::scriptBindings.componentTypeByName(t[0].text);
@@ -1069,8 +1017,7 @@ namespace
 			return head;
 		}
 
-		// Pass 1: "function name([ref] type name, ...) [-> type]" -> a complete scope-0 header line, its
-		// FunctionDeclaration registered for pass 2's call resolution (which is what makes forward calls work).
+		// Pass 1: function headers, so pass 2 can resolve forward calls.
 		oc::unique_ptr<DSLCodeLine> parseFunctionHeader(oc::span<const Token> t)
 		{
 			auto line = oc::make_unique<DSLCodeLine>();
@@ -1166,7 +1113,7 @@ namespace
 		}
 	};
 
-	// One line of the file's DSL block: comment prefix stripped, indentation intact, classified for the driver.
+	// One line of the DSL block, classified for the driver.
 	struct BlockLine
 	{
 		enum class Kind { Blank, Comment, Code };
@@ -1178,12 +1125,8 @@ namespace
 	};
 }
 
-// Mutate-while-iterating, over a whole DOCUMENT rather than during parsing -- so it runs on the editor's save
-// path (which never parses) as well as on load. Refuses a container mutated while a foreach/ifexist reads it,
-// directly OR through any chain of user function calls: each function's own mutations and callees are
-// collected, the call graph is closed, then every call made from inside a loop is re-checked. A mutation
-// through a PARAMETER makes the array the caller's choice, so it poisons that function for every caller
-// instead of being matched argument-by-argument.
+// Mutate-while-iterating over the whole document, directly or through user calls (runs on save and on load).
+// A mutation through a parameter poisons that function for every caller.
 bool ScriptLoader::checkContainerMutations(const DSL& document, oc::string& outError, int& outLineIndex)
 {
 	struct Key
@@ -1369,8 +1312,7 @@ bool ScriptLoader::checkContainerMutations(const DSL& document, oc::string& outE
 
 bool ScriptLoader::save(DSL& document, const oc::string& path, const oc::string& generatedCode)
 {
-	// Nothing that would produce dangling-span C++ gets written. The editor never parses on this path, so this
-	// is the only place the rule can be enforced for an authored document.
+	// Refuses to write a document that breaks the container rule (the editor never parses on the save path).
 	oc::string error;
 	int lineIndex = 0;
 	if (!checkContainerMutations(document, error, lineIndex))
@@ -1415,8 +1357,7 @@ oc::string ScriptLoader::directiveText(const DSL& document)
 		}
 		out << '\n';
 	}
-	// "//@@data [private|public] <type> <name>" -- the keyword is OMITTED for Hidden, which is the default, so
-	// every field authored before visibility existed round-trips byte-identically.
+	// The visibility keyword is omitted for Hidden (the default).
 	for (const DSLDataField& field : document.dataFields)
 	{
 		out << "//@@data ";
@@ -1432,7 +1373,6 @@ oc::string ScriptLoader::directiveText(const DSL& document)
 ScriptLoader::LoadResult ScriptLoader::load(DSL& document, const oc::string& path, const oc::vector<oc::unique_ptr<DSLSymbol>>& builtins,
 	const ScriptBindings& bindings)
 {
-	// Loading a script document is an explicit editor/compile action (main thread by design).
 	if (!FileSystem::exists(path, /*allowMainThread*/ true))
 	{
 		LoadResult result;
@@ -1454,10 +1394,7 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 
 	std::istringstream file(oc::toStd(text));
 
-	// Extract the "//@@dsl" block: every following "//@"-prefixed line until "//@@end" (or the first
-	// unprefixed line/EOF), prefixes stripped; "//@@require" directive lines carry the file's required
-	// components. Anything outside the block -- the future transpiled C++, ordinary "//" comments included --
-	// is ignored entirely.
+	// Extracts the "//@@dsl" block; text outside it is ignored.
 	oc::vector<BlockLine> blockLines;
 	oc::vector<DSLType> requiredComponents;
 	oc::vector<DSLDataField> dataFields;
@@ -1485,9 +1422,7 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 			}
 			if (raw.rfind("//@@require", 0) == 0)
 			{
-				// Comma-separated component type names, matched against every registered component's own name
-				// (ScriptBindings::componentTypeByName) -- never a struct name, even though one might otherwise
-				// spell the same word, see its own comment.
+				// Component names only (componentTypeByName), never struct names.
 				oc::string rest = raw.substr(11);
 				size_t start = 0;
 				while (start <= rest.size())
@@ -1510,9 +1445,7 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 			}
 			if (raw.rfind("//@@data", 0) == 0)
 			{
-				// "//@@data [private|public] <type> <name>" -- one persistent self.data field, the "type name"
-				// part in the exact shape a real declaration line uses, so it reuses the same tokenizer and
-				// typeFromKeyword machinery. The visibility keyword is optional; absent means Hidden.
+				// The type and name reuse the declaration tokenizer. The visibility keyword is optional (Hidden).
 				oc::string rest = raw.substr(8);
 				rest.erase(0, rest.find_first_not_of(" \t"));
 				oc::vector<Token> tokens;
@@ -1533,13 +1466,11 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 					|| !typeFromKeyword(fieldTokens[0].text, type) || fieldTokens[1].kind != Token::Kind::Identifier)
 					return failAt(lineNo, "malformed //@@data line (expected \"//@@data [private|public] <type> <name>\")");
 				const oc::string& fieldName = fieldTokens[1].text;
-				// The loader twin of the SCRIPT DATA panel's rule: an array is a handle into engine-side storage,
-				// so there is nothing for an inspector to show or set.
+				// Arrays cannot be exposed (as in the SCRIPT DATA panel).
 				if (visibility != DSLFieldVisibility::Hidden && !dslCanExposeFieldType(type))
 					return failAt(lineNo, "'" + oc::string(dslTypeName(type)) + "' can't be "
 						+ dslFieldVisibilityName(visibility) + " -- only scalar and struct fields can be exposed");
-				// Entity isn't storable in either form -- see DSLDataField. The loader-side twin of the SCRIPT
-				// DATA panel simply not offering it.
+				// Entity is not storable (see DSLModel.md).
 				if (type == DSLType::Entity || dslArrayElementType(type) == DSLType::Entity)
 					return failAt(lineNo, "'" + oc::string(dslTypeName(type)) + "' can't be stored in script data");
 				if (AutoCompleteRules::isReservedWord(fieldName))
@@ -1623,13 +1554,9 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 		}
 	}
 
-	// Pass 2: everything in order. The block-keyword structure (function/if/while/for open, elseif/else
-	// continue, end closes) drives every line's scopeLevel -- DSL.ixx's scope-only nesting model rebuilt.
+	// Pass 2: in order. Block keywords (open, elseif / else continue, end closes) set each line's scopeLevel.
 	oc::vector<DSLSymbol*>& openBlocks = parser.openBlocks; // each entry = the open block's CURRENT header symbol
-	// Parallel to openBlocks: parser.scopeVars.size() from JUST BEFORE that block's own header ran (so a
-	// for-loop's counter, declared as part of parsing its header line, is included in what gets pruned) --
-	// the editor-side twin of ScriptLang.cpp's inScopeVariables scope-walk, restored on 'end'/branch-switch so
-	// a name declared inside a block (the loop counter included) can't resolve once the block's done with.
+	// Parallel to openBlocks: the scope sizes before each block header, restored at 'end' and at branch switches.
 	oc::vector<size_t> openBlockScopeDepth;
 	oc::vector<size_t> openBlockReservedDepth; // parallel: reservedNames size when that block opened
 	for (size_t i = 0; i < blockLines.size(); ++i)
@@ -1744,9 +1671,7 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 		return failAt(blockLines.empty() ? 1 : blockLines.back().fileLineNo, "missing 'end' at end of script");
 
 
-	// Round-trip check: re-render the reconstructed document and compare against what was loaded. A mismatch
-	// still loads (the structure is valid; the usual cause is hand-edited formatting, normalized on the next
-	// save) but every differing line is logged, so a loader bug can never hide.
+	// Round-trip check: a mismatch still loads, and each differing line is logged.
 	DSLScriptFile rebuilt;
 	rebuilt.lines = oc::move(parser.outLines);
 	const oc::vector<SyntaxLine> rendered = Syntax::format(rebuilt, /*compact*/ false);
@@ -1762,8 +1687,7 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 				+ " re-renders as \"" + expected + "\" (file has \"" + blockLines[i].text + "\")");
 	}
 
-	// The old contents stay alive until the check passes: a refusal must leave the document as it was, which is the
-	// contract paste, undo and moving all rest on.
+	// The old contents stay alive until the check passes: a refusal leaves the document as it was.
 	DSLScriptFile previousFile = oc::move(document.file);
 	oc::vector<DSLType> previousRequired = oc::move(document.requiredComponents);
 	oc::vector<DSLDataField> previousFields = oc::move(document.dataFields);
@@ -1773,7 +1697,7 @@ ScriptLoader::LoadResult ScriptLoader::loadFromText(DSL& document, const oc::str
 	document.dataFields = oc::move(dataFields);
 	document.eventNames = oc::move(eventNames);
 
-	// The same rule save() enforces, so a hand-edited file can't smuggle in what the editor won't write.
+	// The same container rule save() enforces.
 	oc::string mutationError;
 	int badLine = 0;
 	if (!checkContainerMutations(document, mutationError, badLine))

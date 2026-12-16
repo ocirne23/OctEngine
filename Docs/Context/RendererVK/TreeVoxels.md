@@ -7,7 +7,7 @@ textures, the voxel shading (interior darkening, self-shadow), and the far voxel
 
 **Code:** `Assets/Shaders/Mesh/instanced_indirect_tree_voxel.fs.glsl` (the lighting), `Assets/Shaders/Trees/`:
 `tree_voxel_march.fs.glsl`, `tree_voxel.inc.glsl`, `tree_voxel_box.inc.glsl`, `tree_voxel_ray.inc.glsl`, `tree_voxel_far.cs.glsl`,
-`tree_voxel_far.vs.glsl`; `Pipeline/TreeVoxelFarPipeline`, `StaticMeshGraphicsPipeline`, `RendererTrees.cpp`; tweaks "Trees/Voxel ...".
+`tree_voxel_far.vs.glsl`; `Code/RendererVK/Private/Pipeline/TreeVoxelFarPipeline.ixx`, `Code/RendererVK/Private/Pipeline/TreeVoxelFarPipeline.cpp`, `Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.ixx`, `Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.cpp`, `Code/RendererVK/Private/RendererTrees.cpp`; tweaks "Trees/Voxel ...".
 
 **See also:** [TreeVoxelMarch.md](TreeVoxelMarch.md) (the rectangle, the ray, the march loop, the sway, the cost and everything tried),
 [TreeShading.md](TreeShading.md) (the leaf terms it shares), [TreeShadows.md](TreeShadows.md) (the voxel and far shadow casters),

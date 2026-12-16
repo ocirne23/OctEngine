@@ -6,17 +6,14 @@ import Core.Transform;
 import Entity;
 import :Structures;
 
-// THE NETWORK REBUILD (see Structures.ixx, "CELL OCCUPANCY + DERIVED LINKS"): from the cell hash
-// to the flat transport graph Transport.cpp ticks - union-find over the built segments, crossing
-// conduction, building attachment and bridging, the run-contiguous node layout with CSR edges and
-// the port slots - plus the cable arm visuals that follow the same adjacency.
+// Network rebuild: the cell hash to the flat transport graph that Transport.cpp ticks, and the cable arm visuals.
 
 void StructureSystem::rebuildNetworks()
 {
     if (!m_linksDirty)
         return;
     m_linksDirty = false;
-    joinTransport(); // the graph the job indexes is about to change
+    joinTransport(); // the job indexes the graph: join before it changes
     ProfileScope scope("Structures network rebuild", EProfileCategory::Game);
     const auto capacityIn = [&](EStructureType t, int medium) {
         return medium == 1 ? fuelCapacityOf(t) : medium == 2 ? mineralCapacityOf(t) : energyCapacityOf(t); };
@@ -24,8 +21,7 @@ void StructureSystem::rebuildNetworks()
         return glm::ivec2((int)std::lround(p.x / GridCellSize - 0.5f),
                           (int)std::lround(p.z / GridCellSize - 0.5f)); };
 
-    // 1) Collect the BUILT cable segments and union-find them over 4-neighbour adjacency of equal
-    //    medium (blueprint segments are non-conductive: the path is broken until they finish).
+    // 1) Union-find the BUILT cable segments over 4-neighbours of equal medium. Blueprints do not conduct.
     struct Seg { int frameIdx; glm::ivec2 cell; uint8 medium; };
     oc::vector<Seg> segs;
     oc::unordered_map<uint64, int> segAtCell; // the segment's OWN cell (under-cables included)
@@ -51,14 +47,8 @@ void StructureSystem::rebuildNetworks()
                 n >= 0 && segs[n].medium == segs[i].medium)
                 unite(i, n);
 
-    // 2) CROSSINGS conduct THEIR OWN MEDIUM ONLY: each BUILT crossing resolves what sits just
-    //    beyond its two END cells along its axis - a cable run, an already-conducting crossing, or
-    //    a building - and ignores everything of another medium. Runs of its medium on both ends
-    //    union through it; a run on one end and a building holding that medium on the other
-    //    attaches the building. A fixpoint loop serves crossing chains.
-    // Each END accepts connections from THREE sides: straight out along the axis plus the two
-    // laterals (only the raised MIDDLE cell is pass-through-only). Candidate scan order is fixed
-    // (outward, +lateral, -lateral) so every instance resolves identically.
+    // 2) A crossing conducts its own medium only. Each END takes three candidate cells (outward, +lateral, -lateral),
+    //    scanned in a fixed order so every instance resolves identically. A fixpoint loop serves crossing chains.
     struct Cross { int frameIdx; glm::ivec2 end[2]; glm::ivec2 axis; uint8 medium; int seg = -1; }; // seg = a run member it joined
     oc::vector<Cross> crossings;
     for (int i = 0; i < (int)m_frame.size(); ++i)
@@ -71,8 +61,6 @@ void StructureSystem::rebuildNetworks()
         crossings.push_back(Cross{ i, { center - axis, center + axis }, axis,
             (uint8)crossingMediumOf(m_frame[i].type) });
     }
-    // The three cells an end connects through: outward continues the axis, the laterals let a
-    // perpendicular cable enter at the side.
     const auto endCandidates = [](const Cross& c, int e, glm::ivec2 out[3])
     {
         const glm::ivec2 outward = e == 0 ? -c.axis : c.axis;
@@ -126,11 +114,10 @@ void StructureSystem::rebuildNetworks()
                     }
                 }
             }
-            // Runs on BOTH ends conduct; every run touching either end joins one union.
+            // Runs on both ends conduct. A run on one end and a building on the other attach the building.
             int chosen = -1;
             if (!endRuns[0].empty() && !endRuns[1].empty())
                 chosen = endRuns[0].front();
-            // Fallback: run(s) on one side only + a building holding the medium on the other.
             if (chosen < 0)
             {
                 const int e = endRuns[0].empty() ? 1 : 0;
@@ -152,9 +139,7 @@ void StructureSystem::rebuildNetworks()
         }
     }
 
-    // 3) Building attachment: every run cell's 4-neighbours that hold a building with capacity in
-    //    the run's medium (blueprint buildings pre-wire - the flow already gates on their flag).
-    //    Collected as raw (seg slot, building) pairs first: the bridge step below still unions.
+    // 3) Attach the buildings with capacity in a run's medium next to it (blueprints pre-wire).
     oc::vector<oc::pair<int, int>> attachPairs; // (seg slot, building frame index)
     for (int i = 0; i < (int)segs.size(); ++i)
         for (const glm::ivec2 d : { glm::ivec2(1, 0), glm::ivec2(-1, 0), glm::ivec2(0, 1), glm::ivec2(0, -1) })
@@ -170,12 +155,8 @@ void StructureSystem::rebuildNetworks()
     for (const auto& [segSlot, buildingIdx] : crossAttach)
         attachPairs.push_back({ segSlot, buildingIdx });
 
-    // 3b) BUILDINGS BRIDGE: a BUILT building conducts every medium it holds - two same-medium runs
-    //     touching it merge into one (a power line with an emitter cut into the middle carries
-    //     through), exactly like a cable cell would. Buildings still never connect DIRECTLY to
-    //     each other (adjacency alone derives nothing - a link always needs cable in between), and
-    //     a BLUEPRINT building does not bridge (consistent with blueprint cables breaking the
-    //     path), though it still attaches to each run for the pre-wire.
+    // 3b) A BUILT building bridges every medium it holds: two same-medium runs touching it merge.
+    //     Buildings never link directly to each other, and a blueprint does not bridge.
     {
         oc::unordered_map<uint64, int> firstSlot; // (building << 2 | medium) -> first seg slot seen
         for (const auto& [segSlot, buildingIdx] : attachPairs)
@@ -189,8 +170,7 @@ void StructureSystem::rebuildNetworks()
         }
     }
 
-    // 3c) Bucket the attachments by the FINAL union roots (dedup - several pairs can name the same
-    //     building through different segments).
+    // 3c) Bucket the attachments by final union root, deduplicated.
     oc::unordered_map<int, oc::vector<int>> runBuildings; // union root -> building frame indices
     for (const auto& [segSlot, buildingIdx] : attachPairs)
     {
@@ -202,12 +182,9 @@ void StructureSystem::rebuildNetworks()
             list.push_back(buildingIdx);
     }
 
-    // 4) THE TRANSPORT GRAPH. Nodes, run-contiguous: every built segment, every conducting
-    //    crossing, and one JUNCTION per (built building, medium) that bridges - the building's
-    //    port. Edges: segment 4-adjacency, crossing <-> the run members at its ends, junction <->
-    //    every segment/crossing touching the building. Slots (the ports) hang on the junctions;
-    //    a BLUEPRINT building gets no node and no slot (it flows nothing) but is still stamped
-    //    `attachedMask` for the "no cable" badge. Old fills carry over by structure id.
+    // 4) The transport graph: run-contiguous nodes (segments, crossings, one junction per built building and medium),
+    //    CSR edges, and port slots on the junctions. A blueprint building gets no node or slot, but gets attachedMask.
+    //    Fills carry over by structure id.
     for (const TransportNode& n : m_net.nodes)
         if (!n.junction && n.fill != 0)
             m_savedFills[n.structureId] = n.fill;
@@ -222,8 +199,6 @@ void StructureSystem::rebuildNetworks()
     for (const auto& [segSlot, buildingIdx] : attachPairs)
         m_frame[buildingIdx].state->attachedMask |= uint8(1u << segs[segSlot].medium);
 
-    // Node ids per union root, in a stable order: segments, crossings, then junctions. A junction
-    // exists per (building, medium) root; `junctionOf` finds it for the edge pass.
     oc::unordered_map<int, uint32> runOfRoot;        // union root -> run index
     oc::vector<int> rootOfSeg(segs.size());
     for (int i = 0; i < (int)segs.size(); ++i)
@@ -287,7 +262,6 @@ void StructureSystem::rebuildNetworks()
         if (!m_net.nodes[n].junction)
             m_net.nodeById[m_net.nodes[n].structureId] = n;
 
-    // Edges, collected per node then laid out CSR with reverse indices.
     oc::vector<oc::vector<uint32>> edges(m_net.nodes.size());
     const auto connect = [&](uint32 a, uint32 b) {
         if (a == b || a == UINT32_MAX || b == UINT32_MAX)
@@ -307,7 +281,7 @@ void StructureSystem::rebuildNetworks()
         const Cross& cr = crossings[c];
         if (cr.seg < 0)
             continue;
-        for (int e = 0; e < 2; ++e) // the same three cells per end the union step resolved
+        for (int e = 0; e < 2; ++e)
         {
             glm::ivec2 cand[3];
             endCandidates(cr, e, cand);
@@ -323,10 +297,8 @@ void StructureSystem::rebuildNetworks()
             }
         }
     }
-    // Junction edges: every attachment pair (segment/crossing end, building) of a BUILT building -
-    // AND every pair of conductors touching the same building, so a line THROUGH a building
-    // bridges cable-to-cable. The junction itself is a pure port: it accepts cells only while a
-    // slot on it wants some, so nothing ever parks in (or relays through) a producer's port.
+    // Junction edges: the attachments of a built building, and every pair of conductors touching it, so a line through
+    // a building bridges. A junction is a pure port: it accepts cells only while a slot on it wants some.
     oc::unordered_map<uint64, oc::vector<uint32>> touching; // (building << 2 | medium) -> conductor nodes
     for (const auto& [segSlot, buildingIdx] : attachPairs)
     {
@@ -341,8 +313,7 @@ void StructureSystem::rebuildNetworks()
     {
         if (m_frame[buildingIdx].state->blueprint)
             continue;
-        // The crossing that attached this building: the one whose union member is segSlot and
-        // whose end touches the building - scan is fine, crossings are few.
+        // Crossings are few, so a scan finds the one that attached this building.
         const uint64 key = (uint64)buildingIdx << 2 | segs[segSlot].medium;
         const auto it = junctionOf.find(key);
         for (int c = 0; c < (int)crossings.size(); ++c)
@@ -364,8 +335,7 @@ void StructureSystem::rebuildNetworks()
         node.adjCount = (uint32)edges[n].size();
         for (const uint32 e : edges[n])
             m_net.adj.push_back({ e, UINT32_MAX });
-        // Out-rate per sub-step: the medium's cells/s over tick x substeps; a junction relays
-        // every direction, so it scales with its degree (the cable stays the bottleneck).
+        // Out-rate per sub-step. A junction scales with its degree; the cable stays the bottleneck.
         const float perSub = m_settings.cableThroughput[glm::min((int)node.medium, 2)]
             / (glm::max(m_settings.transportTickHz, 1.0f) * (float)glm::max(m_settings.transportSubsteps, 1));
         node.rateFp = (uint32)glm::max(perSub * 1024.0f * (node.junction ? (float)glm::max(node.adjCount, 1u) : 1.0f), 1.0f);
@@ -385,8 +355,7 @@ void StructureSystem::rebuildNetworks()
                 }
         }
     }
-    // Slots: one per (built building, medium) junction, in node order so a node's slots are
-    // contiguous.
+    // Slots: one per junction, in node order, so a node's slots are contiguous.
     for (uint32 n = 0; n < (uint32)m_net.nodes.size(); ++n)
     {
         TransportNode& node = m_net.nodes[n];
@@ -404,21 +373,18 @@ void StructureSystem::rebuildNetworks()
     m_net.bfsQueue.assign(m_net.nodes.size(), 0);
     m_settings.statTransportNodes = (int)m_net.nodes.size();
 
-    // The walkways' picks first: a deck's tilt reads whether its neighbour is a deck or stairs.
+    // Walkway picks first: a deck's tilt reads whether its neighbour is a deck or stairs.
     for (const Ref& s : m_frame)
         if (s.type == EStructureType::Walkway)
             s.walkWant = walkwayModeOf(s);
     solveWalkwayDecks();
     for (const Ref& s : m_frame)
         updateArms(s);
-    ++m_layoutVersion; // the walkways' pieces (deck or stairs, the tilt) are road heights: the carriers' road graph again
+    ++m_layoutVersion; // walkway pieces change road heights: the carriers' road graph is stale
 }
 
-// THE WALKWAY'S PIECE: a built Walkway carries a DECK (walkwayDeck.pre), or STAIRS (walkwayStairs.pre) down to a plain
-// road piece next to it - a Road, a Bridge - when the stairs continue the walkway's line (a Walkway on the opposite
-// side) or the piece stands alone. So a walkway's END at a road is stairs, and a walkway that runs ALONG a road keeps
-// its deck. The piece is a root entity of its own: the stairs are a box turned about the horizontal, which a
-// structure's own collider cannot be.
+// A walkway's piece: a DECK, or STAIRS down to a plain road piece (Walkway.md). A root entity of its own,
+// because the stairs are tilted, which a structure's own collider cannot be.
 static constexpr glm::ivec2 c_walkDirs[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // PX NX PZ NZ: a ^ 1 = opposite
 
 int8 StructureSystem::walkwayModeOf(const Ref& s) const
@@ -443,16 +409,8 @@ int8 StructureSystem::walkwayModeOf(const Ref& s) const
     return want;
 }
 
-// THE DECK'S TILT: on uneven ground each Walkway's deck is at its own height (2 m over its cell's centre), so the decks of
-// a run made steps a body caught on. Every deck is a PLANE (centre height + a slope along X and Z), solved for all decks
-// at once by relaxation (c_walkIterations Jacobi steps, so every instance gets the same result whatever the roster
-// order): each step, an edge shared with a neighbour DECK aims at the middle of the two planes' heights there, an edge
-// at a neighbour STAIRS' top or a built WARD's top at that height (they do not move: a HARD edge), every other edge at the deck's own
-// height. Then each deck fits its plane: the centre is the mean of its axes' middles (an axis with a hard edge weighs
-// 4x, an axis with no neighbour nothing), and each axis' slope comes from its hard edge when it has one (so that edge is
-// exact, whatever the centre), else from its two edges. A neighbour more than c_walkMaxStep higher or lower is a real
-// step: not met. Straight runs and runs onto stairs come out seamless; at a corner or a T a plane cannot meet all four
-// edges, and the relaxation shares what is left between the decks.
+// Each deck is a plane (centre height + slope in X and Z), solved for all decks at once by Jacobi steps, so the
+// result does not depend on roster order (Walkway.md: the deck tilts).
 void StructureSystem::solveWalkwayDecks()
 {
     constexpr float c_walkMaxStep = 1.2f;
@@ -481,12 +439,11 @@ void StructureSystem::solveWalkwayDecks()
         const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
         for (int a = 0; a < 4; ++a)
         {
-            // A built TOWER's top (a ward, the Watch post) is at a deck's height (wardResist.pre, watchPost.pre): a hard edge,
-            // like a stairs' top.
+            // A built tower top (ward, Watch post) is a hard edge at its own height, like a stairs' top.
             if (const auto it = m_cells.find(cellKey(cx + c_walkDirs[a].x, cz + c_walkDirs[a].y)); it != m_cells.end())
                 if (const int ward = structureIndexById(it->second.id); ward >= 0 && isTowerTopType(m_frame[ward].type) && !m_frame[ward].state->blueprint)
                 {
-                    const float top = wardTopY(m_frame[ward]); // its ground + a deck origin's height
+                    const float top = wardTopY(m_frame[ward]);
                     if (glm::abs(top - d.h) <= c_walkMaxStep)
                     {
                         d.isHard[a] = true;
@@ -502,11 +459,11 @@ void StructureSystem::solveWalkwayDecks()
                 continue;
             if (n.walkWant == -1)
                 d.nb[a] = slotOf[seg];
-            else if (n.walkWant == a) // its stairs go down away from us: its top is our shared edge, at its height
+            else if (n.walkWant == a) // its stairs go down away from us: its top is a hard edge
             {
                 d.isHard[a] = true;
                 d.hard[a] = n.entity->pos.y;
-            } // (a stairs' side: nothing to meet)
+            }
         }
     }
     const auto edgeOf = [&](const Deck& d, int a) { return d.c + glm::dot(d.s, c_dir2[a]) * half; };
@@ -550,7 +507,7 @@ void StructureSystem::updateWalkway(const Ref& s)
     const bool samePose = want != -1 || (glm::abs(lift - s.walkLift) < 1e-3f && glm::all(glm::lessThan(glm::abs(slope - s.walkSlope), glm::vec2(1e-4f))));
     if (want == s.walkDir && samePose)
         return;
-    invalidateSnowSite(s, /*hide*/ true); // the deck / stairs top changes: its caps go now, the cell traces again
+    invalidateSnowSite(s, /*hide*/ true); // the deck or stairs top changed: its snow caps go now
     if (s.walkPiece)
         Globals::world.removeRootEntity(s.walkPiece.get());
     if (s.walkLegs)
@@ -564,14 +521,13 @@ void StructureSystem::updateWalkway(const Ref& s)
         return;
     if (want == -1)
     {
-        // The deck turned so its up is the plane's normal (a static body does not follow a moved entity: a new tilt
-        // spawns the piece again, which happens only when a neighbour comes, goes or is built).
+        // Tilt the deck to the plane's normal. A static body does not follow a moved entity, so a new tilt respawns the piece.
         const glm::vec3 normal = glm::normalize(glm::vec3(-slope.x, 1.0f, -slope.y));
         const glm::vec3 axis = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), normal);
         const float sinAngle = glm::length(axis);
         const glm::quat tilt = sinAngle > 1e-5f ? glm::angleAxis(std::asin(glm::min(sinAngle, 1.0f)), axis / sinAngle) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         s.walkPiece = Globals::world.spawnAssetFile("Entities/Game/walkwayDeck.pre", Transform(s.entity->pos + glm::vec3(0.0f, lift, 0.0f), 1.0f, tilt), true);
-        // THE LEGS stay upright: each moves up or down to the tilted ledger over it (its authored y is the flat deck's).
+        // The legs stay upright; each moves to the tilted ledger above it.
         s.walkLegs = Globals::world.spawnAssetFile("Entities/Game/walkwayLegs.pre", Transform(s.entity->pos, 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)), true);
         if (s.walkLegs)
         {
@@ -583,8 +539,7 @@ void StructureSystem::updateWalkway(const Ref& s)
     }
     else
     {
-        // The stairs: a board from the deck's height at the far edge of the cell to the ground at the road's edge. Its
-        // origin is the middle of the slope, its +Z points down the slope.
+        // Stairs: origin at the middle of the slope, +Z down the slope.
         const glm::vec2 d(c_walkDirs[want]);
         const glm::quat yaw = glm::angleAxis(std::atan2(d.x, d.y), glm::vec3(0.0f, 1.0f, 0.0f));
         const glm::quat pitch = glm::angleAxis(std::atan2(WalkwayDeckHeight, GridCellSize), glm::vec3(1.0f, 0.0f, 0.0f));
@@ -602,8 +557,7 @@ void StructureSystem::updateArms(const Ref& s)
     static constexpr glm::ivec2 dirs[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // PX NX PZ NZ
     const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
     const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
-    // THE WATCH POST'S RAILINGS: a side's railing shows unless a road piece is next to it (roadAt: a road, a walkway, a
-    // ward's top, ...) - there the walkers come and go. A blueprint or rubble shows none.
+    // Watch post railings: a side is open where a road piece is next to it (Armory.md).
     if (s.type == EStructureType::WatchPost)
     {
         for (int a = 0; a < 4; ++a)
@@ -618,9 +572,7 @@ void StructureSystem::updateArms(const Ref& s)
     {
         if (!s.arms[a])
             continue;
-        // An arm shows toward anything the segment VISUALLY joins: a same-medium cable (blueprint
-        // included - adjacency, not conduction), a same-medium crossing, or a building holding
-        // the medium.
+        // An arm shows toward anything the segment visually joins (adjacency, not conduction).
         bool on = false;
         const int nx = cx + dirs[a].x, nz = cz + dirs[a].y;
         if (const int seg = cableSegmentAt(nx, nz, /*builtOnly*/ false);
@@ -642,6 +594,6 @@ void StructureSystem::updateArms(const Ref& s)
                 on = cap > 0.0f;
             }
         }
-        s.arms[a]->setEnabled(on && !s.state->rubble); // (rubble hides the piece's own meshes: setRubble)
+        s.arms[a]->setEnabled(on && !s.state->rubble);
     }
 }

@@ -6,7 +6,7 @@ Which component does what and where it is documented, plus the components that a
 models (`HumanoidAnimatorComponent` = the walk of CubeGuy and of every game unit; the parked `SceneAnimatorComponent`) and
 `LightComponent`. To ADD a component type, use the checklist in [CONTEXT.md](CONTEXT.md).
 
-**Code:** `Code/Entity/Private/Components/` — `HumanoidAnimatorComponent`, `SceneAnimatorComponent`, `BoneModel.ixx`,
+**Code:** `Code/Entity/Private/Components/` — `HumanoidAnimatorComponent`, `SceneAnimatorComponent`, `Code/Entity/Private/Components/BoneModel.ixx`,
 `LightComponent`; `Code/Animation/Private/BoneMath.ixx`.
 
 **See also:** [GameComponents.md](GameComponents.md) — the unit, structure and projectile components.
@@ -147,10 +147,11 @@ Demo: `Entities/Debug/CubeGuy.pre` — the body of every game unit.
 > create / destroy case, no `update` / `place` call in `updateSelf`, no RootOnly bounds, no prefab write, no Entity
 > Editor pass-through, no natvis entry, no SIM LOD kind, and `GameUnitComponent` (tint, `tickModel`) handles the
 > Humanoid only. A `.pre` that authors `Component SceneAnimator` gets a warning and no component. **The code is
-> kept compiling so it does not rot** (`Public/Component.ixx` still imports the partition;
-> `World::buildSceneAnimatorSpawnInfo` still exists, with no caller). To bring it back, follow the list in the
-> comment above the struct in `SceneAnimatorComponent.ixx` — the "Adding a component type"
-> ([CONTEXT.md](CONTEXT.md)) checklist plus the bone-model call sites.
+> kept compiling so it does not rot** (`Code/Entity/Public/Component.ixx` still imports the partition;
+> `World::buildSceneAnimatorSpawnInfo` still exists, with no caller). To bring it back: an `EComponentID` + `getId()`, the
+> `Code/Entity/Public/Component.ixx` table entries, the `Code/Entity/Private/Entity.cpp` create / destroy cases and the `update` / `place` / `addRestBounds` calls,
+> `World::buildTemplate`'s `SceneAnimator` branch, `Code/Entity/Private/Prefab.cpp`, the Entity Editor pass-through, the natvis entry (`Code/Entity/Entity.natvis`),
+> GameUnitComponent's `tintSubtree` + `tickModel`, and the SIM LOD kind (the [CONTEXT.md](CONTEXT.md) checklist applies).
 
 What it is: the bone model with GENERAL closed-form animation. Shared per template in `SceneAnimRig` (`layers`,
 `tracks`, `parts`, `SwingBatch`es); per instance one phase + one weight per layer:

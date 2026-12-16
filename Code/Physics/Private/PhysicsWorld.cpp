@@ -19,19 +19,13 @@ import :TaskScheduler;
 
 static_assert(B3_MAX_WORKERS == 32, "the Physics/World Worker count range (Settings.Physics) is 1..32");
 
-// box3d hands DrawShapeFcn a *user* shape handle, created on demand the first time each shape is
-// drawn and destroyed when that shape is modified or removed. Without these callbacks there is no
-// handle to pass and shapes are never drawn at all. The handle is a copy of box3d's b3DebugShape -
-// and of the small geometry its union points at: a sphere's / capsule's / mesh's (the b3Mesh: the
-// data pointer + the scale) live INSIDE box3d's shape array, which MOVES when it grows, so a kept
-// pointer dangled (a crash in drawMesh once many shapes were created: the trees' colliders while
-// moving). A hull's b3HullData, and a mesh's b3MeshData (ours: it outlives its shapes), are separate
-// heap blocks and stay valid for as long as the handle does - the lifetime destroyDebugShape delimits.
+// User shape handles for box3d's debug draw, created on first draw and destroyed by destroyDebugShapeFcn.
+// The sphere / capsule / mesh geometry is COPIED: box3d points it into an array that moves when it grows.
 namespace
 {
 struct DebugShapeCopy
 {
-    b3DebugShape shape; // first: the handle box3d passes back is this struct's address
+    b3DebugShape shape; // first: box3d passes back this struct's address
     union
     {
         b3Sphere sphere;
@@ -59,7 +53,7 @@ void* createDebugShapeFcn(const b3DebugShape* debugShape, void*)
         copy.mesh = *debugShape->mesh;
         copy.shape.mesh = &copy.mesh;
         break;
-    default: // a hull: separate heap data
+    default:
         break;
     }
     return &copy;
@@ -70,7 +64,7 @@ void destroyDebugShapeFcn(void* userShape, void*)
     for (size_t i = 0; i < g_debugShapes.size(); ++i)
         if (g_debugShapes[i].get() == userShape)
         {
-            oc::swap(g_debugShapes[i], g_debugShapes.back()); // the order does not matter: no shifting
+            oc::swap(g_debugShapes[i], g_debugShapes.back());
             g_debugShapes.pop_back();
             return;
         }
@@ -88,8 +82,7 @@ bool PhysicsWorld::initialize()
     def.gravity = toB3(settings.gravity);
     def.createDebugShape = createDebugShapeFcn;
     def.destroyDebugShape = destroyDebugShapeFcn;
-    // Solver fork/join rides the engine job system instead of the private thread pool box3d spawns
-    // for itself when workerCount > 1 without task callbacks -- see :TaskScheduler.
+    // Solver fork/join runs on the engine job system, not box3d's private thread pool (see :TaskScheduler).
     if (settings.workerCount <= 0) // not set by an override
         settings.workerCount = PhysicsTaskScheduler::defaultWorkerCount();
     def.workerCount = uint32(settings.workerCount);
@@ -106,7 +99,7 @@ bool PhysicsWorld::initialize()
     m_initialized = true;
     if (settings.contactHertz <= 0.0f) // not set by an override: box3d's default
         settings.contactHertz = def.contactHertz;
-    applyContactTuning(); // our damping + push-out speed cap, hertz as box3d ships it
+    applyContactTuning();
 
     PhysicsBodyDesc staticDesc;
     staticDesc.type = EPhysicsBodyType::Static;
@@ -114,7 +107,6 @@ bool PhysicsWorld::initialize()
 
     Tweak::removeListeners(this); // a re-initialize after shutdown attaches once
     Tweak::onChange(settings.gravity, this, [this] { setGravity(Globals::settings.physics.gravity); });
-    // Live: box3d re-slices the step from this on the next b3World_Step.
     Tweak::onChange(settings.workerCount, this, [this]
         {
             b3World_SetWorkerCount(oc::bitCast<b3WorldId>(m_worldHandle), Globals::settings.physics.workerCount);
@@ -135,9 +127,7 @@ void PhysicsWorldState::shutdown()
     m_initialized = false;
 }
 
-// Fires the step's buffered contact/sensor begin/end events (box3d clears them on the NEXT step -
-// with at most one step per update they stay valid until then, which is what lets the dispatch
-// defer to later in the frame). End events may reference destroyed shapes and are validated first.
+// Fires the buffered contact/sensor events of the last step. End events may reference destroyed shapes, so they are validated.
 static void drainContactEvents(b3WorldId world, const oc::function<void(const PhysicsWorld::ContactEvent&)>& contactCallback)
 {
     auto userDataOf = [](b3ShapeId shape) { return b3Body_GetUserData(b3Shape_GetBody(shape)); };
@@ -177,13 +167,12 @@ void PhysicsWorld::update(double deltaSec)
         return;
     ProfileScope updateScope("Physics", EProfileCategory::Physics);
 
-    applyQueuedCommands(); // before the paused check: placing a body / setting its state is authoring, not simulation
+    applyQueuedCommands(); // before the paused check: authoring, not simulation
 
     if (!Globals::settings.physics.paused)
         stepSimulation(deltaSec);
 
-    // After the steps, so the wireframes match the poses the entities will render from this frame -- and
-    // deliberately NOT gated on paused, since inspecting colliders with the simulation stopped is the point.
+    // After the step, so the wireframes match this frame's poses. Not gated on paused.
     if (Globals::settings.physics.debugDrawColliders && m_debugLine && m_debugViewPos)
     {
         ProfileScope profileScope("Collider debug draw", EProfileCategory::Physics);
@@ -198,10 +187,8 @@ void PhysicsWorldState::stepSimulation(double deltaSec)
     const float step = 1.0f / float(settings.stepHz);
     const b3WorldId world = oc::bitCast<b3WorldId>(m_worldHandle);
 
-    // AT MOST ONE step per update - deliberate (see the header): it keeps box3d's contact buffers
-    // valid until the deferred dispatchContactEvents, and it bounds the step cost per frame. Below
-    // stepHz the sim runs SLOWER than real time instead of catching up; the residual is clamped to
-    // one owed step so a hitch never spirals.
+    // At most ONE step per update: box3d's contact buffers stay valid until the next step. Below stepHz the sim runs
+    // slower than real time; the residual is clamped to one owed step.
     if (m_accumulator >= step)
     {
         ProfileScope profileScope("Physics step", EProfileCategory::Physics);
@@ -248,7 +235,7 @@ void PhysicsWorldState::applyQueuedCommands()
     m_commandScratch.clear();
     {
         const std::lock_guard<std::mutex> lock(m_commandMutex);
-        m_commandScratch.swap(m_commands); // box3d runs outside the lock; producers keep queueing meanwhile
+        m_commandScratch.swap(m_commands); // box3d runs outside the lock
     }
 
     for (const BodyCommand& command : m_commandScratch)
@@ -308,7 +295,7 @@ void PhysicsWorldState::applyQueuedCommands()
             b3Body_SetAngularVelocity(id, toB3(angVel + capped(command.b - angVel, command.c.y)));
             break;
         }
-        case EBodyCommand::SetWorldGravity:     break; // handled above
+        case EBodyCommand::SetWorldGravity:     break;
         }
     }
 }
@@ -339,11 +326,9 @@ PhysicsBody PhysicsWorld::createBody(const PhysicsBodyDesc& desc, oc::span<const
     bodyDef.motionLocks.angularY = desc.lockRotation;
     bodyDef.motionLocks.angularZ = desc.lockRotation;
 
-    // Convex hull builds are pure math over the point cloud (no world access) and by far the most
-    // expensive part of a hull body's creation - precomputed HERE so the box3d world lock below
-    // covers only the actual body/shape registration (parallel entity spawning).
+    // Hull builds are pure math and the most expensive part of a hull body: done before the world lock.
     const float scale = desc.transform.scale;
-    oc::small_vector<b3HullData*, 4> prebuiltHulls; // parallel to `shapes`; null for non-hull entries
+    oc::small_vector<b3HullData*, 4> prebuiltHulls; // parallel to `shapes`; null for non-hull
     for (const PhysicsShape& shape : shapes)
     {
         b3HullData* hull = nullptr;
@@ -381,7 +366,7 @@ PhysicsBody PhysicsWorld::createBody(const PhysicsBodyDesc& desc, oc::span<const
         shapeDef.filter.maskBits = shape.maskBits;
         shapeDef.filter.groupIndex = shape.groupIndex;
         shapeDef.isSensor = shape.isSensor;
-        shapeDef.enableSensorEvents = true; // visitors must opt in for sensors to see them; always on so sensors just work
+        shapeDef.enableSensorEvents = true;
         shapeDef.enableContactEvents = shape.contactEvents;
 
         const glm::vec3 offset = shape.offset * scale;
@@ -452,7 +437,7 @@ PhysicsMesh PhysicsWorld::createCollisionMesh(oc::span<const glm::vec3> vertices
     def.triangleCount = int(indices.size() / 3);
     def.weldVertices = true;
     def.weldTolerance = 0.001f;
-    def.identifyEdges = true; // smooth contacts across internal edges
+    def.identifyEdges = true;
 
     b3MeshData* data = b3CreateMesh(&def, nullptr, 0);
     if (!data)
@@ -478,7 +463,6 @@ static glm::quat quatFromZAxis(glm::vec3 axis)
     return glm::normalize(glm::quat(1.0f + d, c.x, c.y, c.z));
 }
 
-// World-space joint frame expressed in the body's local space.
 static b3Transform localJointFrame(const PhysicsBody& body, const glm::vec3& worldAnchor, const glm::quat& worldRot)
 {
     const glm::quat invRot = glm::conjugate(body.getRotation());
@@ -553,8 +537,7 @@ namespace
         bool staticOnly = false;
         PhysicsWorld::RayHit hit;
     };
-    // closest-hit semantics per the b3CastResultFcn contract: returning the fraction clips the ray,
-    // so later callbacks only fire for strictly closer hits; -1 filters a shape out
+    // Returning the fraction clips the ray to closer hits; -1 filters the shape out.
     float filteredClosestRayFcn(b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fraction, uint64_t, int, int, void* context)
     {
         FilteredRayContext* ctx = static_cast<FilteredRayContext*>(context);
@@ -578,7 +561,7 @@ PhysicsWorld::RayHit PhysicsWorld::castRayClosest(const glm::vec3& origin, const
     if (!m_initialized)
         return outHit;
     b3QueryFilter filter = b3DefaultQueryFilter();
-    filter.categoryBits = PhysicsLayers::All; // pass every shape's own mask; maskBits alone decides what the ray sees
+    filter.categoryBits = PhysicsLayers::All; // maskBits alone decides what the ray sees
     filter.maskBits = maskBits;
     if ((ignoreBody != nullptr && ignoreBody->isValid()) || staticOnly)
     {
@@ -601,9 +584,8 @@ bool PhysicsWorld::overlapBoxAny(const glm::vec3& center, const glm::vec3& halfE
     if (!m_initialized)
         return false;
     b3QueryFilter filter = b3DefaultQueryFilter();
-    filter.categoryBits = PhysicsLayers::All; // as castRayClosest: maskBits alone decides what the query sees
+    filter.categoryBits = PhysicsLayers::All;
     filter.maskBits = maskBits;
-    // The box as a point cloud relative to the query origin (the proxy hull is the box itself).
     b3Vec3 points[8];
     for (int i = 0; i < 8; ++i)
         points[i] = b3Vec3{ (i & 1) ? halfExtents.x : -halfExtents.x, (i & 2) ? halfExtents.y : -halfExtents.y,
@@ -639,7 +621,7 @@ bool PhysicsWorld::getContactPoint(int64 contactId, glm::vec3& outPoint, glm::ve
     return true;
 }
 
-// ---- Collider wireframe debug draw: box3d's debug-draw callbacks as world-space lines through the caller's DebugLineFn (no renderer types in Physics) ----
+// ---- Collider wireframe debug draw ----
 
 namespace
 {
@@ -650,7 +632,7 @@ struct DebugDrawContext
     float rangeSq;
 };
 
-uint32 toRGBA(b3HexColor color) // 0xRRGGBB (material preset in the high byte, ignored) -> RGBA8, R low byte
+uint32 toRGBA(b3HexColor color) // box3d 0xRRGGBB (high byte ignored) -> RGBA8, R in the low byte
 {
     const uint32 c = (uint32)color;
     return ((c >> 16) & 0xffu) | (((c >> 8) & 0xffu) << 8) | ((c & 0xffu) << 16) | 0xff000000u;
@@ -661,7 +643,7 @@ void emit(const DebugDrawContext& ctx, const glm::vec3& a, const glm::vec3& b, u
     (*ctx.line)(a, b, rgba);
 }
 
-// Circle of N segments around `axis` at `center`; u/v span its plane.
+// N-segment circle through center, in the plane spanned by u and v.
 void wireCircle(const DebugDrawContext& ctx, const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, float radius, uint32 rgba)
 {
     constexpr int N = 16;
@@ -706,8 +688,7 @@ void wireCapsule(const DebugDrawContext& ctx, const glm::vec3& p1, const glm::ve
         const glm::vec3 side = (u * cosf(a) + v * sinf(a)) * radius;
         emit(ctx, p1 + side, p2 + side, rgba);
     }
-    // Hemisphere cap arcs in the two planes containing the axis: each arc runs side -> -side,
-    // bulging along +axis at p2 and -axis at p1.
+    // Hemisphere caps: arcs in the two planes containing the axis.
     constexpr int N = 8;
     for (int half = 0; half < 2; ++half)
     {
@@ -773,8 +754,7 @@ void drawMesh(const DebugDrawContext& ctx, const b3Mesh& mesh, const b3WorldTran
         const glm::vec3 a = xfPoint(xf, rot, toGlm(verts[tris[t].index1]) * scale);
         const glm::vec3 b = xfPoint(xf, rot, toGlm(verts[tris[t].index2]) * scale);
         const glm::vec3 c = xfPoint(xf, rot, toGlm(verts[tris[t].index3]) * scale);
-        // A single mesh shape can be huge (Sponza): cull per triangle so only wireframe near the
-        // camera is emitted (the world-level drawingBounds only culls whole shapes).
+        // Cull per triangle: one mesh shape can be huge, and drawingBounds culls whole shapes only.
         auto distSq = [&ctx](const glm::vec3& p) { const glm::vec3 d = p - ctx.viewPos; return glm::dot(d, d); };
         if (glm::min(glm::min(distSq(a), distSq(b)), distSq(c)) > ctx.rangeSq)
             continue;
@@ -807,7 +787,7 @@ bool drawShapeFcn(void* userShape, b3WorldTransform transform, b3HexColor color,
     default: // compound/height-field: never created by this engine's PhysicsShape set
         break;
     }
-    return false; // fully drawn here; skip box3d's own drawing of this shape
+    return false; // drawn here: skip box3d's own drawing
 }
 
 void drawSegmentFcn(b3Pos p1, b3Pos p2, b3HexColor color, void* context)

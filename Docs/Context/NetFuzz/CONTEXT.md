@@ -1,6 +1,6 @@
 # NetFuzz
 
-> Documentation for `Code/Tools/NetFuzz`.
+> Documentation for `Code/Tools/NetFuzz/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 A console executable (Core + Network only; VS target `run-netfuzz`). The protocol fuzzer, and **the
@@ -76,10 +76,10 @@ It sends `ENetMsg::Hello` first so the server mints a client id and the owner-ga
 are reachable at all, then fuzzed game messages across 4 channels, half reliable.
 
 > **Two constants are mirrored by hand from
-> [NetworkManager.cpp](../../../Code/Entity/Private/NetworkManager.cpp):** `GameProtocolId`
+> `Code/Entity/Private/NetworkManager.cpp`:** `GameProtocolId`
 > (`0x4F43534B`) and `GameNetVersion` (16). Bumping either — which any wire change must do — is
 > exactly the signal to re-run this mode, and to update
-> [NetFuzz/main.cpp:387](../../../Code/Tools/NetFuzz/main.cpp#L387) and [main.cpp:406](../../../Code/Tools/NetFuzz/main.cpp#L406).
+> `Code/Tools/NetFuzz/main.cpp:387` and `Code/Tools/NetFuzz/main.cpp:406`.
 
 ## Harness constraints
 

@@ -116,11 +116,7 @@ void JobGraph::run()
     if (m_numJobs == 0)
         return;
     m_counter.add(m_numJobs);
-    // Reverse index order is reverse-topological (edges only point forward), so one backward walk
-    // computes each node's critical-path rank from last run's measured costs. Nodes on the top
-    // quartile of the critical path get promoted Normal -> High so the longest chain drains first;
-    // explicit user priorities are respected. Threshold uses the PREVIOUS run's max (converges
-    // with the cost EMAs; the first run has no costs and promotes nothing).
+    // Ranks from last run's costs; top-quartile Normal jobs go High (Scheduling.md, critical-path promotion).
     const uint32 promoteThreshold = m_lastMaxRankUs - m_lastMaxRankUs / 4;
     uint32 maxRank = 0;
     for (uint32 i = m_numJobs; i-- > 0;)

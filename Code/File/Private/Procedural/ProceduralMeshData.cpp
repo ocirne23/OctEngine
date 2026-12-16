@@ -92,8 +92,7 @@ bool ProceduralMeshData::initializeFromGeometry(
 }
 
 // ---------------------------------------------------------------------------
-// Cube: 6 faces * 4 verts = 24 vertices, 6 faces * 6 indices = 36 indices
-// All vertices in CCW winding order when viewed from outside.
+// Cube: 24 vertices, 36 indices, CCW from outside.
 // ---------------------------------------------------------------------------
 void ProceduralMeshData::buildCube()
 {
@@ -142,7 +141,7 @@ void ProceduralMeshData::buildCube()
 }
 
 // ---------------------------------------------------------------------------
-// Plane: unit quad in the XZ plane, normal pointing +Y
+// Plane: unit quad in the XZ plane, normal +Y
 // ---------------------------------------------------------------------------
 void ProceduralMeshData::buildPlane()
 {
@@ -173,7 +172,7 @@ bool ProceduralMeshData::initializeTerrain(const TerrainParams& params, const ch
 }
 
 // ---------------------------------------------------------------------------
-// Terrain helpers: seeded value noise + fractional Brownian motion
+// Terrain helpers: seeded value noise + fBm
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -224,7 +223,7 @@ namespace
 }
 
 // ---------------------------------------------------------------------------
-// Terrain: subdivided plane in XZ with fBm height displacement on Y
+// Terrain: subdivided XZ plane with fBm height on Y
 // ---------------------------------------------------------------------------
 void ProceduralMeshData::buildTerrain(const TerrainParams& params)
 {
@@ -301,9 +300,7 @@ void ProceduralMeshData::buildTerrain(const TerrainParams& params)
 }
 
 // ---------------------------------------------------------------------------
-// Sky sphere: a UV sphere viewed from the inside. Built from the regular sphere, then normals/
-// bitangents are flipped inward and the triangle winding reversed so the inside faces pass backface
-// culling. UVs stay equirectangular (u = longitude, v = latitude, v=0 at the top).
+// Sky sphere: UV sphere seen from inside (normals flipped, winding reversed). Equirectangular UVs, v=0 at the top.
 // ---------------------------------------------------------------------------
 void ProceduralMeshData::buildSkySphere(uint32 stacks, uint32 slices)
 {
@@ -313,10 +310,8 @@ void ProceduralMeshData::buildSkySphere(uint32 stacks, uint32 slices)
 	for (size_t i = 0; i + 2 < m_indices.size(); i += 3)
 		oc::swap(m_indices[i + 1], m_indices[i + 2]);
 
-	// The sky gradient only varies vertically, so collapse u (the longitude seam and the u-derivative
-	// blow-up at the poles otherwise cause a visible pinch) and inset v from the texture edges: at
-	// exactly v=0/1 a bilinear repeat-wrap sampler blends the zenith row with the ground row, which
-	// shows as a dark spot at the top of the sky.
+	// Collapse u and inset v from the texture edges: at exactly v=0/1 a repeat-wrap sampler blends the zenith row
+	// with the ground row (a dark spot at the top of the sky).
 	for (glm::vec3& uv : m_texCoords)
 	{
 		uv.x = 0.5f;

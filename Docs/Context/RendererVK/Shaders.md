@@ -12,6 +12,11 @@ the lit core's defines, baked toggles, `discard` and debug overlays.
 [ShaderCost.md](ShaderCost.md) (measured optimization rules: interpolants, shadows, marches), [HalfFloats.md](HalfFloats.md) (fp16), [FrameUbo.md](FrameUbo.md) (the generated UBO, the
 per-shader reload, push blocks), [LightGrid.md](LightGrid.md).
 
+## Inputs: fix bad values on the CPU
+
+A shader does not guard against bad inputs. Fix a bad GPU input where it is produced, on the CPU side. Do not add defensive
+branches to a shader for a value the CPU can keep valid.
+
 ## Folders and includes
 
 GLSL in `Assets/Shaders/`, **compiled at runtime with glslang — shader edits need no rebuild**, and F5

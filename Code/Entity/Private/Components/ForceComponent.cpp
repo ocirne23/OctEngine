@@ -15,14 +15,13 @@ void ForceComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfor
     const glm::vec3 worldDir = base.quat * localDirection;
     glm::vec3 pos = base.pos + base.quat * (localOffset * base.scale);
     if (centered)
-        pos -= worldDir * (info.reach * 0.5f); // half a reach back so a zero offset sits the bubble on the entity
+        pos -= worldDir * (info.reach * 0.5f);
     emitter = Globals::forceSystem.createEmitter(info.team, pos, worldDir,
         info.output, info.reach, info.focus, info.distribution, info.width);
     emitter.setMergeable(info.mergeable);
     emitter.setAnalyticReadback(info.analyticReadback);
     emitter.setBubbleLight(info.bubbleLight);
-    // DARK until the World's SIM LOD gate first decides (setActive below): a bubble never holds a
-    // GPU slot before its entity has a tier - a far spawn stays dark for as long as it stays far.
+    // Dark until World's SIM LOD first sets it active: a bubble never holds a GPU slot before its entity has a tier.
     emitter.setActive(false);
 }
 
@@ -35,12 +34,11 @@ void ForceComponent::update(Entity& entity, const Transform& world)
 {
     if (!emitter.isValid())
         return;
-    //ProfileScope profileScope("ForceComponent::update", EProfileCategory::Entity);
 
     const glm::vec3 worldDir = world.quat * localDirection;
     glm::vec3 pos = world.pos + world.quat * (localOffset * world.scale);
     if (centered)
-        pos -= worldDir * (emitter.getReach() * 0.5f); // reach is world units, so the centering isn't entity-scaled
+        pos -= worldDir * (emitter.getReach() * 0.5f);
     emitter.setTransform(pos, worldDir);
 }
 

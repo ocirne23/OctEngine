@@ -76,10 +76,8 @@ inline void interlockedPushEntry(SInterlockedLinkedListHeader& rHeader, SInterlo
 
 inline void* interlockedPopEntry(SInterlockedLinkedListHeader& rHeader)
 {
-    // NOTE: We choose to ignore the race condition mentioned here:
-    // http://blogs.microsoft.co.il/sasha/2012/08/11/windows-memory-managers-preferential-treatment-of-access-faults-in-the-interlocked-singly-linked-list-pop-implementation/
-    //
-    // As we control our memory, we can choose ourself to not return memory we got from a interlocked list to the OS immediatly
+    // Known race in the interlocked pop (an access fault on a decommitted node). Safe because this list's memory is never
+    // returned to the OS immediately.
     SInterlockedLinkedListHeader compareValue = atomicLoad_128bit(&rHeader);
     do
     {
@@ -87,9 +85,7 @@ inline void* interlockedPopEntry(SInterlockedLinkedListHeader& rHeader)
             return nullptr;
 
         SInterlockedLinkedListHeader exchangeValue;
-        // catch the race condition if compareValue.pNext was de-commited after we have read it here
-        // IF you run into this crash during debugging, you have won the lottery :), and you ignore this exception (the exception handler does the same)
-        // as it rHeader will be different in the next iteration 
+        // Read of compareValue.pNext may fault if the node was decommitted; the exception handler ignores it.
         exchangeValue.pNext = compareValue.pNext->pNext;
         exchangeValue.nSalt = compareValue.nSalt + 1;
 

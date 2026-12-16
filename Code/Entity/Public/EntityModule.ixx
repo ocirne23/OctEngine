@@ -5,7 +5,7 @@ export import :Component;
 export import :World;
 export import :NetworkManager;
 export import :AssetRegistry;
-#ifndef _MSC_VER // clang: UI names AnimationClipDesc (getAnimationClips()); reachable is not visible there
+#ifndef _MSC_VER // clang: UI names AnimationClipDesc, which is not visible through the others
 export import :AnimationDescription;
 #endif
 export import :ScriptEventManager;

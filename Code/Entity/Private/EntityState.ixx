@@ -6,7 +6,7 @@ import Core.Transform;
 import RendererVK.fwd;
 import Spatial;
 
-export class Entity; // declared before their friend lines
+export class Entity;
 export struct EntityPtr;
 export struct EntitySpawnTemplate;
 export class World;
@@ -19,7 +19,7 @@ export struct GameUnitComponent;
 export struct GameStructureComponent;
 export struct SceneComponent;
 export class EngineScriptContext;
-export enum EComponentID : uint16; // Entity.ixx
+export enum EComponentID : uint16;
 
 // EntityUpdateNode::cullPassMask: no RootOnly ancestor covers this entity.
 export constexpr uint32 EntityCullPass_Own = UINT32_MAX;
@@ -36,32 +36,23 @@ export enum EEntityFlags : uint8
 {
     EEntityFlag_PrefabInstance = 1 << 0, // root of a locked prefab instance; cleared by "unpack"
     EEntityFlag_Enabled        = 1 << 1, // off = the entity and its whole subtree stop updating (see updateTree)
-    EEntityFlag_Frozen         = 1 << 2, // scripts/physics/animator don't update this entity (Entity Editor documents);
+    EEntityFlag_Frozen         = 1 << 2, // scripts, physics and animator do not tick
 
-    // A spawned prefab tree is ONE EntityAllocator block (see Entity::create). While the tree is intact (no member reparented/deleted out, no external refs
-    // at teardown) the root frees the whole block in one call and members skip their own free. A structural break SPLITS the allocation
-    // (breakContiguousAllocation): path ancestors revert to per-entity freeing while every off-path subtree becomes its own RootAllocation over its
-    // contiguous DFS range and keeps one-chunk freeing.
-    EEntityFlag_RootAllocation       = 1 << 3, // first entity of its allocation range; frees it while contiguous
+    // A tree spawn is one allocator block. See CONTEXT.md, "Contiguous tree allocations".
+    EEntityFlag_RootAllocation       = 1 << 3, // first entity of its allocation range
     EEntityFlag_ContiguousAllocation = 1 << 4, // slice still owned by an intact (sub)tree allocation
 
-    // Latch for updateSelf: this entity's subtree has already been pulled from the simulation while disabled, so the walk is not repeated every frame.
-    // Anything joining the subtree afterwards would miss that walk, so reparentEntity clears it up the new ancestor chain.
+    // updateSelf latch: the subtree was already pulled from the simulation while disabled. reparentEntity clears it up the new ancestor chain.
     EEntityFlag_PhysicsSuspended     = 1 << 5,
 
-    // OPT-IN per-entity ProfileScope in the parallel entity pass (named by the registry-owned name): the interesting components set it at spawn
-    // (Animator/Force/Script/GameUnit), machine structures (barracks/turret) latch it in their update - plain static scenery stays scope-free so it cannot
-    // flood the profiler rings.
+    // Opt-in per-entity ProfileScope in the parallel entity pass. Plain static scenery stays scope-free.
     EEntityFlag_Profiled             = 1 << 6,
 
-    // GLOBAL root (`Global true` in the .pre, root only): the World visits it every frame from its own list instead of finding it through the spatial index -
-    // for organisational roots whose children spread across the world (the co-op terrain root). It still registers a spatial entry (gameplay queries, render
-    // culling); its children are selected individually like everything else. Never inherited by children.
+    // Global root (root only): visited every frame from World's own list. Still has a spatial entry; children are selected individually.
     EEntityFlag_Global               = 1 << 7,
 };
 
-// Everything of Entity but its public API (Entity.ixx): the scheduling bytes, the allocation flags, the per-entity visit and the tree-allocation helpers.
-// One cache line with Entity (static_asserted there). A helper reaches the Entity through self().
+// Entity's state and helpers, without the public API (Entity.ixx). Helpers reach the Entity through self().
 export class EntityState
 {
 public:
@@ -89,8 +80,7 @@ protected:
     EntityState(const EntityState&) = delete;
     ~EntityState() { assert(refCount == 0); }
 
-    // A template so the cast compiles where Entity is complete (it is final and the only derived class); defined here, not in Entity.ixx - a member
-    // defined in another partition broke MSVC's IFC import (an ICE in every importer).
+    // A template so the cast compiles where Entity is complete. Must be defined here: another partition breaks MSVC's IFC import.
     template<typename E = Entity> E& self() { return static_cast<E&>(*this); }
     template<typename E = Entity> const E& self() const { return static_cast<const E&>(*this); }
 
@@ -104,7 +94,7 @@ protected:
 
     // ---- The per-entity visit (World's pass) ----
 
-    // The render pushes go into the batch job's RenderBatch; batch.renderer() serves the rest.
+    // Render pushes go to the batch job's RenderBatch.
     void updateSelf(RenderBatch& renderBatch, float deltaSeconds, const Transform& parentWorld, uint32 cullPassMask, oc::vector<EntityUpdateNode>& outChildren);
     // Teleport contract: re-places the spatial entry for an entity moved outside its visit (a root: pos is world).
     void placeSpatialEntry();
@@ -121,16 +111,13 @@ protected:
     static void detachKeepAllocation(Entity* entity); // reparentEntity only: break decision already made by the caller
     // Nearest allocation root reachable through an unbroken contiguous parent chain (self included); null if broken.
     static Entity* findAllocationRoot(Entity* entity);
-    // Splits the member's allocation before it departs: path ancestors revert to per-entity freeing, every off-path subtree (and the member itself) is
-    // promoted to its own RootAllocation and keeps one-chunk freeing for its contiguous DFS range. No-op for broken members and allocation roots.
+    // Splits the member's allocation before it departs. No-op for broken members and allocation roots.
     static void breakContiguousAllocation(Entity* member);
-    // Same split entered at the allocation root itself (Entity::destroy's solely-owned fallback): the root reverts to its own slice, each child subtree
-    // becomes an independent allocation.
+    // Same split, entered at the allocation root (Entity::destroy's fallback).
     static void breakContiguousAllocationFromRoot(Entity* root);
-    // True if every contiguous member below `entity` is owned solely by its parent's children list (refcount 1) - i.e. destroying the tree is guaranteed to
-    // destroy all of them.
+    // True if every contiguous member below is owned solely by its parent (refcount 1).
     static bool contiguousTreeSolelyOwned(Entity* entity);
-    static void promoteChildSubtrees(Entity* parent, const Entity* skip); // the split's step: every intact non-root child below becomes its own root
+    static void promoteChildSubtrees(Entity* parent, const Entity* skip);
 
     // ---- The state ----
 

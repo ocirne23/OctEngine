@@ -4,9 +4,7 @@ import Core;
 import Core.Allocator;
 import Core.Windows;
 
-// The calling thread's track, set only by registerThread's registerTrack (registration is always explicit). Safe
-// under /GT because every access re-reads it through the accessor in the same call; the one hazard
-// (a ProfileScope spanning a fiber wait) is asserted in the scope destructor instead.
+// Set only by registerTrack. Safe under /GT only because every access re-reads it in the same call (see ProfileScope).
 static thread_local ProfileTrack* t_profileTrack = nullptr;
 
 Profiler::Profiler()
@@ -24,8 +22,7 @@ void Profiler::initialize()
     m_qpcAnchor0 = (uint64)qpc.QuadPart;
     m_tickAnchor0 = tick();
 
-    // Short busy-wait (~0.5ms) for a usable initial rdtsc<->QPC ratio; every endFrame afterwards
-    // re-estimates it over the whole run, so it only ever gets more accurate.
+    // Short busy-wait for an initial rdtsc-to-QPC ratio.
     const uint64 waitQpcTicks = m_qpcFreq / 2000;
     do { QueryPerformanceCounter(&qpc); } while ((uint64)qpc.QuadPart - m_qpcAnchor0 < waitQpcTicks);
     const uint64 t = tick();
@@ -36,10 +33,7 @@ void Profiler::initialize()
     m_ticksPerMs = m_ticksPerQpc * (double)m_qpcFreq / 1000.0;
     m_msPerTick = 1.0 / m_ticksPerMs;
 
-    // Everything from here (the profiler constructs FIRST after the allocator) until
-    // endStaticInit() at the top of main() runs under a synthetic "Static init" scope: static
-    // initializers' allocations (Assimp schema tables, engine globals, ...) attribute to their own
-    // path instead of "<unscoped>", and the whole phase gets a timed record.
+    // Until endStaticInit(), static initializers run under a synthetic "Static init" scope.
     ProfileTrack* mainTrack = registerThread("Main", SORT_KEY_MAIN, ProfileTrack::CAPACITY * 4);
     if (mainTrack != nullptr)
     {
@@ -63,7 +57,7 @@ void Profiler::suspendScopes(ProfileScopeStack& out, uint32 baseDepth)
         out.names[out.depth] = track->m_openNames[i];
         out.categories[out.depth] = track->m_openCategories[i];
         out.depth++;
-        // Close this scope's current on-thread segment: the thread genuinely stops running it here.
+        // Close this scope's current on-thread segment.
         track->push(track->m_openStarts[i], now, track->m_openNames[i], (uint16)i, (EProfileCategory)track->m_openCategories[i]);
     }
     track->m_openDepth = baseDepth;
@@ -79,7 +73,7 @@ uint32 Profiler::resumeScopes(const ProfileScopeStack& saved)
     {
         track->m_openNames[base + i] = saved.names[i];
         track->m_openCategories[base + i] = saved.categories[i];
-        track->m_openStarts[base + i] = now; // fresh segment
+        track->m_openStarts[base + i] = now;
     }
     track->m_openDepth = base + saved.depth;
     return base;
@@ -112,11 +106,10 @@ void Profiler::endFrame()
     m_tickAnchor = t;
     m_qpcAnchor = (uint64)qpc.QuadPart;
 
-    // Paused: the clock keeps calibrating (cheap, keeps GPU alignment fresh for the resume) but
-    // frame marks stop - the frame graph freezes on the recorded history.
+    // Paused: the clock keeps calibrating, but frame marks stop.
     if (!g_profilerPaused.load(oc::memory_order_relaxed))
     {
-        m_frameIsGap[m_frameCount % FRAME_HISTORY] = 0; // slot recycled from an old gap frame
+        m_frameIsGap[m_frameCount % FRAME_HISTORY] = 0;
         m_frameMarks[m_frameCount % FRAME_HISTORY] = t;
         m_frameCount++;
     }
@@ -127,9 +120,7 @@ void Profiler::setPaused(bool paused)
     const bool wasPaused = g_profilerPaused.exchange(paused, oc::memory_order_relaxed);
     if (wasPaused && !paused)
     {
-        // Resume: a fresh boundary lets the next real frame measure cleanly. The pseudo-frame this
-        // creates spans the whole paused stretch - flag it so the panel excludes it from the frame
-        // graph's scale instead of compressing every real bar around it.
+        // The gap pseudo-frame spans the paused stretch and is flagged, so the panel does not scale by it.
         m_frameIsGap[m_frameCount % FRAME_HISTORY] = 1;
         m_frameMarks[m_frameCount % FRAME_HISTORY] = tick();
         m_frameCount++;
@@ -170,10 +161,10 @@ ProfileTrack* Profiler::registerTrack(const char* name, uint32 threadId, uint32 
         if (bindThread)
             t_profileTrack = track;
         {
-            ProfileScope scope("Profiler track", EProfileCategory::Core); // attributes the ring
+            ProfileScope scope("Profiler track", EProfileCategory::Core);
             track->initialize(name, threadId, sortKey, capacity);
         }
-        m_numTracks.store(idx + 1, oc::memory_order_release); // publish after construction
+        m_numTracks.store(idx + 1, oc::memory_order_release);
     }
 
     m_registerLock.store(0, oc::memory_order_release);
@@ -196,8 +187,7 @@ namespace
         oc::vector<uint32> children;
     };
 
-    // An aggregated call tree: one node per (parent, name CONTENT) - the same literal from two TUs is
-    // two pointers, so children are keyed by text, not pointer.
+    // Call tree: children are keyed by name text, because one literal can have two addresses across TUs.
     struct ReportTree
     {
         oc::vector<ReportNode> nodes;                                  // [0] = root
@@ -214,13 +204,12 @@ namespace
             const uint32 idx = (uint32)nodes.size();
             nodes.push_back(ReportNode{ .name = name, .category = category });
             lookup.emplace_back();
-            lookup[parent][key] = idx; // after the emplace: lookup may have reallocated
+            lookup[parent][key] = idx;
             nodes[parent].children.push_back(idx);
             return idx;
         }
 
-        // records sorted by (start, depth). Parent = the last record one level up that CONTAINS this
-        // one; a record whose parent is missing (ring lapped, scope still open) hangs off the root.
+        // Records sorted by (start, depth). A record whose parent is missing (ring lapped) hangs off the root.
         void accumulate(const oc::vector<ProfileRecord>& records, uint64 tMin, uint64 tMax)
         {
             constexpr uint32 MaxDepth = 64;
@@ -360,8 +349,7 @@ namespace
     }
 }
 
-// What a report is printed from: the aggregate of one or more STRETCHES of frames (one for buildReport; the capture adds
-// a stretch at a time, each short enough for the rings).
+// The aggregate a report is printed from: one or more stretches of frames.
 struct ProfileReportState
 {
     struct Track
@@ -390,8 +378,7 @@ struct ProfileReportState
 
 Profiler::~Profiler() = default;
 
-// Adds the completed frames [firstFrame, lastFrame] to a report's aggregate: never across a pause gap (the frames before
-// the stretch's last gap are left out) or past the mark ring.
+// Adds frames [firstFrame, lastFrame]. Never crosses a pause gap.
 void Profiler::addReportFrames(ProfileReportState& state, uint64 firstFrame, uint64 lastFrame) const
 {
     firstFrame = oc::max<uint64>(firstFrame, m_frameCount > FRAME_HISTORY - 1 ? m_frameCount - (FRAME_HISTORY - 1) : 1);
@@ -445,7 +432,7 @@ void Profiler::addReportFrames(ProfileReportState& state, uint64 firstFrame, uin
         const uint64 cursor = track.getCursor();
         if (cursor >= track.getCapacity())
         {
-            // the writer may be overwriting this slot right now - a diagnostic read, not data
+            // The writer may be overwriting this slot now: a diagnostic read, not data.
             const uint64 oldestEnd = track.getRecord(cursor - track.getCapacity() + 1).end;
             if (oldestEnd > tMin && tMax > tMin)
                 data->coverage = oc::min(data->coverage, oldestEnd >= tMax ? 0.0 : (double)(tMax - oldestEnd) / (double)(tMax - tMin));
@@ -466,13 +453,12 @@ oc::string Profiler::buildReport(const ProfileReportOptions& options) const
     return printReport(state, options);
 }
 
-// THE CAPTURE: the frames are added in stretches of CAPTURE_STRETCH (the rings hold more than that at any frame rate the
-// one-shot report works at). The frame an add runs in carries the add's own cost: it is left out.
+// The capture adds frames in stretches of CAPTURE_STRETCH. The frame an add runs in is left out.
 void Profiler::beginCapture(bool perWorkerTrees)
 {
     m_capture = oc::make_unique<ProfileReportState>();
     m_capture->perWorkerTrees = perWorkerTrees;
-    m_capture->nextFrame = m_frameCount + 1; // the frame in progress is not a whole one of the capture
+    m_capture->nextFrame = m_frameCount + 1;
 }
 
 void Profiler::updateCapture()
@@ -596,8 +582,7 @@ bool Profiler::snapshotTrack(uint32 trackIdx, uint64 tMin, uint64 tMax, oc::vect
     const uint64 capacity = track.getCapacity();
     const uint64 lo = cursor > capacity ? cursor - capacity : 0;
 
-    // Pushes happen at scope END, so records are ordered by end time: scan backwards from the
-    // newest and stop at the first record that ended before the window.
+    // Records are ordered by end time: scan backwards from the newest and stop at the window's start.
     uint64 i = cursor;
     while (i > lo)
     {
@@ -607,19 +592,16 @@ bool Profiler::snapshotTrack(uint32 trackIdx, uint64 tMin, uint64 tMax, oc::vect
             break;
         if (record.start <= tMax)
         {
-            record._pad1 = (uint32)(cursor - i); // age of the source slot, for the lap salvage below
+            record._pad1 = (uint32)(cursor - i);
             out.push_back(record);
         }
     }
 
-    // Lap salvage: slots older than the writer's CURRENT tail may have been overwritten while we
-    // copied - drop just those (ages grow along out, so they are a suffix) and keep the rest. The
-    // old all-or-nothing discard made busy tracks flicker out of wide zoomed-out views entirely,
-    // every time the writer advanced past the scan's oldest index.
+    // Lap salvage: drop only the slots the writer may have overwritten during the copy (a suffix of out).
     const uint64 written = track.getCursor() - cursor;
     if (written >= capacity)
     {
-        out.clear(); // writer lapped the whole ring mid-copy - nothing trustworthy
+        out.clear();
         return false;
     }
     const uint32 maxValidAge = (uint32)(capacity - written);

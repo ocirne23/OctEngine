@@ -18,9 +18,7 @@ namespace
 		return treeHash(treeHash((uint32)x * 73856093u ^ seed, (uint32)y * 19349663u));
 	}
 
-	// Gradient (Perlin) noise on a lattice that repeats every (px, py) cells - tileable when x, y span whole
-	// periods. Remapped to ~[0,1]. NOT value noise: smoothstep-interpolated value noise has a zero gradient on
-	// every lattice line, which the normal map turned into evenly spaced bands across the bark.
+	// Gradient (Perlin) noise, tileable over whole periods. NOT value noise: its zero gradient on lattice lines banded the normal map.
 	float gradientNoise(float x, float y, int px, int py, uint32 seed)
 	{
 		const float fx = std::floor(x), fy = std::floor(y);
@@ -37,7 +35,6 @@ namespace
 		return glm::clamp(0.5f + 0.85f * p, 0.0f, 1.0f);
 	}
 
-	// Tileable fbm over [0,1)^2: octave o has (fu, fv) * 2^o cells per tile.
 	float fbm(float u, float v, int fu, int fv, int octaves, uint32 seed)
 	{
 		float sum = 0.0f, amp = 0.5f, norm = 0.0f;
@@ -51,22 +48,18 @@ namespace
 		return sum / norm;
 	}
 
-	// Furrowed bark: two families of `nu` fissure lines running along the branch (v), each meandering
-	// sideways by its own tileable noise, so the families cross and merge into long braided ridges. Rare
-	// thin horizontal breaks (`nv` rows per tile) split a ridge now and then. Distances are in ridge-width
-	// units: 0 on a fissure, ~0.5 in the middle of a ridge.
+	// Furrowed bark: two families of fissure lines along the branch, plus rare breaks. Distances are in ridge-width units.
 	struct FurrowSample
 	{
-		float dist = 0.5f;     // to the nearest fissure (either family or a break)
-		float width = 1.0f;    // local fissure width multiplier (varies along a line)
-		float fineDist = 0.5f; // to the nearest fine crack (short, shallow, between the fissures)
-		float striaDist = 0.5f; // to the nearest striation (many long thin lines along the branch)
-		float tone = 0.5f;        // smooth ridge-scale brightness variation (0..1)
-		float ridgeHeight = 0.5f; // smooth ridge-scale height variation (0..1)
+		float dist = 0.5f;     // to the nearest fissure
+		float width = 1.0f;    // fissure width multiplier
+		float fineDist = 0.5f; // to the nearest fine crack
+		float striaDist = 0.5f; // to the nearest striation
+		float tone = 0.5f;
+		float ridgeHeight = 0.5f;
 	};
 
-	// Lines fade out where their own noise is high: per line column (one noise cell per ridge width across)
-	// and short cells along, so every line turns into segments with gaps. 0 = continuous lines.
+	// Added to a line's distance: 0 = continuous; where the noise is high the line breaks into gaps.
 	float lineGap(float u, float v, int columns, int rows, float breakup, uint32 seed)
 	{
 		const float n = gradientNoise(u * (float)columns, v * (float)rows, columns, rows, seed);
@@ -75,8 +68,6 @@ namespace
 
 	FurrowSample furrows(float u, float v, int nu, int nv, float breakup, uint32 seed)
 	{
-		// Sideways meander, in ridge widths. Few cells across (lines in a neighbourhood bend together), a
-		// few along (the bends are long).
 		const float warpA = 0.9f * (fbm(u, v, glm::max(nu / 4, 1), glm::max(nv / 2, 1), 3, seed + 1u) - 0.5f) * 2.0f;
 		const float warpB = 0.9f * (fbm(u, v, glm::max(nu / 4, 1), glm::max(nv / 2, 1), 3, seed + 2u) - 0.5f) * 2.0f;
 		const float xa = u * (float)nu + warpA;
@@ -89,21 +80,17 @@ namespace
 		s.dist = glm::min(da, db);
 		s.width = 0.5f + gradientNoise(u * (float)nu, v * (float)(nv * 4), nu, nv * 4, seed + 8u);
 
-		// Fine cracks: a denser, less warped family, mostly gaps - short shallow splits on the ridges.
 		const float warpC = 0.5f * (fbm(u, v, glm::max(nu / 2, 1), nv, 2, seed + 9u) - 0.5f) * 2.0f;
 		const float xc = u * (float)(nu * 3) + warpC;
 		const float fc = xc - std::floor(xc);
 		s.fineDist = glm::min(fc, 1.0f - fc) + lineGap(u, v, nu * 3, nv * 8, glm::min(breakup + 0.35f, 1.0f), seed + 10u);
 
-		// Striations: 8x denser than the fissures, gently warped, short-to-medium segments.
 		const float warpS = 0.6f * (fbm(u, v, nu, nv * 2, 2, seed + 11u) - 0.5f) * 2.0f;
 		const float xs = u * (float)(nu * 8) + warpS;
 		const float fs = xs - std::floor(xs);
 		s.striaDist = glm::min(fs, 1.0f - fs) + lineGap(u, v, nu * 8, nv * 8, glm::min(breakup * 0.5f + 0.25f, 1.0f), seed + 12u);
 		const int colA = wrap((int)std::floor(xa), nu);
 
-		// Horizontal breaks: per (column, row) a break at a jittered height, present with 20% probability.
-		// Vertical distance converted to ridge widths (x nu / nv), then x2.5 so a break is thinner than a fissure.
 		const float y = v * (float)nv;
 		const int row = (int)std::floor(y);
 		for (int dr = -1; dr <= 1; ++dr)
@@ -114,18 +101,13 @@ namespace
 			const float breakY = (float)(row + dr) + treeHash01(treeHash(h));
 			s.dist = glm::min(s.dist, glm::abs(y - breakY) / (float)nv * (float)nu * 2.5f);
 		}
-		// Ridge-scale tone and height: smooth noise (one cell per ridge width across, two per break row
-		// along), NOT a per-segment hash - a hash keyed by row / column jumped in brightness on every row
-		// line and behind every gap in a fissure, a visible grid.
+		// Smooth noise, not a per-segment hash: a hash keyed by row / column drew a visible grid.
 		s.tone = gradientNoise(u * (float)nu, v * (float)(nv * 2), nu, nv * 2, seed + 4u);
 		s.ridgeHeight = gradientNoise(u * (float)nu, v * (float)(nv * 2), nu, nv * 2, seed + 5u);
 		return s;
 	}
 
-	// Birch LENTICELS: short dark dashes ACROSS the branch (along u). A lattice of LENTICEL_COLUMNS around x
-	// LENTICEL_ROWS along per tile, both / `size` (`Bark LenticelSize`: fewer, larger dashes; whole cells, so it still
-	// tiles); a cell holds one dash with probability `amount`, its centre jittered so the dash (at most 0.3 of a cell
-	// either side) stays inside it. 0..1, 1 = the dash's core.
+	// Birch lenticels: dark dashes across the branch, one per cell of a tileable lattice. 0..1, 1 = the dash's core.
 	constexpr int LENTICEL_COLUMNS = 6;
 	constexpr int LENTICEL_ROWS = 24;
 	float lenticel(float u, float v, float amount, float size, uint32 seed)
@@ -145,10 +127,7 @@ namespace
 		return 1.0f - glm::smoothstep(0.5f, 1.0f, du * du + dv * dv);
 	}
 
-	// Aspen SCARS: dark DIAMONDS where branches fell off, wider around than along. A lattice of SCAR_COLUMNS x SCAR_ROWS
-	// per tile (cells about square on the trunk, as the lenticels'); a cell holds one with probability `amount`, its
-	// centre jittered so it stays inside. The shape is the L1 ball (a diamond), its outline roughened by `rough`.
-	// 0..1, 1 = the scar's core.
+	// Aspen scars: dark diamonds, one per cell of a tileable lattice. 0..1, 1 = the scar's core.
 	constexpr int SCAR_COLUMNS = 3;
 	constexpr int SCAR_ROWS = 12;
 	float scar(float u, float v, float amount, float rough, uint32 seed)
@@ -233,47 +212,37 @@ namespace Procedural
 				const float u = ((float)x + 0.5f) / (float)size;
 				const float v = ((float)y + 0.5f) / (float)size;
 				const FurrowSample f = furrows(u, v, nu, nv, species.barkBreakup, seed);
-				// 0 in a fissure; a soft edge, the width varying along the line.
 				const float plate = glm::smoothstep(0.0f, species.barkCrack * f.width, f.dist);
-				// Fine cracks are a quarter as wide (in their own, 3x denser units) and shallow.
 				const float fine = 1.0f - glm::smoothstep(0.0f, species.barkCrack * 0.25f * 3.0f, f.fineDist);
-				// Striations: ~1/6 of their own spacing wide, a soft V.
 				const float stria = 1.0f - glm::smoothstep(0.0f, 0.16f, f.striaDist);
-				// Rounded ridge crown (V-shaped fissures, not flat plates), per-segment height jitter.
 				const float crown = std::sqrt(glm::clamp(f.dist * 2.0f, 0.0f, 1.0f));
 				const float ridgeHeight = f.ridgeHeight;
 				const float grain = fbm(u, v, 8, 8, 4, seed + 11u);
-				// Fibres: noise stretched along the branch (v), the grain of the wood under the bark.
 				const float fibre = gradientNoise(u * (float)(nu * 6), v * (float)nv, nu * 6, nv, seed + 23u);
 
 				const size_t i = (size_t)y * size + x;
-				// Fissure floor at 35% of the ridge height: shallow enough that the shading does not ink them.
 				height[i] = glm::mix(0.35f, 1.0f, plate) * (0.55f + 0.45f * crown) * (0.85f + 0.15f * ridgeHeight)
 					- 0.3f * fine - 0.12f * stria * plate + 0.1f * (grain - 0.5f) + 0.08f * (fibre - 0.5f);
 
 				glm::vec3 c = species.barkColor * (0.9f + 0.2f * f.tone);
-				c *= 0.85f + 0.3f * crown; // ridge tops weathered lighter
+				c *= 0.85f + 0.3f * crown;
 				c *= 0.8f + 0.4f * grain;
-				c *= 0.9f + 0.2f * fibre; // streaks along the branch: tone variation that is not a line
-				// Low albedo contrast in the cracks: the normal map's shading carries most of their darkness,
-				// dark outlines read as cartoon ink.
+				c *= 0.9f + 0.2f * fibre;
 				c = glm::mix(c, c * 0.85f, fine);
 				c = glm::mix(c, c * 0.9f, stria);
 				c = glm::mix(species.barkColor * 0.85f, c, plate);
 				const float lichen = glm::smoothstep(0.58f, 0.72f, fbm(u, v, 3, 2, 3, seed + 37u)) * species.barkLichen;
 				c = glm::mix(c, lichenColor * (0.85f + 0.3f * grain), lichen * plate);
-				// Bark SECTIONS: soft areas, longer along the branch than around, tinted (a birch's older brown bark).
 				if (species.barkSections > 0.0f)
 				{
 					const float edge = 0.5f + (0.5f - species.barkSections) * 0.4f;
 					const float section = glm::smoothstep(edge - 0.06f, edge + 0.06f, fbm(u, v, 3, 2, 3, seed + 47u));
 					c = glm::mix(c, species.sectionColor * (0.8f + 0.2f * f.tone) * (0.8f + 0.4f * grain), 0.85f * section);
 				}
-				// Birch marks: dark PATCHES (wider around than along; rough - the grain deepened) and LENTICELS
-				// (dark dashes across the branch, slightly sunk).
+				// Birch marks: patches, then lenticels.
 				if (species.barkPatches > 0.0f)
 				{
-					const float edge = 0.5f + (0.5f - species.barkPatches) * 0.4f; // the fbm's spread is about +-0.2
+					const float edge = 0.5f + (0.5f - species.barkPatches) * 0.4f;
 					const float patch = glm::smoothstep(edge, edge + 0.03f, fbm(u, v, 2, 4, 4, seed + 41u));
 					c = glm::mix(c, species.markColor * (0.8f + 0.4f * grain), patch);
 					height[i] += patch * (0.4f * (grain - 0.5f) - 0.15f);
@@ -284,7 +253,6 @@ namespace Procedural
 					c = glm::mix(c, species.markColor, 0.9f * dash);
 					height[i] -= 0.12f * dash;
 				}
-				// Aspen scars: dark rough diamonds, slightly sunk.
 				if (species.barkScars > 0.0f)
 				{
 					const float diamond = scar(u, v, species.barkScars, grain, seed + 53u);

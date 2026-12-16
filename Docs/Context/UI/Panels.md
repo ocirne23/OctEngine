@@ -18,7 +18,7 @@ Every panel and overlay of the editor and the game UI: Viewport, Scene, Properti
 |---|---|
 | **Viewport** | Renderer output. Assets drag-drop from Content to spawn at the cursor (an `EntityChange::CreateViewport`, queued into `m_viewportChanges`; World places it through `Camera::screenToWorld`). |
 | **Scene** (`SceneView`) | Live hierarchy. **Selection is an OWNING `EntityPtr`** (a raw one dangles when anything else deletes the entity), and `pruneSelection` drops it once its tree leaves the world. F2 rename, Delete, drag-reparent, drag-to-Content saves a prefab, prefab instances locked (unpackable). Selecting an entity with a `.dsl` script opens it in the Script Editor. |
-| **Properties** | Name, enabled, transform, render info + bounds toggle, script path, live public ScriptData fields. |
+| **Properties** | Name, enabled, transform, render info + bounds toggle, script path, live public ScriptData fields. The fields are NOT serialized (the `.pre` keeps the initial value); their layout comes from the loaded module's field table, so nothing shows until the script compiles. |
 | **Content** (`AssetBrowser`) | Filesystem browser rooted at `Assets/`. See [below](#content-assetbrowser). |
 | **Script Editor** | The DSL text editor (autocomplete-driven). See [below](#script-editor). |
 | **Text Editor** | `UI:TextEditor` (plain `.txt` editing) compiles but is **NOT wired in**: `UI` holds no instance, and nothing drains the AssetBrowser's `takeTextOpenRequest`. |
@@ -60,7 +60,7 @@ spot.
 
 The DSL text editor (autocomplete-driven). It handles RAW key events through `UI::handleKeyEvent`, which is why
 `isScriptEditorFocused()` exists — see the ImGui capture gate in the [Input CONTEXT](../Input/CONTEXT.md). A save queues a compile +
-hot-reload request (`takeScriptReloadRequests`).
+hot-reload request (`takeScriptReloadRequests`). The staged flows, the expression chains and the in-place edits: [ScriptEditor.md](ScriptEditor.md).
 
 **Iterate on it with [ScriptEditorSim](../ScriptEditorSim/CONTEXT.md).** The language: [DslCompiler](../DslCompiler/CONTEXT.md).
 
@@ -119,8 +119,8 @@ untouched. The list below the bar is a child window, so the bar stays put while 
 
 ## Entity Editor
 
-Authors a `.pre`. Source: `Private/EntityEditor/` - `EntityDocument` (the data, its load and its text), `EntityEditor.cpp` (open / save,
-undo, the toolbar, the hierarchy), `EntityEditorSections.cpp` (the properties form), `EntityEditorPreview.cpp` (the preview's scene,
+Authors a `.pre`. Source: `Code/UI/Private/EntityEditor/` - `EntityDocument` (the data, its load and its text), `Code/UI/Private/EntityEditor/EntityEditor.cpp` (open / save,
+undo, the toolbar, the hierarchy), `Code/UI/Private/EntityEditor/EntityEditorSections.cpp` (the properties form), `Code/UI/Private/EntityEditor/EntityEditorPreview.cpp` (the preview's scene,
 camera and overlays).
 
 **THE DOCUMENT IS DATA, NOT AN ENTITY.** `EntityDocNode` is a value type: name, transform, flags, one plain `SpawnInfo` per component, and
@@ -159,9 +159,9 @@ inside a prefab reference picks as the reference.
 
 ## Animation Editor
 
-Authors a `.clip` (the format: "Clips" in the [Animation CONTEXT](../Animation/CONTEXT.md)). Source: `Private/AnimationEditor/` -
-`AnimationEditor.cpp` (the document, undo, keys, clip operations, playback, toolbar, inspector, dialogs, imports),
-`AnimationEditorTimeline.cpp` (the track list, ruler, summary and events lanes, dopesheet, curve view), `AnimationEditorPreview.cpp` (the
+Authors a `.clip` (the format: "Clips" in the [Animation CONTEXT](../Animation/CONTEXT.md)). Source: `Code/UI/Private/AnimationEditor/` -
+`Code/UI/Private/AnimationEditor/AnimationEditor.cpp` (the document, undo, keys, clip operations, playback, toolbar, inspector, dialogs, imports),
+`Code/UI/Private/AnimationEditor/AnimationEditorTimeline.cpp` (the track list, ruler, summary and events lanes, dopesheet, curve view), `Code/UI/Private/AnimationEditor/AnimationEditorPreview.cpp` (the
 posed preview, skeleton overlay, bone picking, gizmo).
 
 **THE DOCUMENT IS DATA**, a `ClipAsset`, like the Entity Editor's. The world sees only a save: `EntityChange::SaveAnimationClip` writes
@@ -255,6 +255,9 @@ It also owns the **escape overlay** for every running mode (`setEscapeMenuOpen` 
 Both the menu action and the lobby action use the same sequencing: **the UI only RECORDS an action, and
 the App session polls it after the post-update join and performs the mode start.** See
 [`Docs/Context/App/Menu.md`](../App/Menu.md).
+
+The Esc overlay's two windows (dim, then buttons) take focus on the OPENING frame only. A per-frame focus request
+clears the active widget every frame, so a button press never reaches its release.
 
 ### The lobby's terrain preview texture
 

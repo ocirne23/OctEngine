@@ -38,9 +38,7 @@ private:
 
 	oc::vector<EntityChange> m_changes;                            // panel mutations queued for the app to drain
 
-	// OWNING: the selection outlives whatever deleted the entity (a script, a debug key, another panel),
-	// so nothing downstream - the gizmo above all - can be left holding freed memory. pruneSelection
-	// then drops it on the next render once the entity is no longer in the world.
+	// Owning, so nothing downstream (the gizmo) can hold freed memory. pruneSelection drops it once it leaves the world.
 	EntityPtr m_selected;
 	Entity* m_renamingEntity = nullptr;
 	bool    m_panelFocused   = false;  // Scene panel (or a child of it) had keyboard focus this frame - gates F2/Delete
@@ -52,5 +50,5 @@ private:
 	Entity* m_pendingDelete         = nullptr;
 	bool    m_hasPendingReparent    = false;
 	Entity* m_pendingReparentChild  = nullptr;
-	Entity* m_pendingReparentTarget = nullptr;  // nullptr â†’ World root
+	Entity* m_pendingReparentTarget = nullptr;  // nullptr = World root
 };

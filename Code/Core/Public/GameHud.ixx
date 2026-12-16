@@ -3,26 +3,17 @@ export module Core.GameHud;
 import Core;
 import Core.glm;
 
-// The in-game HUD's data model: a 12-slot hotbar (default keys 1..9,0 -> slots 0..9 in one row; a
-// game may relabel the keys and fold it into a GRID via setHotbarLayout -- the RTS "QWER/ASDF/ZXCV"
-// pattern), plus bars (health/energy style, a fill against a max) and numeric counters stacked from
-// the top left. PURE STATE -- gameplay (script thunks, C++) writes it from any thread, the UI's
-// GameHudOverlay snapshots and draws it once per frame over the viewport. Bars and counters are keyed
-// by their display name; insertion order is display order. Colors are linear 0..1 RGB, matching the
-// DSL surface. The overlay reports each drawn slot's screen rect back (setSlotScreenRects) so
-// gameplay can hit-test mouse clicks against the hotbar (slotAtScreenPos).
-//
-// Mutex-guarded because scripts tick on workers (see THUNK THREAD-SAFETY): every write is a short
-// lock, the UI takes one snapshot copy per frame. A plain .CRT$XCU global, so it outlives ~World's
-// script OnDestroy calls (plain XCU destructs last -- see InitSeg.h's teardown scheme).
+// The in-game HUD's data model: pure state, written from any thread (scripts run on workers), snapshotted by the UI once
+// per frame. Bars and counters are keyed by display name; insertion order is display order. Colours are linear 0..1 RGB.
+// Every write takes a short mutex. A plain .CRT$XCU global: it outlives ~World's script OnDestroy calls.
+// See Docs/Context/Core/CONTEXT.md.
 
 export struct HudSlot
 {
 	oc::string label;
-	int         count = 0; // > 0 draws a stack number, Minecraft-style
+	int         count = 0; // > 0 draws a stack number
 	bool        used = false;
-	// HOVER CARD: '\n'-separated lines the overlay draws in a box beside the slot while the cursor
-	// is on it (the build menu's "what does this do / cost / produce"). Empty = no card.
+	// Hover card: '\n'-separated lines shown while the cursor is on the slot. Empty = none.
 	oc::string tooltip;
 };
 
@@ -43,9 +34,7 @@ export struct HudCounter
 	glm::vec3   color = glm::vec3(1.0f);
 };
 
-// World-anchored UI element (a health bar / info block over an entity). Gameplay PRE-PROJECTS the
-// world position into viewport pixels (Camera::worldToScreen) and replaces the whole list every
-// frame - no keys, no persistence; off-screen entities are simply not submitted.
+// World-anchored UI element. Gameplay pre-projects its position into viewport pixels and replaces the whole list each frame.
 export struct HudWorldLabel
 {
 	glm::vec2   screenPos{};      // viewport-space anchor: bar centered on x, stacked down from y
@@ -65,9 +54,7 @@ export struct HudWorldLabel
 	bool        emphasized = false; // selected: drawn larger
 };
 
-// A world-anchored BUTTON ROW (the barracks' unit-type picker): drawn as a box above the anchor,
-// one button per entry. Gameplay rebuilds it every frame like the labels; the overlay reports each
-// button's screen rect back (setPopupButtonRects) so clicks resolve through popupButtonAtScreenPos.
+// World-anchored button row, rebuilt every frame like the labels.
 export struct HudPopupButton
 {
 	oc::string label;          // big caption
@@ -91,8 +78,7 @@ public:
 
 	// ---- writes (any thread) ----
 
-	// Grid shape + the key label drawn in each slot's corner. columns <= 0 = one row. Labels past
-	// the given span keep their defaults (1..9,0,-,=).
+	// Grid shape and the key label per slot. columns <= 0 = one row.
 	void setHotbarLayout(int columns, oc::span<const oc::string_view> keyLabels)
 	{
 		const std::lock_guard lock(m_mutex);
@@ -101,8 +87,7 @@ public:
 			m_keyLabels[i] = keyLabels[i];
 	}
 
-	// The overlay reports where it drew each slot (viewport/window pixel space) -- or nothing when
-	// the hotbar was not drawn -- so clicks can be resolved against the hotbar.
+	// Reported by the overlay each frame, so clicks can be resolved against the hotbar.
 	void setSlotScreenRects(oc::span<const glm::vec4> minMax) // per slot: (minX, minY, maxX, maxY)
 	{
 		const std::lock_guard lock(m_mutex);
@@ -124,8 +109,7 @@ public:
 		//  first would make every re-state a fresh allocation - clearSlot is what wipes a slot)
 	}
 
-	// The slot's hover card (see HudSlot::tooltip). Unchanged text is a no-op, so a hotbar that
-	// re-states itself every frame allocates nothing.
+	// The slot's hover card (HudSlot::tooltip). Unchanged text is a no-op.
 	void setSlotTooltip(int index, oc::string_view text)
 	{
 		if (index < 0 || index >= NumSlots)
@@ -160,8 +144,7 @@ public:
 		m_selectedSlot = glm::clamp(index, -1, NumSlots - 1);
 	}
 
-	// THE TAB STRIP: page names drawn in a row OVER a one-row bar (the slots below are the open page's), one of them
-	// selected (-1 = none). An empty span = no strip. Unchanged labels are a no-op (it is re-stated every frame).
+	// Tab strip over a one-row bar: page names, one selected (-1 = none). Empty span = no strip.
 	static constexpr int MaxTabs = 8;
 	void setTabs(oc::span<const oc::string_view> labels, int selected)
 	{
@@ -279,9 +262,7 @@ public:
 		return -1;
 	}
 
-	// Replaces the whole world-label list (per-frame rebuild). A SWAP: the caller gets last
-	// frame's list back, capacity intact, so two vectors ping-pong between the builder and the HUD
-	// and no frame allocates the list (clear() it before the next build). Pass an empty one to clear.
+	// Replaces the world-label list (per-frame). A swap: the caller gets the previous list back, so clear() it before reuse.
 	void swapWorldLabels(oc::vector<HudWorldLabel>& labels)
 	{
 		const std::lock_guard lock(m_mutex);
@@ -313,8 +294,7 @@ public:
 		return m_selectedSlot;
 	}
 
-	// The hotbar draws (and the number keys select) only while it is visible AND anything is assigned --
-	// so an empty HUD leaves the testbed's number-key spawns untouched.
+	// The hotbar draws only while visible AND something is assigned.
 	bool isHotbarActive() const
 	{
 		const std::lock_guard lock(m_mutex);
@@ -354,8 +334,7 @@ public:
 		int     selectedTab = -1;
 	};
 
-	// One copy per frame for the overlay (UI thread), INTO a snapshot the caller keeps: the copy
-	// assignments reuse the vectors' and strings' capacity, so a steady HUD copies without allocating.
+	// One copy per frame for the overlay. Reuses the snapshot's capacity.
 	void snapshot(Snapshot& out) const
 	{
 		const std::lock_guard lock(m_mutex);

@@ -23,55 +23,15 @@ export namespace Procedural
 		uint32 cascades = 0;
 	};
 
-	// WaterReach (the rule's config, "Terrain" tweaks) lives in Settings.Terrain.
-	// Sea level everywhere is a lie the ocean believes. A generator that models no lakes (V3) reports the
-	// ocean's level at every point on the planet, so every scrap of terrain within a metre of it - an
-	// inland hollow, a river flat, anything - reads as shoreline and the ocean runs swash up it.
-	//
-	// The swash already has the right gate: it fades out where the baked water level departs from sea
-	// level, which is how landlocked water (lakes at altitude) is meant to be excluded. So the fix is not a
-	// new rule, it is telling the truth - drop the water level far below any ground the ocean cannot
-	// actually reach, and the existing gate does the rest. The terrain shader's beach overlay keys on the
-	// same field, so inland sand goes with it.
-	//
-	// "Can reach" is a DISTANCE question, and this is the only place it is cheap to answer: the bake owns
-	// the whole camera-centred height grid, so one chamfer pass gives every texel its distance to real
-	// ocean in world metres. A per-point generator query cannot do this - it would have to search its own
-	// field per sample - and the coarse detail level has no fine elevation to search at all.
-	//
-	// The FAR cascade cannot answer it to the radius's precision: it is the generator's coarse stage on ~100 m
-	// texels, so every far texel that is not a seed (coarse depth under swashDepth) takes the full drop. That
-	// agrees with the near rule on a gentle shelf (the near rule drains it past radius + feather of deep water
-	// too) and is wrong only where the coarse "deep water" line is off the mesh's. Tried and dropped: a wider
-	// radius on a Coarse cascade (one coarse pixel) - it left water on every distant shelf the near cascade drains.
-	//
-	// This applies to SUBMERGED ground as much as to dry land: a plateau at -0.05 m is under water by
-	// definition, so a land-only rule could never drain one, and those are exactly what V3 produces -
-	// kilometres of sea-level film with no ocean within reach of it. The clipmap rides the baked level
-	// (the water-table lift in the ocean VS), so sinking it here actually removes the water rather than
-	// merely muting its swash.
-	// A real shelving bay is kept wet by the RADIUS instead: its apron is too shallow to seed itself, but it
-	// sits close to water that does. Radius shorter than the apron = the sea retreats off it.
-	//
-	// LAKES are never touched: a lake's surface already differs from sea level, so lakes pass through
-	// and keep their own shoreline.
-	//
-	// WaterReach::swashDepth - how deep water must be to count as OCEAN and seed reach - keeps one shallow inland
-	// dip from vouching for every hollow within the radius of it (the thing this whole pass exists to stop,
-	// reintroduced by a puddle). Swell needs a real body of water behind it; this is where that line is drawn.
-
-	// Sinks the water level of texels that no ocean reaches. `texels` is one cascade, res*res*channels with
-	// height at [0] and water level at [1]; a chamfer distance transform over the ocean texels drives it.
+	// Sinks the water level of texels that no ocean reaches (the rule: TerrainDataMap.md). `texels` is one cascade,
+	// res*res*channels with height at [0] and water level at [1]. Lakes (not at sea level) are left alone.
 	inline void applyWaterReach(float* texels, uint32 res, uint32 channels, double texelSize,
 	                            float seaLevel, const WaterReach& cfg)
 	{
 		if (channels < 2 || cfg.drop <= 0.0f || cfg.radius <= 0.0f)
 			return;
 		const size_t n = (size_t)res * res;
-		// Seed: a texel is OCEAN if it is submerged BY AT LEAST swashDepth of water sitting at sea level.
-		// Two tests, each load-bearing. The water-level one keeps a lake from seeding reach for its own
-		// shore (and from rescuing the plain around it). The depth one keeps a puddle from doing the same:
-		// terrain a centimetre under sea level is not something swell arrives from.
+		// Seed: submerged by at least swashDepth at sea level. The level test keeps lakes out, the depth test keeps puddles out.
 		constexpr float kSeaEps = 0.05f; // matches the shader's seaFade toe (ocean_wave.inc.glsl)
 		const float seedLevel = seaLevel - oc::max(cfg.swashDepth, 0.0f);
 		oc::vector<float> dist(n, FLT_MAX);
@@ -82,9 +42,7 @@ export namespace Procedural
 				dist[i] = 0.0f;
 		}
 
-		// Two-pass chamfer. Measured worst case ~8% over true Euclidean, so the reach boundary can sit up to
-		// ~8% of the radius off where a true Euclidean one would; keep the feather wider than that and it
-		// never shows. Distances are in TEXELS here and converted to world metres once at the end.
+		// Two-pass chamfer (within ~8% of Euclidean). Distances are in texels, converted to metres at the end.
 		const float d1 = 1.0f, d2 = 1.41421356f;
 		const auto relax = [&](size_t idx, size_t from, float w)
 		{
@@ -118,27 +76,7 @@ export namespace Procedural
 			float* t = texels + i * channels;
 			if (std::abs(t[1] - seaLevel) > kSeaEps) // not the ocean's level: a lake, leave it alone
 				continue;
-			// SUBMERGED GROUND IS DROPPED TOO, deliberately. It is the whole point: a plateau sitting at
-			// -0.05 m is under water by definition, so a land-only rule can never take its water away, and
-			// V3 grows plenty of them - vast films of sea, kilometres inland, that no swell has ever reached.
-			// The ocean's clipmap rides the baked level (the VS water-table lift = level - sea level), so sinking it
-			// here genuinely drains them rather than just muting their swash.
-			//
-			// What protects a REAL shelving bay is the reach RADIUS, not a land test: its apron is shallow
-			// (so it never seeds itself) but it is close to water that does, and stays wet on that basis.
-			// Set the radius shorter than the apron and the sea WILL retreat off it - that is the knob, and
-			// it is the same trade in both directions.
-			//
-			// Sagging is the risk to watch, and the reason a blanket land-burial was removed from this bake
-			// once before: the clipmap's coarse outer rings vertex-sample the level, and a triangle bridging
-			// flat sea to a dropped texel tilts the surface. The feather is what keeps that a gentle ramp
-			// instead of a cliff - and it only ever happens out past the radius, where the water is meant to
-			// be leaving anyway.
-
-			// No ocean anywhere in this map reads as FLT_MAX -> fully dropped, which is the right answer for
-			// a map that is all inland. A texel whose nearest ocean lies just outside the map is wrongly
-			// dropped, but that is the map's outer edge, and the near cascade crossfades to the far one
-			// (which sees much further) exactly there.
+			// Submerged ground is dropped too. FLT_MAX (no ocean in the map) drops the texel fully.
 			const float dWorld = dist[i] == FLT_MAX ? FLT_MAX : dist[i] * (float)texelSize;
 			const float k = glm::clamp((dWorld - r0) / (r1 - r0), 0.0f, 1.0f);
 			t[1] = seaLevel - cfg.drop * (k * k * (3.0f - 2.0f * k));
@@ -158,22 +96,8 @@ export namespace Procedural
 		return encodeFlowAngle01(a01 - std::floor(a01));
 	}
 
-	// Direction assignment for the baked 8-bit flow channel - where the local water MOVES. Ocean texels
-	// (submerged, water at sea level) within `oceanRange` of land point AT that land: this is what carries
-	// waves inland at the coast (the water shader rotates its wave field along it). Everything else - dry
-	// ground, lakes, reach-drained flats - points downhill, for rivers/water simulation to build on.
-	// FlowField (the rule's config, "Terrain" tweaks + the app's wind angle) lives in Settings.Terrain. Past
-	// oceanRange + oceanFade "no direction" and "the wind's direction" are the same answer to 8-bit precision; the
-	// smoothing exists because the raw nearest-land field is Voronoi piecewise-constant - a jagged coastline flips it
-	// texel to texel, and waves would visibly change travel direction along the beach.
-
-	// Fills the 8-bit flow channel of one baked cascade. Runs AFTER applyWaterReach on purpose: reach
-	// drains inland sea-level films, so they classify as land here and get downhill directions instead of
-	// pointing at a coast they cannot see. `texels` as in applyWaterReach; flow bits already non-zero
-	// (the generator authored a river direction there) are kept, everything else is computed:
-	//   - submerged at ocean level, land within reach -> at the nearest land, eased to the wind offshore
-	//   - anywhere else                               -> downhill (none where flatter than cfg.minSlope)
-	// Cost is a handful of O(n) sweeps (feature transform, running-window blur), independent of the radii.
+	// Fills the 8-bit flow channel of one baked cascade (see TerrainDataMap.md). Runs AFTER applyWaterReach on purpose:
+	// reach drains inland films, so they classify as land here. Authored (river) flow bits are kept.
 	inline void applyFlowField(float* texels, uint32 res, uint32 channels, double texelSize,
 	                           float seaLevel, const FlowField& cfg)
 	{
@@ -193,9 +117,7 @@ export namespace Procedural
 			t[2] = oc::bitCast<float>((oc::bitCast<uint32>(t[2]) & ~0x0000FF00u) | (enc << 8));
 		};
 
-		// Nearest-land feature transform, dead-reckoning style: the two chamfer sweeps of applyWaterReach,
-		// but PROPAGATING the nearest dry texel's coords and scoring candidates by true euclidean distance
-		// to them. Directions come out of this - chamfer distances alone visibly bend them near corners.
+		// Nearest-land feature transform (dead reckoning, Euclidean scoring).
 		constexpr uint32 kNoSeed = 0xFFFFFFFFu;
 		oc::vector<uint32> seed(n);  // packed (y << 16 | x) of the nearest non-ocean texel
 		oc::vector<float> distSq(n); // squared distance to it, in texels
@@ -247,10 +169,7 @@ export namespace Procedural
 				if (j + 1 < res && i > 0)       relax(k, i, j, k + res - 1);
 			}
 
-		// Raw direction per SHORE texel, as (vector, weight). Land and out-of-reach ocean carry weight 0:
-		// the averaging below must never pull shore directions toward the beach's own downhill - that
-		// points the OPPOSITE way, and the two would cancel exactly at the waterline. Authored (river)
-		// directions on shore texels do participate, so a river mouth blends into the surrounding surf.
+		// Shore directions as (vector, weight). Land carries weight 0, so the average never pulls toward the beach's downhill.
 		const float r1 = cfg.oceanRange;
 		const float r0 = glm::max(r1 - glm::max(cfg.oceanFade, 0.0f), 0.0f);
 		const glm::vec2 windDir(std::cos(cfg.windAngle), std::sin(cfg.windAngle));
@@ -283,9 +202,7 @@ export namespace Procedural
 				field[k] = glm::vec3(dir, 1.0f);
 			}
 
-		// Separable box average over the shore vectors: windowed running SUMS per axis (O(n) at any
-		// radius), mean = sum / summed weight at the end - no per-window normalization needed, and land's
-		// zero weight keeps the mask exact.
+		// Separable box average over the shore vectors: running sums per axis, O(n) at any radius.
 		const int32 radius = (int32)glm::clamp(cfg.smoothRadius / (float)texelSize + 0.5f, 0.0f, (float)(res / 4));
 		if (radius > 0)
 		{
@@ -333,15 +250,12 @@ export namespace Procedural
 				{
 					const glm::vec3 f = field[k];
 					const glm::vec2 dir = f.z > 0.0f ? glm::vec2(f) * (1.0f / f.z) : glm::vec2(0.0f);
-					// Opposing shores (a strait, the middle of a bay) cancel toward zero: that genuinely is
-					// "no one direction", and the wind keeps those texels.
 					if (glm::dot(dir, dir) > 0.15f * 0.15f)
 						enc = encodeFlowDir(dir);
 				}
 				else if (cls[k] == Land)
 				{
-					// Downhill of the baked surface (clamped central differences; halved but correctly-aimed
-					// gradients on the map's border texels are fine for a direction).
+					// Downhill of the baked surface (clamped central differences).
 					const float hL = texels[((size_t)j * res + (i > 0 ? i - 1 : 0)) * channels];
 					const float hR = texels[((size_t)j * res + (i + 1 < res ? i + 1 : res - 1)) * channels];
 					const float hD = texels[((size_t)(j > 0 ? j - 1 : 0) * res + i) * channels];
@@ -355,18 +269,10 @@ export namespace Procedural
 			}
 	}
 
-	// THE GPU BLOCK of the terrain-data map (terrain_height.inc.glsl mirrors it; RendererVKLayout::TERRAIN_DATA_LAYERS):
-	// TERRAIN_GPU_LAYERS layers of res^2 RGBA16 UNORM texels, written by the bake job next to the CPU copy.
-	//   layer c (0 = near, 1 = far): terrain height, water level, fog thickness, macro altitude. The two heights and the
-	//                                altitude map through the cascade's own range: value = lo + unorm * scale (the decode
-	//                                rides the UBO, so a bake spends all 16 bits on the heights it holds: ~3 cm near, ~15 cm far).
-	//   layer 2 (climate):           near sea-level temperature (temperatureTo01), near humidity, far temperature, far humidity.
-	// Every channel is a plain number, so the GPU filters all of them in hardware - no bit-cast packing, no manual bilinear.
-	// The flow bits stay CPU-side only (no shader reads them).
+	// GPU block of the terrain-data map (terrain_height.inc.glsl mirrors it): TERRAIN_GPU_LAYERS layers of res^2 RGBA16 UNORM.
 	inline constexpr uint32 TERRAIN_GPU_LAYERS = 3;
 
-	// Fills one cascade's part of the GPU block from its finished CPU texels (height [0], water [1], altitude [3]; after the
-	// reach and flow passes) and its sampled points (fog, temperature, humidity at full precision). Returns (lo, scale).
+	// Fills one cascade's part of the GPU block from its finished CPU texels and sampled points. Returns (lo, scale).
 	inline glm::vec2 packTerrainDataGpu(const float* texels, const TerrainPoint* points, uint32 res, uint32 cascade, uint16* gpu)
 	{
 		const size_t n = (size_t)res * res;
@@ -396,55 +302,25 @@ export namespace Procedural
 		return glm::vec2(lo, scale);
 	}
 
-	// Async single-bake driver for camera-centered terrain height snapshots: res^2 floats of raw surface
-	// height (world Y, m) per cascade, cascade-major, sampled from any ITerrainSampler. The terrain
-	// streamer bakes the shared terrain-data map through this and ships the result to a renderer-side
-	// BakedWorldMap. One bake in flight at a time; a bake pins its sampler via the
-	// captured shared_ptr, and the active map keeps working until the replacement lands. Re-bakes when the
-	// maps identity or the ranges change, or the camera strays a quarter of the FINEST range from the
-	// active center; centers snap to the COARSEST cascade's texel lattice so no cascade's features ever
-	// swim between re-bakes.
-	//
-	// TWO PASSES for a NEW sampler. The near cascade at Full detail is the expensive one: for V3 it is
-	// every full-detail tile under the near range - at 4 km and sub-metre mpp that is ~1000 tiles, ~1.5 s
-	// each cold, all serialised on one inference lock - and the map ships all-or-nothing, so after a
-	// reseed the climate stayed flat for tens of minutes while the mesh (nearest tiles first) was long
-	// visible. So a sampler the baker has not seen ships a QUICK pass first - both cascades at Coarse
-	// detail, a few dozen coarse tiles, seconds - and then re-bakes the near cascade at Full detail with
-	// the same centre. Coarse and Full share the fitted climate baseline, so the textures land with the
-	// quick pass and only the near heights refine later. A drift or rule change on a Full map goes
-	// straight to Full: the mesh has streamed those tiles already, and a coarse flash would show.
-	//
-	// A bake whose inputs go stale while it runs is CANCELLED (checked between row bands, so at most one
-	// band of tile fetches is wasted) - otherwise a cold Full pass would gate the next quick pass behind
-	// minutes of inference nothing will ship.
+	// Async single-bake driver for camera-centred terrain height snapshots, one bake in flight. Re-bakes when the sampler,
+	// the ranges or the camera (a quarter of the finest range) change. A new sampler ships a quick Coarse pass first.
+	// A bake whose inputs go stale is cancelled. See TerrainDataMap.md.
 	class HeightMapBaker
 	{
 	public:
 		struct Baked
 		{
 			oc::vector<float> texels;
-			// The GPU block (packTerrainDataGpu) - only for the terrain-data layout (4 channels, 2 cascades), else empty - and
-			// its decode: (near lo, near scale, far lo, far scale).
+			// GPU block (packTerrainDataGpu), terrain-data layout only. Decode: (near lo, near scale, far lo, far scale).
 			oc::vector<uint16> gpuTexels;
 			glm::vec4 gpuDecode = glm::vec4(0.0f);
 			glm::vec2 center = glm::vec2(0.0f);
 			glm::vec2 ranges = glm::vec2(0.0f); // world size per cascade (y = x when single-cascade)
 		};
 
-		// Polls the in-flight bake and starts a new one when the active map went stale. Returns true when
-		// a completed bake should ship to the renderer (out is filled). active = false drops any finished
-		// bake and invalidates (the caller clears its renderer-side map); maps must be non-null while
-		// active. numCascades <= 2; ranges.y is ignored when numCascades == 1. channels (interleaved per
-		// texel): 1 = terrain height; 2 = height + water level; 4 = the terrain-data layout (4 not 3:
-		// RGB32F is not a sampled-image format on most GPUs): (height, water level, PACKED fog thickness
-		// | flow direction | temperature | humidity 4x8 bits BIT-CAST into the float texel, MACRO
-		// ALTITUDE). The packed channel tolerates no bilinear filtering and no float arithmetic (NaN
-		// patterns possible) - shaders decode texels via floatBitsToUint (terrainClimateAt); altitude is
-		// a plain float (bilinear-safe). The flow bits carry the generator's authored angle where it has
-		// one, the computed toward-land/downhill field where flowField is non-null (applyFlowField).
-		// A bake job is outstanding - keep polling update() (active or not) until it drains, so its
-		// result is consumed the frame it lands and a disabled consumer knows when it can stop calling.
+		// Polls the in-flight bake; returns true when a completed bake ships. active = false drops it and invalidates.
+		// numCascades <= 2. channels: 1 = height, 2 = height + water, 4 = the terrain-data layout (see TerrainDataMap.md).
+		// Keep calling update() until an in-flight bake drains.
 		bool inFlight() const { return m_bakeInFlight; }
 		// Whether the ACTIVE map's near cascade is the Full-detail one (false = the quick coarse pass).
 		bool activeNearIsFull() const { return m_valid && m_active.fullNear; }
@@ -482,10 +358,8 @@ export namespace Procedural
 
 			ranges.x = glm::max(ranges.x, 1.0f);
 			ranges.y = numCascades > 1 ? glm::max(ranges.y, ranges.x) : ranges.x;
-			// The reach rule is BAKED INTO the water-level channel, so changing it invalidates the map the
-			// same way a new sampler or range does. Without this the tweaks appear dead: nothing re-bakes
-			// until the camera drifts a quarter of a range, and a slider you have to fly away from to test
-			// is worse than no slider.
+			// The reach rule is BAKED INTO the water-level channel, so changing it invalidates the map
+			// same way a new sampler or range does.
 			const WaterReach reachNow = waterReach ? *waterReach : WaterReach{};
 			const bool reachOnNow = waterReach != nullptr;
 			const FlowField flowNow = flowField ? *flowField : FlowField{};
@@ -505,7 +379,7 @@ export namespace Procedural
 			if (m_bakeInFlight) // one bake in flight at a time
 			{
 				if (stale(m_pending))
-					m_bake->cancel.store(true, oc::memory_order_relaxed); // see the class comment
+					m_bake->cancel.store(true, oc::memory_order_relaxed);
 				return shipped;
 			}
 
@@ -522,12 +396,7 @@ export namespace Procedural
 			}
 			else
 			{
-				// Snap the shared center to the COARSEST cascade's texel lattice: every cascade's texels then
-				// re-land on the exact same world positions bake after bake (with the default range ratio the
-				// finer lattice divides the coarser), so re-bakes reproduce identical values where the terrain
-				// is unchanged. Snapping to the finest lattice instead let the coarse cascade's texels shift
-				// sub-coarse-texel per bake - on steep coasts a 16 m texel's height then jumped meters between
-				// bakes, and consumers thresholding the field (the ocean land cull) flipped visibly.
+				// Snap to the COARSEST cascade's texel lattice so re-bakes reproduce identical values.
 				const float texel = ranges[numCascades > 1 ? 1 : 0] / float(res);
 				in.center = glm::floor(camXZ / texel + 0.5f) * texel;
 				in.ranges = ranges;
@@ -536,9 +405,7 @@ export namespace Procedural
 				in.reachOn = reachOnNow;
 				in.flow = flowNow;
 				in.flowOn = flowOnNow;
-				// Quick pass only for a sampler this baker has not shipped yet (first map, reseed, config
-				// rebuild). A drift or rule change on a known sampler goes straight to Full: its tiles are
-				// what the mesh streamed nearest-first, so the wait is short, and a coarse flash would show.
+				// Quick (Coarse) pass only for a sampler this baker has not shipped yet.
 				in.fullNear = m_valid && m_active.maps == maps.get();
 			}
 			m_pending = in;
@@ -571,19 +438,10 @@ export namespace Procedural
 					const double texelSize = range / (double)res;
 					const double x0 = (double)center.x - range * 0.5 + texelSize * 0.5; // texel centers
 					const double z0 = (double)center.y - range * 0.5 + texelSize * 0.5;
-					// Cascade 0 is the near/fine map; every later cascade spans tens of km at the same texel
-					// count, so ask for the cheap approximation there. For a generator with a real per-point
-					// cost (V3) that is the difference between a handful of coarse tiles and thousands of
-					// full-detail ones covering terrain mostly beyond the mesh ring - see ESampleDetail. The
-					// shader crossfades near->far, so the fidelity step blends in instead of seaming.
-					// The quick pass (see the class comment) asks Coarse for the near cascade as well.
+					// Cascade 0 is Full only when fullNear; later cascades ask for Coarse (see ESampleDetail).
 					const ESampleDetail detail = (c == 0 && bake->in.fullNear) ? ESampleDetail::Full : ESampleDetail::Coarse;
 
-					// Grid calls per ROW BAND, not res*res point calls: a grid call lets the sampler resolve
-					// whatever it needs (V3: its tile set, under one lock each) before touching a texel. Bands
-					// rather than one whole-cascade call so a cancel lands within one band's tile fetches
-					// instead of after the whole cascade's - a cold Full band is ~one tile row of inference.
-					// A band re-resolves its tiles, which is a cache lookup each; nothing measurable.
+					// Grid calls per row band, so a cancel lands within one band's tile fetches.
 					constexpr uint32 kBandRows = 16;
 					points.resize((size_t)res * res);
 					bool cancelled = false;
@@ -611,21 +469,8 @@ export namespace Procedural
 								texel[1] = p.waterLevel;
 							if (channels > 3)
 							{
-								// 4x8-bit climate pack: fog thickness [0,1] | FLOW DIRECTION (bits 8-15,
-								// encodeFlowAngle01; the sampler's authored angle, applyFlowField fills the
-								// computed field where it has none) | SEA-LEVEL TEMPERATURE | humidity [0,1].
-								// 32 bits exceed float32's exact-integer range, so the bits are BIT-CAST into
-								// the texel (oc::bitCast here, floatBitsToUint in terrain_height.inc.glsl).
-								// The whole path - vector moves, staging memcpy, copyBufferToImage, texelFetch
-								// - carries raw bits with NO float arithmetic; some packs form NaN bit
-								// patterns, which any arithmetic would corrupt. Keep it bit-exact end to end.
-								// Temperature is stored as the SEA-LEVEL BASELINE, not as a sample: a sample
-								// is only valid at the height it was taken from, and the two cascades bake
-								// different heights for the same spot - baking samples left the far cascade
-								// 10.6 C too warm at peaks and its texture flipped at the crossfade. A
-								// baseline has no anchor to disagree about: consumers evaluate it at the
-								// height they shade (terrainTemperatureAt) against the generator's one
-								// published lapse rate (u_terrain_lapseRate).
+								// Packed climate bits: fog | flow angle | sea-level temperature baseline | humidity. Bit-cast: no float arithmetic
+								// anywhere on the path (some packs are NaN patterns). The temperature is the baseline, not a sample.
 								const auto q8 = [](float f) { return (uint32)(glm::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f); };
 								const uint32 packed = q8(p.fogThickness)
 									| (encodeFlowAngle01(p.flowAngle01) << 8)
@@ -635,19 +480,11 @@ export namespace Procedural
 								texel[3] = p.altitude; // macro elevation (terrain coloring)
 							}
 						}
-					// NOTE: the water-level channel bakes EXACTLY what the sampler reports - no post-processing.
-					// A land-burial dive (sinking the level under land texels against standard-Z depth noise)
-					// briefly lived here and backfired: the ocean clipmap's coarse outer rings vertex-sample
-					// this channel, and one triangle bridging a flat water texel to a deeply dived land texel
-					// visibly sagged the far sea near coasts. Reversed-Z made any such separation unnecessary.
-
-					// ... with ONE exception, and it is the reverse case: water the ocean cannot REACH. See
-					// applyWaterReach. Done here, after the grid exists, because it is a distance question.
+					// The water channel is the sampler's value, with no post-processing (a land-burial dive sagged the far sea: tried, dropped).
+					// The one exception is applyWaterReach, which needs the grid.
 					if (applyReach)
 						applyWaterReach(dst, res, channels, texelSize, maps->seaLevel(), reach);
-					// Flow directions are a distance question too (toward the nearest land), so they are
-					// also computed here - and after the reach pass, so drained inland films point downhill
-					// instead of at a coast the ocean never reaches them from.
+					// Flow runs after the reach pass, so drained films point downhill.
 					if (applyFlow)
 						applyFlowField(dst, res, channels, texelSize, maps->seaLevel(), flow);
 					// The GPU block last: its water level is the reach pass's, and the points still hold this cascade.
@@ -667,8 +504,7 @@ export namespace Procedural
 
 		bool hasActiveMap() const { return m_valid; }
 
-		// Callers must destroy this after draining (both owners outlive the frame); the wait covers
-		// a bake still in flight at teardown - cancelled first, so teardown never sits behind a cold pass.
+		// Teardown cancels an in-flight bake before waiting, so it never sits behind a cold pass.
 		~HeightMapBaker()
 		{
 			if (m_bake)
@@ -677,8 +513,7 @@ export namespace Procedural
 		}
 
 	private:
-		// Everything a bake is a function of (besides res/cascades/channels, which never change per
-		// consumer). Compared to decide staleness - of the active map, and of the in-flight bake (cancel).
+		// Everything a bake is a function of. Compared to decide staleness.
 		struct Inputs
 		{
 			const ITerrainSampler* maps = nullptr; // identity only (never dereferenced)
@@ -697,7 +532,7 @@ export namespace Procedural
 			uint32 res = 0, numCascades = 0, channels = 0;
 			oc::atomic<bool> cancel{ false };
 			oc::vector<float> result;
-			oc::vector<uint16> gpuResult; // see Baked::gpuTexels
+			oc::vector<uint16> gpuResult;
 			glm::vec4 gpuDecode = glm::vec4(0.0f);
 		};
 		oc::shared_ptr<BakeJob> m_bake;

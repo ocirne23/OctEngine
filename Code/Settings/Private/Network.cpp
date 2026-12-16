@@ -64,8 +64,7 @@ void Settings::registerNetwork(NetworkSettings& s)
     Tweak::boolean("Network/Validation", "Path raycast", &s.claimPathRaycast);
     Tweak::intVar("Network/Validation", "Forced ticks", &s.forcedTicks, 1, 255);
     Tweak::floatVar("Network/Validation", "Re-anchor radius", &s.claimReanchorRadius, 0.1f, 10.0f, 0.1f);
-    // NOT validation: redundancy is the owning CLIENT's send-side loss margin, and claim lead is a
-    // SERVER emit-side timeline shift. Same miscategorisation "Claim rate Hz" had before it moved.
+    // Player group, not Validation: the owning client's send-side loss margin.
     Tweak::intVar("Network/Player", "Claim redundancy", &s.claimRedundancy, 1, 8);
     Tweak::floatVar("Network", "Owner predict (ticks)", &s.ownerPredictTicks, 0.0f, 2.0f, 0.05f);
 

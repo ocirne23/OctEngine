@@ -20,20 +20,16 @@ import :JobSystemState;
 // FIBER_FLAG_FLOAT_SWITCH: a macro in winbase.h, doesn't cross the header-unit boundary.
 static constexpr DWORD FiberFlagFloatSwitch = 0x1;
 
-// The worker (or registered main-thread) context of the current thread. Fibers migrate between
-// worker threads across a parked wait, so job code must re-read this after any wait - which is
-// exactly what happens naturally as long as TLS isn't cached across the switch (/GT). clang has no /GT, so on Linux
-// every thread_local of this file is an OcFiberSafeTls: each access is a fresh, non-inlined lookup.
+// The worker (or registered main) context of this thread. Fibers migrate across a parked wait: never cache it across one (/GT).
+// On Linux (no /GT) every thread_local of this file is an OcFiberSafeTls.
 #ifdef _MSC_VER
 static thread_local WorkerContext* t_worker = nullptr;
 #else
 static OcFiberSafeTls<WorkerContext*, 0> t_worker;
 #endif
 
-// Nesting depth of inline job execution on a non-fiber thread (main helping in wait). A job run
-// inline that waits helps again, possibly picking up another waiting job - without a cap that
-// recursion grows the host stack unboundedly under sustained load. Beyond the cap the thread
-// just waits; the workers guarantee progress.
+// Nesting depth of inline job execution on a non-fiber thread. Capped at MaxHelpDepth so the host stack cannot grow under load;
+// past the cap the thread just waits (the workers guarantee progress).
 #ifdef _MSC_VER
 static thread_local uint32 t_helpDepth = 0;
 #else
@@ -41,19 +37,15 @@ static OcFiberSafeTls<uint32, 1> t_helpDepth;
 #endif
 static constexpr uint32 MaxHelpDepth = 4;
 
-// The external helper's consecutive failed High-ring pops (tryRunOneHighJob): past a few,
-// externalHelperWait treats a ring that "looks" non-empty as a claimed-but-unpublished cell and
-// sleeps timed instead of returning to spin - the same case as WorkerContext::idleStreak.
+// The external helper's consecutive failed High-ring pops. Past a few, externalHelperWait sleeps timed (see idle()).
 #ifdef _MSC_VER
 static thread_local uint32 t_helperMissStreak = 0;
 #else
 static OcFiberSafeTls<uint32, 2> t_helperMissStreak;
 #endif
 
-// The innermost job executing on a NON-FIBER thread (main helping, the window helper, a timer-
-// thread inline fallback). On a fiber the same slot is Fiber::currentJob, because it must travel
-// with the fiber across a park: a resumed fiber lands on a thread whose own slot says nothing about
-// it. currentJobSlot() picks the right one; re-resolve it after anything that can park.
+// The innermost job on a NON-FIBER thread. On a fiber the slot is Fiber::currentJob (it travels with the fiber).
+// currentJobSlot() picks the right one; re-resolve it after anything that can park.
 #ifdef _MSC_VER
 static thread_local Job* t_currentJob = nullptr;
 #else
@@ -66,8 +58,7 @@ static Job** currentJobSlot()
     return (ctx && ctx->currentFiber) ? &ctx->currentFiber->currentJob : &t_currentJob;
 }
 
-// ThreadLocalScope's pin count on this thread (debug only). Nonzero = job code on this thread is
-// mid-use of thread-local state, so nothing may park this fiber or run another job body here.
+// ThreadLocalScope's pin count (debug only). Nonzero: nothing may park this fiber or run another job body here.
 #ifdef _MSC_VER
 static thread_local uint32 t_tlsPinDepth = 0;
 #else
@@ -89,10 +80,8 @@ void JobSystemState::debugThreadLocalPin(int delta)
 #endif
 }
 
-// For the internal recycling rings (free fibers/jobs, resume queue) a push can transiently fail
-// even though the ring is sized beyond its whole population: a preempted pop has claimed a cell
-// but not republished its sequence yet. The popper is running, not blocked, so spinning is
-// correct and bounded.
+// Internal rings (free fibers/jobs, resume queue): a push can transiently fail while a preempted popper has claimed
+// a cell but not republished it. The popper is running, so spinning is correct and bounded.
 template<typename T>
 static void pushMust(MPMCQueue<T>& queue, const T& value)
 {
@@ -100,13 +89,10 @@ static void pushMust(MPMCQueue<T>& queue, const T& value)
         _mm_pause();
 }
 
-// At or below this many PHYSICAL cores the worker count is taken from the LOGICAL processor count
-// instead (see initialize): a narrow machine needs its hyper-threads to have enough workers at all,
-// a wide one does not and pays cache contention for them.
+// Worker sizing threshold in PHYSICAL cores (CONTEXT.md, Worker sizing).
 static constexpr uint32 c_logicalWorkerCoreMax = 16;
 
-// PHYSICAL cores via RelationProcessorCore (one record per core, however many logical CPUs it
-// carries). 0 on failure - the caller falls back to a logical-count guess.
+// Physical core count; 0 on failure (the caller falls back to logical / 2).
 #ifndef _MSC_VER
 // Linux: distinct (package, core) pairs in /proc/cpuinfo.
 static uint32 physicalCoreCount()
@@ -159,26 +145,14 @@ void JobSystem::initialize(const JobSystemDesc& desc)
     ProfileScope scope("JobSystem::initialize", EProfileCategory::Threading);
 
     assert(m_numContexts == 0 && "JobSystem initialized twice");
-    // Workers are sized from CPU topology, and which count to use FLIPS with machine size. Two
-    // hyper-threads share one core's execution units, so on a wide machine a worker per logical CPU
-    // buys scheduling pressure and cache contention rather than throughput -- there are already
-    // enough cores to hold the frame's parallel work. On a narrow one the trade reverses: physical
-    // cores alone leave too few workers to fill a parallelFor at all, and the second thread per core
-    // is worth having even at half efficiency. The threshold is PHYSICAL cores: at or below
-    // c_logicalWorkerCoreMax take every hardware thread, above it take physical only.
-    //
-    // The -2 is the MAIN THREAD and the WINDOW THREAD, both scheduler contexts of their own (main
-    // helps inside wait(), the window thread runs High jobs between event pumps - see Core.Window),
-    // so workers + main + window exactly covers the count. A 6c/12t part gets 12 - 2 = 10 workers,
-    // a 12c/24t part 24 - 2 = 22, a 24c/48t part 24 - 2 = 22.
+    // Worker count: CONTEXT.md, Worker sizing. The -2 is the main thread and the window thread.
     const uint32 logical = oc::max(1u, std::thread::hardware_concurrency());
     const uint32 queried = physicalCoreCount();
     // 0 = the topology query failed; SMT is 2-way everywhere we run, so halving estimates physical.
     const uint32 physical = queried ? queried : oc::max(1u, logical / 2);
     const uint32 cores = physical <= c_logicalWorkerCoreMax ? oc::max(logical, physical) : physical;
     m_numWorkers = desc.numWorkers ? desc.numWorkers : oc::max(1u, cores - 2);
-    // +2: the main thread (helper context 0) and one EXTERNAL helper slot the window thread claims
-    // via registerExternalHelper() - it runs High jobs between event pumps.
+    // +2: the main thread (context 0) and the external helper slot (registerExternalHelper).
     m_numContexts = m_numWorkers + 2;
     m_numFibers = desc.numFibers;
     m_jobPoolCapacity = oc::bitCeil(desc.jobPoolCapacity);
@@ -214,10 +188,7 @@ void JobSystem::initialize(const JobSystemDesc& desc)
         m_contexts[i].deque.initialize(desc.dequeCapacity);
     }
     t_worker = &m_contexts[0]; // the calling (main) thread becomes the helper context
-    // MAIN THREAD SPECIAL CASE: the frame's critical path, and the producer of most of the
-    // frame's submits. workers + main + window cover every hardware thread, so any other thread
-    // (audio, a driver, the OS) preempts one of them; when that is main, mid-submit, ABOVE_NORMAL
-    // gets it a core back ahead of the equal-priority workers instead of after their quantum.
+    // Main is the frame's critical path and makes most submits: ABOVE_NORMAL gets it a core back ahead of the workers.
     static constexpr int c_threadPriorityAboveNormal = 1; // THREAD_PRIORITY_ABOVE_NORMAL: a macro, does not cross the header-unit boundary
     SetThreadPriority(GetCurrentThread(), c_threadPriorityAboveNormal);
 
@@ -323,7 +294,6 @@ void JobSystemState::fiberMain(Fiber& fiber)
         execute(*fiber.job);
         fiber.state = Fiber::EState::Finished;
         SwitchToFiber(fiber.returnFiber);
-        // switched back in by runFiber with a fresh job
     }
 }
 
@@ -331,9 +301,7 @@ void JobSystemState::runFiber(WorkerContext& ctx, Fiber* fiber)
 {
     assert(fiber->debugRunning.exchange(1, oc::memory_order_acq_rel) == 0 && "fiber running on two workers");
     fiber->returnFiber = ctx.schedulerFiber;
-    // Profile scopes ride the fiber: a resumed park replays the scopes it suspended (possibly onto
-    // a different thread's track), a fresh job starts with none. profileBase remembers THIS
-    // thread's open depth so a later park strips only the fiber's own scopes.
+    // Profile scopes ride the fiber: a resumed park replays them, a fresh job starts with none. profileBase = this thread's open depth.
     if (fiber->state == Fiber::EState::Parked || fiber->state == Fiber::EState::Yielded)
     {
         fiber->profileBase = Globals::profiler.resumeScopes(fiber->profileScopes);
@@ -374,9 +342,7 @@ void JobSystemState::workerMain(uint32 contextIndex)
 {
     WorkerContext& ctx = m_contexts[contextIndex];
     t_worker = &ctx;
-    // Eager profiler registration with the worker's own name: initialize()'s SetThreadDescription on
-    // our handle races this thread's first job, and lazy first-scope registration would both read
-    // that name too early AND bill its one-time cost to whatever scope happens to fire first.
+    // Register eagerly under the worker's own name: lazy registration would race SetThreadDescription and bill its one-time cost to the first scope.
     char profileName[16] = "JobWorker";
     profileName[9] = char('0' + (contextIndex - 1) / 10);
     profileName[10] = char('0' + (contextIndex - 1) % 10);
@@ -415,11 +381,7 @@ void JobSystemState::workerMain(uint32 contextIndex)
             }
             m_freeFibers.push(fiberIndex);
         }
-        // A miss streak of a few rounds means a ring LOOKS non-empty but nothing can be popped:
-        // a producer claimed a cell and was preempted before publishing it. Sleep anyway (its
-        // wake comes after the publish); spinning on it keeps every core hot, which is exactly
-        // what stops the OS from rescheduling that producer - a full quantum lost, seen live as
-        // 15-25 ms of the whole system frozen in a submit loop.
+        // A ring that looks non-empty after a miss streak is a claimed, unpublished cell: sleep (see Scheduling.md, Idle and wake).
         idle(ctx, ++ctx.idleStreak >= 4);
     }
     ConvertFiberToThread();
@@ -433,20 +395,18 @@ void JobSystemState::execute(Job& job)
     if (WorkerContext* ctx = t_worker)
         ctx->numExecuted++;
     const Clock::time_point timedStart = Clock::now();
-    // publish this job as the current one (preemptionPoint reads its priority); nested inline
-    // runs (helpWait, a pre-emption point) stack, so the outer one is put back afterwards
+    // Publish this job as the current one (preemptionPoint reads its priority); nested runs stack, so the outer one is restored.
     Job* const outerJob = *currentJobSlot();
     *currentJobSlot() = &job;
-    if (job.name) // REQUIRED for submitted jobs; graph jobs carry their node name. The scope
-    {             // migrates with the fiber if the body parks, like any other ProfileScope.
+    if (job.name) // the scope migrates with the fiber if the body parks
+    {
         ProfileScope profileScope(job.name, job.profileCategory);
         job.invoke(job.storage);
     }
     else
         job.invoke(job.storage);
     *currentJobSlot() = outerJob; // re-resolved: a fiber slot follows the fiber to whichever thread resumed it
-    // wall time, min 1us: parked waits inside the job count (they occupy dependency-time on the critical path), and all-cheap graphs degrade to
-    // chain-depth ranking. The same graph node never runs concurrently with itself, so a plain EMA is race-free.
+    // The same graph node never runs concurrently with itself, so a plain EMA is race-free.
     const uint64 elapsedNs = uint64(std::chrono::nanoseconds(Clock::now() - timedStart).count());
     const uint64 us = oc::max<uint64>(1, elapsedNs / 1000);
     const uint32 old = job.costEmaUs;
@@ -493,10 +453,7 @@ Job* JobSystemState::getWork(WorkerContext& ctx)
     return trySteal(ctx);
 }
 
-// Main and the window helper wait on the FRAME path, and Low carries the multi-second work (V3 tile
-// inference, the terrain pumps, the collider tile builds). One of those taken inside a short join
-// held the frame for its whole run, so a helping thread takes High and Normal only and leaves Low
-// to the workers.
+// A helping thread takes High and Normal only: a Low job taken inside a short join would hold the frame for its whole run.
 Job* JobSystemState::getHelpWork(WorkerContext& ctx)
 {
     Job* job;
@@ -552,9 +509,7 @@ void JobSystemState::submitReady(Job* job)
     assert(m_numContexts != 0 && "JobSystem used before initialize()");
     pushReadyJob(job);
     wakeOne();
-    // High jobs also ping the sleeping window-thread helper (it only serves the High ring, so
-    // Normal/Low submits skip the check entirely). wakeOne's seq_cst fence already ran, pairing
-    // with the helper's announce+recheck.
+    // High jobs also ping the sleeping window-thread helper. wakeOne's seq_cst fence pairs with the helper's announce+recheck.
     if (job->effectivePriority == EJobPriority::High && m_helperSleeping.load(oc::memory_order_relaxed))
         wakeHelper();
 }
@@ -572,10 +527,8 @@ void JobSystemState::queuePostUpdate(Job* job, EPostUpdateBatch batch)
 
 void JobSystem::kickPostUpdateJobs()
 {
-    // SNAPSHOT FIRST, then submit: a job queued from inside one of these bodies (they run while the
-    // batch is still in flight) must land in the NEXT batch, never in the counter already being
-    // signaled - add() racing the zero transition is exactly what JobCounter forbids. The counter is
-    // only ever add()ed here, on the main thread, after joinPostUpdateJobs() emptied it.
+    // Snapshot first: a job queued from inside a running body must land in the NEXT batch. The counter is only add()ed here,
+    // on main, after joinPostUpdateJobs() emptied it.
     for (PostUpdateBatch& b : m_postUpdate)
     {
         oc::small_vector<Job*, 64> batch;
@@ -588,7 +541,7 @@ void JobSystem::kickPostUpdateJobs()
         ProfileScope scope("Post-update kick", EProfileCategory::Threading);
         assert(b.counter.isDone() && "kicked twice without a joinPostUpdateJobs() between");
         b.counter.add(uint32(batch.size())); // whole batch up front: a job may finish before the last push
-        b.counter.m_label = batch.back()->name; // the wait scope names the batch's last-queued job
+        b.counter.m_label = batch.back()->name;
         for (Job* batchJob : batch)
             batchJob->signal = &b.counter;
         submitReadyBatch(oc::span<Job* const>(batch.data(), batch.size()));
@@ -597,9 +550,8 @@ void JobSystem::kickPostUpdateJobs()
 
 void JobSystem::joinPostUpdateJobs(EPostUpdateBatch batch)
 {
-    // Nothing in flight is the common case (no post-update jobs submitted at all): skip the scope
-    // too, so an unused feature leaves no per-frame record. Only the kick add()s, and it is
-    // main-thread, so nothing can appear between the check and the wait.
+    // Nothing in flight: no scope, so an unused feature leaves no per-frame record. Only the kick add()s, on main, so nothing
+    // can appear between the check and the wait.
     JobCounter& counter = m_postUpdate[uint32(batch)].counter;
     if (counter.isDone())
         return;
@@ -613,8 +565,6 @@ void JobSystemState::submitReadyBatch(oc::span<Job* const> jobs)
     assert(m_numContexts != 0 && "JobSystem used before initialize()");
     for (Job* job : jobs)
     {
-        // straight to the shared queues: batches are fan-out, a local deque would serialize the
-        // start behind one steal per job
         if (!m_readyQueues[uint32(job->effectivePriority)].push(job))
         {
             m_numInlineFallbacks.fetch_add(1, oc::memory_order_relaxed);
@@ -678,7 +628,6 @@ void JobSystemState::dropJob(Job* job)
 
 void JobSystemState::idle(WorkerContext& ctx, bool forceSleep)
 {
-    // brief spin: catch work landing within ~a microsecond without a kernel round-trip
     if (!forceSleep)
         for (uint32 spin = 0; spin < 8; ++spin)
         {
@@ -689,13 +638,8 @@ void JobSystemState::idle(WorkerContext& ctx, bool forceSleep)
         }
     const uint32 epoch = m_wakeEpoch.load(oc::memory_order_acquire);
     m_numSleepers.fetch_add(1, oc::memory_order_seq_cst);
-    // recheck AFTER announcing the sleep (Dekker with wakeMany): either we see the work here or
-    // the submitter sees us and bumps the epoch. The recheck is APPROXIMATE (wasEmpty): a cell a
-    // producer claimed but has not published yet reads as work, and the caller has just failed
-    // to pop it. forceSleep therefore turns "work seen: return and retry" into a TIMED sleep - a
-    // real push after our announce still wakes us at once (the epoch moves), and a producer
-    // preempted mid-publish costs at most a millisecond, with this core handed back to the OS
-    // so that producer can be rescheduled. Anything else spun here with every core hot.
+    // Recheck AFTER announcing the sleep (Dekker with wakeMany). The recheck is approximate: forceSleep turns "work seen"
+    // into a TIMED sleep (see Scheduling.md, Idle and wake).
     bool timed = false;
     if (anyWorkForWorker())
     {
@@ -737,8 +681,7 @@ void JobSystemState::wakeMany(uint32 count)
     const uint32 sleepers = m_numSleepers.load(oc::memory_order_relaxed);
     if (!sleepers)
         return;
-    // Deliberately unscoped: the notify is a kernel call (WakeByAddress), but Main submits ~200
-    // of them per frame in a co-op session, and a scope per wake lapped its profiler ring.
+    // Deliberately unscoped: a scope per wake lapped the profiler ring (main wakes workers hundreds of times a frame).
     m_wakeEpoch.fetch_add(1, oc::memory_order_release);
     if (count >= sleepers)
         m_wakeEpoch.notify_all();
@@ -749,30 +692,25 @@ void JobSystemState::wakeMany(uint32 count)
 
 void JobSystemState::waitCounter(JobCounter& counter)
 {
-    if (counter.isDone()) // fast path stays marker-free: most waits return immediately
+    if (counter.isDone()) // fast path stays marker-free
         return;
     WorkerContext* ctx = t_worker;
-    // The scope is named after the job the counter last counted (JobCounter's m_label) - the
-    // profiler then says WHAT was waited for; a counter that never had a job keeps "Job wait".
+    // Named after the counter's last job (m_label), so the profiler says what was waited for.
     const char* waitName = counter.m_label ? counter.m_label : "Job wait";
     if (ctx && ctx->currentFiber)
     {
-        // Migrates with the fiber across the park (suspendScopes/resumeScopes), so the span is the
-        // true dependency time wherever the fiber resumes.
+        // The scope migrates with the fiber across the park.
         ProfileScope scope(waitName, EProfileCategory::Wait);
         fiberWait(counter, *ctx);
         return;
     }
     if (ctx)
     {
-        // Helping wait: jobs this thread picks up to burn the stall nest inside with their own
-        // markers - honest-but-broad attribution, like every other named wait scope.
         ProfileScope scope(waitName, EProfileCategory::Wait);
         helpWait(counter, *ctx);
         return;
     }
-    // unregistered external thread (no profiler track, so no marker): block on the atomic
-    // (notified on the zero transition)
+    // Unregistered thread (no profiler track): block on the count, notified on the zero transition.
     uint32 count;
     while ((count = counter.m_count.load(oc::memory_order_acquire)) != 0)
         counter.m_count.wait(count, oc::memory_order_acquire);
@@ -790,16 +728,13 @@ void JobSystem::externalHelperWait(bool (*wakeNow)(const void*), const void* use
     m_helperSleeping.store(1, oc::memory_order_relaxed);
     // pairs with the seq_cst fence on the submit side: at least one of us sees the other
     oc::atomic_thread_fence(oc::memory_order_seq_cst);
-    // Every wake condition is re-checked here, AFTER the epoch load: a wakeExternalHelper() that
-    // ran before it bumped an epoch we are now holding, so the wait below would not see it. The
-    // caller's own condition (the pump request) must be part of this recheck for the same reason.
+    // Re-check every wake condition AFTER the epoch load, or a wake that ran before it is lost.
     if (!m_running.load(oc::memory_order_relaxed) || (wakeNow && wakeNow(user)))
     {
         m_helperSleeping.store(0, oc::memory_order_relaxed);
         return;
     }
-    // A ring that LOOKS non-empty after a streak of failed pops is a claimed-but-unpublished
-    // cell (a preempted producer): sleep TIMED instead of returning to spin - see idle().
+    // A ring that looks non-empty after a streak of failed pops is a claimed, unpublished cell: sleep timed (see idle()).
     const bool looksNonEmpty = !m_readyQueues[uint32(EJobPriority::High)].wasEmpty();
     if (looksNonEmpty && t_helperMissStreak < 4)
     {
@@ -870,9 +805,7 @@ bool JobSystem::preemptionPoint()
 
 bool JobSystemState::hasHigherPriorityReady(EJobPriority mine) const
 {
-    // the shared rings only: the deques hold continuations of mixed priority, and a job sitting
-    // in some other worker's deque is that worker's next pop anyway. Plus a RESUMED fiber: only a
-    // worker's scheduler loop runs those (see yieldToResumed).
+    // Shared rings only (deques hold mixed-priority continuations). Plus a resumed fiber: only a worker's scheduler loop runs those.
     if (!m_resumeQueue.wasEmpty())
         return true;
     for (uint32 p = 0; p < uint32(mine); ++p)
@@ -883,9 +816,8 @@ bool JobSystemState::hasHigherPriorityReady(EJobPriority mine) const
 
 bool JobSystemState::runHigherPriorityJobs(EJobPriority mine)
 {
-    // Runs each ready job above `mine` INLINE, nested inside the current job, and returns once the
-    // higher rings are empty. Nesting is bounded by the priority count (a nested Normal job can only
-    // reach a High one), so a fiber needs no depth cap; a non-fiber stack keeps wait()'s cap.
+    // Runs each ready job above `mine` inline, nested in the current job. A fiber needs no depth cap (nesting is bounded by
+    // the priority count); a non-fiber stack keeps wait()'s cap.
     WorkerContext* ctx = t_worker;
     if (!ctx)
         return false;
@@ -909,22 +841,14 @@ bool JobSystemState::runHigherPriorityJobs(EJobPriority mine)
     Job* job = popHigher();
     if (!job)
         return yielded;
-    // The marker: one "Pre-emption" span per point that ran something, nested inside the
-    // interrupted job's own scope, with the jobs it ran as its children - so the profiler shows
-    // WHERE a job was interrupted and by WHAT. It migrates with the fiber like any scope. Opened at
-    // the first job that RUNS: a point that only bounces a ForeignWait job back leaves no record.
     oc::optional<ProfileScope> scope;
     bool ran = yielded;
     do
     {
         if (job->flags & EJobFlag_ForeignWait)
         {
-            // Its wait may be for exactly the job suspended beneath it on this stack (the deadlock
-            // helpWait refuses at depth >= 1); a fiber context that STARTS it parks instead. Back to
-            // its SHARED ring, not this worker's deque: main's help and the window thread only see
-            // the rings, and a High "Begin frame job" parked in the deque of a worker mid-way
-            // through a seconds-long Low job would wait out that job. The next point pops it again
-            // - two ring ops per chunk, and the wake below is a no-op unless someone sleeps.
+            // Its wait may be for the job suspended beneath it on this stack (see helpWait). Requeue on the SHARED ring, never this
+            // worker's deque: main and the window thread only see the rings.
             if (!m_readyQueues[uint32(job->effectivePriority)].push(job))
                 submitReady(job); // transiently full: the general path still never drops it
             else
@@ -949,13 +873,7 @@ bool JobSystemState::runHigherPriorityJobs(EJobPriority mine)
     return ran;
 }
 
-// A RESUMED fiber runs only from a worker's scheduler loop - never at a pre-emption point (a fiber cannot be nested
-// inside another) and never on main's helping wait (no fiber). So with every worker deep in a long Low job, a High
-// job that parked on its own fan-out - typically after a point ran it nested inside a Low job - stayed parked until one
-// of those jobs ENDED, while main waited on it: terrainRenderPush, 23 ms. At a point, the running fiber therefore steps
-// aside instead: it parks itself as Yielded, its worker's scheduler pops the resume queue first, and the yielded fiber
-// waits in m_yieldQueue (after the resumes, before new work - it holds a fiber). Only real resumes trigger a yield, never
-// a yielded fiber, so two Low jobs never ping-pong. The same rules as any park: no ThreadLocalScope, no JobMutex held.
+// A resumed fiber runs only from a worker's scheduler loop, so a pre-emption point yields to it (Scheduling.md, Yielding to a resumed fiber).
 void JobSystemState::yieldToResumed(WorkerContext& ctx)
 {
     Fiber* fiber = ctx.currentFiber;
@@ -968,12 +886,7 @@ void JobSystemState::yieldToResumed(WorkerContext& ctx)
 void JobSystemState::helpWait(JobCounter& counter, WorkerContext& ctx)
 {
     const bool mayExecute = t_helpDepth < MaxHelpDepth;
-    // With a job frame already OPEN on this non-fiber stack (depth >= 1), a ForeignWait job may
-    // wait on exactly that suspended job's counter - executing it here wedges the whole stack
-    // (the suspended job can only finish when the frames above it return, and the frame above
-    // would be waiting on it). Observed live: the window thread ran a UI prepare job, its
-    // parallelFor wait helped into UI::updateJob, whose first act waits on the prepare counter.
-    // Such jobs go back to the queues for a fiber context (which parks instead of nesting).
+    // Inside an open job frame on this non-fiber stack, a ForeignWait job could wait on that suspended frame: refuse it (CONTEXT.md, ForeignWait).
     const bool refuseForeignWait = t_helpDepth >= 1;
     assertNotThreadLocalPinned(); // the jobs run inline below would share this thread's TLS
     uint32 spins = 0;
@@ -1011,11 +924,8 @@ void JobSystemState::helpWait(JobCounter& counter, WorkerContext& ctx)
 void JobSystemState::fiberWait(JobCounter& counter, WorkerContext& ctx)
 {
     assertNotThreadLocalPinned(); // the park may resume this fiber on another thread's TLS
-    // announce the waiter inside the same atomic as the count: the zero transition either sees
-    // the registration in its own fetch_sub (and claims the wait list, where it finds our node
-    // if we managed to push one) or never touches counter memory again. Our registration bit
-    // keeps the full value nonzero - nobody can observe completion and free the counter - until
-    // whoever owns it (the transition for pushed nodes, us when backing out) removes it.
+    // Register in the same atomic as the count: the zero transition either sees the registration or never touches counter memory
+    // again. The registration bit keeps the full value nonzero until its owner removes it (Scheduling.md, JobCounter invariants).
     const uint32 registered = counter.m_count.fetch_add(JobCounter::WaiterInc, oc::memory_order_acq_rel);
     assert(registered < 0xff000000u);
     Fiber* fiber = ctx.currentFiber;
@@ -1038,17 +948,14 @@ void JobSystemState::fiberWait(JobCounter& counter, WorkerContext& ctx)
     }
     if (!pushed)
     {
-        // the count already hit zero, or the transition claimed the list before our push landed
-        // (it saw a taken sentinel). Either way it will never see our node - take the
-        // registration back out ourselves, waking anyone who saw its transient nonzero value.
+        // The count hit zero, or the transition claimed the list first: take our registration back out, waking anyone who saw it.
         fiber->state = Fiber::EState::Running;
         if (counter.m_count.fetch_sub(JobCounter::WaiterInc, oc::memory_order_acq_rel) == JobCounter::WaiterInc)
             counter.m_count.notify_all();
         return;
     }
     ctx.numParked++;
-    // Carry the open scopes with the fiber (closes their on-thread segments). Ordered before the
-    // switch-out, so switchDone's release publish covers the write for whoever resumes us.
+    // Carry the open scopes with the fiber, before the switch-out (switchDone publishes it).
     Globals::profiler.suspendScopes(fiber->profileScopes, fiber->profileBase);
     SwitchToFiber(fiber->returnFiber);
     // resumed - possibly on a different worker thread - after the counter reached zero
@@ -1062,16 +969,11 @@ void JobSystemState::signalCounter(JobCounter& counter)
         return;
     if (old == 1)
     {
-        // reached zero with no registered waiters: the fetch_sub above was our last touch of
-        // counter MEMORY - a poller/blocked waiter observing zero may free it right now.
-        // notify_all is address-only (WakeByAddress keys on the address, never dereferences).
+        // No registered waiters: the fetch_sub above was our last touch of counter memory. notify_all is address-only.
         counter.m_count.notify_all();
         return;
     }
-    // reached zero with registrations outstanding: their bits keep the full value nonzero, so
-    // the counter stays alive at least until our fetch_sub below. Claim the whole wait list with
-    // one exchange; registrants who see the sentinel back their own bit out (strictly after this
-    // exchange, so the head access is covered too).
+    // Registrations outstanding: their bits keep the counter alive until our fetch_sub below. Claim the whole wait list with one exchange.
     FiberWaitNode* waiters = counter.m_waiterHead.exchange(JobCounter::takenSentinel(), oc::memory_order_acq_rel);
     assert(waiters != JobCounter::takenSentinel());
     uint32 numTaken = 0;
@@ -1130,7 +1032,6 @@ void JobSystemState::lockJobMutexSlow(JobMutex& mutex)
             mutex.m_waiters = &node;
             mutex.m_listLock.store(0, oc::memory_order_release);
             ctx->numParked++;
-            // Same scope migration as fiberWait: publication rides switchDone
             Globals::profiler.suspendScopes(fiber->profileScopes, fiber->profileBase);
             SwitchToFiber(fiber->returnFiber);
             // resumed by an unlock (possibly on another worker); barging: retry the lock

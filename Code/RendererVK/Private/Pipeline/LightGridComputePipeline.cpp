@@ -52,7 +52,6 @@ namespace
         float reach;        // conservative radius for the large-light threshold
     };
 
-    // The per-type bounds, as the old one-thread-per-light shader computed them.
     LightBounds computeBounds(const RendererVKLayout::LightInfo& light)
     {
         LightBounds b;
@@ -62,7 +61,7 @@ namespace
         b.sphereRadius = reach;
         if (light.width > 0.0f && light.radius < 0.0f)
         {
-            // Tube light: capsule along the axis, bound as the two end-cap spheres of radius + absRange.
+            // Tube: a capsule, bound as two end-cap spheres.
             b.sphereRadius = 0.0f;
             const float height = glm::length(light.direction);
             const float halfLen = height * 0.5f;
@@ -76,7 +75,7 @@ namespace
         }
         else if (light.width > 0.0f)
         {
-            // Area light: the front-facing influence box, in the same right/up/normal frame as shading.
+            // Area: the front-facing influence box.
             b.sphereRadius = 0.0f;
             const float height = glm::length(light.direction);
             const glm::vec3 up = light.direction / height;
@@ -94,7 +93,7 @@ namespace
         }
         else if (light.width < 0.0f)
         {
-            // Spot light: the cone's spherical sector (apex + base disk + axial cap tip).
+            // Spot: the cone's spherical sector.
             const glm::vec3 axis = glm::normalize(light.direction);
             const glm::vec3 tip = light.pos + axis * light.radius;
             const glm::vec3 c = light.pos + axis * (light.radius * std::cos(light.rotation));
@@ -176,7 +175,6 @@ void LightGridComputePipeline::resizeHostBuffers(const Demand& demand)
     while (m_lightListCapacity < demand.lightListSize)
         m_lightListCapacity *= 2;
     createHostBuffers(); // rewritten every upload(): nothing to preserve
-    // The claim state is consumed (the frame's build is done, nothing adds until the next beginFrame).
     createClaimTables();
 }
 
@@ -199,7 +197,7 @@ void LightGridComputePipeline::buildComputeLayout(ComputePipelineLayout& compute
         .descriptorCount = 1,
         .stageFlags = vk::ShaderStageFlagBits::eCompute
     });
-    for (uint32 binding = 1; binding <= 5; ++binding) // light cull, grid jobs, workgroups, light list, out grid data
+    for (uint32 binding = 1; binding <= 5; ++binding)
     {
         descriptorSetBindings.push_back(vk::DescriptorSetLayoutBinding{
             .binding = binding,
@@ -210,8 +208,7 @@ void LightGridComputePipeline::buildComputeLayout(ComputePipelineLayout& compute
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// 1. The inline, per-light phase (any thread).
+// ---- Inline per-light phase (any thread) ----
 
 void LightGridComputePipeline::beginFrame(uint32 frameIdx, const LightGridParams& params, const glm::vec3& viewPos)
 {
@@ -251,7 +248,6 @@ bool LightGridComputePipeline::isLargeIn(const LightWalk& walk, const glm::ivec3
 {
     if (walk.largeEverywhere)
         return true;
-    // The cells this light's box spans INSIDE this grid, at this grid's resolution.
     const glm::ivec3 gridMinW = gridPos * int(GRID_SIZE);
     const glm::ivec3 minCell = glm::max(walk.boxMinCell - gridMinW, glm::ivec3(0)) / int(cellSize);
     const glm::ivec3 maxCell = glm::min(walk.boxMaxCell - gridMinW, glm::ivec3(int(GRID_SIZE) - 1)) / int(cellSize);
@@ -272,7 +268,7 @@ bool LightGridComputePipeline::touchGrids(const LightWalk& walk, uint32 lightIdx
                 const uint32 slot = m_claim.claim(gridPos, [&] { return lodCellSize(gridPos, m_viewPos, m_params); });
                 if (slot == GridClaim::INVALID_SLOT)
                 {
-                    // Retract the counts this light bumped so far; the caller drops its block and re-walks it.
+                    // Retract this light's counts so far; the caller drops the block.
                     for (const Touch* t = out; t < cursor; ++t)
                         oc::atomic_ref<uint32>((t->item & LARGE_BIT) ? m_largeCounts[t->slot] : m_cellCounts[t->slot]).fetch_sub(1, oc::memory_order_relaxed);
                     return false;
@@ -308,16 +304,14 @@ void LightGridComputePipeline::addLight(uint32 lightIdx, const RendererVKLayout:
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// 2. The merge (a job, after the last addLight).
+// ---- Merge (a job, after the last addLight) ----
 
 LightGridComputePipeline::Demand LightGridComputePipeline::build(oc::span<const RendererVKLayout::LightInfo> lights)
 {
     ProfileScope scope("Light grid build", EProfileCategory::Renderer);
     const uint32 numTouches = m_touches.numTouches();
 
-    // The overflow lights, serially (the same claim path; a capacity miss now drops the light for
-    // this frame - the demand below grows everything for the next one).
+    // Overflow lights, serially. A capacity miss drops the light for this frame; the demand grows the buffers for the next.
     m_extraTouches.clear();
     for (const uint32 lightIdx : m_touches.overflow())
     {
@@ -331,7 +325,7 @@ LightGridComputePipeline::Demand LightGridComputePipeline::build(oc::span<const 
             m_extraTouches.resize(first);
     }
     m_numGrids = m_claim.numSlots();
-    m_touches.growToDemand(); // consumed below before anything adds again
+    m_touches.growToDemand();
 
     // Prefix sums over the slots: per-grid list ranges, data offsets, workgroup counts.
     uint32 listSize = 0;
@@ -358,8 +352,7 @@ LightGridComputePipeline::Demand LightGridComputePipeline::build(oc::span<const 
         numWorkgroups += (numCells * numCells * numCells + GATHER_GROUP - 1) / GATHER_GROUP;
     }
 
-    // The scatter into per-grid [cell candidates..., large lights...] ranges. List order is the
-    // claim order (a thread race); it only matters past the per-cell cap, a deliberate non-goal.
+    // List order is the claim order (a thread race). It only matters past the per-cell cap.
     m_lightList.resize(listSize);
     const auto scatter = [&](const Touch& t)
     {
@@ -398,8 +391,7 @@ LightGridComputePipeline::Demand LightGridComputePipeline::build(oc::span<const 
     return m_demand;
 }
 
-// ---------------------------------------------------------------------------------------------
-// 3. The upload (the build job, or the main thread after a growth).
+// ---- Upload (the build job, or the main thread after a growth) ----
 
 void LightGridComputePipeline::upload(Buffer& tableBuffer, uint32 tableEntries)
 {
@@ -423,8 +415,7 @@ void LightGridComputePipeline::upload(Buffer& tableBuffer, uint32 tableEntries)
         frameData.inLightListBuffer.flushMappedMemory(m_demand.lightListSize * sizeof(uint32));
     }
 
-    // The hash table the readers probe IS the claim table, each slot replaced by its grid's data
-    // offset: one sequential write pass, no hashing, no probing, no read of the mapped memory.
+    // The hash table IS the claim table, each slot replaced by its grid's data offset.
     const oc::span<const uint32> claimTable = m_claim.table();
     assert(tableEntries == (uint32)claimTable.size());
     const size_t tableBytes = 3 * sizeof(uint32) + tableEntries * sizeof(uint32);
@@ -467,8 +458,7 @@ void LightGridComputePipeline::record(CommandBuffer& commandBuffer, uint32 frame
     commandBuffer.cmdUpdateDescriptorSets(m_computePipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, descriptorSet, computeDescriptorSetUpdateInfos);
     vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_computePipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
 
-    // No clear: every header and every cell of every grid is written by the gather, and the table
-    // comes from the CPU. The previous use of this frame slot's buffers was fenced at the loop top.
+    // No clear: the gather writes every header and cell, and the table comes from the CPU.
     vkCommandBuffer.dispatchIndirect(frameData.inIndirectCommandBuffer.getBuffer(), 0);
 
     {

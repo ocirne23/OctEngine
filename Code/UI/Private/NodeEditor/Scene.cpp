@@ -44,8 +44,7 @@ namespace
         return -1;
     }
 
-    // Reroute-transparent traversal for codegen: a Reroute is a pure waypoint (one in, one out), so follow
-    // straight through it to the real source output / real target input.
+    // Follows straight through Reroute nodes for codegen.
     Pin* realSourceOfInput(const oc::vector<oc::unique_ptr<Link>>& links, const Pin* inputPin)
     {
         Pin* src = sourceOfInput(links, inputPin);
@@ -68,9 +67,7 @@ namespace
         return tgt;
     }
 
-    // Like realTargetOfOutput, but also collects every reroute waypoint passed through into `chain` (instead
-    // of skipping straight past them) - used by addReroutesBetweenSelected to decide which waypoints belong
-    // to a copy/paste. Returns the first non-reroute node reached, or nullptr at a dead end or a cyclic chain.
+    // Like realTargetOfOutput, but records each reroute passed in `chain`. Returns nullptr at a dead end or a cycle.
     Node* traceForwardThroughReroutes(const oc::vector<oc::unique_ptr<Link>>& links, Pin* outputPin, oc::vector<Node*>& chain)
     {
         Pin* current = outputPin;
@@ -91,13 +88,7 @@ namespace
         }
     }
 
-    // Extends `selected`/`nodes` with every reroute waypoint sitting on a link chain between two nodes that
-    // are already both selected, so copying "node A to node B" preserves the routing shape instead of
-    // silently dropping the connection: a reroute's two links each have exactly one endpoint on it, so
-    // neither passes the "both ends selected" filter collectSelection applies afterward unless the reroute
-    // is folded into the selection too. A single pass over each originally-selected node's outputs is enough
-    // - the destination side of a qualifying chain is always one of those same originally-selected nodes,
-    // never a reroute newly added by this function.
+    // Adds the reroute waypoints on links between two selected nodes, so a copied connection keeps its routing.
     void addReroutesBetweenSelected(oc::set<Node*>& selected, oc::vector<Node*>& nodes, const oc::vector<oc::unique_ptr<Link>>& links)
     {
         const oc::vector<Node*> originalSelection(nodes.begin(), nodes.end());
@@ -114,9 +105,7 @@ namespace
             }
     }
 
-    // The Function Output that belongs to a given Function Input: the first one reachable by walking exec
-    // links forward from the Input (through branches/loops). Function Output carries no name of its own, so
-    // this reachability is what pairs it to its Input.
+    // The Function Output reached by exec links from inputNode. This is how an Input pairs with its Output.
     Node* reachableFunctionOutput(const oc::vector<oc::unique_ptr<Link>>& links, Node* inputNode)
     {
         oc::set<Node*> visited;
@@ -140,21 +129,13 @@ namespace
     // ---- add-node popup search ----
     char lowerChar(char c) { return (c >= 'A' && c <= 'Z') ? char(c + 32) : c; }
 
-    // Focuses the add-node search box AND makes sure SDL is actually ready to feed it text on the very next
-    // keystroke. ImGui only calls SDL_StartTextInput() once its own backend notices a text field is active,
-    // which (per this app's per-frame order - Input::update()'s SDL_PollEvent runs before UI::update()'s
-    // ImGui_ImplSDL3_NewFrame(), the thing that actually calls it) normally lags a full frame behind the
-    // widget gaining focus, silently swallowing whatever's typed during that frame. Calling it here too, the
-    // instant the box is about to become active, closes that gap immediately instead of one frame late.
-    // SDL_GetKeyboardFocus() sidesteps needing this deeply-nested UI code to carry an SDL_Window* around -
-    // there's only ever the one app window anyway.
+    // Focuses the add-node search box and starts SDL text input now. ImGui's own call lags a frame behind.
     void focusSearchBox()
     {
         ImGui::SetKeyboardFocusHere();
         SDL_StartTextInput(SDL_GetKeyboardFocus());
     }
 
-    // Case-insensitive substring test, used to filter the add-node popup's palette/import-function list.
     bool containsCI(oc::string_view haystack, oc::string_view needle)
     {
         if (needle.empty()) return true;
@@ -169,12 +150,7 @@ namespace
         return false;
     }
 
-    // Best-effort ImGuiKey -> ASCII char for a letter/digit key, used to reconstruct the keystroke that
-    // switches focus into the add-node search box the same frame it's pressed (see the AddNodePopup body):
-    // SDL only generates text-input events while some text field already has focus, so the very keystroke
-    // that hands focus to the search box never arrives through that path - this rebuilds it directly instead
-    // of losing it. Only handles plain letters/digits (matching the "start typing" detection below); shifted
-    // digit-row symbols ('!', '@', ...) aren't reconstructed since their layout varies.
+    // Letter or digit key to ASCII. Rebuilds the keystroke that opens the search box, which SDL sends no text for.
     char charForTypingKey(ImGuiKey key, bool shift)
     {
         if (key >= ImGuiKey_A && key <= ImGuiKey_Z)
@@ -184,7 +160,6 @@ namespace
         return 0;
     }
 
-    // Splits a clipping's text blob into lines, used by both Ctrl+V and node-context-menu Duplicate.
     oc::vector<oc::string> splitLines(const oc::string& text)
     {
         oc::vector<oc::string> lines;
@@ -200,8 +175,7 @@ namespace
     }
 
     // ---- function codegen naming ----
-    // A generated C++ function is named <fileStem>_<funcName>, sanitized to a valid identifier. The stem
-    // disambiguates same-named functions from different files; codegen dedups by this full name.
+    // Named <fileStem>_<funcName>. The stem keeps same-named functions from different files apart.
     oc::string sanitizeIdent(const oc::string& in)
     {
         oc::string out;
@@ -229,12 +203,7 @@ namespace
         return sanitizeIdent(pathStem(scriptPath) + "_" + funcName);
     }
 
-    // Splits an output pin's value template into an optional hoisted declaration and its reference/inline
-    // expression, returning true when a declaration is present. Two forms produce a hoist:
-    //   - the pin's own expr carries a HOIST marker: <decl> \x03 <ref>  (e.g. a Var node)
-    //   - the pin has a plain expr AND the node's emit carries a HOIST marker: the node emit supplies a
-    //     single declaration shared by all the node's outputs, and the pin expr is the reference into it
-    //     (e.g. SplitVec3 declares `glm::vec3 v@` once, then x/y/z read `v@.x` / `v@.y` / `v@.z`).
+    // Splits a hoisted output into its declaration and its reference. Returns false when there is no hoist.
     bool hoistParts(const Pin* outPin, oc::string& decl, oc::string& ref)
     {
         decl.clear(); ref.clear();
@@ -260,14 +229,12 @@ namespace
         return false;
     }
 
-    // Can these two pins be linked? Exec only joins exec; the output's read/write capability must cover what
-    // the input requires; an unresolved wildcard accepts any value type, otherwise the concrete types match.
+    // Exec links only to exec. Mutability must cover what the input needs; a wildcard accepts any type.
     bool pinsCompatible(const Pin* input, const Pin* output)
     {
         if (input->dataType == EDataType::Exec || output->dataType == EDataType::Exec)
             return input->dataType == EDataType::Exec && output->dataType == EDataType::Exec && output->numConnections == 0;
 
-        // Mutability: e.g. a Writable input (writes to its source) can't take a read-only rvalue output.
         if ((mutableBits(input->mutability) & ~mutableBits(output->mutability)) != 0)
             return false;
 
@@ -279,35 +246,27 @@ namespace
     }
 
     // ---- code generation ----
-    //
-    // Exec traversal and data resolution keep SEPARATE recursion stacks: a node that sits in the exec
-    // flow can still feed its data output into a downstream node (e.g. Conditional), which is not a cycle.
-    //
-    // Hoisting is explicit only: a data output whose expr carries a HOIST marker (e.g. a Var node) is
-    // declared once at function scope and referenced by name; every other data output is expanded inline.
+    // Exec and data recursion use separate stacks: a data feed into a downstream node is not a cycle.
 
     using HoistMap = oc::map<const Pin*, oc::string>; // HOIST output pin -> variable name it resolves to
 
     struct Codegen
     {
         const oc::vector<oc::unique_ptr<Link>>& links;
-        oc::string         globalDecls;    // HOIST variable declarations, emitted once at the top of the function
-        oc::set<oc::string> globalDeclared; // declaration texts already added to globalDecls (dedups shared decls)
+        oc::string         globalDecls;
+        oc::set<oc::string> globalDeclared;
     };
 
     oc::string emitDataExpr(Codegen& cg, const Pin* inputPin, oc::set<const Node*>& dataStack, const HoistMap& hoist);
-    // enteredPin = the exec INPUT pin the flow arrived through; only Trigger Audio (whose entry pins select
-    // the sound to play) cares, every other node emits the same statement regardless of entry.
+    // enteredPin: the exec input the flow arrived through. Only Trigger Audio uses it.
     oc::string emitExecChain(Codegen& cg, Node* node, oc::set<const Node*>& execStack, const Pin* enteredPin = nullptr);
     oc::string expandOutput(Codegen& cg, const Pin* outPin, oc::set<const Node*>& dataStack, const HoistMap& hoist);
 
-    // @ -> unique node idx
 	void appendNodeIdx(Codegen& cg, oc::string& out, Node* node)
 	{
         out += oc::to_string(node->getNodeIdx());
     }
 
-    // ENUM_TOKEN -> the node's selected dropdown-property code token.
     void appendEnumToken(Codegen& cg, oc::string& out, Node* node)
     {
         const NodeDef* def = findNodeDef(node->getTypeId());
@@ -322,7 +281,6 @@ namespace
         return (idx >= 0 && idx < (int)inputs.size()) ? emitDataExpr(cg, inputs[idx].get(), dataStack, hoist) : "0";
     }
 
-    // Value-expression template ($k = data input k, ENUM_TOKEN = enum token). Data resolution threads dataStack.
     oc::string substituteData(Codegen& cg, const oc::string& tmpl, Node* node, oc::set<const Node*>& dataStack, const HoistMap& hoist)
     {
         oc::string out;
@@ -343,7 +301,6 @@ namespace
         return out;
     }
 
-    // Statement template ($k = data input k via a fresh data recursion, #k = exec continuation k, ENUM_TOKEN = enum).
     oc::string substituteExec(Codegen& cg, const oc::string& tmpl, Node* node, oc::set<const Node*>& execStack, const HoistMap& hoist)
     {
         oc::string out;
@@ -356,7 +313,7 @@ namespace
                 while (j < tmpl.size() && tmpl[j] >= '0' && tmpl[j] <= '9') { idx = idx * 10 + (tmpl[j] - '0'); ++j; }
                 if (c == '$')
                 {
-                    oc::set<const Node*> dataStack; // data resolution is independent of the exec path
+                    oc::set<const Node*> dataStack;
                     out += inputExpr(cg, node, idx, dataStack, hoist);
                 }
                 else
@@ -369,7 +326,6 @@ namespace
             }
             else if (c == '@') { appendNodeIdx(cg, out, node); ++i; }
 			else if (c == ENUM_TOKEN) { appendEnumToken(cg, out, node); ++i; }
-            // ?k{block}: emit the block (with $-substitution) only if input pin k is connected.
             else if (c == '?' && i + 1 < tmpl.size() && tmpl[i + 1] >= '0' && tmpl[i + 1] <= '9')
             {
                 int idx = 0; size_t j = i + 1;
@@ -396,21 +352,16 @@ namespace
         return out;
     }
 
-    // Picks the value template for an output pin and substitutes it (per-output expr, else the node emit).
     oc::string expandOutput(Codegen& cg, const Pin* outPin, oc::set<const Node*>& dataStack, const HoistMap& hoist)
     {
         Node* node = outPin->node;
-        // A Script Data member is a field of the persistent struct: read/written directly through `data`.
         if (isScriptDataType(node->getTypeId()))
             return "data->" + outPin->name;
-        // A Function Input parameter resolves to the generated function's C++ parameter, named by position
-        // (param<k>) - the pin's editable label is display-only and never reaches the code.
         if (isFunctionInputType(node->getTypeId()))
         {
-            const int o = indexOfPin(node->getOutputPins(), outPin); // pin 0 is exec-out; params start at 1
+            const int o = indexOfPin(node->getOutputPins(), outPin);
             return "param" + oc::to_string(o - 1);
         }
-        // A Function Call return resolves to the local the call wrote it into (declared at the call site).
         if (isFunctionCallType(node->getTypeId()))
         {
             const int o = indexOfPin(node->getOutputPins(), outPin);
@@ -427,10 +378,10 @@ namespace
         {
             const oc::string& e = def->outputs[outIdx].expr;
             const auto hp = e.find(HOIST);
-            tmpl = (hp == oc::string::npos) ? e : e.substr(hp + 1); // inline-expand only the reference part
+            tmpl = (hp == oc::string::npos) ? e : e.substr(hp + 1);
         }
         else
-            tmpl = def->emit; // pure data node: emit is the value expression
+            tmpl = def->emit;
         if (tmpl.empty())
             return "0";
 
@@ -440,8 +391,7 @@ namespace
         return result;
     }
 
-    // Wraps a String pin's raw default text (the user edits it without quotes) into a C++ string literal,
-    // escaping backslashes and quotes so arbitrary text stays valid source.
+    // Wraps raw String text in a C++ string literal, escaping backslashes and quotes.
     oc::string quoteStringLiteral(const oc::string& raw)
     {
         oc::string out = "\"";
@@ -459,10 +409,7 @@ namespace
         Pin* src = realSourceOfInput(cg.links, inputPin);
         if (!src)
         {
-            // "default" resolves to this pin's concrete type's engine default literal at codegen time (see
-            // isDefaultToken); otherwise the typed literal is used as-is.
             const oc::string& lit = isDefaultToken(inputPin->defaultValue) ? defaultValueForType(inputPin->dataType) : inputPin->defaultValue;
-            // A String pin's default is stored as raw text (no quotes in the editor); make it a literal here.
             if (inputPin->dataType == EDataType::String)
                 return quoteStringLiteral(lit);
             return lit.empty() ? oc::string("0") : lit;
@@ -472,8 +419,7 @@ namespace
         return expandOutput(cg, src, dataStack, hoist);
     }
 
-    // Collects every data output pin reachable (through data nodes) from inputPin, so the HOIST variables a
-    // statement reads can be discovered and declared at function scope.
+    // Collects the data outputs an input reads, so their HOIST variables get declared.
     void collectDataOutputs(Codegen& cg, const Pin* inputPin, oc::set<const Pin*>& out, oc::set<const Node*>& path)
     {
         Pin* src = realSourceOfInput(cg.links, inputPin);
@@ -509,9 +455,7 @@ namespace
         }
     }
 
-    // A Function Call statement: declare a local per return value, call the generated C++ function passing the
-    // arg expressions plus those locals by reference, then continue the exec flow. Downstream reads of the
-    // call's data outputs resolve to these same locals (see expandOutput).
+    // Declares a local per return value, calls the generated function, then continues the exec flow.
     oc::string emitFunctionCallStmt(Codegen& cg, Node* node, oc::set<const Node*>& execStack, const HoistMap& hoist)
     {
         const auto& inputs = node->getInputPins();
@@ -520,16 +464,16 @@ namespace
         const oc::string idx = oc::to_string(node->getNodeIdx());
 
         oc::string out;
-        for (size_t o = 1; o < outputs.size(); ++o) // outputs[0] is the exec-out pin
+        for (size_t o = 1; o < outputs.size(); ++o)
             out += oc::string(memberCppType(outputs[o]->dataType)) + " fret" + idx + "_" + oc::to_string(o - 1) + ";\n";
 
         out += cpp + "(ctx, self";
-        for (size_t k = 1; k < inputs.size(); ++k) // inputs[0] is the exec-in pin; the rest are arguments
+        for (size_t k = 1; k < inputs.size(); ++k)
         {
             oc::set<const Node*> dataStack;
             out += ", " + emitDataExpr(cg, inputs[k].get(), dataStack, hoist);
         }
-        for (size_t o = 1; o < outputs.size(); ++o) // return values passed as out-params (by reference)
+        for (size_t o = 1; o < outputs.size(); ++o)
             out += ", fret" + idx + "_" + oc::to_string(o - 1);
         out += ");\n";
 
@@ -539,9 +483,7 @@ namespace
         return out;
     }
 
-    // A Trigger Audio statement: plays the alias whose exec entry pin the flow arrived through. The override
-    // mask is settled at CODEGEN time from which override inputs are connected - unconnected ones pass their
-    // (ignored) defaults, so the sound keeps its authored settings for those.
+    // Plays the alias the flow entered through. The override mask comes from which overrides are connected.
     oc::string emitTriggerAudioStmt(Codegen& cg, Node* node, oc::set<const Node*>& execStack, const HoistMap& hoist, const Pin* enteredPin)
     {
         const auto& inputs = node->getInputPins();
@@ -559,7 +501,7 @@ namespace
         const Pin* pitchPin = findInput("Pitch");
 
         oc::string alias = enteredPin ? enteredPin->name : oc::string();
-        if (alias.empty()) // entry-less reach (shouldn't happen): fall back to the first alias pin
+        if (alias.empty()) // fallback: first alias pin
             for (const auto& pin : inputs)
                 if (pin->dataType == EDataType::Exec && !pin->name.empty()) { alias = pin->name; break; }
 
@@ -574,8 +516,6 @@ namespace
         {
             return (pin && !isDefaultToken(pin->defaultValue)) ? emitDataExpr(cg, pin, dataStack, hoist) : oc::string(fallback);
         };
-        // Component comes from Get Audio Component (a Pointer pin; nullptr default when unconnected). Entity is
-        // still passed so a spatial sound can follow it.
         const oc::string componentExpr = componentPin ? emitDataExpr(cg, componentPin, dataStack, hoist) : oc::string("nullptr");
         oc::string out = "ctx->audioTrigger(" + componentExpr + ", " + expr(entityPin, "self") + ", " + quoteStringLiteral(alias) + ", " +
             oc::to_string(overrideMask) + ", " + expr(positionPin, "glm::vec3(0,0,0)") + ", " +
@@ -591,14 +531,12 @@ namespace
         return out;
     }
 
-    // A Function Output statement: assign each connected return input to the generated function's out-param,
-    // named by position (ret<k>) - the pin's editable label is display-only. It has no exec continuation
-    // (it's the end of the function body).
+    // Assigns each connected return to the generated out-param ret<k>. Ends the function body.
     oc::string emitFunctionOutputStmt(Codegen& cg, Node* node, const HoistMap& hoist)
     {
         const auto& inputs = node->getInputPins();
         oc::string out;
-        for (size_t j = 1; j < inputs.size(); ++j) // inputs[0] is the exec-in pin; returns start at 1
+        for (size_t j = 1; j < inputs.size(); ++j)
         {
             oc::set<const Node*> dataStack;
             out += "ret" + oc::to_string(j - 1) + " = " + emitDataExpr(cg, inputs[j].get(), dataStack, hoist) + ";\n";
@@ -614,8 +552,7 @@ namespace
 
         execStack.insert(node);
 
-        // Map each HOIST-marked data output this statement reads to its variable name, so uses resolve to it
-        // and its declaration is emitted once at function scope (declareHoist). Everything else inlines.
+        // Maps each HOIST output this statement reads to its variable name. Everything else inlines.
         oc::set<const Pin*> reachable;
         {
             oc::set<const Node*> path;
@@ -630,7 +567,7 @@ namespace
             if (hoistParts(pin, decl, ref))
             {
                 oc::set<const Node*> ds;
-                hoist[pin] = substituteData(cg, ref, pin->node, ds, hoist); // reference, e.g. "f3" or "v3.x"
+                hoist[pin] = substituteData(cg, ref, pin->node, ds, hoist);
             }
         }
         {
@@ -648,9 +585,7 @@ namespace
         return out;
     }
 
-    // Convert the indent-control markers emitted by block nodes into real leading whitespace: \x01 raises
-    // the indent level for subsequent lines, \x02 lowers it (the markers themselves are stripped). Each line
-    // is prefixed with one pad per active level, so nested Branch/ForLoop bodies step in correctly.
+    // Turns the INDENT_UP / INDENT_DOWN markers into leading pad, one per active level.
     oc::string applyIndent(const oc::string& body, const char* pad)
     {
         oc::string out;
@@ -679,7 +614,7 @@ namespace
             out += c;
             if (c == '\n') out += pad;
         }
-        while (!out.empty() && out.back() == ' ') out.pop_back(); // drop the trailing pad before the closing brace
+        while (!out.empty() && out.back() == ' ') out.pop_back();
         return out;
     }
 }
@@ -692,17 +627,7 @@ void Scene::initialize()
 {
     ed::Config config;
     config.SettingsFile = nullptr;
-    // NavigateButtonIndex stays the default (right-click), which also drives the context menu - a real drag
-    // still pans, a near-stationary click still opens the popup (see the ContextMenuAction threshold fix and
-    // NavigateAction's added middle-mouse-button support in imgui_node_editor.cpp).
-    //
-    // EnableSmoothZoom: with it off (the library default), NavigateAction::GetNextZoom truncates the wheel
-    // delta to an int before applying it - any accumulated scroll below a full 1.0 step is silently dropped,
-    // every frame, forever. A physical mouse locally almost always clears 1.0 per notch within one frame, so
-    // this goes unnoticed; over Remote Desktop the same notch's sub-events arrive spread across several
-    // frames, so each frame's delta is usually a fraction below 1.0 and gets truncated to zero - scrolling
-    // only "works" once it's fast enough that one frame's accumulated delta happens to clear 1.0. Smooth zoom
-    // scales continuously (powf(power, steps)) instead of truncating, so it has no such threshold to miss.
+    // Without smooth zoom the library truncates wheel deltas below 1.0 per frame to zero (seen over Remote Desktop).
     config.EnableSmoothZoom = true;
     m_nodeEditorContext = ed::CreateEditor(&config);
     ed::SetCurrentEditor(m_nodeEditorContext);
@@ -786,7 +711,6 @@ void Scene::resolveNodeTypes(Node* node)
 
     for (int group : groups)
     {
-        // The group's concrete type is whatever a connected pin in it links to.
         EDataType resolved = EDataType::Wildcard;
         for (const auto& pin : node->getInputPins())
             if (pin->typeGroup == group)
@@ -807,8 +731,6 @@ void Scene::resolveNodeTypes(Node* node)
             pin.shape = resolved == EDataType::Exec ? EPinShape_Flow
                       : pin.mutability != EMutableType::Readable ? EPinShape_Square // keep writable pins square
                       : EPinShape_Circle;
-            // "default" is valid for any type, so a pin left on that sentinel keeps it across the type
-            // change instead of being reformatted to the new type's concrete default literal.
             if (pin.type == EPinType_Input && pin.numConnections == 0 && !isDefaultToken(pin.defaultValue))
                 pin.defaultValue = defaultValueForType(resolved);
         };
@@ -822,8 +744,7 @@ void Scene::removeNode(ed::NodeId nodeId)
     Node* node = nodeId.AsPointer<Node>();
     if (!node) return;
 
-    // Deleting a reroute waypoint should keep the connection: capture its immediate source output and target
-    // input so they can be re-linked once the reroute's own links are gone.
+    // Deleting a reroute keeps its connection: its source and target are re-linked below.
     Node* rejoinFromNode = nullptr; int rejoinFromIdx = -1;
     Node* rejoinToNode = nullptr;   int rejoinToIdx = -1;
     if (node->isReroute() && !node->getInputPins().empty() && !node->getOutputPins().empty())
@@ -835,9 +756,7 @@ void Scene::removeNode(ed::NodeId nodeId)
     }
     else if (!node->isReroute())
     {
-        // A reroute chain feeding (or fed by) this node is meaningless once the node is gone - delete the
-        // whole waypoint line, not just the segment adjacent to the node. Repeat until no chain remains
-        // (deleteRerouteChain removes links, so re-scan after each).
+        // Removes reroute chains touching this node. deleteRerouteChain removes links, so re-scan after each.
         for (;;)
         {
             Link* chainLink = nullptr;
@@ -854,7 +773,6 @@ void Scene::removeNode(ed::NodeId nodeId)
         }
     }
 
-    // Drop any links touching this node's pins, tracking the neighbours so their wildcard types re-resolve.
     oc::set<Node*> affected;
     oc::erase_if(m_links, [&](const oc::unique_ptr<Link>& link)
     {
@@ -867,7 +785,6 @@ void Scene::removeNode(ed::NodeId nodeId)
 
     oc::erase_if(m_nodes, [&](const oc::unique_ptr<Node>& n) { return n.get() == node; });
 
-    // Re-link across the removed reroute (its endpoints survive as they belong to other nodes).
     if (rejoinFromNode && rejoinToNode)
         connectNodes(rejoinFromNode, rejoinFromIdx, rejoinToNode, rejoinToIdx);
 
@@ -875,12 +792,11 @@ void Scene::removeNode(ed::NodeId nodeId)
         resolveNodeTypes(neighbour);
 }
 
-// Splits a link with a reroute waypoint at `canvasPos`: the link becomes source -> reroute -> target, so the
-// connection is preserved but the line now routes through a draggable dot.
+// Splits a link with a reroute waypoint at canvasPos (source -> reroute -> target).
 void Scene::insertReroute(Link* link, ImVec2 canvasPos)
 {
-    Pin* out = link->getOutputId().AsPointer<Pin>(); // the source (output) pin
-    Pin* in  = link->getInputId().AsPointer<Pin>();  // the destination (input) pin
+    Pin* out = link->getOutputId().AsPointer<Pin>();
+    Pin* in  = link->getInputId().AsPointer<Pin>();
     if (!out || !in)
         return;
 
@@ -888,7 +804,6 @@ void Scene::insertReroute(Link* link, ImVec2 canvasPos)
     const int outIdx = indexOfPin(out->node->getOutputPins(), out);
     const int inIdx  = indexOfPin(in->node->getInputPins(), in);
 
-    // Remove the original link.
     out->numConnections--;
     in->numConnections--;
     oc::erase_if(m_links, [&](const oc::unique_ptr<Link>& l) { return l.get() == link; });
@@ -900,9 +815,7 @@ void Scene::insertReroute(Link* link, ImVec2 canvasPos)
     connectNodes(&reroute, 0, in->node, inIdx);
 }
 
-// Removes an entire routed connection given one of its links: gathers every reroute waypoint in the chain
-// (walking reroute-to-reroute through their single in/out links) and erases all of them plus every link that
-// touches them, leaving the real source and target disconnected.
+// Removes a whole routed connection given one of its links: every reroute in the chain, and their links.
 void Scene::deleteRerouteChain(Link* link)
 {
     oc::set<Node*> reroutes;
@@ -926,8 +839,6 @@ void Scene::deleteRerouteChain(Link* link)
     if (reroutes.empty())
         return;
 
-    // Drop every link touching a reroute in the chain (plus the triggering link), noting non-reroute
-    // endpoints so their wildcard types can re-resolve once disconnected.
     oc::set<Node*> affected;
     oc::erase_if(m_links, [&](const oc::unique_ptr<Link>& l)
     {
@@ -969,9 +880,7 @@ void Scene::removeMemberPin(Node* node, int index)
         resolveNodeTypes(n);
 }
 
-// Replays one member edit on every Script Data node so they all carry the same member set (which becomes the
-// single generated struct). Add/Remove keep counts equal across nodes; Rename/Retype touch the same row on
-// each. Remove and Retype can invalidate links, which are pruned per node.
+// Replays a member edit on every Script Data node, so they all keep the same member set.
 void Scene::applyMemberEdit(const MemberEdit& edit)
 {
     oc::vector<Node*> nodes;
@@ -983,7 +892,6 @@ void Scene::applyMemberEdit(const MemberEdit& edit)
     {
         case EMemberOp::Add:
         {
-            // All nodes are in sync, so their counts match - derive one shared name from the first.
             const size_t count = nodes.empty() ? 0 : nodes[0]->getOutputPins().size();
             const oc::string name = "member" + oc::to_string(count);
             for (Node* n : nodes)
@@ -1024,12 +932,11 @@ void Scene::syncNewMemberNode(Node& newNode)
         {
             for (const auto& pin : n->getOutputPins())
                 newNode.addMember(pin->dataType, pin->name);
-            return; // every dynamic node holds the same set, so the first is enough
+            return;
         }
 }
 
-// Replays one entry edit on every On Event node so they all carry the same named-entry set. Mirrors
-// applyMemberEdit; entries have no type to retype, only Add/Remove/Rename.
+// Replays an entry edit on every On Event node, so they all keep the same entry set.
 void Scene::applyEventEdit(const MemberEdit& edit)
 {
     oc::vector<Node*> nodes;
@@ -1069,13 +976,11 @@ void Scene::syncNewEventNode(Node& newNode)
         {
             for (const auto& pin : n->getOutputPins())
                 newNode.addEventEntry(pin->name);
-            return; // every On Event node holds the same set, so the first is enough
+            return;
         }
 }
 
-// The UI feeds this every frame with the sound aliases of the entity that owns the open script (null while
-// no owning entity is selected, so a standalone-edited script keeps the pins its file declared). Known
-// aliases are reconciled onto every Trigger Audio node immediately; the sync is idempotent and cheap.
+// Called every frame with the owning entity's aliases. null (no entity selected) leaves the pins as loaded.
 void Scene::setAudioAliases(const oc::vector<oc::string>* aliases)
 {
     m_audioAliasesKnown = aliases != nullptr;
@@ -1088,8 +993,7 @@ void Scene::setAudioAliases(const oc::vector<oc::string>* aliases)
             syncTriggerAudioPins(*node);
 }
 
-// Reconciles one Trigger Audio node's exec entry pins with m_audioAliases: stale aliases are dropped (with
-// their links), missing ones appended. Pins whose alias still exists keep their links untouched.
+// Drops stale alias pins (with their links) and appends missing ones.
 void Scene::syncTriggerAudioPins(Node& node)
 {
     const auto& inputs = node.getInputPins();
@@ -1111,15 +1015,11 @@ void Scene::syncTriggerAudioPins(Node& node)
     }
 }
 
-// Dragging a link onto empty canvas opens the add-node popup with m_pendingLinkPin set to its dangling end;
-// once the user picks a node type, this wires that end to the new node's first pin (of the opposite kind)
-// that accepts it, in pin order. Leaves the link unconnected if none does - the node is still created either
-// way, but pruneOrphanedReroute cleans up a reroute chain left with nothing downstream (see there). A no-op
-// if the popup was opened normally (right-click), which clears m_pendingLinkPin beforehand.
+// Wires a link dropped on empty canvas to the new node's first compatible pin, if any.
 void Scene::autoConnectPending(Node& node)
 {
     Pin* danglingPin = m_pendingLinkPin;
-    m_pendingLinkPin = nullptr; // consumed by this popup selection either way
+    m_pendingLinkPin = nullptr;
     if (!danglingPin)
         return;
 
@@ -1148,18 +1048,10 @@ void Scene::autoConnectPending(Node& node)
             }
     }
 
-    // The new node has no pin compatible with the dropped end, so it stays unconnected - prune it if it's a
-    // dead reroute stub (see pruneOrphanedReroute); a no-op otherwise (e.g. a plain unconnected input pin
-    // freshly dragged out, never routed through anything).
     pruneOrphanedReroute(danglingPin);
 }
 
-// Deletes an orphaned reroute chain starting at `pin` - an output pin left with no downstream connection
-// (numConnections == 0) after redirectIfRewiring picked up an existing link's input end and dropped the
-// segment immediately below it, or after autoConnectPending failed to find anywhere to reconnect it. Walks
-// upstream through each further reroute that becomes orphaned in turn (removeNode strips a reroute's own
-// remaining link when it's deleted), stopping at the first non-reroute node or one still feeding something
-// else. A no-op if `pin` isn't a dead reroute output to begin with.
+// Deletes a reroute chain left with no downstream link, walking upstream through each reroute orphaned in turn.
 void Scene::pruneOrphanedReroute(Pin* pin)
 {
     while (pin && pin->node->isReroute() && pin->numConnections == 0)
@@ -1194,9 +1086,7 @@ void Scene::removeInputPin(Node* node, int index)
         resolveNodeTypes(n);
 }
 
-// Applies one param/return edit to a single Function Input/Output node (not synced across nodes - each
-// function is independent). Function Input edits its OUTPUT pins (parameters); Function Output edits its
-// INPUT pins (return values). pin 0 is the fixed exec pin, so edited indices are always >= 1.
+// Applies one param/return edit to a single Function node. Pin 0 is the exec pin, so edited indices are >= 1.
 void Scene::applyFunctionEdit(Node* node, const MemberEdit& edit)
 {
     const bool inputSide = node->isFunctionOutput();
@@ -1206,7 +1096,7 @@ void Scene::applyFunctionEdit(Node* node, const MemberEdit& edit)
     {
         case EMemberOp::Add:
         {
-            const int count = (int)pins.size() - 1; // minus the exec pin
+            const int count = (int)pins.size() - 1;
             const oc::string name = (inputSide ? "ret" : "arg") + oc::to_string(count < 0 ? 0 : count);
             if (inputSide) node->addReturn(edit.type, name);
             else           node->addParam(edit.type, name);
@@ -1250,9 +1140,8 @@ void Scene::applyFunctionEdit(Node* node, const MemberEdit& edit)
     }
 }
 
-// Loads `path` into a throwaway headless Scene and reads the (Function Input, Function Output) pair named
-// `funcName`: params come from the Input node's output pins (after the exec pin), returns from the Output
-// node's input pins. Returns false if the file has no such function.
+// Reads the (Function Input, Function Output) pair named funcName from a file, via a throwaway Scene.
+// Returns false if the file has no such function.
 bool Scene::readFunctionSignature(const oc::string& path, const oc::string& funcName,
                                   PinSig& params, PinSig& returns) const
 {
@@ -1270,7 +1159,6 @@ bool Scene::readFunctionSignature(const oc::string& path, const oc::string& func
     for (size_t i = 1; i < outs.size(); ++i)
         params.push_back({ outs[i]->dataType, outs[i]->name });
 
-    // The paired Function Output is the one reachable by exec flow from the Input (it carries no name).
     if (Node* outputNode = reachableFunctionOutput(tmp.m_links, inputNode))
     {
         const auto& ins = outputNode->getInputPins();
@@ -1280,8 +1168,7 @@ bool Scene::readFunctionSignature(const oc::string& path, const oc::string& func
     return true;
 }
 
-// Scans Assets/Scripts for every function defined in any .scr (except the file being edited) so the add-node
-// popup can offer them for import. A function is any Function Input node's name.
+// Lists the functions defined in Scripts/*.scr, except the file being edited.
 oc::vector<Scene::FunctionRef> Scene::scanImportableFunctions() const
 {
     oc::vector<FunctionRef> refs;
@@ -1296,7 +1183,7 @@ oc::vector<Scene::FunctionRef> Scene::scanImportableFunctions() const
             continue;
         const oc::string rel = "Scripts/" + entry.name;
         if (rel == m_scriptPath)
-            continue; // don't import yourself
+            continue;
 
         Scene tmp;
         if (!tmp.loadFromFile(rel))
@@ -1309,8 +1196,7 @@ oc::vector<Scene::FunctionRef> Scene::scanImportableFunctions() const
     return refs;
 }
 
-// Creates a Function Call node mirroring `ref`'s signature (exec in/out + one input per param, one output per
-// return). The node remembers (scriptPath, funcName) so codegen can emit the call and re-read the signature.
+// Creates a Function Call node mirroring `ref`'s signature. The node remembers (script, function) for codegen.
 Node& Scene::importFunction(const FunctionRef& ref, ImVec2 pos)
 {
     PinSig params, returns;
@@ -1362,13 +1248,10 @@ bool Scene::isFunctionScript() const
     return false;
 }
 
-// Emits a static C++ function for every function this script defines (its Function Input/Output pairs) and
-// for every function reachable through Function Call nodes, transitively across files. Forward declarations
-// are emitted first so ordering and recursion don't matter. A function's body is the exec chain from its
-// Function Input node; its Function Output assigns the return out-params.
+// Emits a static C++ function for every function this script defines and every one reached through Function Call
+// nodes, across files. Forward declarations come first, so ordering and recursion do not matter.
 void Scene::emitFunctions(oc::string& code)
 {
-    // Owning graph for a referenced path: this Scene for the current file, else a lazily-loaded headless copy.
     oc::map<oc::string, oc::unique_ptr<Scene>> loaded;
     auto sceneForPath = [&](const oc::string& path) -> Scene*
     {
@@ -1414,16 +1297,14 @@ void Scene::emitFunctions(oc::string& code)
             if (outputNode)
                 for (size_t i = 1; i < outputNode->getInputPins().size(); ++i)
                     d.returns.push_back({ outputNode->getInputPins()[i]->dataType, outputNode->getInputPins()[i]->name });
-            for (const auto& n : s->m_nodes) // nested calls this function makes
+            for (const auto& n : s->m_nodes)
                 if (n->isFunctionCall())
                     worklist.push_back({ n->getFunctionScriptPath(), n->getFunctionName() });
         }
         byCpp[cpp] = oc::move(d);
     }
 
-    // Parameters/returns are named by position (param<k> / ret<k>), matching how the body reads them
-    // (expandOutput / emitFunctionOutputStmt) and how a call passes them (positionally). The pins' editable
-    // labels are purely a node-editor display and deliberately don't reach the generated code.
+    // Parameters and returns are named by position (param<k> / ret<k>), as the body and the calls expect.
     auto signature = [](const Discovered& d, const oc::string& cpp)
     {
         oc::string s = "void " + cpp + "(const ScriptContext* ctx, Entity* self";
@@ -1464,17 +1345,10 @@ oc::string Scene::generateCpp()
         ed::SetCurrentEditor(m_nodeEditorContext);
 
     oc::string code;
-    // The .scr holds ONLY namespace-body-safe code: an optional Script Data struct, helper functions, and the
-    // SCRIPT_EXPORT entry-point functions, followed by the //@graph metadata (all comments). It does NOT
-    // #include ScriptAPI.h or pick a build mode - the compiler wrapper supplies those, so the same file serves
-    // both back-ends. ScriptHost force-includes ScriptAPI.h (+ /DSCRIPT_BUILD) when building the hot-reload DLL;
-    // the App-Scripts aggregate (cooked build) includes ScriptAPI.h once and #includes each .scr straight into
-    // its own namespace (real imported Entity, SCRIPT_STATIC_BUILD) so many scripts link into the engine binary
-    // with no name clashes. Keeping the file body-only is exactly what makes that namespace #include legal.
+    // The .scr is body-only: no ScriptAPI.h and no build mode. The compiler wrapper supplies them, so one file serves both builds.
     const bool functionScript = isFunctionScript();
 
-    // The Script Data node becomes a persistent struct. The host reads its byte size through ScriptDataSize()
-    // (letting the compiler settle padding/alignment) to allocate the block handed back in as `scriptData`.
+    // Script Data becomes a persistent struct; the host allocates it using ScriptDataSize().
     Node* dataNode = findScriptData();
     if (dataNode)
     {
@@ -1496,11 +1370,11 @@ oc::string Scene::generateCpp()
 
         Codegen cg{ m_links };
         oc::set<const Node*> execStack;
-        const oc::string chain = emitExecChain(cg, entry, execStack); // also collects cg.globalDecls
+        const oc::string chain = emitExecChain(cg, entry, execStack);
         oc::string bodyRaw;
         if (dataNode)
-            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n"; // members resolve to data->field
-        bodyRaw += cg.globalDecls + chain;                             // variable decls first, at function scope
+            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n";
+        bodyRaw += cg.globalDecls + chain;
         const oc::string body = applyIndent(bodyRaw, "    ");
         if (!body.empty())
             code += indentLines(body, "    ");
@@ -1514,11 +1388,11 @@ oc::string Scene::generateCpp()
 
         Codegen cg{ m_links };
         oc::set<const Node*> execStack;
-        const oc::string chain = emitExecChain(cg, entry, execStack); // also collects cg.globalDecls
+        const oc::string chain = emitExecChain(cg, entry, execStack);
         oc::string bodyRaw;
         if (dataNode)
-            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n"; // members resolve to data->field
-        bodyRaw += cg.globalDecls + chain;                             // variable decls first, at function scope
+            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n";
+        bodyRaw += cg.globalDecls + chain;
         const oc::string body = applyIndent(bodyRaw, "    ");
         if (!body.empty())
             code += indentLines(body, "    ");
@@ -1526,8 +1400,7 @@ oc::string Scene::generateCpp()
         code += "}\n\n";
     }
 
-    // On Physics Event: a fixed entry point (unlike On Event, which dispatches user-named entries by index).
-    // Parameter names here (physOther etc.) must match what the OnPhysicsEvent NodeDef's output pins expand to.
+    // Parameter names must match the OnPhysicsEvent NodeDef's output pins.
     if (Node* entry = !functionScript ? findEntry("OnPhysicsEvent") : nullptr)
     {
         code += "SCRIPT_EXPORT void OnPhysicsEvent(const ScriptContext* ctx, Entity* self, Entity* physOther, "
@@ -1535,11 +1408,11 @@ oc::string Scene::generateCpp()
 
         Codegen cg{ m_links };
         oc::set<const Node*> execStack;
-        const oc::string chain = emitExecChain(cg, entry, execStack); // also collects cg.globalDecls
+        const oc::string chain = emitExecChain(cg, entry, execStack);
         oc::string bodyRaw;
         if (dataNode)
-            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n"; // members resolve to data->field
-        bodyRaw += cg.globalDecls + chain;                             // variable decls first, at function scope
+            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n";
+        bodyRaw += cg.globalDecls + chain;
         const oc::string body = applyIndent(bodyRaw, "    ");
         if (!body.empty())
             code += indentLines(body, "    ");
@@ -1547,9 +1420,7 @@ oc::string Scene::generateCpp()
         code += "}\n\n";
     }
 
-    // On Event dispatches a runtime-fired event by index (not name - the host resolves a name to an index via
-    // ScriptEventCount/ScriptEventName and caches it, keeping the fire-time call a plain int compare). The
-    // index is the entry's position among the On Event node's output pins, so it lines up with ScriptEventName.
+    // Dispatches by entry index. The index is the entry's position, matching ScriptEventName.
     if (Node* eventNode = !functionScript ? findEventEntry() : nullptr)
     {
         const auto& entries = eventNode->getOutputPins();
@@ -1570,7 +1441,7 @@ oc::string Scene::generateCpp()
             Pin* tgt = realTargetOfOutput(m_links, entries[i].get());
             if (!tgt) continue;
             oc::set<const Node*> execStack;
-            const oc::string chain = emitExecChain(cg, tgt->node, execStack, tgt); // also collects cg.globalDecls
+            const oc::string chain = emitExecChain(cg, tgt->node, execStack, tgt);
             dispatch += "case " + oc::to_string(i) + ":\n{\n" +
                 oc::string(1, INDENT_UP) + chain + oc::string(1, INDENT_DOWN) + "} break;\n";
         }
@@ -1593,11 +1464,11 @@ oc::string Scene::generateCpp()
 
         Codegen cg{ m_links };
         oc::set<const Node*> execStack;
-        const oc::string chain = emitExecChain(cg, entry, execStack); // also collects cg.globalDecls
+        const oc::string chain = emitExecChain(cg, entry, execStack);
         oc::string bodyRaw;
         if (dataNode)
-            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n"; // members resolve to data->field
-        bodyRaw += cg.globalDecls + chain;                             // variable decls first, at function scope
+            bodyRaw += "ScriptData* data = (ScriptData*)scriptData;\n";
+        bodyRaw += cg.globalDecls + chain;
         const oc::string body = applyIndent(bodyRaw, "    ");
         if (!body.empty())
             code += indentLines(body, "    ");
@@ -1605,9 +1476,7 @@ oc::string Scene::generateCpp()
         code += "}\n\n";
     }
 
-    // Self-describe which entry points this file defines. Empty in the DLL build (the entries are C exports found
-    // by name); in the cooked build each expands to a static registration of that function. Placed after the
-    // definitions (so the macros can take their addresses) and before the //@graph comments.
+    // Registers the entry points. Empty in the DLL build; placed after the definitions so the macros can take their addresses.
     code += "\n";
     if (dataNode)                                       code += "REGISTER_SCRIPT_DATA_SIZE()\n";
     if (!functionScript && findEntry("OnSpawn"))        code += "REGISTER_ON_SPAWN()\n";
@@ -1642,34 +1511,28 @@ oc::string Scene::serializeGraph()
             s += "//@labeltext " + oc::to_string(i) + " " + m_nodes[i]->getLabelText() + "\n";
         }
 
-    // Reroute waypoints: their carried type, so their pins can be rebuilt before links are restored.
     for (int i = 0; i < (int)m_nodes.size(); ++i)
         if (m_nodes[i]->isReroute() && !m_nodes[i]->getInputPins().empty())
             s += "//@reroute " + oc::to_string(i) + " " + dataTypeToken(m_nodes[i]->getInputPins()[0]->dataType) + "\n";
 
-    // Script Data members (a dynamic node's output pins). Emitted before links so a load recreates them
-    // first - links reference these output pins by index.
+    // Emitted before links, which reference these pins by index.
     for (int i = 0; i < (int)m_nodes.size(); ++i)
         if (m_nodes[i]->isDynamic())
             for (const auto& pin : m_nodes[i]->getOutputPins())
                 s += "//@member " + oc::to_string(i) + " " + memberTypeToken(pin->dataType) + " " + pin->name + "\n";
 
-    // On Event entries (a dynamic node's output pins). Emitted before links for the same reason as members.
     for (int i = 0; i < (int)m_nodes.size(); ++i)
         if (m_nodes[i]->isEventNode())
             for (const auto& pin : m_nodes[i]->getOutputPins())
                 s += "//@event " + oc::to_string(i) + " " + pin->name + "\n";
 
-    // Trigger Audio alias entries (dynamic exec input pins). Emitted before links for the same reason.
     for (int i = 0; i < (int)m_nodes.size(); ++i)
         if (m_nodes[i]->isTriggerAudio())
             for (const auto& pin : m_nodes[i]->getInputPins())
                 if (pin->dataType == EDataType::Exec)
                     s += "//@audioentry " + oc::to_string(i) + " " + pin->name + "\n";
 
-    // Function boundary + call nodes. All pins are emitted before links so a load recreates them first.
-    // Function Input params are its output pins after the exec pin; Function Output returns are its input
-    // pins after the exec pin; a Function Call stores its target (path + name) and mirrors the signature.
+    // Function params and returns are the pins after the exec pin. Emitted before links, as for members.
     for (int i = 0; i < (int)m_nodes.size(); ++i)
     {
         const Node* node = m_nodes[i].get();
@@ -1734,7 +1597,7 @@ bool Scene::saveToFile(const oc::string& path)
     // Editor save: an explicit user action on the main thread.
     if (!FileSystem::writeFileStr(path, code, /*allowMainThread*/ true))
         return false;
-    m_hasBaseline = false; // re-baseline against the just-saved state next frame
+    m_hasBaseline = false;
     return true;
 }
 
@@ -1759,11 +1622,8 @@ namespace
     }
 }
 
-// Core //@-tag parser shared by loadFromFile (full replace) and pasteFromClipboard (adds onto the live graph).
-// Node positions are shifted by `offset` as they're created (0,0 for a normal load). Does NOT clear the
-// existing graph or touch first-frame/baseline bookkeeping - callers own that. `byIndex` is filled in,
-// indexed by the snippet's own local //@node indices (0..N-1 for a clipboard paste, whatever a file uses
-// for a full load), so callers can find the newly created nodes afterward (e.g. to select them).
+// Parses //@-tags into the graph, shared by loadFromFile and pasteFromClipboard. Does not clear the graph.
+// byIndex receives the new nodes, indexed by the snippet's own //@node indices.
 void Scene::loadLinesIntoGraph(const oc::vector<oc::string>& lines, ImVec2 offset, oc::vector<Node*>& byIndex)
 {
     // pass 1: nodes
@@ -1857,10 +1717,9 @@ void Scene::loadLinesIntoGraph(const oc::vector<oc::string>& lines, ImVec2 offse
             byIndex[ni]->addReturn(memberTypeFromToken(typeTok), name);
     }
     {
-        // Function Call: gather each call's signature (file order) then rebuild its pins in one shot. The
-        // signature is stored inline (not re-read from the referenced file) so a load is self-contained.
+        // Function Call signatures are stored inline, so a load does not re-read the referenced file.
         oc::map<int, PinSig> callParams, callReturns;
-        oc::map<int, oc::pair<oc::string, oc::string>> callTargets; // node -> (scriptPath, funcName)
+        oc::map<int, oc::pair<oc::string, oc::string>> callTargets;
         for (const oc::string& ln : lines)
         {
             LineReader r{ ln };
@@ -1963,12 +1822,7 @@ void Scene::loadLinesIntoGraph(const oc::vector<oc::string>& lines, ImVec2 offse
     }
 }
 
-// A reroute copied without the node on one end of its link (paste/duplicate only clips links where BOTH
-// endpoints are selected - see collectSelection) comes out of loadLinesIntoGraph missing that connection: an
-// orphaned waypoint routing nothing. Delete those so a paste/duplicate doesn't litter the graph with dead
-// dots. removeNode's own reroute-rejoin logic only fires when BOTH sides are still connected, so this can't
-// accidentally reconnect something that shouldn't be. Nulls out the pruned entries in byIndex so a caller's
-// later "select every pasted node" loop (which already checks for null) skips them.
+// Deletes reroutes left orphaned by a paste or duplicate, since only fully selected links are copied. Nulls them in byIndex.
 void Scene::pruneDanglingReroutes(oc::vector<Node*>& byIndex)
 {
     for (Node*& n : byIndex)
@@ -2004,14 +1858,11 @@ bool Scene::loadFromFile(const oc::string& path)
     loadLinesIntoGraph(lines, ImVec2(0.0f, 0.0f), byIndex);
 
     m_firstFrame = true;
-    m_hasBaseline = false; // re-baseline against the freshly loaded graph once it renders
+    m_hasBaseline = false;
     return !m_nodes.empty();
 }
 
-// Scoped serializeGraph: only `nodes` (with fresh local indices 0..N-1, independent of their position in the
-// live m_nodes) and only `links` (the caller is expected to have already filtered these to ones internal to
-// the selection - see copySelectedToClipboard). Mirrors serializeGraph's per-node-type sections exactly, just
-// keyed by local index instead of indexOfNode, so a paste elsewhere reconstructs the same nodes/links/data.
+// Like serializeGraph, but for a subset: nodes get local indices 0..N-1, and only the given links are written.
 oc::string Scene::serializeSubset(const oc::vector<Node*>& nodes, const oc::vector<Link*>& links)
 {
     oc::map<const Node*, int> localIndex;
@@ -2103,7 +1954,7 @@ oc::string Scene::serializeSubset(const oc::vector<Node*>& nodes, const oc::vect
         if (!out || !in) continue;
         const auto fromIt = localIndex.find(out->node);
         const auto toIt = localIndex.find(in->node);
-        if (fromIt == localIndex.end() || toIt == localIndex.end()) continue; // not internal to the subset
+        if (fromIt == localIndex.end() || toIt == localIndex.end()) continue;
         const int fo = indexOfPin(out->node->getOutputPins(), out);
         const int ti = indexOfPin(in->node->getInputPins(), in);
         if (fo < 0 || ti < 0) continue;
@@ -2114,9 +1965,7 @@ oc::string Scene::serializeSubset(const oc::vector<Node*>& nodes, const oc::vect
     return s;
 }
 
-// Gathers every currently-selected node (plus any reroute waypoint that sits between two selected nodes -
-// see addReroutesBetweenSelected), and every link where both endpoints are in that set - the same subset
-// copySelectedToClipboard and duplicateSelection each turn into a serialized clipping.
+// The selected nodes (with the reroutes between them) and every link whose both ends are in that set.
 void Scene::collectSelection(oc::vector<Node*>& nodes, oc::vector<Link*>& links) const
 {
     const int selCount = ed::GetSelectedObjectCount();
@@ -2144,8 +1993,7 @@ void Scene::collectSelection(oc::vector<Node*>& nodes, oc::vector<Link*>& links)
     }
 }
 
-// Copies the current selection to the OS clipboard (so paste also works across different open scripts). Ctrl+V
-// elsewhere reconstructs the same nodes/links/relative layout via loadLinesIntoGraph.
+// Copies the selection to the OS clipboard, so paste also works across open scripts.
 void Scene::copySelectedToClipboard()
 {
     oc::vector<Node*> nodes;
@@ -2157,9 +2005,7 @@ void Scene::copySelectedToClipboard()
     ImGui::SetClipboardText(serializeSubset(nodes, links).c_str());
 }
 
-// Ctrl+V: reconstructs whatever copySelectedToClipboard last put on the OS clipboard, offsetting every node
-// so the selection's top-left corner lands at `canvasPos` (the mouse), preserving relative positions. Ignores
-// the clipboard if it doesn't hold one of our clippings (e.g. plain text was copied from elsewhere).
+// Ctrl+V: rebuilds a clipping from the OS clipboard, centred on canvasPos. Ignores text that is not a clipping.
 void Scene::pasteFromClipboard(ImVec2 canvasPos)
 {
     const char* clip = ImGui::GetClipboardText();
@@ -2171,8 +2017,7 @@ void Scene::pasteFromClipboard(ImVec2 canvasPos)
 
     oc::vector<oc::string> lines = splitLines(text);
 
-    // Offset so the pasted selection's centroid (average node position) lands at the cursor - every node
-    // keeps its position relative to that centroid, so the layout copied is preserved exactly, just recentered.
+    // Centres the pasted selection's average node position on the cursor, keeping the relative layout.
     float sumX = 0.0f, sumY = 0.0f;
     int nodeCount = 0;
     for (const oc::string& ln : lines)
@@ -2185,7 +2030,7 @@ void Scene::pasteFromClipboard(ImVec2 canvasPos)
         ++nodeCount;
     }
     if (nodeCount == 0)
-        return; // no nodes in the clipping
+        return;
 
     const ImVec2 offset = ImVec2(canvasPos.x - sumX / nodeCount, canvasPos.y - sumY / nodeCount);
 
@@ -2199,12 +2044,10 @@ void Scene::pasteFromClipboard(ImVec2 canvasPos)
             ed::SelectNode(n->getId(), true);
 }
 
-// Node context menu "Duplicate": clones clickedId plus whatever else is already selected, offset a little
-// from the originals (unlike Ctrl+V, which recenters on the mouse), and selects the clones so they can be
-// dragged into place together. Self-contained - it doesn't touch the OS clipboard.
+// Node context menu Duplicate: clones the clicked node and the selection, offset from the originals.
 void Scene::duplicateSelection(ed::NodeId clickedId)
 {
-    ed::SelectNode(clickedId, true); // fold the right-clicked node into whatever's already selected
+    ed::SelectNode(clickedId, true);
 
     oc::vector<Node*> nodes;
     oc::vector<Link*> links;
@@ -2225,11 +2068,8 @@ void Scene::duplicateSelection(ed::NodeId clickedId)
             ed::SelectNode(n->getId(), true);
 }
 
-// Node context menu "Reset": restores every input pin's literal (and, for a wildcard pin, its pin-group type)
-// back to what NodeDef declares, then disconnects the node entirely. Pins are reset by position against
-// def->inputs, which only lines up for a plain NodeDef-spawned node - dynamic-pin node types (Script Data,
-// On Event, Function I/O, Function Call, Reroute, Trigger Audio's synced alias pins) skip the literal reset
-// and just get disconnected.
+// Node context menu Reset: restores the input literals of plain NodeDef nodes, then disconnects the node.
+// Dynamic-pin node types skip the literal reset; they are only disconnected.
 void Scene::resetNodeToSpawnDefaults(ed::NodeId nodeId)
 {
     Node* node = nodeId.AsPointer<Node>();
@@ -2245,9 +2085,7 @@ void Scene::resetNodeToSpawnDefaults(ed::NodeId nodeId)
         {
             Pin& pin = *inputs[i];
             const PinDef& pinDef = def->inputs[i];
-            // Set the pin's dataType up front (not just its default) so that when the link deletions below
-            // drain next frame, resolveNodeTypes sees "no change" for this pin and doesn't clobber the
-            // literal just restored here with its own generic defaultValueForType(resolved) reset.
+            // Set dataType first: the links drained next frame must not reset the default restored here.
             pin.dataType = pinDef.type;
             pin.color = dataTypeColor(pinDef.type);
             pin.shape = pinDef.type == EDataType::Exec ? EPinShape_Flow
@@ -2275,8 +2113,7 @@ void Scene::update(double deltaSec)
     for (auto& node : m_nodes)
         node->update(deltaSec, m_firstFrame);
 
-    // Apply a structural member edit a Script Data node recorded this frame. It's replayed on every Script
-    // Data node so they share one member set, fixing up the links that touch their pins (Scene owns links).
+    // Applies the member edit recorded this frame, replayed on every Script Data node.
     for (auto& node : m_nodes)
     {
         if (!node->isDynamic())
@@ -2284,11 +2121,10 @@ void Scene::update(double deltaSec)
         if (const MemberEdit edit = node->takeMemberEdit(); edit.op != EMemberOp::None)
         {
             applyMemberEdit(edit);
-            break; // only one node is edited per frame
+            break;
         }
     }
 
-    // Same as above, for On Event nodes' named entries.
     for (auto& node : m_nodes)
     {
         if (!node->isEventNode())
@@ -2300,7 +2136,6 @@ void Scene::update(double deltaSec)
         }
     }
 
-    // Same as above, for Function Input/Output params & returns (each function is independent, not synced).
     for (auto& node : m_nodes)
     {
         if (!node->isFunctionInput() && !node->isFunctionOutput())
@@ -2317,15 +2152,7 @@ void Scene::update(double deltaSec)
     for (auto& link : m_links)
         link->update(deltaSec, m_firstFrame);
 
-    // Ctrl+C/Ctrl+V: copy the current selection (nodes + internal links) to the OS clipboard and back, so
-    // pasting also works across different open scripts. BeginShortcut() already gates on editor focus.
-    //
-    // ed::Suspend() is required before reading the mouse position here: while the canvas is in its normal
-    // (un-suspended) "local space" rendering mode, the library temporarily overwrites ImGui's own io.MousePos
-    // with the already-canvas-local coordinate (see EnterLocalSpace() in imgui_canvas.cpp), so every node's
-    // internal ImGui widgets see zoomed/panned-correct positions without converting per-widget. Calling
-    // ed::ScreenToCanvas() on that already-local value double-applies the pan/zoom transform. Suspend()
-    // restores the real screen-space mouse position first, matching how the AddNodePopup code below does it.
+    // Ctrl+C / Ctrl+V. Read the mouse under ed::Suspend(): the canvas rewrites io.MousePos to local space.
     if (ed::BeginShortcut())
     {
         if (ed::AcceptCopy())
@@ -2340,8 +2167,7 @@ void Scene::update(double deltaSec)
         ed::EndShortcut();
     }
 
-    // Same two actions, requested from outside this frame (e.g. main.cpp's global keyboard hook) via
-    // requestCopy()/requestPaste() - consumed here, where mouse position and the canvas transform are valid.
+    // requestCopy / requestPaste from outside the frame are consumed here.
     if (m_pendingCopyRequest)
     {
         m_pendingCopyRequest = false;
@@ -2361,48 +2187,35 @@ void Scene::update(double deltaSec)
     if (ed::ShowBackgroundContextMenu())
     {
         m_pendingAddPos = ed::ScreenToCanvas(ImGui::GetMousePos());
-        m_pendingAddScreenPos = ImGui::GetMousePos(); // captured once, at the click - not recomputed while open
-        m_pendingLinkPin = nullptr; // plain right-click add, not tied to a dropped link
-        m_importFunctions = scanImportableFunctions(); // refresh the importable-function list while it's open
+        m_pendingAddScreenPos = ImGui::GetMousePos();
+        m_pendingLinkPin = nullptr;
+        m_importFunctions = scanImportableFunctions();
         ImGui::OpenPopup("AddNodePopup");
     }
-    // Pin the popup a bit right of the click (ImGuiCond_Always: reasserted every frame it's open, so it can't
-    // land back on the default mouse-cursor position) so it doesn't sit directly on top of whatever pin/link
-    // was under the right-click.
+    // ImGuiCond_Always keeps the popup clear of the pin or link under the click.
     ImGui::SetNextWindowPos(ImVec2(m_pendingAddScreenPos.x + 24.0f, m_pendingAddScreenPos.y), ImGuiCond_Always);
-    // A bit of left padding before the menu text/submenu arrows. Pushed for the whole popup's lifetime so
-    // every submenu opened from it (BeginMenu spawns its own window) inherits the same padding.
-    //ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, ImGui::GetStyle().WindowPadding.y));
+    // Left padding for the whole popup, including its submenus.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5.0f, 5.0f));
     if (ImGui::BeginPopup("AddNodePopup"))
     {
         const bool hadQuery = m_addNodeSearchBuf[0] != '\0';
-        bool justSeededChar = false; // set below when a keystroke seeds the buffer as the box becomes active
+        bool justSeededChar = false;
         if (ImGui::IsWindowAppearing())
         {
-            // Clear the search box the instant the popup opens (IsWindowAppearing is true exactly that one
-            // frame) and focus it right away, so the popup opens ready to type with no click needed.
+            // Clear and focus the search box as the popup opens.
             m_addNodeSearchBuf[0] = '\0';
             m_addNodeSearchSelected = 0;
             focusSearchBox();
         }
         else if (hadQuery)
         {
-            // With a query typed, Up/Down/Enter drive the filtered results list below via raw key checks (see
-            // the "!search.empty()" branch further down), not ImGui's own keyboard nav - so focus must stay
-            // glued to the search box, or typing would stop reaching it. Only reasserted once it's confirmed
-            // lost (last frame's IsItemActive(), captured below) AND nothing else is currently active either:
-            // clicking a result row makes IT briefly active (mouse held down) before returning true on
-            // release, and forcing focus back onto the search box mid-click would cancel that click before it
-            // completes - skip reasserting while any such click is in progress and let it finish naturally.
+            // Keep focus on the search box while a query is typed. Skip re-focusing during a click on a result row.
             if (!m_addNodeSearchWasActive && !ImGui::IsAnyItemActive())
                 focusSearchBox();
         }
         else
         {
-            // Empty query: leave focus alone so ImGui's own keyboard nav can move Up/Down/Enter through the
-            // plain category tree below (BeginMenu/MenuItem are natively nav-able) - only steal focus back
-            // once the user actually starts typing a letter/digit, so a fresh query still "just works".
+            // Empty query: leave focus to ImGui's keyboard nav until the user types a letter or digit.
             ImGuiKey typedKey = ImGuiKey_None;
             for (int k = ImGuiKey_A; k <= ImGuiKey_Z && typedKey == ImGuiKey_None; ++k)
                 if (ImGui::IsKeyPressed((ImGuiKey)k, false)) typedKey = (ImGuiKey)k;
@@ -2411,17 +2224,13 @@ void Scene::update(double deltaSec)
 
             if (typedKey != ImGuiKey_None)
             {
-                // The search box is about to become active for the first time this frame, so InputText will
-                // pick up whatever's already in the buffer as its starting content (same trick the pin
-                // default-value boxes rely on) - seed it with the key that triggered the switch so it isn't
-                // silently dropped waiting for SDL's text-input mode to catch up next frame (see
-                // focusSearchBox for why that catch-up now happens immediately anyway, closing this gap too).
+                // Seed the buffer with the key, since SDL sends no text for it this frame.
                 if (const char c = charForTypingKey(typedKey, ImGui::GetIO().KeyShift))
                 {
                     m_addNodeSearchBuf[0] = c;
                     m_addNodeSearchBuf[1] = '\0';
                     m_addNodeSearchSelected = 0;
-                    justSeededChar = true; // see the ReloadUserBufAndMoveToEnd() call below
+                    justSeededChar = true;
                 }
                 focusSearchBox();
             }
@@ -2430,31 +2239,25 @@ void Scene::update(double deltaSec)
         const ImGuiID searchId = ImGui::GetID("##addNodeSearch");
         if (ImGui::InputText("##addNodeSearch", m_addNodeSearchBuf, sizeof(m_addNodeSearchBuf)))
             m_addNodeSearchSelected = 0; // query changed: re-highlight the top result
-        // Activating a text field via code (SetKeyboardFocusHere, just above) selects all of its existing
-        // text by default - same as tabbing into a field. That's exactly wrong here: we just seeded that
-        // text ourselves and want the cursor placed after it, not the whole thing selected (or the very next
-        // keystroke would overwrite it instead of appending). ReloadUserBufAndMoveToEnd is the documented way
-        // to tell an active InputText "the buffer was changed externally, re-sync and put the cursor at the
-        // end" (see imgui_internal.h) instead of leaving whatever selection activation produced.
+        // Activation selects all text, so the cursor is moved to the end after the seeded key.
         if (justSeededChar)
             if (ImGuiInputTextState* state = ImGui::GetInputTextState(searchId))
                 state->ReloadUserBufAndMoveToEnd();
-        m_addNodeSearchWasActive = ImGui::IsItemActive(); // read by the hadQuery branch above, next frame
+        m_addNodeSearchWasActive = ImGui::IsItemActive();
 
-        // Spawns a node def or imports a function at the click position and closes the popup - shared by the
-        // plain category tree below and the search results list.
+        // Places a node def or imports a function at the click, then closes the popup.
         auto place = [&](const NodeDef* def, const FunctionRef* funcRef)
         {
             if (def)
             {
                 Node& added = addNodeOfType(def->typeId, m_pendingAddPos);
                 if (added.isDynamic())
-                    syncNewMemberNode(added); // keep a new Script Data node in sync with the others
+                    syncNewMemberNode(added);
                 if (added.isEventNode())
-                    syncNewEventNode(added); // keep a new On Event node in sync with the others
+                    syncNewEventNode(added);
                 if (added.isTriggerAudio() && m_audioAliasesKnown)
-                    syncTriggerAudioPins(added); // seed the alias entry pins from the owning entity
-                autoConnectPending(added); // wire a link dropped here to its first matching pin, if any
+                    syncTriggerAudioPins(added);
+                autoConnectPending(added);
             }
             else if (funcRef)
                 autoConnectPending(importFunction(*funcRef, m_pendingAddPos));
@@ -2464,13 +2267,12 @@ void Scene::update(double deltaSec)
         const oc::string_view search(m_addNodeSearchBuf);
         if (!search.empty())
         {
-            // A flat, filtered list across every category + importable function. Up/Down move the highlight,
-            // Enter places it; hovering or clicking with the mouse still works too.
+            // Flat filtered list across all categories and importable functions.
             struct Result { oc::string label; const NodeDef* def; const FunctionRef* funcRef; };
             oc::vector<Result> results;
             for (const NodeDef& def : nodeRegistry())
             {
-                if (isRerouteType(def.typeId) || isFunctionCallType(def.typeId)) // created by dbl-click / import, not the palette
+                if (isRerouteType(def.typeId) || isFunctionCallType(def.typeId))
                     continue;
                 if (containsCI(def.displayName, search) || containsCI(def.category, search))
                     results.push_back({ def.category + ": " + def.displayName, &def, nullptr });
@@ -2512,14 +2314,12 @@ void Scene::update(double deltaSec)
         }
         else
         {
-            // Group node defs by category (first-seen order); each category folds into its own submenu (opens
-            // on hover, standard ImGui BeginMenu behavior) so the top-level list stays one line per category
-            // instead of growing into one very tall flat list.
+            // One submenu per category, in first-seen order.
             struct Category { oc::string name; oc::vector<const NodeDef*> defs; };
             oc::vector<Category> categories;
             for (const NodeDef& def : nodeRegistry())
             {
-                if (isRerouteType(def.typeId) || isFunctionCallType(def.typeId)) // created by dbl-click / import, not the palette
+                if (isRerouteType(def.typeId) || isFunctionCallType(def.typeId))
                     continue;
                 if (categories.empty() || categories.back().name != def.category)
                     categories.push_back({ def.category, {} });
@@ -2551,9 +2351,7 @@ void Scene::update(double deltaSec)
     }
     ImGui::PopStyleVar();
 
-    // The popup was opened by dropping a link on empty canvas (m_pendingLinkPin set) and just closed without
-    // picking anything (Escape / click elsewhere) - autoConnectPending never ran to consume/clear it, so the
-    // dropped end is abandoned outright. Same cleanup as autoConnectPending's own no-match fallthrough.
+    // A link dropped on empty canvas, with the popup closed without a pick: clean up its dangling end.
     if (!ImGui::IsPopupOpen("AddNodePopup") && m_pendingLinkPin)
     {
         pruneOrphanedReroute(m_pendingLinkPin);
@@ -2575,7 +2373,7 @@ void Scene::update(double deltaSec)
             ed::DeleteNode(m_contextNodeId); // queued; drained by processInteractions() next frame
         if (ImGui::MenuItem("Copy"))
         {
-            ed::SelectNode(m_contextNodeId, true); // fold into whatever's already selected, don't replace it
+            ed::SelectNode(m_contextNodeId, true);
             copySelectedToClipboard();
         }
         if (ImGui::MenuItem("Duplicate"))
@@ -2609,7 +2407,7 @@ void Scene::update(double deltaSec)
 bool Scene::isDirty()
 {
     if (!m_hasBaseline)
-        return false; // baseline not captured yet (just loaded) - treat as clean until it settles
+        return false;
     if (m_nodeEditorContext)
         ed::SetCurrentEditor(m_nodeEditorContext);
     return serializeGraph() != m_baselineState;
@@ -2617,13 +2415,7 @@ bool Scene::isDirty()
 
 void Scene::processInteractions()
 {
-    // Re-plugging: grabbing an already-connected input pin picks up that link. Delete it and redirect the
-    // in-progress drag to originate from its source instead, so from that point on - this frame and every
-    // subsequent one, no matter what's currently hovered - it behaves exactly like a normal drag started at
-    // that output pin (same preview, hover snapping, accept/reject path below). Called from both branches
-    // below (hovering a pin vs. hovering empty canvas) so the switch happens the instant the drag starts,
-    // not only once the cursor happens to first reach another pin. A no-op (returns `anchor` unchanged) once
-    // already redirected, since `anchor` is then the source itself (Output), or if it never had a link.
+    // Re-plugging: dragging a connected input redirects the drag to its source, as if it started at that output.
     auto redirectIfRewiring = [&](Pin* anchor) -> Pin*
     {
         if (anchor->type != EPinType_Input) return anchor;
@@ -2636,7 +2428,7 @@ void Scene::processInteractions()
             anchor->numConnections--;
             return true;
         });
-        resolveNodeTypes(anchor->node); // the vacated node may revert a wildcard group
+        resolveNodeTypes(anchor->node);
         ed::RedirectLinkDrag(ed::PinId(source));
         return source;
     };
@@ -2648,8 +2440,7 @@ void Scene::processInteractions()
         {
             if (pin1Id && pin2Id && pin1Id != pin2Id)
             {
-                // pin1 is always the pin the drag STARTED from (the library's m_LinkStart), pin2 the one
-                // currently under the cursor - regardless of drag direction.
+                // pin1 is the pin the drag started from; pin2 is under the cursor.
                 Pin* pin1 = redirectIfRewiring(pin1Id.AsPointer<Pin>());
                 Pin* pin2 = pin2Id.AsPointer<Pin>();
 
@@ -2664,7 +2455,7 @@ void Scene::processInteractions()
                         pin1->numConnections++;
                         pin2->numConnections++;
                         m_links.emplace_back(oc::make_unique<Link>())->initialize(ed::PinId(pin1), ed::PinId(pin2));
-                        resolveNodeTypes(pin1->node); // a new connection may resolve a wildcard group
+                        resolveNodeTypes(pin1->node);
                         resolveNodeTypes(pin2->node);
                     }
                 }
@@ -2676,10 +2467,7 @@ void Scene::processInteractions()
         }
         else
         {
-            // Not hovering any pin (empty canvas, or a node body - Process() treats both the same). Still
-            // check for a rewire so the redirect fires immediately rather than waiting for the cursor to
-            // reach another pin; and on the actual drop (mouse release), open the add-node popup with the
-            // dangling end remembered so the picked node gets auto-wired to it (autoConnectPending).
+            // Not over a pin: check for a rewire, and on release open the add-node popup with the dangling end kept.
             ed::PinId loosePinId;
             if (ed::QueryNewNode(&loosePinId) && loosePinId)
             {
@@ -2699,19 +2487,8 @@ void Scene::processInteractions()
     }
     ed::EndCreate();
 
-    // The library's own Delete-key handling (inside BeginDelete/QueryDeletedNode below) requires the canvas
-    // to be both focused AND hovered (EditorContext::CanAcceptUserInput()) -- so pressing Delete right after
-    // clicking a node, before the mouse drifts back over the canvas, silently does nothing. Queue the current
-    // selection through ed::DeleteNode/DeleteLink instead: that feeds a separate list (m_ManuallyDeletedObjects)
-    // the library's Accept() drains unconditionally, so it only needs the window focused, not hovered.
-    //
-    // Only take this path when the canvas ISN'T hovered: when it is, the library's own interactive check
-    // (CanAcceptUserInput()) fires for the same keypress and takes priority in its Accept()'s if/else-if chain,
-    // leaving our queued entry in m_ManuallyDeletedObjects un-drained. A few frames later, once the library's
-    // action state cycles back to idle, that stale entry gets replayed -- pointing at an object the interactive
-    // path already deleted -- and QueryItem() reads freed memory. Gating on "not hovered" keeps the two paths
-    // mutually exclusive. !IsAnyItemActive() keeps a Delete keystroke meant for a node's rename/text field from
-    // also deleting the node.
+    // Delete key: queues the selection. Only when the canvas is NOT hovered, or a stale queued entry gets replayed
+    // (use-after-free). !IsAnyItemActive() keeps a Delete meant for a text field from deleting the node.
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
         !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
         !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
@@ -2745,8 +2522,7 @@ void Scene::processInteractions()
                 Pin* pin1 = link->getInputId().AsPointer<Pin>();
                 Pin* pin2 = link->getOutputId().AsPointer<Pin>();
 
-                // Deleting any segment of a routed connection tears down the whole thing: every reroute
-                // waypoint in the chain and all their links (so the source and target end up disconnected).
+                // Deleting any segment of a routed connection removes the whole chain.
                 if ((pin1 && pin1->node->isReroute()) || (pin2 && pin2->node->isReroute()))
                 {
                     deleteRerouteChain(link);
@@ -2758,7 +2534,7 @@ void Scene::processInteractions()
                 Node* node1 = pin1 ? pin1->node : nullptr;
                 Node* node2 = pin2 ? pin2->node : nullptr;
                 oc::erase_if(m_links, [&](const oc::unique_ptr<Link>& l) { return l.get() == link; });
-                resolveNodeTypes(node1); // a removed connection may revert a wildcard group
+                resolveNodeTypes(node1);
                 resolveNodeTypes(node2);
             }
         }

@@ -22,19 +22,17 @@ namespace
 
 	uint64 unitKey(int32 ui, int32 uj) { return ((uint64)(uint32)ui << 32) | (uint64)(uint32)uj; }
 
-	// A ribbon's half-width over the channel's: the carved bank rises above the water past the channel's edge and
-	// hides the rest, so the water meets the bank instead of ending in the open.
+	// Ribbon half-width over the channel's: the carved bank hides the rest.
 	constexpr float c_ribbonWiden = 1.2f;
 
-	// THE NEAR CELLS' size (engine m) - river_wave.inc.glsl's RIVER_NEAR_CELL, keep in step: the light ribbons stay sunk
-	// out to where a resident cell can reach.
+	// Near cell size (engine m): river_wave.inc.glsl's RIVER_NEAR_CELL, keep in step.
 	constexpr float c_nearCell = 64.0f;
 
-	// The unit level (model m) under which a river point is the sea channel's (RiverUnits): no ribbon there.
+	// Unit level (model m) below which a point is the sea channel's: no ribbon.
 	constexpr float c_seaChannelCut = -0.5f;
 
 	constexpr float c_maxFlowSpeed = 9.0f;  // m/s: a fall's sheet (Manning alone stops at 6)
-	constexpr float c_fallSpeedScale = 0.7f; // x the free-fall speed (in full it looked too fast)
+	constexpr float c_fallSpeedScale = 0.7f; // x the free-fall speed
 
 	// One point of a segment's water, in ENGINE metres relative to its unit's origin (y above sea level).
 	struct WaterPoint
@@ -44,13 +42,12 @@ namespace
 		float half = 0.0f;   // the ribbon's half-width
 		glm::vec2 dir;       // downstream, unit length
 		float speed = 0.0f;  // m/s
-		float foam = 0.0f;   // whitewater 0..1: a smooth measure of how steep the water runs (not the rapids / fall flags)
+		float foam = 0.0f;   // whitewater 0..1: steepness (not the rapids / fall flags)
 		float along = 0.0f;  // the distance from the segment's start
 		float depth = 0.0f;  // the channel's depth below the surface at its centre (engine m)
 	};
 
-	// A perennial segment's water points: the carved surface, the ribbon's half-width, the flow - shared by the unit's
-	// light ribbons and the dense near cells, so the two lie on one another.
+	// A perennial segment's water points, shared by the light ribbons and the near cells so they lie on one another.
 	void segmentWater(const RiverTerrain& terrain, const RiverUnit& u, const RiverSegment& seg, oc::vector<WaterPoint>& out)
 	{
 		const TerrainConfigV3& gc = terrain.base().config();
@@ -63,7 +60,7 @@ namespace
 		for (uint32 k = 0; k < seg.count; k++)
 		{
 			const RiverPoint& p = u.points[seg.first + k];
-			// THE SEA CHANNEL (RiverUnits): past the mouth the level falls below the sea's - the ocean is the water there.
+			// Past a river mouth the ocean is the water (RiverUnits).
 			if (k > 1 && p.water < c_seaChannelCut)
 				break;
 			const RiverPoint& a = u.points[seg.first + (k > 0 ? k - 1 : k)];
@@ -86,25 +83,16 @@ namespace
 			const float dist = glm::length(glm::vec2(b.x - p.x, b.z - p.z)) * nr;
 			const float drop = dist > 1e-3f ? (S - carve.surface(b.water, b.depth, b.q)) / dist : 0.0f;
 			const float manning = glm::clamp(std::pow(glm::max(p.depth, 0.05f), 0.6667f) * std::sqrt(glm::max(drop, 1e-5f)) / 0.035f, 0.1f, 6.0f);
-			// The WHITEWATER is a smooth measure of how steep the water runs, not a kind of reach: 0 below half the
-			// rapids slope, 1 at the fall slope, eased between (the shader turns it into rougher, milkier, higher water,
-			// with foam streaks only as it rises).
+			// Whitewater: 0 below half the rapids slope, 1 at the fall slope, eased between.
 			const RiverUnitConfig& uc = terrain.unitConfig();
 			w.foam = glm::smoothstep(0.5f * uc.rapidsSlope, glm::max(uc.fallSlope, uc.rapidsSlope + 1e-3f), drop);
-			// A FALL'S SHEET falls: toward the free-fall speed over the piece's drop, sqrt(2 g h), as steep as a fall (Manning
-			// capped it at 6 m/s - the sheet crept down, 2026-10-11).
+			// A fall's sheet runs toward the free-fall speed over the piece's drop.
 			const float fallDropM = glm::max(S - carve.surface(b.water, b.depth, b.q), 0.0f) * vs;
 			const float fallW = glm::smoothstep(uc.rapidsSlope, glm::max(uc.fallSlope, uc.rapidsSlope + 1e-3f), drop);
 			w.speed = glm::mix(manning, glm::clamp(c_fallSpeedScale * std::sqrt(2.0f * 9.81f * fallDropM), manning, c_maxFlowSpeed), fallW);
 			out.push_back(w);
 		}
-		// THE SPEED, smoothed along the river by DISTANCE (a Gaussian, sigma c_speedSigmaM): per point it jumped from a
-		// plunge pool's still water (~0.1 m/s) to the next reach's full speed between two points far apart, and the flow
-		// texture stretched across the change (2026-10-11). By distance, not per point: the points are sparse where the
-		// water runs straight.
 		{
-			// THE APPROACH: water speeds up toward a lip - the calm reach above a fall crept to its edge and the sheet
-			// sped off it (2026-10-11). Each point rises toward any faster water downstream, fading over c_approachM.
 			constexpr float c_approachM = 30.0f;
 			for (size_t k = 0; k + 1 < out.size(); k++)
 				for (size_t j = k + 1; j < out.size(); j++)
@@ -137,7 +125,6 @@ namespace
 			for (size_t k = 0; k < out.size(); k++)
 				out[k].speed = speed[k];
 		}
-		// ... and the whitewater blurred along the river, so it rises and falls over tens of metres instead of per point.
 		for (int32 pass = 0; pass < 4 && out.size() > 2; pass++)
 		{
 			float prev = out[0].foam;
@@ -149,12 +136,7 @@ namespace
 			}
 		}
 
-		// THE JUNCTION: the river it flows into stands LOWER at the junction (its bigger Q: a deeper channel and valley
-		// sink under the same unit level), and this ribbon ran on into it, to its centre line - a second sheet a little
-		// above the main water (2026-10-09). So the last stretch (3 x the main half-width, at least 20 m) EASES DOWN to the
-		// main surface at the junction, and a clearly smaller river (a tributary: under 0.6 x the main half-width) STOPS
-		// 0.85 x the main half-width before it - just inside the main water - instead of lying over it. The main river's
-		// own upstream branch is not cut (its ribbon would leave a gap), only eased.
+		// At a junction the ribbon eases down to the river it flows into; a tributary stops short of it (Rivers.md).
 		if (seg.end != ERiverEnd::Junction || out.size() < 2)
 			return;
 		const RiverPoint& pe = u.points[seg.first + seg.count - 1];
@@ -180,8 +162,7 @@ namespace
 			return;
 		const float downY = carve.surface(down->water, down->depth, down->q) * vs;
 		const float downHalf = down->halfWidth / nr * mpp; // engine m
-		// ITS FLOW at the junction, as the loop above computes it: the first piece's direction, the Manning speed and the
-		// whitewater from that piece's drop.
+		// The flow of the river it joins: its first piece's direction, speed and whitewater.
 		glm::vec2 downDir = out.back().dir;
 		float downSpeed = out.back().speed, downFoam = out.back().foam;
 		if (downSeg->count >= 2)
@@ -200,13 +181,11 @@ namespace
 			}
 		}
 		const float total = out.back().along;
-		// The largest arriving branch is the main river's continuation: never cut, or two similar streams joining (each under
-		// 0.6 x the wider river they make) both stopped short and left the junction's upstream side without water.
+		// The largest arriving branch is the main river's continuation: never cut.
 		const bool tributary = !largestArriving && pe.halfWidth < 0.6f * down->halfWidth;
 		const float cutAlong = tributary ? glm::max(total - 0.85f * downHalf, 0.0f) : total;
 		if (tributary && cutAlong > 0.0f)
 		{
-			// The last point at exactly cutAlong (interpolated), the rest dropped.
 			size_t k = 1;
 			while (k < out.size() && out[k].along < cutAlong)
 				k++;
@@ -227,9 +206,6 @@ namespace
 				out.push_back(w);
 			}
 		}
-		// Over the same stretch the FLOW (direction and speed) and the WHITEWATER blend into the main river's too: a slow
-		// stream joining a fast river showed a sheet of slow (or calm) water where its ribbon met the main one; now both
-		// move alike there. The direction matters as much: a tributary at an angle dragged its ripples across the current.
 		const float easeLen = glm::max(3.0f * downHalf, 20.0f);
 		for (WaterPoint& w : out)
 		{
@@ -278,9 +254,7 @@ namespace
 		}
 	};
 
-	// THE NEAR CELL's dense mesh, pure (the near job builds it): every perennial river of the given units crossing the
-	// cell, resampled every `spacing` m along its length, `across` vertices wide. A row pair belongs to the cell its
-	// first row lies in, so neighbouring cells meet without overlap. Cell-local engine m, y above sea level.
+	// The near cell's dense mesh (pure): every perennial river crossing the cell. A row pair belongs to the cell its first row lies in.
 	bool buildNearCellMesh(const RiverTerrain& terrain, const oc::vector<oc::pair<oc::shared_ptr<const PreparedRiverUnit>, glm::vec2>>& units,
 	                       float spacing, int32 across, RenderMeshData& out)
 	{
@@ -348,8 +322,7 @@ namespace
 						{
 							const float u01 = -1.0f + 2.0f * (float)j / (float)(across - 1);
 							const glm::vec2 p = row.pos + n * (row.half * u01);
-							// The carve's channel cross-section (RiverCarveConfig::channelCut, engine m): the sides rise to
-							// the surface at the channel's edge, 1 / c_ribbonWiden of the ribbon's half-width.
+							// Channel cross-section (RiverCarveConfig::channelCut): the sides rise at the channel's edge.
 							const float channelHalf = row.half / c_ribbonWiden;
 							const float edgeIn = channelHalf - row.half * std::abs(u01);
 							// Floored: river.vs.glsl divides the trough by 0.7 x the column unguarded (0 at / past the channel edge).
@@ -374,9 +347,7 @@ namespace
 				}
 			}
 
-			// THE LAKES: a grid over the cell every `spacing` m, a vertex IN where a wet lake pixel lies within one pixel
-			// of it (the light quads' one-pixel margin: it reaches the shore, the ground cuts it), at that lake's level; a
-			// quad where all four corners are in. The VS gives it the lakes' waves.
+			// Lake grid: a quad where all four corners see a wet lake pixel. The VS gives it the lakes' waves.
 			const PreparedRiverUnit& pu = *ref.first;
 			if (u.lakeRuns.empty() || pu.rowRuns.size() < 2)
 				continue;
@@ -443,13 +414,8 @@ namespace
 		return m.build(out, "RiverNear");
 	}
 
-	// THE WATER MESHES of a unit, pure (the pull job builds them): one per terrain BASE CHUNK it has water in (the unit
-	// is ~7.7 km across - one mesh was never culled, 2026-10-12; a tile rides its chunk's culling). Unit-local ENGINE
-	// metres, y relative to sea level (the nodes sit at the unit's origin at sea level; `origin` = that origin's world XZ,
-	// for the chunk grid). Vertex layout: see river.vs.glsl. A ribbon quad goes to the chunk of its midpoint (its two
-	// point pairs repeated in each tile it visits); a lake run is cut at the chunk columns. Also its WHITEWATER points
-	// for the mist: every water point with any whitewater (past c_mistMinFoam - the tweak's threshold cuts later),
-	// standing for half the river to each neighbour.
+	// The water meshes of a unit, pure (the pull job builds them): one per terrain base chunk it has water in. Unit-local engine m,
+	// y relative to sea level; `origin` = the unit's world XZ, for the chunk grid. Vertex layout: river.vs.glsl. Also the mist points.
 	void buildSurfaceMeshes(const RiverTerrain& terrain, const RiverUnit& u, glm::vec2 origin, float chunkSize,
 	                        oc::vector<RiverSystem::TileMesh>& out, oc::vector<RiverSystem::MistPoint>& mist)
 	{
@@ -486,7 +452,6 @@ namespace
 			m.push(glm::vec3(w.pos.x - n.x * w.half, w.y, w.pos.y - n.y * w.half), tangent, glm::vec2(1.0f, w.along), false, w.depth);
 			return first;
 		};
-		// A RIBBON per perennial segment, at the carved water surface: two vertices per point across the channel.
 		for (size_t si = 0; si < u.segments.size(); si++)
 		{
 			const RiverSegment& seg = u.segments[si];
@@ -503,9 +468,7 @@ namespace
 					mist.push_back(RiverSystem::MistPoint{ glm::vec3(w.pos.x, w.y, w.pos.y), w.half / c_ribbonWiden,
 						w.dir * w.speed, w.foam, w.depth, 0.5f * (prev + next) });
 				}
-				// A FALL'S FOOT: the whitewater stretches mist at their own (top) level over the lip's few metres, so the
-				// plunge pool had none (2026-10-11). The point under a drop of at least c_plungeMinDropM, steeper than 45
-				// degrees, is a plunge source - its stretch scales with the drop ("Mist plunge", updateMist).
+				// A fall's foot (a drop of at least c_plungeMinDropM, steeper than 45 degrees) is a plunge mist source (Rivers.md).
 				if (k > 0)
 				{
 					constexpr float c_plungeMinDropM = 2.0f;
@@ -528,8 +491,7 @@ namespace
 			}
 		}
 
-		// A QUAD per lake row run at the lake's level, one pixel wider all round (they overlap where opaque; the ground
-		// cuts the shoreline where it rises above the level), cut at the tile columns. No pans: a salt flat has no water.
+		// A QUAD per lake row run at the lake's level, one pixel wider all round, cut at the tile columns. No pans.
 		for (const RiverLakeRun& run : u.lakeRuns)
 		{
 			const RiverLake& lake = u.lakes[run.lake];
@@ -597,7 +559,7 @@ namespace Procedural
 	void RiverSystem::updateWaterMap(Renderer& renderer, glm::vec2 camera)
 	{
 		using namespace RendererVKLayout;
-		constexpr float c_waterMapMove = 40.0f; // m: the centre snaps to this lattice; a step re-bakes
+		constexpr float c_waterMapMove = 40.0f; // m: the centre snaps to this lattice
 		if (m_waterJob && m_waterCounter.isDone())
 		{
 			oc::shared_ptr<WaterMapJob> job = oc::move(m_waterJob);
@@ -626,7 +588,6 @@ namespace Procedural
 		Globals::jobSystem.submit([job]()
 		{
 			job->heights.resize((size_t)RIVER_WATER_MAP_DIM * RIVER_WATER_MAP_DIM);
-			// Texel centres: (origin + (i + 0.5) x texel).
 			job->terrain->sampleInlandWaterGrid((double)job->origin.x + 0.5 * RIVER_WATER_MAP_TEXEL, (double)job->origin.y + 0.5 * RIVER_WATER_MAP_TEXEL,
 				(double)RIVER_WATER_MAP_TEXEL, RIVER_WATER_MAP_DIM, RIVER_WATER_MAP_DIM, job->heights, RIVER_WATER_NONE);
 		}, { "RiverSystem::bakeWaterMap", EProfileCategory::Procedural }, EJobPriority::Low, &m_waterCounter);
@@ -639,7 +600,7 @@ namespace Procedural
 		m_terrain = oc::move(terrain);
 		dropUnits(); // a job in flight finishes against its own terrain; its result is dropped (see update)
 		dropNearCells();
-		m_waterCentre = glm::vec2(1.0e30f); // re-bake the inland water map against the new terrain
+		m_waterCentre = glm::vec2(1.0e30f);
 	}
 
 	void RiverSystem::dropNearCells()
@@ -681,7 +642,6 @@ namespace Procedural
 			if (list.empty())
 				m_tilesByChunk.erase(it);
 		}
-		// The node, then the mesh (the members' order).
 	}
 
 	void RiverSystem::dropUnit(Resident& r)
@@ -776,7 +736,7 @@ namespace Procedural
 			return;
 		}
 
-		// Cells whose centre lies within R + one cell (river_wave.inc.glsl sinks the light ribbons that far).
+		// Cells whose centre lies within R + one cell.
 		const float keep = R + c_nearCell;
 		const auto centreDist = [&](int32 cx, int32 cz)
 		{
@@ -860,10 +820,8 @@ namespace Procedural
 				if (cell.tile)
 					renderer.renderNode(cell.tile->node);
 
-		// THE NEAR COVERAGE: how far around the camera every cell is built (a stale one still has its mesh) - the
-		// nearest missing cell's centre less half its diagonal, at most the radius. The light ribbons discard their
-		// fragments inside it (river.fs.glsl), so the dense waves are the only water surface there; outside it, or while
-		// cells are still building, the sunk light ribbon shows instead (no hole).
+		// Near coverage: the nearest missing cell's centre less half its diagonal, at most the radius. Inside it the light
+		// ribbons discard (river.fs.glsl), so the dense cells are the only water there.
 		float covered = R;
 		{
 			const int32 c0x = (int32)std::floor((camera.x - keep) / c_nearCell), c1x = (int32)std::floor((camera.x + keep) / c_nearCell);
@@ -903,8 +861,6 @@ namespace Procedural
 		m_mistFullSizeWas = s.riverFullSizeDepth;
 		m_mistSizeWeightWas = s.riverMistSizeWeight;
 
-		// The whitewater x the river's size ("Full size depth", as the waves) by "Mist size weight": a stream's riffle
-		// barely mists.
 		const float fullSize = glm::max(s.riverFullSizeDepth, 1e-3f);
 		const float sizeWeight = glm::clamp(s.riverMistSizeWeight, 0.0f, 1.0f);
 		oc::vector<oc::pair<float, RiverMistSourceGpu>> found;
@@ -922,8 +878,6 @@ namespace Procedural
 				float len = p.len;
 				if (p.plunge > 0.0f)
 				{
-					// The plunge pool's stretch: "Mist plunge" m per m of drop, centred a third of it downstream (the
-					// sheet and the cliff stand upstream).
 					len = p.plunge * s.riverMistPlunge;
 					if (len <= 0.0f)
 						continue;
@@ -985,7 +939,7 @@ namespace Procedural
 		const bool surface = s.riverSurface && renderer.isInitialized();
 		if (surface != m_surfaceWas || chunkSize != m_chunkSizeWas)
 		{
-			// Re-pulled with (or without) their water meshes, cut to the chunks; the store keeps the units.
+			// The store keeps the units, so they are re-pulled from it.
 			m_surfaceWas = surface;
 			m_chunkSizeWas = chunkSize;
 			dropUnits();
@@ -1017,7 +971,7 @@ namespace Procedural
 		}
 
 		const bool lines = s.riverDebugLines && renderer.isInitialized();
-		if (!m_terrain && m_waterMapSet) // the rivers went (disabled, or no terrain): no inland water any more
+		if (!m_terrain && m_waterMapSet)
 		{
 			renderer.setRiverWaterMap(glm::vec2(0.0f), {});
 			m_waterMapSet = false;
@@ -1160,7 +1114,7 @@ namespace Procedural
 			                 gc.seaLevel + water * vs + c_lift,
 			                 (float)((pz0 + (double)z) * mpp - (double)gc.originZ));
 		};
-		// A channel point's line height: the CARVED water surface (the unit's level, sunk to the ground and the valley).
+		// Line height: the carved water surface.
 		const RiverCarveConfig& carveCfg = m_terrain->carveConfig();
 		const auto surface = [&](const RiverPoint& p) { return carveCfg.surface(p.water, p.depth, p.q); };
 		const float perennialQ = glm::max(m_terrain->unitConfig().perennialQ, 1e-3f);
@@ -1185,9 +1139,7 @@ namespace Procedural
 				res.lines.push_back(Line{ world(a.x, a.z, surface(a)), world(b.x, b.z, surface(b)), packColor(c) });
 			}
 
-		// THE WIDTH: the channel's edges (+-half-width, white) and the carved bed's outer edge (+ the bank and the
-		// floodplain, dim green - where the influence reaches 0), offset along each point's averaged normal. The
-		// half-widths are model metres; the points are native pixels (nr model m each).
+		// Channel edges (white) and the carved bed's outer edge (green). Half-widths are model m; points are native px.
 		const float nr = TerrainGenV3::nativeResolution();
 		const RiverCarveConfig& carve = m_terrain->carveConfig();
 		const float bedFactor = 1.0f + carve.bankFactor + carve.floodplainFactor;
@@ -1228,8 +1180,7 @@ namespace Procedural
 			}
 		}
 
-		// The crossings: a short tick up from the carved water at the border pixel (magenta = the water leaves the unit,
-		// green = it enters).
+		// Crossings: a tick up from the carved water (magenta = leaves the unit, green = enters).
 		const RiverUnitConfig& unitCfg = m_terrain->unitConfig();
 		for (const RiverCrossing& x : u.crossings)
 		{

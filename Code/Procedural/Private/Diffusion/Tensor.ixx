@@ -2,12 +2,10 @@ export module Procedural:Diffusion.Tensor;
 
 import Core;
 
-// The two value types the infinite-tensor machinery is built from (port of the Java mod's
-// infinitetensor/FloatTensor + TensorWindow). Both are plain data: no laziness, no caching.
+// Plain data: no laziness, no caching.
 export namespace Procedural::Diffusion
 {
-	// Half-open pixel interval [start, stop). Pixel ranges are half-open everywhere in this pipeline;
-	// WINDOW INDEX ranges are inclusive on both ends. Keeping those straight matters.
+	// Half-open pixel interval [start, stop). Window index ranges are inclusive: keep the two straight.
 	struct Range
 	{
 		int32 start = 0;
@@ -16,8 +14,7 @@ export namespace Procedural::Diffusion
 		int32 count() const { return stop - start; }
 	};
 
-	// Row-major (C-order) N-dim float buffer. In this pipeline ndim is always 3: (channel, row, col).
-	// data is public and written in place by the stage tile functions, matching the reference.
+	// Row-major float buffer, always ndim 3: (channel, row, col). data is written in place by the stage tile functions.
 	class FloatTensor
 	{
 	public:
@@ -32,9 +29,7 @@ export namespace Procedural::Diffusion
 
 		oc::vector<float> data;
 
-		// data[dstRegion] += src.data[srcRegion], elementwise. ACCUMULATE, not assign: this is the sole
-		// reason overlapping windows blend (see InfiniteTensor). dstRegion drives the extents; srcRegion
-		// must have identical counts (asserted).
+		// data[dstRegion] += src.data[srcRegion]: it ACCUMULATES, which is why overlapping windows blend (see InfiniteTensor).
 		void addFrom(const FloatTensor& src, oc::span<const Range> dstRegion, oc::span<const Range> srcRegion);
 
 	private:
@@ -42,14 +37,12 @@ export namespace Procedural::Diffusion
 		oc::vector<int32> m_strides;
 	};
 
-	// The affine map from a window index to the pixel bounds it covers:
-	//     bounds[d] = [i[d]*stride[d] + offset[d], i[d]*stride[d] + offset[d] + size[d])
-	// Windows OVERLAP when stride < size, which is the whole point - the overlap is what gets blended.
+	// Window index -> pixel bounds: bounds[d] = [i[d]*stride[d] + offset[d], + size[d]).
+	// Windows overlap when stride < size; the overlap is what gets blended.
 	class TensorWindow
 	{
 	public:
 		TensorWindow() = default;
-		// stride defaults to size (non-overlapping), offset to 0.
 		explicit TensorWindow(oc::span<const int32> size);
 		TensorWindow(oc::span<const int32> size, oc::span<const int32> stride);
 		TensorWindow(oc::span<const int32> size, oc::span<const int32> stride, oc::span<const int32> offset);
@@ -60,8 +53,7 @@ export namespace Procedural::Diffusion
 		// Pixel bounds covered by a window index. out must have ndim entries.
 		void getBounds(oc::span<const int32> windowIndex, oc::span<Range> out) const;
 
-		// The inclusive window-index range whose windows intersect pixelRange. Note these are INCLUSIVE
-		// on both ends, unlike the half-open pixel ranges they are derived from.
+		// Inclusive window-index range whose windows intersect pixelRange.
 		void getLowestIntersection(oc::span<const Range> pixelRange, oc::span<int32> out) const;
 		void getHighestIntersection(oc::span<const Range> pixelRange, oc::span<int32> out) const;
 

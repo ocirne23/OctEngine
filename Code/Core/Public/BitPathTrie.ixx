@@ -1,56 +1,28 @@
 module;
 
-// Keys are the paths' positions in symbol order instead of ids stored per key: leaves and buckets keep only the
-// first key, and the bucket key array is gone. insert() takes an id, orderedKeys() maps each key back to it.
-// Comment out to store the id passed to insert() as the key.
+// Keys are the paths' positions in symbol order, not stored ids. Comment out to store the insert() id as the key.
+// The format (layout, buckets, case exceptions) is in Docs/Context/Core/BitPathTrie.md.
 #define OC_PATH_TRIE_IMPLICIT_KEYS
 
 export module Core.BitPathTrie;
 
 import Core;
 
-// Bitmap path trie: a static (build once, read many) trie for file paths, laid out to be baked offline and memory
-// mapped. BitmapPathTrie builds the storage; BitmapPathTrieView does lookups and iteration on it, whether the storage is
-// owned by a BitmapPathTrie or memory mapped.
-//
-// - Paths use a 64 symbol alphabet (6 bits per symbol). The trie is case insensitive (uppercase folds to the lowercase
-//   symbol); the original case is stored separately, so canonical paths can be rebuilt. Characters outside the
-//   alphabet are refused on insert and never match on lookup.
-// - Every node is 16 bytes. An internal node stores a 64 bit mask with one bit per symbol that has a child. The
-//   children of a node are contiguous, so the child for symbol s is firstChild + popcnt(mask & ((1 << s) - 1)).
-// - Bit 0 of the mask (the end symbol) marks that a key ends at this node. As the lowest bit, that child is always the
-//   first child. This allows keys that are a prefix of other keys (a.txt / a.txt.bin).
-// - Every node stores up to 5 symbols of path compression inline. The branch symbol is implicit in the child's
-//   position and is not stored, only its case is (in the child).
-// - Leaves reuse the mask for 9 more inline symbols (14 in total). Longer endings go to the symbol pool.
-// - Subtrees with at most BitmapPathTrie::MaxBucketKeys keys are stored as a bucket instead of nodes: a sorted list of
-//   front coded entries in the symbol pool. Every entry is one header symbol (symbols to drop from the end of the
-//   previous entry + number of new symbols, the split chosen per bucket to minimize size) followed by the new
-//   symbols. The first entry has no header; its length is in the node. Lookups scan the bucket linearly, starting at
-//   a split entry near the middle when the query sorts after it. Iteration decodes it in order.
-// - OC_PATH_TRIE_IMPLICIT_KEYS: the key of a path is its position in symbol order. Leaves store their key, buckets
-//   the key of their first entry. Data that belongs to the paths is expected in that order (see orderedKeys()).
-//   Otherwise the key passed to insert() is stored: in the leaf, or bit packed in a separate bucket key array.
-// - The symbol pool's case stream is only stored when at least one path has uppercase characters.
-// - Lookups compare up to 5 (label) or 9 (leaf / tail) symbols at once by xor-ing packed symbol words.
-// - Nodes and bucket entries shared by several keys store one case (from the first key in symbol order). Keys whose
-//   case differs get a list of positions to flip in a sparse case exception table.
-// - Limits: paths up to 511 characters, 67 million paths.
+// Static bitmap path trie, baked offline and memory-mapped. BitmapPathTrie builds it; BitmapPathTrieView reads it.
 
 export namespace oc
 {
     namespace pathTrieDetail
     {
-        inline constexpr uint32 SymbolBits = 6; // 64 possible characters in paths
-        inline constexpr uint32 MaxPath = 512; // paths are shorter than this
-        inline constexpr uint32 MaxChildOrKey = (1u << 26) - 1; // Node::childOrKey
+        inline constexpr uint32 SymbolBits = 6;
+        inline constexpr uint32 MaxPath = 512;
+        inline constexpr uint32 MaxChildOrKey = (1u << 26) - 1;
 
         struct Node;
         struct Query;
     }
 
-    // Keys whose case differs from the case stored in the shared nodes. Sorted by key; an entry's positions are
-    // [firstPosition, next.firstPosition), and the last entry is a sentinel.
+    // Sorted by key. Entry i's positions are [firstPosition, next.firstPosition); the last entry is a sentinel.
     struct BitmapPathTrieCaseException
     {
         uint32 key = UINT32_MAX;
@@ -127,9 +99,8 @@ export namespace oc
         template<typename Func>
         void forEach(Func func) const;
 
-        // func(const BitmapPathTrieEntry&) for every key starting with prefix (case insensitive, typically a directory
-        // ending in '/'). Non recursive skips the keys in sub directories and reports every sub directory once instead,
-        // as an entry with isDirectory set.
+        // func(const BitmapPathTrieEntry&) for every key starting with prefix (case insensitive, typically a directory ending in '/').
+        // Non-recursive reports each sub directory once, with isDirectory set, instead of its keys.
         template<typename Func>
         void forEachChild(oc::string_view prefix, bool recursive, Func func) const;
 
@@ -173,9 +144,7 @@ export namespace oc
         BitmapPathTrieStorage m_storage;
     };
 
-    // Collects paths and bakes them into a BitmapPathTrieStorage.
-    // OC_PATH_TRIE_IMPLICIT_KEYS: a path's key is its position in symbol order, the order forEach() reports them in. The
-    // id passed to insert() is not stored in the trie; orderedKeys() maps every key back to it. Otherwise the id IS the key.
+    // Collects paths and bakes them into a BitmapPathTrieStorage. Keys: see the define at the top of the file.
     class BitmapPathTrie final
     {
     public:
@@ -189,12 +158,12 @@ export namespace oc
 #endif
         static constexpr uint32 MaxBucketKeys = 127; // subtrees with at most this many keys become a bucket instead of nodes
 
-        // Queues a path. False if it has characters outside the alphabet or is too long (or, with stored keys,
-        // id > MaxKey). Duplicate paths (case insensitive) are caught by build().
+        // Queues a path. False if it has characters outside the alphabet, is too long, or (stored keys) id > MaxKey.
+        // Duplicates (case insensitive) are caught by build().
         bool insert(oc::string_view path, uint32 id);
 
-        // (Re)builds the storage from every inserted path. False (and an empty trie) if a path was inserted twice, the
-        // symbol pool outgrows Node::Bucket::MaxPoolOffset, or, with implicit keys, there are more than MaxPathCount paths.
+        // (Re)builds the storage. False, leaving the trie empty, on a duplicate path, a symbol pool past Node::Bucket::MaxPoolOffset,
+        // or (implicit keys) more than MaxPathCount paths.
         bool build();
 
         void clear();
@@ -204,8 +173,7 @@ export namespace oc
         BitmapPathTrieView view() const;
 
 #ifdef OC_PATH_TRIE_IMPLICIT_KEYS
-        // The id passed to insert() for every key: orderedKeys()[key] == id. Valid from a successful build() until
-        // clearPending(). Reorders data indexed by the caller's ids so it can be indexed by key directly.
+        // The insert() id for every key: orderedKeys()[key] == id. Valid from a successful build() until clearPending().
         oc::vector<uint32> orderedKeys() const;
 #endif
 
@@ -270,14 +238,12 @@ export namespace oc
     {
         inline constexpr uint32 SymbolMask = (1u << SymbolBits) - 1;
         inline constexpr uint32 AlphabetSize = 1u << SymbolBits;
-        inline constexpr uint8 InvalidSymbol = 0xFF;            // character outside the alphabet
-        inline constexpr uint32 StreamPadding = sizeof(uint64); // zero bytes after every bit stream, so a 64 bit load at any used byte stays in bounds
-        inline constexpr uint32 SymbolsPerLoad = (64 - 7) / SymbolBits; // symbols a loadBits() result always holds whole
+        inline constexpr uint8 InvalidSymbol = 0xFF;
+        inline constexpr uint32 StreamPadding = sizeof(uint64); // zero bytes after every bit stream: a 64-bit load stays in bounds
+        inline constexpr uint32 SymbolsPerLoad = (64 - 7) / SymbolBits;
 
-        // A bucket entry (except the first, see Node::Bucket::firstLength) starts with a header symbol of two fields: the
-        // symbols to drop from the end of the previous entry (the low Node::Bucket::dropBits bits) and the number of new
-        // symbols that follow (the rest). A field with all bits set is an escape: the value follows as an explicit count,
-        // one symbol below CountEscape, otherwise the escape and two symbols (12 bits).
+        // Bucket entry header (every entry but the first): drop count in the low dropBits bits, new-symbol count in the rest.
+        // An all-ones field is an escape: the count follows as explicit symbols.
         inline constexpr uint32 CountEscape = SymbolMask;
         inline constexpr uint32 MaxCount = (1u << (2 * SymbolBits)) - 1;
         inline constexpr uint32 MinDropBits = 1;
@@ -331,8 +297,7 @@ export namespace oc
             return upper ? static_cast<char>(c - 'a' + 'A') : c;
         }
 
-        // 64 bits starting at bit `bit`, as a little endian word. Every stream ends in StreamPadding bytes, so the load is
-        // always in bounds; the result has at least 57 valid bits (9 symbols).
+        // 64 bits from bit `bit`, little endian. Always in bounds (StreamPadding); at least 57 valid bits.
         inline uint64 loadBits(const uint8* stream, size_t bit)
         {
             uint64 word = 0;
@@ -362,8 +327,7 @@ export namespace oc
             }
         }
 
-        // Baked to disk, so the layout must match on every compiler: each bit field group uses one underlying type and
-        // fills its word exactly, which MSVC and clang both allocate from the lowest bit up.
+        // Baked to disk: each bit-field group uses one underlying type and fills its word exactly, so MSVC and clang agree.
         struct Node
         {
             static constexpr uint32 LabelSymbols = 5;
@@ -389,12 +353,7 @@ export namespace oc
                 uint64 dropBits : 3;    // entry header bits used for the drop count, chosen per bucket
                 uint64 firstLength : 9; // symbols of the first entry, which has no header in the pool
 
-                // Split entry (unrelated to the header split of dropBits): an entry sharing nothing with the previous one is
-                // stored in full, so a lookup can start scanning there without decoding the entries before it. The builder
-                // picks the one closest to the middle; lookups then scan only the half that can hold the query.
-                // Example: in "a1", "a2", "b1", "b2", "c1", the entries "b1" and "c1" differ from their previous entry at the
-                // first symbol, and "b1" (index 2) is the split entry. A query "b2" starts scanning at "b1"; a query "a2"
-                // only scans the entries before it.
+                // Split entry: an entry sharing nothing with its predecessor, closest to the middle. Lookups start scanning there.
                 uint64 splitIndex : 7;  // index of that entry, 0 = no split (scans start at the first entry anyway)
                 uint64 splitOffset : 9; // pool offset of its header relative to poolOffset, reaches the middle of most buckets
             };
@@ -545,7 +504,7 @@ export namespace oc
         if (!caseSensitive && !outCanonical.data())
             return findKey<false>(path, nullptr);
 
-        char canonical[pathTrieDetail::MaxPath]; // written by findKey before it is read
+        char canonical[pathTrieDetail::MaxPath];
         char* out = outCanonical.data() ? outCanonical.data() : canonical;
 
         const uint32 key = findKey<true>(path, out);
@@ -591,7 +550,7 @@ export namespace oc
         if (!m_storage.nodes.empty())
             collectStats(0, 1, false, result);
 
-        result.caseExceptionKeys = m_storage.caseExceptions.empty() ? 0 : m_storage.caseExceptions.size() - 1; // excludes the sentinel
+        result.caseExceptionKeys = m_storage.caseExceptions.empty() ? 0 : m_storage.caseExceptions.size() - 1;
         result.casePositions = m_storage.casePositions.size();
         return result;
     }
@@ -616,7 +575,7 @@ export namespace oc
 
         for (;;)
         {
-            // the whole label at once; the zero padding past the end of the query never matches a label symbol
+            // Compare the whole label at once. Query padding never matches a label symbol.
             const uint32 label = node->label;
             const uint32 labelCount = packedCount(label);
             const uint64 queryWord = loadBits(query.symbols, size_t(pos) * SymbolBits);
@@ -642,7 +601,7 @@ export namespace oc
             assert(childIndex < m_storage.nodes.size());
             node = &nodes[childIndex];
 
-            // the end symbol child is the leaf of a key ending here; it consumes no character
+            // The end-symbol child consumes no character.
             if (symbol != 0)
             {
                 if constexpr (Output)
@@ -657,7 +616,7 @@ export namespace oc
     {
         using namespace pathTrieDetail;
 
-        // inline leaf: the rest of the path is in the node and must end exactly where the query ends
+        // Inline leaf: the rest of the path is in the node.
         if (!node.hasTail())
         {
             const uint64 symbols = node.inlineLeaf.symbols;
@@ -674,7 +633,7 @@ export namespace oc
             return true;
         }
 
-        // tail leaf: the rest of the path is in the symbol pool, compared 9 symbols at a time
+        // Tail leaf: the rest of the path is in the symbol pool.
         const uint32 tailOffset = static_cast<uint32>(node.tailLeaf.poolOffset);
         const uint32 tailLength = static_cast<uint32>(node.tailLeaf.length);
         if (pos + tailLength != length)
@@ -697,14 +656,13 @@ export namespace oc
         return true;
     }
 
-    // Scans the front coded entries of a bucket. `matched` counts the query symbols (after pos) the previous entry
-    // matched, which decides whether each entry can match, must be skipped, or ends the search (entries are sorted).
+    // Scans a bucket's front-coded entries. `matched` = query symbols the previous entry matched. Entries are sorted.
     template<bool Output>
     inline uint32 BitmapPathTrieView::findInBucket(const Node& node, const pathTrieDetail::Query& query, uint32 pos, char* out) const
     {
         using namespace pathTrieDetail;
 
-        [[maybe_unused]] char entry[Output ? MaxPath : 1]; // Output: the current entry's characters, written before they are read
+        [[maybe_unused]] char entry[Output ? MaxPath : 1];
         uint32 symbolIndex = static_cast<uint32>(node.bucket.poolOffset);
         uint32 begin = 0;
         uint32 end = static_cast<uint32>(node.bucket.keyCount);
@@ -714,29 +672,25 @@ export namespace oc
         const uint32 splitIndex = static_cast<uint32>(node.bucket.splitIndex);
         if (splitIndex != 0)
         {
-            // The split entry differs from the previous entry at its first symbol, so every entry before it starts with a
-            // smaller symbol and every entry from it on with the same or a larger one. The first query symbol picks the half.
+            // Entries before the split sort below it, entries from it on at or above it. The first query symbol picks the half.
             const uint32 splitHeader = symbolIndex + static_cast<uint32>(node.bucket.splitOffset);
 
-            // read past its header to its first symbol; the split entry shares nothing, so that symbol is in the pool
             uint32 splitSymbol = splitHeader;
             uint32 splitDrop = 0;
             uint32 splitAdded = 0;
             readBucketEntryHeader(static_cast<uint32>(node.bucket.dropBits), splitSymbol, splitDrop, splitAdded);
             assert(splitAdded > 0); // it sorts after an entry, so it is never the empty entry
 
-            // a query that ends here has the end symbol (0) next, smaller than any symbol, which picks the first half
             if (query.symbolAt(pos) >= poolSymbol(splitSymbol))
             {
-                // second half: scan from the split entry's header as if every entry before it was skipped. matched stays
-                // 0: the query cannot match anything the split entry would share with its previous entry.
+                // Second half: scan from the split entry. matched stays 0.
                 begin = splitIndex;
                 symbolIndex = splitHeader;
-                previousLength = splitDrop; // the split entry drops the whole previous entry, so it shares nothing
+                previousLength = splitDrop;
             }
             else
             {
-                // first half: the query sorts before the split entry, so the entries from it on cannot match
+                // First half: the entries from the split on cannot match.
                 end = splitIndex;
             }
         }
@@ -747,13 +701,12 @@ export namespace oc
             uint32 added = 0;
             readBucketEntry(node, i, symbolIndex, previousLength, shared, added);
             if (shared < matched)
-                return InvalidKey; // differs from the previous entry where that one still matched, so it sorts after the query
+                return InvalidKey;
 
-            // an entry sharing more than `matched` symbols with the previous one fails at the same position
             bool comparing = shared == matched;
             for (uint32 k = 0; comparing && k < added; k += SymbolsPerLoad)
             {
-                // 9 symbols at a time; on a difference, the first differing symbol decides the order
+                // 9 symbols at a time. The first differing symbol decides the order.
                 const uint32 count = oc::min(added - k, SymbolsPerLoad);
                 const uint64 entryWord = loadBits(m_storage.poolSymbols.data(), size_t(symbolIndex + k) * SymbolBits);
                 const uint64 queryWord = loadBits(query.symbols, size_t(pos + shared + k) * SymbolBits);
@@ -764,13 +717,13 @@ export namespace oc
                 const uint32 first = oc::tzcnt(difference) / SymbolBits;
                 const uint32 shift = first * SymbolBits;
                 if (((entryWord >> shift) & SymbolMask) > ((queryWord >> shift) & SymbolMask))
-                    return InvalidKey; // this and every following entry sort after the query
+                    return InvalidKey;
 
                 comparing = false;
                 matched = shared + k + first;
             }
 
-            // decode the new characters even for skipped entries: later entries share them
+            // Decode even skipped entries: later entries share their characters.
             if constexpr (Output)
             {
                 assert(pos + shared + added <= MaxPath);
@@ -782,7 +735,7 @@ export namespace oc
 
             if (comparing)
             {
-                // the whole entry matched: it is the key if the query ends here too, otherwise a prefix of the query
+                // Whole entry matched: a key if the query ends here, else a prefix of it.
                 if (query.symbolAt(pos + previousLength) == 0)
                 {
                     if constexpr (Output)
@@ -799,10 +752,10 @@ export namespace oc
     {
         const oc::span<const BitmapPathTrieCaseException>& exceptions = m_storage.caseExceptions;
         if (exceptions.size() < 2)
-            return; // only the sentinel, or nothing
+            return;
 
         const BitmapPathTrieCaseException* begin = exceptions.data();
-        const BitmapPathTrieCaseException* end = begin + exceptions.size() - 1; // excludes the sentinel
+        const BitmapPathTrieCaseException* end = begin + exceptions.size() - 1;
         const BitmapPathTrieCaseException* found = oc::lower_bound(begin, end, key,
             [](const BitmapPathTrieCaseException& entry, uint32 value) { return entry.key < value; });
 
@@ -810,7 +763,7 @@ export namespace oc
             return;
 
         for (uint32 i = found->firstPosition; i < (found + 1)->firstPosition; ++i)
-            path[m_storage.casePositions[i]] ^= 0x20; // only letters are stored, so this toggles their case
+            path[m_storage.casePositions[i]] ^= 0x20; // only letters are stored
     }
 
     inline uint32 BitmapPathTrieView::poolSymbol(uint32 index) const
@@ -836,8 +789,7 @@ export namespace oc
         return (high << pathTrieDetail::SymbolBits) | low;
     }
 
-    // Reads a bucket entry's header (split at the bucket's dropBits) and advances index to its new symbols. outDrop = the
-    // symbols to drop from the end of the previous entry, outAdded = the new symbols that follow.
+    // Reads an entry header and advances index to its new symbols.
     inline void BitmapPathTrieView::readBucketEntryHeader(uint32 dropBits, uint32& index, uint32& outDrop, uint32& outAdded) const
     {
         using namespace pathTrieDetail;
@@ -855,8 +807,7 @@ export namespace oc
             outAdded = readBucketCount(index);
     }
 
-    // Reads entry `entry` of bucket node and advances index to its new symbols. outShared = the symbols the entry shares
-    // with the previous one (of length previousLength), outAdded = the new symbols that follow.
+    // Reads entry `entry` and advances index to its new symbols. outShared = symbols shared with the previous entry.
     inline void BitmapPathTrieView::readBucketEntry(const Node& node, uint32 entry, uint32& index, uint32 previousLength, uint32& outShared, uint32& outAdded) const
     {
         // the first entry has no header: it shares nothing and its length is in the node
@@ -873,7 +824,7 @@ export namespace oc
         outShared = previousLength - drop;
     }
 
-    // index = the bucket node's childOrKey + the entry index. With implicit keys that already is the key.
+    // index = childOrKey + entry index. With implicit keys this is the key itself.
     inline uint32 BitmapPathTrieView::bucketKey(uint32 index) const
     {
 #ifdef OC_PATH_TRIE_IMPLICIT_KEYS
@@ -885,8 +836,7 @@ export namespace oc
 #endif
     }
 
-    // Appends symbol's character to the path buffer. False when the walk must not go below this point: the path no longer
-    // matches the prefix, or a sub directory was reported.
+    // Appends a character. False stops the walk below this node: the prefix no longer matches, or a sub directory was reported.
     template<typename Func>
     inline bool BitmapPathTrieView::appendSymbol(uint32 symbol, bool upper, uint32& length, IterationContext& context, Func& func) const
     {
@@ -899,7 +849,7 @@ export namespace oc
         }
         else if (!context.recursive && c == '/')
         {
-            // every key in this sub directory shares this node, so the directory is reported exactly once
+            // Report the sub directory once.
             func(BitmapPathTrieEntry{ oc::string_view(context.path, length), InvalidKey, true });
             return false;
         }
@@ -1005,9 +955,7 @@ export namespace oc
         }
     }
 
-    // Decodes a bucket's entries into context.path after length and reports the ones matching the prefix. Entries share
-    // their first characters with the previous entry, which are still in the path. Non recursive, consecutive entries
-    // in the same sub directory report that directory only once.
+    // Decodes a bucket's entries after length and reports those matching the prefix. Non-recursive: a sub directory is reported once.
     template<typename Func>
     inline void BitmapPathTrieView::visitBucket(const Node& node, uint32 length, IterationContext& context, Func& func) const
     {
@@ -1069,7 +1017,7 @@ export namespace oc
         }
     }
 
-    // depth = the nodes a lookup visits up to and including this one.
+    // depth = nodes a lookup visits, this one included.
     inline void BitmapPathTrieView::collectStats(uint32 nodeIndex, size_t depth, bool isEndChild, BitmapPathTrieStats& out) const
     {
         using namespace pathTrieDetail;
@@ -1185,7 +1133,7 @@ export namespace oc
         m_pendingBucketKeys.clear();
         m_bucketKeyBits = 0;
 #endif
-        // decides whether a case stream and case exceptions are needed at all
+        // Case stream and exceptions only when needed.
         m_hasUpper = oc::any_of(m_pendingSymbols.begin(), m_pendingSymbols.end(), [](uint8 symbol) { return (symbol & PendingUpperFlag) != 0; });
 
         if (m_pending.empty())
@@ -1193,12 +1141,10 @@ export namespace oc
 
 #ifdef OC_PATH_TRIE_IMPLICIT_KEYS
         if (m_pending.size() > MaxPathCount)
-            return false; // keys would not fit Node::childOrKey
+            return false;
 #endif
 
-        // Sorted by folded symbols: a path sorts before the paths it is a prefix of, which matches the end symbol being
-        // bit 0. Stable, so the first inserted path decides the case of shared nodes. With implicit keys, the position
-        // in this order is the key of a path.
+        // Sorted by folded symbols (the end symbol is bit 0, so a prefix sorts first). Stable: the first path decides shared case.
         const uint8* symbols = m_pendingSymbols.data();
         auto pathLess = [symbols](const PendingEntry& a, const PendingEntry& b)
         {
@@ -1335,9 +1281,7 @@ export namespace oc
         return static_cast<uint32>(first);
     }
 
-    // The symbols after depth shared by the whole sorted range [begin, end), which holds at least 2 entries. As the range
-    // is sorted, that is the prefix its first and last entry share. Paths are unique, so those two always differ before
-    // both reach their end.
+    // The symbols after depth shared by the whole sorted range (2 or more entries): the prefix of its first and last entry.
     inline uint32 BitmapPathTrie::sharedSymbolCount(uint32 begin, uint32 end, uint32 depth) const
     {
         assert(end - begin >= 2);
@@ -1350,8 +1294,7 @@ export namespace oc
         return shared;
     }
 
-    // Builds the node for the sorted range [begin, end), which all share their first depth symbols. Shared nodes take
-    // their case from the first entry of the range.
+    // Builds the node for the sorted range [begin, end), which all share their first depth symbols.
     inline void BitmapPathTrie::buildNode(uint32 nodeIndex, uint32 begin, uint32 end, uint32 depth)
     {
         // a single key becomes a leaf, a small range a bucket, everything else a node with a label and children
@@ -1385,7 +1328,7 @@ export namespace oc
             }
 
             buildNode(childIndex, begin, end, branchDepth + 1);
-            m_nodes[childIndex].branchUpper = isUpper(first, branchDepth) ? 1 : 0; // the child stores the branch symbol's case
+            m_nodes[childIndex].branchUpper = isUpper(first, branchDepth) ? 1 : 0;
             return;
         }
 
@@ -1439,10 +1382,7 @@ export namespace oc
         }
     }
 
-    // Turns the sorted range [begin, end) into a bucket node. The prefix the whole range shares (up to 5 symbols) becomes
-    // the node label. writeBuckets() writes the entries once every bucket is known. Implicit keys: the range holds
-    // consecutive keys, so only the first one is stored. Stored keys: collected in bucket order and bit packed by
-    // packBucketKeys().
+    // Turns the sorted range into a bucket node. Its shared prefix (up to 5 symbols) becomes the label.
     inline void BitmapPathTrie::buildBucket(uint32 nodeIndex, uint32 begin, uint32 end, uint32 depth)
     {
         const uint32 labelCount = oc::min(sharedSymbolCount(begin, end, depth), Node::LabelSymbols);
@@ -1464,8 +1404,7 @@ export namespace oc
         m_pendingBuckets.push_back(PendingBucket{ nodeIndex, begin, end, depth + labelCount });
     }
 
-    // Stores the rest of entry after depth: up to 5 symbols in the label, up to 9 more inline, anything longer in the
-    // symbol pool.
+    // Stores the rest of an entry after depth: label, then inline symbols, then the pool.
     inline void BitmapPathTrie::buildLeaf(uint32 nodeIndex, const PendingEntry& entry, uint32 depth)
     {
         assert(depth <= entry.symbolCount);
@@ -1502,9 +1441,7 @@ export namespace oc
             appendPoolSymbol(symbolAt(entry, restDepth + i), isUpper(entry, restDepth + i));
     }
 
-    // func(index, drop, added, entry, firstAddedPos) for every entry of a bucket: the entry's index in the bucket, the
-    // symbols to drop from the end of the previous entry, the number of new symbols, and the position of the first new
-    // symbol in entry.
+    // Calls func(index, drop, added, entry, firstAddedPos) for each bucket entry.
     template<typename Func>
     inline void BitmapPathTrie::forEachBucketEntry(const PendingBucket& bucket, Func func) const
     {
@@ -1537,8 +1474,7 @@ export namespace oc
     {
         assert(m_poolSymbolCount < InvalidKey && "Too many pool symbols for 32 bit offsets");
 
-        // both streams keep the padding past the last used byte, so readers can always do a 64 bit load;
-        // a symbol spans up to 2 bytes
+        // Streams keep padding past the last byte, so readers can always do a 64-bit load.
         const size_t bit = size_t(m_poolSymbolCount) * pathTrieDetail::SymbolBits;
         const size_t byte = bit >> 3;
         if (m_poolSymbols.size() < byte + 2 + pathTrieDetail::StreamPadding)
@@ -1577,9 +1513,7 @@ export namespace oc
         appendPoolSymbol(count & SymbolMask, false);
     }
 
-    // Writes every bucket's entries and points the bucket nodes at them. Each bucket uses the header split between drop
-    // and added count that needs the fewest pool symbols for its own entries. False if the pool grows past what
-    // Node::Bucket::poolOffset can address.
+    // Writes every bucket's entries. False if the pool outgrows Node::Bucket::poolOffset.
     inline bool BitmapPathTrie::writeBuckets()
     {
         using namespace pathTrieDetail;
@@ -1616,8 +1550,7 @@ export namespace oc
             node.bucket.poolOffset = m_poolSymbolCount;
             node.bucket.dropBits = bestDropBits;
 
-            // The first entry as its new symbols only, every other entry as a header symbol, the escaped counts (if any)
-            // and the new symbols. Meanwhile, pick the split entry (see Node::Bucket::splitIndex) closest to the middle.
+            // Pick the split entry closest to the middle.
             const uint32 dropEscape = (1u << bestDropBits) - 1;
             const uint32 addEscape = (1u << (SymbolBits - bestDropBits)) - 1;
             uint32 splitDistance = UINT32_MAX; // the current split entry's distance to the middle, doubled so odd key counts need no rounding
@@ -1630,8 +1563,7 @@ export namespace oc
                 }
                 else
                 {
-                    // An entry sharing nothing with the previous one (its new symbols start right after the bucket label) can
-                    // start a scan, if splitOffset reaches its header. The header is written below, so it starts here.
+                    // An entry sharing nothing with its predecessor can be the split entry.
                     const uint32 offset = m_poolSymbolCount - static_cast<uint32>(node.bucket.poolOffset);
                     if (firstAddedPos == bucket.entryDepth && offset <= Node::Bucket::MaxSplitOffset)
                     {

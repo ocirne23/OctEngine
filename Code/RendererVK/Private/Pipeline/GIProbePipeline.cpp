@@ -43,7 +43,7 @@ void GIProbePipeline::initialize(uint32 maxTlasInstances, uint32 maxTextures, ui
     }
     fillTextureDescriptors();
 
-    // The volume's sampler: REPEAT on every axis is the toroidal wrap (see giVolumeCascade), linear, no mips.
+    // REPEAT on every axis: the toroidal wrap.
     vk::SamplerCreateInfo volumeSamplerInfo{
         .magFilter = vk::Filter::eLinear,
         .minFilter = vk::Filter::eLinear,
@@ -117,8 +117,7 @@ void GIProbePipeline::resizeGrid()
     const size_t gridDataBytes = ((size_t)grid.probesTotal() * RendererVKLayout::GI_PROBE_STRIDE + RendererVKLayout::GI_SKY_SLOT_STRIDE) * sizeof(uint32);
     m_giGridData.initialize(gridDataBytes,
         vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "GI.probes");
-    // One uint per wave (the probe count is a multiple of 64). Zeroed with the probes; a stale stamp can
-    // only ever cause an extra re-bake, never a missed one (it would have to equal this frame's stamp).
+    // One uint per wave. A stale stamp can only cause an extra re-bake, never a missed one.
     m_waveStamps.initialize((vk::DeviceSize)(grid.probesTotal() / 64) * sizeof(uint32),
         vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "GI.waveStamps");
     doClear(); // fresh storage: the next GI frame zeroes it before the first trace
@@ -148,8 +147,7 @@ void GIProbePipeline::createVolume()
         return;
 
     vk::Device dev = Globals::device.getDevice();
-    // B10G11R11 storage is an "extended" storage format: the device enables every supported core
-    // feature (Device::initialize), so they only need the format support itself - which every RTX has.
+    // B10G11R11 is an extended storage format: only the format support is checked.
     for (const vk::Format format : RendererVKLayout::GI_VOLUME_FORMATS)
     {
         const vk::FormatFeatureFlags needed = vk::FormatFeatureFlagBits::eStorageImage | vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
@@ -194,7 +192,7 @@ void GIProbePipeline::createVolume()
         }
     }
 
-    // The sky SH image: the 3 SH vec4s of the virtual sky probe as texels (0..2, 0, 0), read with texelFetch.
+    // Sky SH: 3 texels (0..2, 0, 0), read with texelFetch.
     {
         vk::ImageCreateInfo info{
             .imageType = vk::ImageType::e3D,
@@ -225,8 +223,7 @@ void GIProbePipeline::createVolume()
         m_volumeSkyView = viewResult.value;
     }
 
-    // UNDEFINED -> GENERAL (for life: storage write + sampled read) and cleared to zero: W = 0 reads as "no
-    // data" (the lookup falls through), where uninitialized fp16 could hold NaNs that survive x GI strength 0.
+    // Cleared to zero: W = 0 reads as "no data"; uninitialized fp16 could hold NaNs that survive GI strength 0.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "GI.volume.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -269,16 +266,13 @@ void GIProbePipeline::resizeTlasInstanceBuffers(uint32 maxTlasInstances)
 
 void GIProbePipeline::resizeTextureDescriptors(uint32 numTextureDescriptors)
 {
-    // Variable-count texture binding: only the trace descriptor sets need re-allocating with the grown
-    // count; the layout and pipeline declare the fixed device-limit cap and stay untouched.
+    // Only the trace sets re-allocate; the layout keeps the fixed cap.
     for (uint32 i = 0; i < RendererVKLayout::NUM_FRAMES_IN_FLIGHT; ++i)
         m_traceSets[i].initialize(m_tracePipeline.getDescriptorSetLayout(), "GI.trace", numTextureDescriptors);
     fillTextureDescriptors(); // fresh sets: the pending-write path only carries slots swapped from now on
 }
 
-// Writes every live texture view into the trace sets' texture array (binding 15). Called when the sets are
-// (re)allocated; afterwards new uploads and streamed swaps arrive one slot at a time through
-// updateTextureDescriptor (the TextureStreamer's pending-write path), so the per-frame record writes none.
+// Writes every live texture view into binding 15. Called at (re)allocation; afterwards updateTextureDescriptor carries the changes.
 void GIProbePipeline::fillTextureDescriptors()
 {
     const uint32 numTextures = (uint32)Globals::textureManager.getNumTextures();
@@ -335,7 +329,7 @@ void GIProbePipeline::buildTlasInstanceLayout(ComputePipelineLayout& layout)
     layout.descriptorSetLayoutBindings.push_back(storageBinding(9));  // the baked tree records' pieces
     layout.descriptorSetLayoutBindings.push_back(storageBinding(10)); // ... and their types
     layout.descriptorSetLayoutBindings.push_back(storageBinding(11)); // ... and this frame's visible-tree list
-    // The list's RT section length and its RTAO part's (recorded per frame - the GI prep secondary).
+    // Push: the list's RT and RTAO section lengths.
     layout.pushConstantRanges.push_back(vk::PushConstantRange{ .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = 2 * sizeof(uint32) });
 }
 
@@ -377,8 +371,7 @@ void GIProbePipeline::createSkyMap()
     m_skyMapView = viewResult.value;
     Globals::device.setDebugName(m_skyMapView, "GI.skyMap");
 
-    // One-time UNDEFINED -> GENERAL; the image stays GENERAL for life (storage write + sampled read). Cleared to 0:
-    // alpha 0 in the clear-sky cache layer = "not baked yet", which the bake marches at once.
+    // Cleared to 0: alpha 0 in the clear-sky cache layer means not baked yet.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "GI.skyMap.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -405,7 +398,7 @@ void GIProbePipeline::createSkyMap()
     init.submitGraphics();
     (void)Globals::device.graphicsQueueWaitIdle();
 
-    // Azimuth wraps (repeat U), the poles clamp (V); bilinear, no mips.
+    // U repeats (azimuth), V clamps (poles).
     vk::SamplerCreateInfo samplerInfo{
         .magFilter = vk::Filter::eLinear,
         .minFilter = vk::Filter::eLinear,
@@ -438,11 +431,7 @@ void GIProbePipeline::recordSkyMap(CommandBuffer& commandBuffer, uint32 frameIdx
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
     commandBuffer.cmdUpdateDescriptorSets(m_skyMapPipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, vkSet, m_skyUpdates);
 
-    // Last frame's readers of the single image (the trace, the forward pass) -> this write: an execution
-    // dependency is all a write-after-read needs. Plus last frame's bake -> this one's read of its clear-sky cache
-    // (read-after-write: a memory dependency). AND this frame's SKY CLOUDS (CloudPipeline::recordSky, sampled
-    // here): that pass ends with no barrier of its own, so the GI prep's compute (the TLAS instance write) runs
-    // alongside it - the sky clouds are a few thousand long serial rays, latency-bound.
+    // Also orders CloudPipeline::recordSky's output, which ends with no barrier of its own.
     vk::MemoryBarrier2 readToWrite{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -453,11 +442,9 @@ void GIProbePipeline::recordSkyMap(CommandBuffer& commandBuffer, uint32 frameIdx
 
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_skyMapPipeline.getPipeline());
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_skyMapPipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
-    // The two composited layers only: invocation (0, 0, 0) writes the constants layer, and the mirror threads their
-    // own texels of the clear-sky cache (gi_sky_map.cs.glsl).
+    // Layers 0 and 1 only; the mirror threads own their clear-sky texels.
     cmd.dispatch(SKY_MAP_WIDTH / 8, SKY_MAP_HEIGHT / 8, SKY_MAP_DISPATCH_LAYERS);
 
-    // sky-map write -> the trace's and the forward pass's sampled reads.
     vk::MemoryBarrier2 writeToRead{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -487,8 +474,7 @@ void GIProbePipeline::buildTraceLayout(ComputePipelineLayout& layout, uint32 max
     b.push_back(storageBinding(12)); // GI clipmap SH volume (read + write)
     b.push_back(GiVolumeDescriptors::layoutBinding(13, vk::ShaderStageFlagBits::eCompute)); // the irradiance volume (hit bounce lookup)
     b.push_back(storageBinding(14)); // the per-wave visit stamps (written, for the volume's partial bake)
-    // Texture array last (15 = the set's highest binding number, required for eVariableDescriptorCount):
-    // the layout declares the fixed device-limit cap, the live size comes from the set allocation.
+    // Texture array last: 15 is the highest binding (variable count). The live size comes from the set allocation.
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 15, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = maxTextures, .stageFlags = vk::ShaderStageFlagBits::eCompute }); // textures
     layout.descriptorBindingFlags.resize(b.size());
     layout.descriptorBindingFlags[b.size() - 3] = vk::DescriptorBindingFlagBits::ePartiallyBound; // the volume (13): live cascades only
@@ -497,9 +483,7 @@ void GIProbePipeline::buildTraceLayout(ComputePipelineLayout& layout, uint32 max
 
 void GIProbePipeline::updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view)
 {
-    // New-upload / streamed-swap slot rewrite: the ONLY per-slot path into the trace set's texture array
-    // after fillTextureDescriptors (the record never rewrites the array). UPDATE_AFTER_BIND, so the cached
-    // command buffer that binds the set needs no re-record.
+    // The only per-slot path into the texture array after fillTextureDescriptors. UPDATE_AFTER_BIND: no re-record.
     vk::DescriptorImageInfo imageInfo{ .sampler = m_textureSampler.getSampler(), .imageView = view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
     vk::WriteDescriptorSet write{ .dstSet = m_traceSets[frameIdx].getDescriptorSet(), .dstBinding = 15, .dstArrayElement = slotIdx, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -509,9 +493,7 @@ void GIProbePipeline::updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, v
 void GIProbePipeline::recordClearPersistent(CommandBuffer& commandBuffer)
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // Zero the persistent clipmap SH so reads before the first trace are well-defined. The frame that records
-    // this is GI's warm-up frame (RendererState::buildUboRayTracing): only the sky SH is projected, and the
-    // next frame replaces (alpha = 1) every probe.
+    // Recorded on GI's warm-up frame; the next frame replaces (alpha = 1) every probe.
     cmd.fillBuffer(m_giGridData.getBuffer(), 0, vk::WholeSize, 0);
     cmd.fillBuffer(m_waveStamps.getBuffer(), 0, vk::WholeSize, 0);
 
@@ -559,7 +541,7 @@ void GIProbePipeline::buildUpdateScratch()
     m_updateScratchBuilt = true;
 }
 
-// Recorded PER FRAME (the GI prep secondary) over the live count, which the TLAS build then covers too.
+// Recorded per frame over the live count.
 void GIProbePipeline::recordTlasInstances(CommandBuffer& commandBuffer, uint32 frameIdx, TlasInstanceParams& params)
 {
     if (params.count == 0)
@@ -600,7 +582,7 @@ void GIProbePipeline::recordTrace(CommandBuffer& commandBuffer, uint32 frameIdx,
     vk::DescriptorSet vkSet = set.getDescriptorSet();
     auto bufInfo = [](Buffer& buf) { return vk::DescriptorBufferInfo{ .buffer = buf.getBuffer(), .range = buf.getSize() }; };
 
-    // Patch this frame's handles into the persistent scratch (index map in buildUpdateScratch).
+    // Index map: buildUpdateScratch.
     m_traceUpdates[0].bufferInfos[0] = vk::DescriptorBufferInfo{ .buffer = params.ubo.getBuffer(), .range = RendererVKLayout::UBO_RANGE };
     m_traceUpdates[1].bufferInfos[0] = bufInfo(params.lightInfos);
     m_traceUpdates[2].bufferInfos[0] = bufInfo(params.lightGrid);
@@ -617,8 +599,7 @@ void GIProbePipeline::recordTrace(CommandBuffer& commandBuffer, uint32 frameIdx,
 
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
     commandBuffer.cmdUpdateDescriptorSets(m_tracePipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, vkSet, m_traceUpdates);
-    // The irradiance volume (13): the bounce lookup at hits reads LAST frame's bake (this frame's runs after
-    // the trace). Written only while the volume exists.
+    // The bounce lookup reads LAST frame's bake. Written only while the volume exists.
     const GiVolumeDescriptors volume = getVolumeDescriptors();
     if (!volume.empty())
     {
@@ -626,11 +607,7 @@ void GIProbePipeline::recordTrace(CommandBuffer& commandBuffer, uint32 frameIdx,
         volume.fillUpdates(13, volumeUpdates[0], volumeUpdates[1]);
         commandBuffer.cmdUpdateDescriptorSets(m_tracePipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, vkSet, volumeUpdates);
     }
-    // The texture array (binding 15) is NOT rewritten here: filled at set allocation (fillTextureDescriptors)
-    // and kept current per slot by the TextureStreamer's pending-write path (updateTextureDescriptor).
-
-    // The acceleration-structure descriptor (binding 4) needs a pNext'd write the buffer/image helper
-    // does not support; write it directly.
+    // The acceleration-structure write needs a pNext, which the helper does not support.
     vk::WriteDescriptorSetAccelerationStructureKHR asInfo{ .accelerationStructureCount = 1, .pAccelerationStructures = &params.tlas };
     vk::WriteDescriptorSet asWrite{ .pNext = &asInfo, .dstSet = vkSet, .dstBinding = 4, .descriptorCount = 1, .descriptorType = vk::DescriptorType::eAccelerationStructureKHR };
     Globals::device.getDevice().updateDescriptorSets(1, &asWrite, 0, nullptr);
@@ -638,9 +615,7 @@ void GIProbePipeline::recordTrace(CommandBuffer& commandBuffer, uint32 frameIdx,
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_tracePipeline.getPipeline());
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_tracePipeline.getPipelineLayout(), 0, 1, &vkSet, 0, nullptr);
 
-    // Trace tuning + the per-frame values (frame index, previous focus) ride the UBO (u_rt_gi*, u_gi,
-    // u_frameIndex - see getTraceParams), so this record is cached. Rays are amortized over frames via the
-    // temporal blend.
+    // Tuning and per-frame values ride the UBO, so this record is cached.
     cmd.dispatch((Globals::settings.gi.grid.traceThreads() + 63) / 64, 1, 1);
 }
 
@@ -651,8 +626,7 @@ void GIProbePipeline::buildVolumeBakeLayout(ComputePipelineLayout& layout)
     auto& b = layout.descriptorSetLayoutBindings;
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 0, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute }); // UBO (focus, vis params)
     b.push_back(storageBinding(1)); // the probe SH clipmap (read)
-    // One binding per image FORMAT (a storage image array has one format qualifier), sized for the cascade
-    // tweak's maximum (like the consumers' sampler arrays), written for the live cascades.
+    // One binding per image format, sized for GI_MAX_CASCADES, written for the live cascades.
     const auto imageArray = [&](uint32 binding, uint32 count)
     {
         b.push_back(vk::DescriptorSetLayoutBinding{ .binding = binding, .descriptorType = vk::DescriptorType::eStorageImage, .descriptorCount = count, .stageFlags = vk::ShaderStageFlagBits::eCompute });
@@ -667,8 +641,7 @@ void GIProbePipeline::buildVolumeBakeLayout(ComputePipelineLayout& layout)
         layout.descriptorBindingFlags[i] = vk::DescriptorBindingFlagBits::ePartiallyBound;
 }
 
-// Recorded in the CACHED GI secondary (only on invalidation, so the update lists below may allocate); the
-// focus that places every cascade window rides the UBO.
+// Recorded in the cached GI secondary (on invalidation only, so the update lists may allocate).
 void GIProbePipeline::recordVolumeBake(CommandBuffer& commandBuffer, uint32 frameIdx, Buffer& ubo)
 {
     if (m_volumeViews.empty())
@@ -684,8 +657,7 @@ void GIProbePipeline::recordVolumeBake(CommandBuffer& commandBuffer, uint32 fram
         DescriptorSetUpdateInfo{ .binding = 5, .type = vk::DescriptorType::eStorageImage },
         DescriptorSetUpdateInfo{ .binding = 6, .type = vk::DescriptorType::eStorageBuffer, .bufferInfos = { vk::DescriptorBufferInfo{ .buffer = m_waveStamps.getBuffer(), .range = m_waveStamps.getSize() } } },
     };
-    // m_volumeViews is cascade-major, GI_VOLUME_IMAGES_PER_CASCADE each, in GI_VOLUME_FORMATS order: image k of
-    // every cascade goes to its format's binding (k 0 -> 2, k 1..2 -> 3, k 3 -> 5), in cascade order.
+    // Image k of every cascade goes to its format's binding (k 0 -> 2, k 1..2 -> 3, k 3 -> 5).
     static constexpr oc::array<uint32, RendererVKLayout::GI_VOLUME_IMAGES_PER_CASCADE> s_updateForImage = { 2, 3, 3, 5 };
     for (size_t i = 0; i < m_volumeViews.size(); ++i)
         updates[s_updateForImage[i % RendererVKLayout::GI_VOLUME_IMAGES_PER_CASCADE]].imageInfos.push_back(
@@ -694,8 +666,7 @@ void GIProbePipeline::recordVolumeBake(CommandBuffer& commandBuffer, uint32 fram
     commandBuffer.cmdUpdateDescriptorSets(m_volumeBakePipeline.getPipelineLayout(), vk::PipelineBindPoint::eCompute, vkSet, updates);
 
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // The trace's SH writes -> this read; last frame's reads of the single-buffered images (fragment, vertex,
-    // compute) -> this write (an execution dependency is all a write-after-read needs).
+    // The trace's writes -> this read; last frame's reads -> this write (WAR).
     vk::MemoryBarrier2 before{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -709,8 +680,6 @@ void GIProbePipeline::recordVolumeBake(CommandBuffer& commandBuffer, uint32 fram
     // 4x4x4 workgroups; z runs over every cascade's slabs (a volume dim is a multiple of 4).
     cmd.dispatch(grid.volumeDimX() / 4, grid.volumeDimY() / 4, grid.volumeDimZ() * (uint32)grid.numCascades / 4);
 
-    // bake write -> every consumer's filtered reads: fragment (lit, ocean, decals, fog apply), vertex
-    // (particles) and compute (the fog scatter this frame, the trace's bounce lookup next frame).
     vk::MemoryBarrier2 after{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
@@ -735,9 +704,7 @@ void GIProbePipeline::buildDebugLayout(GraphicsPipelineLayout& layout)
     layout.vertexShader.text = FileSystem::readFileStr(layout.vertexShader.debugFilePath);
     layout.fragmentShader.text = FileSystem::readFileStr(layout.fragmentShader.debugFilePath);
     layout.cullMode = vk::CullModeFlagBits::eNone; // procedural cube, winding not guaranteed
-    // Depth WRITES stay on: the impostors sort among themselves through gl_FragDepth, so this stage
-    // runs with the depth-writing scene stages (before the depth turns read-only + sampled) - the opaque
-    // family, whose motion target it masks (static spheres: camera-only reprojection).
+    // Depth writes stay on: the impostors sort among themselves through gl_FragDepth.
     layout.motionTarget = true;
 
     auto& b = layout.descriptorSetLayoutBindings;

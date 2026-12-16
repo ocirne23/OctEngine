@@ -21,8 +21,7 @@ namespace
         return (float)(h >> 8) * (1.0f / 16777216.0f);
     }
 
-    // Tileable value noise at p (lattice cells, p >= 0) over a `period`-cell lattice: [0, 1], smoothstep fade - the shape
-    // of terrain_splat.inc.glsl's terrainValueNoise, which the crag wander used before the texture.
+    // Tileable value noise over a period-cell lattice, [0, 1] (the shape of terrain_splat.inc.glsl's terrainValueNoise).
     float tileValueNoise(glm::vec2 p, uint32 period, uint32 seed)
     {
         const glm::vec2 i = glm::floor(p);
@@ -59,7 +58,7 @@ namespace
         {  0.0f,        -1.0f        }, {  0.38268343f, -0.92387953f }, {  0.70710678f, -0.70710678f }, {  0.92387953f, -0.38268343f },
     };
 
-    // Tileable gradient noise, ~[-0.7, 0.7], quintic fade: no lattice-aligned creases in the macro variation.
+    // Tileable gradient noise, ~[-0.7, 0.7], quintic fade.
     float tileGradientNoise(glm::vec2 p, uint32 period, uint32 seed)
     {
         const glm::vec2 i = glm::floor(p);
@@ -84,7 +83,7 @@ void TerrainResources::createNoiseTexture()
     for (uint32 y = 0; y < N; ++y)
         for (uint32 x = 0; x < N; ++x)
         {
-            const glm::vec2 t = (glm::vec2((float)x, (float)y) + 0.5f) / (float)N; // texel centre, 0..1 over the tile
+            const glm::vec2 t = (glm::vec2((float)x, (float)y) + 0.5f) / (float)N;
             glm::vec2 macro(0.0f);
             for (uint32 o = 0; o < 4; ++o)
             {
@@ -106,8 +105,7 @@ void TerrainResources::createNoiseTexture()
             hi = glm::max(hi, macro);
         }
 
-    // The macro channels stretched to the full 0..1 (the shader centres them on 0.5); the crag channel keeps the fBm's
-    // own range, so "Crag wander (m)" means what it did.
+    // Macro channels stretched to 0..1 (the shader centres them); crag keeps its fBm range ("Crag wander (m)").
     oc::vector<oc::vector<uint8>> levels;
     levels.emplace_back(N * N * 4);
     const glm::vec2 invRange = 1.0f / glm::max(hi - lo, glm::vec2(1e-6f));
@@ -120,7 +118,7 @@ void TerrainResources::createNoiseTexture()
         px[2] = (uint8)(glm::clamp(values[i].z, 0.0f, 1.0f) * 255.0f + 0.5f);
         px[3] = (uint8)(grassLattice(i % N, i / N) * 255.0f + 0.5f);
     }
-    // 2x2 box mips down to 1x1 (smooth noise: a box is enough).
+    // 2x2 box mips down to 1x1.
     for (uint32 size = N / 2; size >= 1; size /= 2)
     {
         const oc::vector<uint8>& src = levels.back();
@@ -149,9 +147,7 @@ oc::vector<uint16> TerrainResources::setSplatMaterials(oc::span<const TerrainSpl
     assert(mats.size() <= RendererVKLayout::MAX_TERRAIN_SPLAT_MATERIALS);
     assert((size_t)counts.numGround + counts.numRock + (counts.hasBeach ? 1 : 0) + (counts.hasSnow ? 1 : 0) == mats.size()
         && "counts must describe the whole [ground][rock][beach?][snow?] span");
-    // Replacing a live set: the old images may still be sampled in flight, so they go back to the
-    // caller for its deferred free path. The old material slots are not recycled (nothing tracks their
-    // range), but a set replacement is a rare config-refresh event.
+    // The old images may still be sampled in flight: they return to the caller for a deferred free.
     oc::vector<uint16> retired = oc::move(m_splatTextures);
     m_splatTextures.clear();
 
@@ -185,12 +181,10 @@ oc::vector<uint16> TerrainResources::setSplatMaterials(oc::span<const TerrainSpl
             if (io.isBc5Normal(idx))
                 info.flags |= RendererVKLayout::MATERIAL_FLAG_BC5_NORMAL;
         }
-        // MaterialInfo has no free slot: the height + AO index rides the UBO per slot, like the climate box.
+        // No free MaterialInfo slot: the height index rides the UBO per slot, like the climate box.
         const size_t slot = materialInfos.size() - 1;
         m_splatHeightTex[slot] = upload(mat.heightDds, false);
-        // The splat's texture indices ride the UBO too (terrain_splat.inc.glsl), so its texture fetches do not
-        // wait on a material-buffer load first. The materials stay registered for everyone else (their
-        // roughness sits in the diffuse alpha, which only the splat knows: metalRoughnessTexIdx stays none).
+        // The splat's indices ride the UBO too, so its fetches do not wait on a material-buffer load.
         const uint32 bc5 = (info.flags & RendererVKLayout::MATERIAL_FLAG_BC5_NORMAL) != 0 ? 1u : 0u;
         m_splatTex[slot] = glm::uvec2(uint32(info.diffuseTexIdx) | (uint32(info.normalTexIdx) << 16), bc5);
     }
@@ -229,8 +223,7 @@ TerrainResources::WetnessTick TerrainResources::advanceWetness(float simDeltaSec
         m_wetPrevOrigin = tick.origin;
         m_wetLayer = 1u - m_wetLayer; // write the other layer, read the last tick's
     }
-    // Ping/pong layer: a tick writes the layer the last tick did not (the pass reads the other one);
-    // between ticks this names the last written layer, which the terrain shader keeps sampling.
+    // Ping/pong: a tick writes the layer the last tick did not.
     tick.writeLayer = m_wetLayer;
     return tick;
 }

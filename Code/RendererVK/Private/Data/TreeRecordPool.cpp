@@ -10,7 +10,7 @@ import :Layout;
 
 void TreeRecordPool::reset(uint64 bytes, uint64 frame, uint32 ringRadius)
 {
-    // The chunk map: a power of two over the ring's diameter plus TreeWorld's eviction hysteresis.
+    // Chunk map: a power of two over the ring's diameter plus eviction hysteresis.
     m_mapSize = 1;
     while (m_mapSize < 2 * (ringRadius + 2) + 1)
         m_mapSize *= 2;
@@ -26,11 +26,8 @@ void TreeRecordPool::reset(uint64 bytes, uint64 frame, uint32 ringRadius)
         }
         m_records.destroy();
         m_numBlocks = numBlocks;
-        // HOST-VISIBLE, sequential write (VMA puts it in device-local ReBAR memory): add() memcpys straight into its blocks.
-        // Through the staging ring it could stall for a whole GPU frame - a full ring submits and waits a fence under the
-        // staging mutex - and the pool's job ran on main whenever main helped at a join (61 ms spikes). Safe without a
-        // copy: a chunk is written only into blocks no frame in flight reads (the deferred free; a running bake holds
-        // them longer).
+        // Host-visible, not staged: a staged upload could stall a whole frame. Safe because a chunk is written only into
+        // blocks no frame in flight reads.
         if (numBlocks > 0)
             m_records.initialize((vk::DeviceSize)numBlocks * BLOCK_RECORDS * sizeof(uint32),
                 vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eShaderDeviceAddress,
@@ -41,7 +38,7 @@ void TreeRecordPool::reset(uint64 bytes, uint64 frame, uint32 ringRadius)
     }
     else
     {
-        // Same pool: the live chunks' blocks go through the deferred free like any removal.
+        // Same pool: the live chunks' blocks go through the deferred free.
         for (uint32 handle : m_dense)
             m_pending.push_back({ m_chunks[handle].firstBlock, m_chunks[handle].blocks, frame + RendererVKLayout::NUM_FRAMES_IN_FLIGHT, frame });
     }
@@ -71,7 +68,6 @@ uint32 TreeRecordPool::add(glm::ivec2 coord, oc::span<const uint32> ground, oc::
         firstBlock = m_topBlock;
         m_topBlock += blocks;
     }
-    // The ground first, the records right after it.
     const uint32 base = firstBlock * BLOCK_RECORDS;
     m_records.upload(ground.size_bytes(), ground.data(), (vk::DeviceSize)base * sizeof(uint32));
     if (!records.empty())
@@ -109,7 +105,6 @@ void TreeRecordPool::remove(uint32 handle, uint64 frame)
     m_pending.push_back({ chunk.firstBlock, chunk.blocks, frame + RendererVKLayout::NUM_FRAMES_IN_FLIGHT, frame });
     if (TreeRecordMapGpu& entry = m_mapMirror[mapIndex(chunk.gpu.coord)]; entry.coord == chunk.gpu.coord)
         entry = TreeRecordMapGpu{};
-    // Swap-remove from the packed list.
     const uint32 last = m_dense.back();
     m_dense[chunk.dense] = last;
     m_chunks[last].dense = chunk.dense;
@@ -140,7 +135,7 @@ void TreeRecordPool::setTypes(oc::span<const TreeRecordTypeGpu> types)
 
 void TreeRecordPool::update(uint32 frameSlot, uint64 frame, uint64 holdSince)
 {
-    // A bake ended: what it held is reusable once its last frame is done.
+    // A bake ended: the blocks it held are reusable after its last frame.
     if (m_holdSince != UINT64_MAX && holdSince != m_holdSince)
         for (PendingFree& p : m_pending)
             if (p.removedFrame >= m_holdSince)
@@ -169,7 +164,7 @@ void TreeRecordPool::update(uint32 frameSlot, uint64 frame, uint64 holdSince)
     const size_t bytes = tableCpu.size() * sizeof(TreeRecordChunkGpu);
     if (!table.getBuffer() || table.getSize() < bytes)
     {
-        // This slot's last frame is done (beginFrame waited its fence): its buffer can be replaced.
+        // The slot's last frame is done (beginFrame waited its fence), so its buffer can be replaced.
         size_t capacity = oc::max<size_t>(table.getSize(), 1024 * sizeof(TreeRecordChunkGpu));
         while (capacity < bytes)
             capacity *= 2;

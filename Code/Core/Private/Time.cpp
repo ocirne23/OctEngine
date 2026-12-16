@@ -27,18 +27,17 @@ void Time::beginFrame(bool windowFocused, bool vr, bool vsync, float displayRefr
         : tweakFps <= 0 ? m_fpsCeiling : oc::min(tweakFps, m_fpsCeiling);
     const bool capped = targetFps > 0;
 
-    // The frame starts at whichever comes LAST: the limiter's desired end (capped) or the fence signal. Kick the pump a lead before the earliest of the two we can predict - the desired end is exact, the fence is predicted as raw last start + running MIN interval (FIFO unblocks early on alternate frames)
     const Clock::time_point desiredFrameEnd = capped ? lastFrameStart + secondsToDuration(1.0 / targetFps) : Clock::time_point::max();
     const Clock::time_point predictedFence = m_lastRawFrameStart + secondsToDuration(m_minFramePeriodSec);
     const Clock::time_point pumpAt = oc::min(desiredFrameEnd, predictedFence) - secondsToDuration(s.pumpLeadMs * 0.001);
     {
-        // Sleep/spin to pumpAt OURSELVES, polling the fence (timeout 0): a driver's finite fence timeout may run "substantially longer than requested" (spec) - NVIDIA's ran to the signal and the kick landed at frame start
+        // Poll the fence with timeout 0: a driver's finite fence timeout may overrun the requested time.
         ProfileScope scope("Pump kick wait", EProfileCategory::Wait);
         const Clock::duration spinWindow = secondsToDuration(0.0015);
         for (Clock::time_point now = Clock::now(); now < pumpAt; now = Clock::now())
         {
             if (!capped && waitFence && waitFence(0))
-                break; // uncapped: the frame starts the moment the fence signals, so an early signal means kick now
+                break;
             if (pumpAt - now > spinWindow)
                 Sleep(1);
             else
@@ -48,14 +47,14 @@ void Time::beginFrame(bool windowFocused, bool vr, bool vsync, float displayRefr
     if (pumpWindow)
         pumpWindow->requestPump();
     if (waitFence)
-        waitFence(UINT64_MAX); // present-queue / GPU slot: nothing proceeds without it
+        waitFence(UINT64_MAX);
 
     if (capped)
     {
         limitFrameRate(targetFps); // waits out the rest to the desired end; attributes it when it waited
         return;
     }
-    // Stable time uncapped: under FIFO frames land on whole refresh periods (only the CPU's view jitters), so snap the start to the nearest multiple of the display period; no vsync = raw clock
+    // Uncapped vsync: snap the start to a whole number of refresh periods (see RendererVK/Frame.md).
     const Clock::time_point signaled = Clock::now();
     Clock::time_point frameStart = signaled;
     const double vsyncPeriod = displayRefreshHz > 0.0f ? 1.0 / double(displayRefreshHz) : m_framePeriodSec;
@@ -63,12 +62,8 @@ void Time::beginFrame(bool windowFocused, bool vr, bool vsync, float displayRefr
     {
         const double intervals = std::chrono::duration<double>(signaled - lastFrameStart).count() / vsyncPeriod;
         const double rounded = std::round(intervals);
-        // A frame under half a period = present did NOT throttle (occluded window, refresh mismatch). A former min-1 clamp here advanced the
-        // attributed clock a whole period per such frame, so it ran minutes AHEAD of the wall clock, and the limiter then slept it all out on defocus.
-        // Such a frame has no throttle lateness to trim, so it advances the attributed clock by exactly its REAL interval (raw start to raw start):
-        // always positive, never a period it did not take. NOT the raw clock itself: the last attributed start was snapped up to half a period ahead
-        // of the wall clock, so the raw clock can sit BEHIND it, and a backwards or zero delta is a one-frame flicker (eye adaptation / TAA blends
-        // overshoot) or a division by zero downstream. The attributed delta is never smaller than the frame took, except for the bounded snap.
+        // Under half a period = no throttle: advance by the real interval, never a whole period. The raw clock can sit behind
+        // the snapped start, and a zero or backwards delta breaks eye adaptation, TAA and any division by dt.
         if (rounded >= 1.0)
             frameStart = lastFrameStart + secondsToDuration(rounded * vsyncPeriod);
         else
@@ -80,13 +75,12 @@ void Time::beginFrame(bool windowFocused, bool vr, bool vsync, float displayRefr
 
 void Time::trackRawPeriod()
 {
-    // Period estimates track the RAW clock (snapped starts would only confirm themselves)
+    // Track the RAW clock: snapped starts would only confirm themselves.
     const Clock::time_point rawNow = Clock::now();
     const double rawPeriod = std::chrono::duration<double>(rawNow - m_lastRawFrameStart).count();
     if (rawPeriod > 0.0 && rawPeriod < 0.25)
     {
         m_framePeriodSec = m_framePeriodSec * 0.9 + rawPeriod * 0.1;
-        // running MIN, relaxing ~2%/frame so a pace change is followed within a few dozen frames
         m_minFramePeriodSec = glm::min(rawPeriod, m_minFramePeriodSec * 1.02);
     }
     m_lastRawFrameStart = rawNow;
@@ -97,7 +91,7 @@ void Time::limitFrameRate(int targetFps)
     // m_currentTime is the attributed start of the frame that is ending (set by the previous call).
     const Clock::duration period = secondsToDuration(1.0 / targetFps);
     Clock::time_point frameEnd = Clock::now();
-    // Never wait more than one period: an attributed start that leads the wall clock (a snap gone wrong) must not turn into a multi-second sleep
+    // Never wait more than one period, even if the attributed start leads the wall clock.
     const Clock::time_point desiredFrameEnd = oc::min(m_currentTime + period, frameEnd + period);
     if (frameEnd < desiredFrameEnd)
     {
@@ -161,8 +155,7 @@ void Time::removeTimer(Timer* pTimer)
     auto it = m_timerBuckets.find(bucket);
     if (it != m_timerBuckets.end())
     {
-        oc::vector<Timer*>& timers = it->second; // REFERENCE: a copy here silently discarded the removal
-        // swap and pop
+        oc::vector<Timer*>& timers = it->second; // a reference: a copy would drop the removal
         auto itTimer = oc::find(timers.begin(), timers.end(), pTimer);
         if (itTimer != timers.end())
         {

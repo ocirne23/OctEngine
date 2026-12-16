@@ -3,9 +3,7 @@ export module Animation:StateMachine;
 import Core;
 import :Clip;
 
-// A condition on a named parameter. A transition fires when all of its conditions pass (AND). Triggers
-// are one-shot: a trigger condition passes only while the trigger is set, and firing the transition
-// consumes it.
+// A condition on a named parameter. A transition fires when all its conditions pass. A trigger is one-shot: firing consumes it.
 export struct AnimCondition
 {
     enum class Type : uint8 { FloatGreater, FloatLess, BoolEquals, Trigger };
@@ -20,11 +18,8 @@ export inline AnimCondition floatLess(const oc::string& p, float v)    { return 
 export inline AnimCondition boolIs(const oc::string& p, bool b)        { return AnimCondition{ p, AnimCondition::Type::BoolEquals, 0.0f, b }; }
 export inline AnimCondition trigger(const oc::string& p)               { return AnimCondition{ p, AnimCondition::Type::Trigger, 0.0f, false }; }
 
-// A simple animation state machine that drives an AnimationPlayer. Each state plays a single clip or a 1D
-// blend space (whose axis is bound to a float parameter). Transitions crossfade between states when their
-// parameter conditions are met. The owner sets parameters (setFloat/setBool/setTrigger) and calls update()
-// each frame BEFORE ticking the player (update only changes which source plays + the blend axis; it does
-// not tick).
+// Drives an AnimationPlayer from named parameters. update() chooses the source and blend axis but does not tick:
+// call it each frame BEFORE ticking the player.
 export class AnimStateMachine
 {
 public:

@@ -10,16 +10,9 @@ void virtualCommit(void* base, size_t bytes);
 void virtualRelease(void* base);
 constexpr size_t VIRTUAL_PAGE_SIZE = 4096; // x64 Windows
 
-// An array that NEVER moves: its whole maximum size is RESERVED as address space up front, and pages are
-// COMMITTED as it grows. Growth never reallocates under a concurrent reader or writer, and an access is a
-// plain base + index (no page table) - for lock-free pools whose hot readers must not pay an indirection
-// (Spatial's RecordPool). Committed memory reads as ZERO and is never constructed or destructed, so T must
-// be trivial.
-//
-// MEMORY PANEL: it bypasses the engine allocator, so it reports itself to the tracker hooks - every commit
-// step is one tracked "allocation" (its own start address, its byte delta), made under a ProfileScope named
-// by reserve(): a box of that name, nested under whatever scope the growth ran in (the first commit's is
-// usually the owner's initialize). The destructor frees them all.
+// An array that never moves: the maximum size is reserved as address space, and pages are committed as it grows.
+// Access is base + index. Committed memory reads as zero and is never constructed, so T must be trivial.
+// It bypasses the engine allocator, so each commit step is reported to the memory tracker under reserve()'s name.
 export template<typename T>
 class VirtualArray final
 {

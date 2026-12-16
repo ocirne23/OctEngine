@@ -5,10 +5,7 @@ import :VK;
 import :Allocator;
 import :Layout;
 
-// Cascaded shadow map render target: a single D32 depth image with one array layer per cascade,
-// a depth-only render pass, one framebuffer per cascade layer, and a comparison sampler for PCF
-// lookups in the lighting shader. Designed so additional shadow-casting lights can allocate their
-// own ShadowMap instances later.
+// Cascaded shadow map: a depth array (one layer per cascade), a multiview depth pass, and comparison and raw depth samplers.
 export class ShadowMap final
 {
 public:

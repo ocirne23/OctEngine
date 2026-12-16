@@ -14,20 +14,8 @@ import :Shader;
 
 OC_FWD_ATTACH_BEGIN
 
-// Renderer: the TWEAK LOCKS. Every lockable UBO value (an entry of m_ubo, registerUboValues at the end of
-// RendererUbo.cpp) is a GLSL const of its value in every shader while every tweak it is computed from is locked, so
-// the compiler folds it; otherwise the shaders read its block member. The block is still uploaded whole every frame (a
-// baked entry's slot is unread).
-//
-// EVENT-DRIVEN, never polled: registerUboLocks bakes once before the first pipeline compile (every setting is
-// registered by then), and later only two events re-bake (applyUboLocks, which then reloads the shaders when a const
-// really changed):
-//  * a lock click (the locks' onChange) - the entries' locks are resolved again;
-//  * a change of a row that feeds baked values (TweakRegistry's change listener, filtered by isVarBakeable). A locked
-//    row is read-only in the panel, so that is an override, a synced value, or code that wrote a setting and called
-//    Tweak::notifyChanged; an unlocked row only feeds block reads and never re-bakes.
-// The same two events mark the PUSH blocks (PushBlock, m_pushBlocks) dirty: applyUboLocks re-bakes the ones with an
-// onRebake and reloads only their passes; the far-tree volume re-bakes its own in TreeVolumePipeline::prepare.
+// Renderer: the TWEAK LOCKS (rules and events: Docs FrameUbo.md). Event-driven: a lock click or a bakeable row's change
+// marks the UBO and the push blocks dirty; nothing is polled.
 
 void RendererState::registerUboLocks()
 {
@@ -54,7 +42,7 @@ void RendererState::registerUboLocks()
     registerPushFields();
     assert(m_ubo.size() <= RendererVKLayout::UBO_RANGE && "the frame UBO outgrew UBO_RANGE");
 
-    // A lock means something only on a row a baked value is computed from: those rows get the lock button.
+    // Only rows that a baked value reads get the lock button.
     TweakRegistry& tweaks = TweakRegistry::get();
     for (const UboBlock::Entry& e : m_ubo.entries())
         for (const TweakRegistry::Source& s : e.sources)
@@ -68,8 +56,7 @@ void RendererState::registerUboLocks()
     m_uboBaked.assign(count, 0);
     m_uboBakedValues.assign(m_ubo.size(), 0);
 
-    // THE startup bake: the declaration the pipelines are first compiled with (initPipelines). The live entries are
-    // skipped - what they read may not exist yet; they are never baked anyway.
+    // Startup bake: the declaration of the first pipeline compile. Live entries are skipped: their sources may not exist yet.
     m_ubo.evaluate(/*includeLive*/ false);
     resolveUboLocks();
     bakeUboValues();
@@ -79,7 +66,7 @@ void RendererState::registerUboLocks()
         (void)owner.block->update();
 }
 
-// Every push block's lockable values. A block the Renderer re-bakes (applyUboLocks) names the reload that follows.
+// Each push block's lockable values; onRebake names the reload that follows.
 void RendererState::registerPushFields()
 {
     m_eyeAdaptationPipeline.registerPushFields();
@@ -98,8 +85,7 @@ void RendererState::registerPushFields()
         m_giProbePipeline.reloadDebugShaders(m_perFrameData[0].sceneColor.getOpaqueRenderPass());
         setHaveToRecordCommandBuffers();
     } });
-    // The far-tree volume: its bake and its march read different settings at the same time (a bake runs over frames
-    // while the march shows the last one), so it updates its blocks itself (TreeVolumePipeline::prepare).
+    // The far-tree volume updates its own blocks (TreeVolumePipeline::prepare): its bake and its march read different settings.
     m_treeVolume.registerPushFields(m_farTreeParams);
     for (PushBlock* block : m_treeVolume.pushBlocks())
         m_pushBlocks.push_back(PushBlockOwner{ block, {} });
@@ -133,8 +119,7 @@ void RendererState::resolveUboLocks()
     }
 }
 
-// The consts from the block's evaluated values: an entry is one while it is locked and its value is finite (a const
-// cannot spell a NaN). Returns whether any const appeared, went or changed its value.
+// Consts from the evaluated values of the locked, finite entries (a const cannot spell a NaN). Returns whether any changed.
 bool RendererState::bakeUboValues()
 {
     const oc::vector<UboBlock::Entry>& entries = m_ubo.entries();
@@ -195,8 +180,7 @@ void RendererState::applyUboLocks()
     const FileSystem::AllowMainThreadIO allowIo;
     if (uboChanged)
     {
-        // Nothing on disk changed: a pipeline whose shaders name none of the changed values keeps its vk::Pipeline,
-        // and a stage that names none of them is served from the SPIR-V cache.
+        // Pipelines whose shaders name none of the changed values keep their vk::Pipeline.
         Shader::s_uboOnlyReload = true;
         Shader::s_pipelinesKept = 0;
         Shader::s_pipelinesRebuilt = 0;

@@ -11,11 +11,9 @@ import Core.Frustum;
 import :SpatialTypes;
 import :Types;
 import :RecordPool;
-import :SpatialIndexState; // the storage, the commit, the traversals, the stamps and the cull job
+import :SpatialIndexState;
 
-// THE SPATIAL INDEX (Globals::spatialIndex): culling and position lookup over an implicit 64-ary hierarchy of per-level hashed grids, independent of the
-// entity tree. Cell-changing mutations queue and apply in commitFrame(). Threading contract: "Threading contract" in Spatial CONTEXT.md. The state and the
-// private helpers are in SpatialIndexState.ixx; the multi-line bodies are below the class.
+// THE SPATIAL INDEX (Globals::spatialIndex). Threading contract: Spatial CONTEXT.md.
 export class SpatialIndex final : public SpatialIndexState
 {
 public:
@@ -24,7 +22,7 @@ public:
 
     // ---- Entries ----
 
-    // spawnVisible: visible in every pass until the first real stamp (entities: true; streamed geometry: false). Wrap the handle in a SpatialEntry.
+    // Wrap the handle in a SpatialEntry. spawnVisible: see CONTEXT.md "spawnVisible".
     SpatialHandle registerEntry(const glm::dvec3& pos, float radius, uint64 userData, uint32 layerMask = 1, bool spawnVisible = true);
     void updateEntry(SpatialHandle handle, const glm::dvec3& pos, float radius);
     void commitFrame(); // headless: in place of the cull job
@@ -33,7 +31,7 @@ public:
 
     // ---- The frame ----
 
-    // The per-frame visibility pass (commit, then the Main, Near and Shadow stamps) as the High "Spatial cull" job. An invalid view skips the frame. The index must stay quiescent between kick and join.
+    // The High "Spatial cull" job. Nothing may touch the index between kick and join.
     void kickUpdateJob(const CullView& view);
     void joinUpdateJob();
     const SpatialCullingConfig& getCullingConfig() const { return m_culling; }
@@ -46,9 +44,7 @@ public:
     uint32 queryRay(const glm::dvec3& origin, const glm::dvec3& dir, double maxDist, uint32 layerMask, oc::vector<uint64>& outUserData) const; // broadphase: entries whose bounds cross the segment
     uint64 queryNearest(const glm::dvec3& pos, float maxRadius, uint32 layerMask, uint64 excludeUserData = 0) const;
 
-    // emit(userData) per hit, straight out of the traversal (no result buffer): the form to use from job code. Never wait inside emit.
-    // emit may return bool: false stops the traversal at once (the hits come in no distance order, so "any?" searches stop at the
-    // first one). skipStampedIn: SpatialPassBit_* - hits currently stamped in any of these passes are skipped.
+    // emit(userData) per hit, straight out of the traversal. Never wait inside emit. A bool emit returning false stops the traversal.
     template<typename Func>
     void forEachInSphere(const glm::dvec3& center, float radius, uint32 layerMask, Func&& emit, uint32 skipStampedIn = 0) const;
     template<typename Func>
@@ -56,15 +52,13 @@ public:
 
     // ---- Visibility stamps ----
 
-    // Main pass; a never-stamped entry counts as visible unless registered with spawnVisible = false.
     bool isVisible(SpatialHandle handle) const;
     uint32 getPassMask(SpatialHandle handle) const; // SpatialPassBit_* bits; spawn guard as in isVisible
-    void advanceStamp(ESpatialPass pass);           // opens a new generation for one pass (the World: VisibleRoot, every pass)
+    void advanceStamp(ESpatialPass pass);           // opens a new generation for one pass
 
     // ---- The visible set hand-over ----
 
-    // The cull job's Main-pass hits per collect slot (0 = the World's handles, 1 = the terrain / ocean userData). Valid from joinUpdateJob to the next
-    // kick. See "The visible set hand-over" in CONTEXT.md.
+    // Main-pass hits per collect slot (0 = World handles, 1 = terrain / ocean userData). Valid from joinUpdateJob to the next kick.
     static constexpr uint32 NumVisibleCollectSlots = SpatialIndexState::NumVisibleCollectSlots;
     using ECollect = SpatialIndexState::ECollect; // an alias, not a using-declaration: MSVC keeps the base's access on the nested enum's name
     void setVisibleCollect(uint32 layerMask, uint32 slot = 0, ECollect what = ECollect::Handles)
@@ -74,14 +68,13 @@ public:
     }
     const oc::vector<SpatialHandle>& visibleHandles(uint32 slot = 0) const { return m_visibleCollected[slot]; }
     const oc::vector<uint64>& visibleUserData(uint32 slot) const { return m_visibleCollectedUserData[slot]; }
-    // Bumped per collect-list rebuild: a retired userData address is safe to free once this moves past it.
+    // A retired userData address is safe to free once this moves past its value at retirement.
     uint32 visibleCollectGeneration() const { return m_visibleCollectGeneration; }
 
     // ---- SIM LOD (the World's selection job) ----
 
     void advanceUpdateTiers(); // the three tiers + UpdateRoot
-    // One traversal of the ball, each hit emitted and stamped in every tier whose radius it is inside (tierRadius <= 0: not stamped). One call at a time;
-    // hits per traversal chunk, valid until the next call.
+    // One call at a time. Hits per traversal chunk, valid until the next call.
     const oc::vector<oc::vector<uint64>>& queryUpdateTiers(const glm::dvec3& center, float queryRadius, const float tierRadius[3], bool horizontal, uint32 layerMask);
     // Exact compares, no spawn guard.
     uint32 getPassMaskExact(SpatialHandle handle) const;
@@ -98,7 +91,6 @@ export namespace Globals
 
 // ---- Inline bodies ----
 
-// The type-erased emit returns true to go on; a void callback never stops the traversal.
 template<typename Func>
 void SpatialIndex::forEachInSphere(const glm::dvec3& center, float radius, uint32 layerMask, Func&& emit, uint32 skipStampedIn) const
 {

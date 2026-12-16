@@ -5,8 +5,8 @@
 Big rocks, fallen logs, stumps, snags and saguaro cacti: the SDF shape generator and its LOD chain, the `.rock` file grammar with its placement
 rules, how a rock stands on the ground, the preview and the "Rocks" tweaks.
 
-**Code:** `Code/Procedural/Private/RockGenerator.ixx` / `.cpp` (the shape, the mesh), `RockType.ixx` / `.cpp` (the `.rock` file), `RockSystem.ixx` /
-`.cpp`; assets `Assets/Rocks/*.rock`. Tweaks: "Rocks", "Rocks/World", "Rocks/Material" (`Settings.Rocks`).
+**Code:** `Code/Procedural/Private/RockGenerator.ixx` / `Code/Procedural/Private/RockGenerator.cpp` (the shape, the mesh), `Code/Procedural/Private/RockType.ixx` / `Code/Procedural/Private/RockType.cpp` (the `.rock` file), `Code/Procedural/Private/RockSystem.ixx` /
+`Code/Procedural/Private/RockSystem.cpp`; assets `Assets/Rocks/*.rock`. Tweaks: "Rocks", "Rocks/World", "Rocks/Material" (`Settings.Rocks`).
 
 **See also:** [TreeWorld.md](TreeWorld.md) (where rocks are placed: ROCK RECORDS, world mode, colliders),
 [TerrainMaterial.md](../RendererVK/TerrainMaterial.md) (RendererVK: the rock material, `LitRock`), [Clutter.md](Clutter.md) (small stones),

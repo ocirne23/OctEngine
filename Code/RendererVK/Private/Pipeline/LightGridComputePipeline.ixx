@@ -13,26 +13,15 @@ import :Layout;
 import :RenderParams;
 import Settings.fwd;
 
-// The clustered light grid. The BUILD is split three ways, none of it on the main thread:
-//  1. addLight, INLINE on whatever thread adds the light (the entity pass, the force update, ...):
-//     the light's bounds -> its cull record; every 32^3 grid its box covers is claimed in the
-//     lock-free CPU hash table (GridClaim: the GPU's hash, bit for bit; the grid's distance-LOD
-//     cell size is picked at the claim), the grid's candidate count is bumped, and one (grid
-//     slot, light) touch is appended (GridTouches). The LARGE decision is made here too. This is
-//     the bulk of the work, and it happens the moment the light exists.
-//  2. build, a job kicked right after the last light of the frame (Renderer::kickGridBuilds,
-//     from the App loop after the force update): prefix sums over the grids, the scatter of the
-//     touches into per-grid lists, the data offsets, the workgroup list. O(grids + touches).
-//  3. upload: the same job when the capacity fits; after the growth on the main thread when not.
-// The GPU (light_grid.cs.glsl) then GATHERS: one thread per cell loops its grid's candidates and
-// writes the cell's list with no atomics. Readers (forward pass, ocean, particles, fog, GI trace)
-// are unchanged.
+// ---- Clustered light grid ----
+// Three steps, none on the main thread: addLight (inline, any thread: claims the grids the light's box covers in the
+// lock-free GridClaim table, and appends its touches), build (a job after the frame's last light: prefix sums and the
+// scatter into per-grid lists), upload (the same job, or after a growth on the main thread). The GPU then gathers
+// per cell with no atomics (light_grid.cs.glsl).
 export class LightGridComputePipeline final
 {
 public:
-	// What one frame needs, from build(): the renderer grows the GPU-side buffers (and this class's
-	// host buffers, resizeHostBuffers) BEFORE upload() when any of it outruns the capacity. Grid and
-	// touch demand count the FAILED claims too, so growth fits an overflowed frame.
+	// Demand from build(). The renderer grows the buffers before upload() when it outruns capacity. Failed claims count too.
 	struct Demand
 	{
 		uint32 numGrids = 0;
@@ -41,8 +30,7 @@ public:
 		uint32 lightListSize = 0;
 	};
 
-	// tableEntries (a power of two) sizes the GPU hash table AND the claim table: they are the same
-	// table (4 entries per grid slot), so the renderer's table buffer always has getTableEntries().
+	// tableEntries (a power of two) sizes the GPU hash table and the claim table, which are the same table.
 	void initialize(uint32 tableEntries);
 	uint32 getTableEntries() const { return m_gridCapacity * 4; }
 	void reloadShaders();
@@ -54,20 +42,16 @@ public:
 	};
 	void record(CommandBuffer& commandBuffer, uint32 frameIdx, RecordParams& recordParams);
 
-	// Frame start (the renderer's begin-frame job, before any light is added): snapshots the LOD
-	// params + view position every addLight of the frame uses, clears the claim table and counts.
+	// Frame start, before any addLight: snapshots the LOD params and view position, clears the claims and counts.
 	void beginFrame(uint32 frameIdx, const LightGridParams& params, const glm::vec3& viewPos);
-	// Per light, from ANY thread, as soon as the light is added.
+	// Per light, from any thread.
 	void addLight(uint32 lightIdx, const RendererVKLayout::LightInfo& light);
-	// After the last addLight of the frame (a job). `lights` re-walks the lights whose claims did
-	// not fit (grown for the next frame).
+	// After the last addLight of the frame (a job). lights re-walks the overflow lights.
 	Demand build(oc::span<const RendererVKLayout::LightInfo> lights);
 	bool hostBuffersFit(const Demand& demand) const;
-	// Recreates every frame's host buffers (and the claim table) to fit: the caller has waited for
-	// the GPU and re-records.
+	// Recreates the host buffers and the claim table. The caller waits for the GPU and re-records.
 	void resizeHostBuffers(const Demand& demand);
-	// Writes the grid jobs, the workgroup list, the light list, the hash table (into tableBuffer:
-	// header {numGrids, gridDataCounter, tableSize} + the slots) and the indirect dispatch.
+	// Writes the grid jobs, workgroups, light list and the hash table into tableBuffer, plus the indirect dispatch.
 	void upload(Buffer& tableBuffer, uint32 tableEntries);
 	vk::DescriptorSetLayout getDescriptorSetLayout() const { return m_computePipeline.getDescriptorSetLayout(); }
 
@@ -112,8 +96,7 @@ private:
 	void createClaimTables();
 	LightWalk walkOf(uint32 lightIdx, const RendererVKLayout::LightInfo& light);
 	bool isLargeIn(const LightWalk& walk, const glm::ivec3& gridPos, uint32 cellSize) const;
-	// Claims + touches the walk's grids into out[]; false = a claim met the grid capacity (the counts
-	// bumped so far are retracted; the caller discards the block).
+	// false = a claim met the grid capacity; the counts bumped so far are retracted.
 	bool touchGrids(const LightWalk& walk, uint32 lightIdx, Touch* out);
 
 	oc::array<PerFrameData, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_perFrameData;
@@ -123,8 +106,7 @@ private:
 	uint32 m_workgroupCapacity = 16384;
 	uint32 m_lightListCapacity = 65536;
 
-	// The frame's addLight inputs (beginFrame snapshots; only read while lights are being added): the
-	// LightGridParams fields the walk reads, copied so this interface needs only Settings.fwd.
+	// Snapshot from beginFrame (copied, so this interface needs only Settings.fwd).
 	struct LodParams
 	{
 		float lodStart = 0.0f;

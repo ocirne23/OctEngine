@@ -5,8 +5,8 @@
 The renderer's side of the open water: the ocean's shader variants and ray rules (reflection, refraction, the underside), the ocean FFT
 simulation and its map layers, the ocean spray, and the river / lake surface with its inland water map and mist.
 
-**Code:** `Pipeline/OceanSimulationPipeline.ixx` / `.cpp`, `Pipeline/ParticlePipeline.ixx` / `.cpp` (the GPU spawn path, the river mist),
-`Pipeline/StaticMeshGraphicsPipeline.cpp`, `RendererUbo.cpp` (under `Code/RendererVK/Private/`); `Assets/Shaders/Ocean/`,
+**Code:** `Code/RendererVK/Private/Pipeline/OceanSimulationPipeline.ixx` / `Code/RendererVK/Private/Pipeline/OceanSimulationPipeline.cpp`, `Code/RendererVK/Private/Pipeline/ParticlePipeline.ixx` / `Code/RendererVK/Private/Pipeline/ParticlePipeline.cpp` (the GPU spawn path, the river mist),
+`Code/RendererVK/Private/Pipeline/StaticMeshGraphicsPipeline.cpp`, `Code/RendererVK/Private/RendererUbo.cpp` (under `Code/RendererVK/Private/`); `Assets/Shaders/Ocean/`,
 `Assets/Shaders/River/`. Tweaks: "Ocean", "Terrain/Rivers/Surface".
 
 **See also:**
@@ -102,7 +102,10 @@ returns at its first read. See The wake field in [OceanWake.md](../Procedural/Oc
 ### 4. Foam field, mip chain, readback; 5. spray
 
 * **Foam field** (`ocean_foam.cs.glsl`, see [OceanShading.md](../Procedural/OceanShading.md)), then the **mip chain** (blits) and the
-  **CPU readback** (the displacement layers' mip 2).
+  **CPU readback**.
+* **CPU readback** (buoyancy): the displacement layers' mip 2 (`READBACK_MIP`, RGBA16F, `READBACK_RES`² per cascade) is copied into
+  the frame slot's host-visible buffer. The data is frame N-2's ocean. Read the current slot only after `beginFrame`'s fence wait,
+  and only until that slot resubmits.
 * **Spray** (below) is the fifth step.
 
 ### Cost, registers, what was tried

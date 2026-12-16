@@ -28,5 +28,5 @@ private:
     ed::PinId m_outputId;
 };
 
-} // namespace NodeEditor
+}
 

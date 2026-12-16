@@ -36,9 +36,7 @@ import :LightingUtils;
 
 OC_FWD_ATTACH_BEGIN
 
-// Renderer: COMMAND BUFFER RECORDING. The cached secondaries (one record*() per pass), THE scene
-// stage table (buildSceneStages - see RendererState.ixx) and the two primaries that execute them, desktop
-// and VR. recordCommandBuffers is the per-frame entry point.
+// ---- Command buffer recording ----
 
 vk::CommandBuffer RendererState::beginComputeSecondary(CommandBuffer& cb)
 {
@@ -48,13 +46,11 @@ vk::CommandBuffer RendererState::beginComputeSecondary(CommandBuffer& cb)
 
 vk::CommandBuffer RendererState::beginScenePassSecondary(uint32 frameIdx, CommandBuffer& cb, bool opaque)
 {
-    // The depth-writing stages execute in the opaque family (+ the motion target), the layered ones not.
     const SceneColor& sceneColor = m_perFrameData[frameIdx].sceneColor;
     vk::CommandBufferInheritanceInfo inheritance{ .renderPass = opaque ? sceneColor.getOpaqueRenderPass() : sceneColor.getRenderPass() };
     return cb.begin(false, &inheritance);
 }
 
-// The scene passes: the render rect in the render-size targets.
 void RendererState::setFullViewport(vk::CommandBuffer vkCb) const
 {
     const glm::ivec2 vpSize = m_renderRect.getSize();
@@ -238,7 +234,7 @@ void RendererState::recordShadowDraw(uint32 frameIdx)
     CommandBuffer& cb = frameData.shadowDrawCommandBuffer;
     vk::CommandBuffer vkCb = cb.begin(false, &inheritance);
 
-    // All cascades render in a single multiview render pass; gl_ViewIndex selects the layer.
+    // All cascades render in one multiview render pass (gl_ViewIndex selects the layer).
     const vk::Extent2D shadowExtent{ shadowMap.getResolution(), shadowMap.getResolution() };
     const float shadowRes = (float)shadowMap.getResolution();
     const vk::Viewport viewport{ .x = 0.0f, .y = 0.0f, .width = shadowRes, .height = shadowRes, .minDepth = 0.0f, .maxDepth = 1.0f };
@@ -249,7 +245,6 @@ void RendererState::recordShadowDraw(uint32 frameIdx)
     ShadowMapGraphicsPipeline::RecordParams params{
         .descriptorSet = frameData.shadowDrawDescriptorSet,
         .ubo = frameData.ubo,
-        // The main cull's buffers, written by the shadow cull (it runs first; see recordPrimaryPreScene).
         .meshInstanceBuffer = m_indirectCullComputePipeline.getOutMeshInstancesBuffer(),
         .vertexBuffer = Globals::meshDataManager.getVertexBuffer(),
         .indexBuffer = Globals::meshDataManager.getIndexBuffer(),
@@ -258,7 +253,7 @@ void RendererState::recordShadowDraw(uint32 frameIdx)
         .preprocessBuffer = m_staticMeshGraphicsPipeline.getOpaquePreprocessBuffer(frameIdx),
         .voxelCommandBuffer = m_indirectCullComputePipeline.getTreeVoxelCommandBuffer(frameIdx),
     };
-    // The far shadow casters (recorded in the primary before the shadow cull; emptied when off).
+    // Far shadow casters, recorded in the primary before the shadow cull (empty when off).
     const TreeVoxelFarPipeline::Draw farShadow = m_treeVoxelFar.getShadowDraw(frameIdx);
     params.farInstances = farShadow.instances;
     params.farCommands = farShadow.commands;
@@ -267,8 +262,7 @@ void RendererState::recordShadowDraw(uint32 frameIdx)
     cb.end();
 }
 
-// The NEAR GRASS CASCADE: the blades and the clutter within its reach into its own one-layer map (its pass begun in the
-// primary after the cascades' pass). Desktop only.
+// ---- Near grass cascade (desktop only) ----
 void RendererState::recordGrassNearShadow(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -281,18 +275,15 @@ void RendererState::recordGrassNearShadow(uint32 frameIdx)
     vkCb.setScissor(0, { vk::Rect2D{ .offset = vk::Offset2D{ 0, 0 }, .extent = vk::Extent2D{ shadowMap.getResolution(), shadowMap.getResolution() } } });
     const vk::ImageView noiseView = Globals::textureManager.getViewForDescriptor(m_terrain.getNoiseTexture());
     m_grassPipeline.recordNearShadow(cb, frameIdx, frameData.ubo, Globals::meshDataManager.getVertexBuffer(), noiseView);
-    // The ground clutter in the same cascade (its draws are empty while it is off: recordClear).
+    // Ground clutter in the same cascade (its draws are empty while off).
     m_clutterPipeline.recordNearShadow(cb, frameIdx, frameData.ubo, Globals::meshDataManager.getVertexBuffer(), noiseView);
     cb.end();
 }
 
-// After the GI step (this frame's TLAS is built and visible to compute), both primaries, on the site map's tick only: the
-// snow site map (Snow.md). The scene's readers sample it after this; the pre-scene ones (the culls, the wetness) read the
-// window it held before (u_snow_siteReadOrigin).
+// ---- Snow site map ----
+// Recorded after the GI step, on the site map's tick only (SnowShelter.md). The pre-scene readers see the previous window.
 void RendererState::recordSnowSite(vk::CommandBuffer primary, uint32 frameIdx)
 {
-    // THE INVALIDATIONS due now (invalidateSnowSite), into the class before the trace; while the map is off they go (the
-    // next activation traces everything).
     m_snowSiteDue.clear();
     {
         const double now = Globals::time.getElapsedSec();
@@ -305,7 +296,7 @@ void RendererState::recordSnowSite(vk::CommandBuffer primary, uint32 frameIdx)
                 ++i;
                 continue;
             }
-            // Clipped to the window the map holds (a slot outside it is another place; what scrolls in is traced fresh).
+            // Clip to the window the map holds; cells that scroll in are traced fresh.
             const glm::ivec2 winLo = m_snowSitePipeline.committedOrigin();
             const glm::ivec2 winHi = winLo + glm::ivec2((int)RendererVKLayout::SNOW_SITE_RES) - 1;
             const float texel = RendererVKLayout::SNOW_SITE_TEXEL;
@@ -316,7 +307,7 @@ void RendererState::recordSnowSite(vk::CommandBuffer primary, uint32 frameIdx)
                 SnowSitePipeline::Invalidation rect{ lo, hi - lo + 1, r.bits };
                 if (m_snowSiteDue.size() < RendererVKLayout::MAX_SNOW_SITE_INVALIDATIONS)
                     m_snowSiteDue.push_back(rect);
-                else // the union with the last: never more dispatches than the cap
+                else // over the cap: merge into the last rect
                 {
                     SnowSitePipeline::Invalidation& last = m_snowSiteDue.back();
                     const glm::ivec2 lastHi = last.min + last.size;
@@ -352,7 +343,7 @@ void RendererState::recordSnowSite(vk::CommandBuffer primary, uint32 frameIdx)
         .ubo = m_perFrameData[frameIdx].ubo.getBuffer(),
     };
     m_gpuProfiler.beginScope(primary, "Snow site");
-    m_snowSitePipeline.record(primary, frameIdx, m_snowSiteTick, params); // commits the traced window (a skipped tick retries)
+    m_snowSitePipeline.record(primary, frameIdx, m_snowSiteTick, params); // commits the window; a skipped tick retries
     m_gpuProfiler.endScope(primary);
 }
 
@@ -362,8 +353,7 @@ bool RendererState::snowCapsLive() const
     return m_sceneViewCount == 1 && w.caps && w.snowDepth && snowActive() && m_snowSiteTick.active && m_snowSitePipeline.hasTrace();
 }
 
-// Desktop, right after the site trace (Snow.md "The caps"): the prepare over the window the site map HOLDS (its last
-// recorded trace), or empty draws.
+// Desktop only. The caps prepare runs over the window the site map holds (SnowObjects.md).
 void RendererState::recordSnowCaps(vk::CommandBuffer primary, uint32 frameIdx)
 {
     if (!snowCapsLive())
@@ -387,9 +377,8 @@ void RendererState::recordSnowCaps(vk::CommandBuffer primary, uint32 frameIdx)
     m_gpuProfiler.endScope(primary);
 }
 
-// Inline in the primary before the culls and the scene (Snow.md "The deformation"): the stamps the frame claimed
-// (addSnowTrack / addSnowCrater, settled by the submission flush) and, on a window step, the maintenance. The site map is
-// the one before this frame's trace (it runs after the GI step).
+// Inline in the primary before the culls and the scene: this frame's claimed stamps, and the maintenance on a window
+// step (SnowTracks.md). It reads the site map from before this frame's trace.
 void RendererState::recordSnowDeform(vk::CommandBuffer primary, uint32 frameIdx)
 {
     if (!m_snowDeformTick.active)
@@ -409,9 +398,8 @@ void RendererState::recordSnowDeform(vk::CommandBuffer primary, uint32 frameIdx)
     m_gpuProfiler.endScope(primary);
 }
 
-// After the GI step (this frame's TLAS is built and visible to compute), both primaries: the weather volume's rain
-// occlusion trace - only while the UBO this frame was built with asks for it (buildUboRainOcclusion), so the trace
-// and the sim's shelter test always agree - then the particle sim, which reads THIS frame's map.
+// After the GI step. The rain occlusion trace runs only when this frame's UBO asks for it (buildUboRainOcclusion), so the
+// trace and the sim's shelter test agree. The particle sim then reads this frame's map.
 void RendererState::recordRainAndParticleSim(vk::CommandBuffer primary, uint32 frameIdx)
 {
     if (!m_particles.isEnabled())
@@ -428,10 +416,8 @@ void RendererState::recordRainAndParticleSim(vk::CommandBuffer primary, uint32 f
 
 void RendererState::recordSceneOpaqueToSampled(vk::CommandBuffer cb, const SceneColor& sceneColor, uint32 eyeIndex)
 {
-    // The depth-writing scene stages are done: flush their writes and park the depth in its sampled /
-    // read-only-attachment layout for the rest of the frame (AO, force march, the later scene stages,
-    // TAA) and for next frame's readers; the motion target (their second colour attachment) goes to
-    // SHADER_READ_ONLY for TAA and the AO temporal pass.
+    // The depth-writing scene stages are done: park depth in its sampled layout for the rest of the frame and the next;
+    // the motion target goes to SHADER_READ_ONLY.
     const vk::ImageMemoryBarrier2 barriers[2]{
         {
             .srcStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
@@ -474,7 +460,6 @@ void RendererState::recordStaticMeshLate(uint32 frameIdx)
     cb.end();
 }
 
-// The voxel march pass's draws as a cached secondary (desktop): it inherits SceneColor's voxel march pass.
 void RendererState::recordTreeVoxelMarch(uint32 frameIdx)
 {
     CommandBuffer& cb = m_perFrameData[frameIdx].treeVoxelMarchCommandBuffer;
@@ -494,8 +479,8 @@ void RendererState::recordStaticMeshLateInto(CommandBuffer& cb, uint32 frameIdx,
     recordStaticMeshPhase(cb, frameIdx, eyeIndex, (int)StaticMeshGraphicsPipeline::RecordPhase::Late);
 }
 
-// One phase of the static meshes' draws (StaticMeshGraphicsPipeline::RecordPhase) into a command buffer that is inside
-// that phase's render pass. The Opaque phase writes the eye's descriptor set: it records first.
+// One phase of the static mesh draws, into a command buffer inside that phase's render pass.
+// Opaque writes the eye's descriptor set, so it records first.
 void RendererState::recordStaticMeshPhase(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex, int phase)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -503,7 +488,7 @@ void RendererState::recordStaticMeshPhase(CommandBuffer& cb, uint32 frameIdx, ui
     FrameSubmission::FrameSlot& submission = m_submission.slot(frameIdx);
     setFullViewport(cb.getCommandBuffer());
     GrassPipeline::Draw grassDraw = m_grassPipeline.getDraw(frameIdx);
-    // The far rings' slots (level-major): the simple fragment shader. A tweak that moves the split re-records.
+    // Far ring slots (level-major) take the simple fragment shader; moving the split re-records.
     grassDraw.simpleFirst = grassRingLayout().firstSimpleLevel * RendererVKLayout::GRASS_RING_CELLS * RendererVKLayout::GRASS_RING_CELLS;
     const ClutterPipeline::Draw clutterDraw = m_clutterPipeline.getDraw(frameIdx);
     const TreeVoxelFarPipeline::Draw treeVoxelFarDraw = m_treeVoxelFar.getDraw(frameIdx);
@@ -541,20 +526,19 @@ void RendererState::recordStaticMeshPhase(CommandBuffer& cb, uint32 frameIdx, ui
         .oceanMapsView = m_oceanSimPipeline.getMapsView(),
         .oceanMapsSampler = m_oceanSimPipeline.getMapsSampler(),
         .viewIndex = RendererVKLayout::eyeToViewIndex(eyeIndex, m_sceneViewCount),
-        .grass = m_sceneViewCount == 1 ? &grassDraw : nullptr, // desktop only (the count is 0 while grass is off)
-        .clutter = m_sceneViewCount == 1 ? &clutterDraw : nullptr, // the same (its draws are empty while it is off)
-        .treeVoxelFar = m_sceneViewCount == 1 ? &treeVoxelFarDraw : nullptr, // the same
-        .snowCaps = m_sceneViewCount == 1 ? &snowCapDraw : nullptr,          // the same (no draws while the caps are off)
+        // Desktop only (the draws are empty while each is off).
+        .grass = m_sceneViewCount == 1 ? &grassDraw : nullptr,
+        .clutter = m_sceneViewCount == 1 ? &clutterDraw : nullptr,
+        .treeVoxelFar = m_sceneViewCount == 1 ? &treeVoxelFarDraw : nullptr,
+        .snowCaps = m_sceneViewCount == 1 ? &snowCapDraw : nullptr,
         .voxelHitView = frameData.sceneColor.getVoxelHitView(),
-        .voxelHitSampler = frameData.sceneColor.getDepthSampler(), // nearest: an integer target
+        .voxelHitSampler = frameData.sceneColor.getDepthSampler(), // nearest: integer target
     };
-    // Each eye has its own descriptor set (per-eye AO + last frame's depth), so both eyes write their own.
     m_staticMeshGraphicsPipeline.record(cb, frameIdx, drawParams, (StaticMeshGraphicsPipeline::RecordPhase)phase);
 }
 
-// THE VOXEL MARCH PASS in the primary: begun and ended here (a secondary cannot begin one), between two opaque scene
-// stage instances. inlineCb (VR: the primary's wrapper): the draws are recorded into it here; null (desktop): the cached
-// secondary executes.
+// ---- Tree voxel march pass ----
+// Begun and ended in the primary (a secondary cannot begin it). inlineCb (VR) gets the draws; null (desktop) executes the cached secondary.
 void RendererState::recordTreeVoxelMarchPass(vk::CommandBuffer vkPrimary, uint32 frameIdx, uint32 eyeIndex, CommandBuffer* inlineCb)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -582,8 +566,7 @@ void RendererState::recordTreeVoxelMarchPass(vk::CommandBuffer vkPrimary, uint32
     m_gpuProfiler.endScope(vkPrimary);
 }
 
-// AO trace+denoise for one eye (compute, no render pass); reads that eye's scene depth - so it runs
-// AFTER the depth-writing scene stages - and writes that eye's AO, which NEXT frame's forward pass reads.
+// AO trace and denoise for one eye (compute, no render pass). Runs after the depth-writing scene stages; next frame's forward pass reads the AO.
 void RendererState::recordAOInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -608,7 +591,7 @@ void RendererState::recordAOInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeI
     m_rtaoPipeline.record(cb, frameIdx, eyeIndex, aoParams);
 }
 
-// Fog apply draw for one eye, inside the eye's scene-colour render pass (viewport set by the caller).
+// Fog apply draw for one eye, inside the eye's scene-colour render pass.
 void RendererState::recordFogApplyInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -637,8 +620,7 @@ void RendererState::recordFogApplyInto(CommandBuffer& cb, uint32 frameIdx, uint3
     m_volumetricFogPipeline.recordApply(cb, frameIdx, eyeIndex, params);
 }
 
-// Cloud march + temporal for one eye (compute, no render pass): reads this frame's scene depth, so it runs
-// after the depth-writing stages; its result is composited by the "Cloud apply" scene stage.
+// Cloud march and temporal for one eye (compute). Runs after the depth-writing stages; the "Cloud apply" stage composites it.
 void RendererState::recordCloudsInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -652,7 +634,7 @@ void RendererState::recordCloudsInto(CommandBuffer& cb, uint32 frameIdx, uint32 
     m_cloudPipeline.record(cb, frameIdx, eyeIndex, params);
 }
 
-// Desktop: the march and the temporal pass as two cached secondaries (recordPostSceneCompute interleaves them).
+// Desktop: the march and temporal phases as two cached secondaries.
 void RendererState::recordClouds(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -673,7 +655,7 @@ void RendererState::recordClouds(uint32 frameIdx)
     }
 }
 
-// Cloud apply draw for one eye, inside the eye's scene-colour render pass (the fog apply's viewport setup).
+// Cloud apply draw for one eye, inside the eye's scene-colour render pass.
 void RendererState::recordCloudApplyInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -694,8 +676,7 @@ void RendererState::recordCloudApplyInto(CommandBuffer& cb, uint32 frameIdx, uin
     m_cloudPipeline.recordApply(cb, frameIdx, eyeIndex, params);
 }
 
-// The smoke apply draw (desktop). Recorded on every invalidation, so it is empty while the pipeline has no images (the
-// stage is not executed then; ensureImages invalidates when it makes them).
+// Smoke apply (desktop). Empty while the pipeline has no images; ensureImages invalidates when it makes them.
 void RendererState::recordSmokeApply(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -729,7 +710,7 @@ void RendererState::recordCloudApply(uint32 frameIdx)
     cb.end();
 }
 
-// TAA resolve for one eye (compute, no render pass); reads that eye's scene colour + depth, writes its history.
+// TAA resolve for one eye (compute, no render pass).
 void RendererState::recordTaaInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -767,9 +748,8 @@ void RendererState::recordDebugLines(uint32 frameIdx)
     cb.end();
 }
 
-// Particle GPU sim (begin/emit/simulate compute chain), its own secondary outside any render pass;
-// executed right after the GI step (the TLAS build) and the rain occlusion trace. Reads LAST frame's scene depth for
-// depth collision.
+// Particle GPU sim (begin/emit/simulate compute chain), a secondary outside any render pass. Runs after the GI step and
+// the rain occlusion trace. Reads LAST frame's depth for collision.
 void RendererState::recordParticleSim(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -792,8 +772,7 @@ void RendererState::recordParticleSim(uint32 frameIdx)
     cb.end();
 }
 
-// Particle billboard draw for one eye, inside the eye's scene-colour render pass (after the cloud / fog apply: the
-// particles fog themselves).
+// Particle billboard draw for one eye, inside the scene-colour render pass after the cloud and fog apply.
 void RendererState::recordParticlesInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -828,8 +807,7 @@ void RendererState::recordParticles(uint32 frameIdx)
     cb.end();
 }
 
-// Projected decal draw for one eye, inside the eye's scene-colour render pass right after the opaque
-// forward draw (so particles/fog layer on top).
+// Projected decal draw for one eye, inside the scene-colour render pass after the opaque forward draw.
 void RendererState::recordDecalsInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -855,9 +833,8 @@ void RendererState::recordDecals(uint32 frameIdx)
     cb.end();
 }
 
-// Forcefield shell draw for one eye, inside the eye's scene-colour render pass after the debug
-// overlays (so particles/fog layer on top of the bubbles). part splits the proxy draw and the
-// union march into their own scene stages on desktop (see recordForceField); VR records Both.
+// Forcefield shell draw for one eye, inside the scene-colour render pass after the debug overlays.
+// part picks the proxy draw or the union march; VR records Both.
 void RendererState::recordForceFieldInto(CommandBuffer& cb, uint32 frameIdx, uint32 eyeIndex,
     ForceFieldPipeline::EDrawPart part)
 {
@@ -888,8 +865,7 @@ void RendererState::recordForceUnion(uint32 frameIdx)
     cb.end();
 }
 
-// Force grid build + per-emitter force / point-query dispatches (outside any render pass, after the
-// light grid). All dispatches ride mapped indirect buffers, so emitter/query changes never re-record.
+// Force grid build and per-emitter dispatches, outside any render pass. Mapped indirect buffers: emitter changes never re-record.
 void RendererState::recordForceCompute(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -899,16 +875,10 @@ void RendererState::recordForceCompute(uint32 frameIdx)
     cb.end();
 }
 
-// The union march's interval pass + the HALF-RES march itself (each its own render pass, executed
-// before the scene stages on desktop): the analytic-tier proxies MIN-blend their ray intervals at
-// half res, the march walks each covered half-res pixel once, and the "Force union blend" scene
-// stage upsamples the result depth-aware into scene color. The render passes themselves begin and
-// end in the PRIMARY (a secondary cannot begin one); these two render-pass-continue secondaries hold
-// the draws, one per pass so the GPU profiler scopes them separately. Cached: every input is a
-// per-slot handle (UBO, emitter/grid/indirect buffers, interval target, scene depth), the
-// half-res toggle and the resizes already force a re-record, and the draws are indirect.
-// Viewport/scissor are HALVED to match the targets (the FS maps uv back with x2). The march samples
-// THIS frame's scene depth, so both passes run after the depth-writing scene stages.
+// ---- Force union march ----
+// The interval pass and the half-res march, each in its own render pass begun in the primary (a secondary cannot begin one).
+// The "Force union blend" stage upsamples the result into scene colour. Cached; viewport and scissor are halved to match the
+// targets (the FS maps uv back with x2). Both read THIS frame's depth, so they run after the depth-writing stages.
 void RendererState::recordForceMarch(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -925,7 +895,7 @@ void RendererState::recordForceMarch(uint32 frameIdx)
     intervalCb.begin(false, &intervalInheritance);
     m_forceFieldPipeline.recordIntervalDraw(intervalCb, frameIdx, frameData.ubo, marchViewport, marchScissor);
     intervalCb.end();
-    if (halfRes) // full-res mode has no march target (the secondary is then never executed)
+    if (halfRes) // full-res mode has no march target
     {
         vk::CommandBufferInheritanceInfo marchInheritance{ .renderPass = m_forceFieldPipeline.getMarchRenderPass(), .framebuffer = m_forceFieldPipeline.getMarchFramebuffer() };
         CommandBuffer& marchCb = frameData.forceMarchCommandBuffer;
@@ -940,8 +910,7 @@ void RendererState::recordAO(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
     InstanceStream::FrameSlot& instances = m_instances.slot(frameIdx);
-    // One secondary per phase (recordPostSceneCompute interleaves them), every one begun and ended: a phase the frame
-    // does not use (RT off, the blur off) is an empty secondary.
+    // One secondary per phase, all begun and ended: an unused phase (RT off, blur off) stays empty.
     for (CommandBuffer& cb : frameData.aoCommandBuffers)
         beginComputeSecondary(cb);
     const vk::AccelerationStructureKHR tlas = m_rt.accel().getTlas(frameIdx);
@@ -1005,7 +974,7 @@ void RendererState::recordFogApply(uint32 frameIdx)
     CommandBuffer& cb = frameData.fogApplyCommandBuffer;
     vk::CommandBuffer vkCb = beginScenePassSecondary(frameIdx, cb);
 
-    // Fullscreen triangle in full-render-target UV space (like the composite), scissored to the viewport.
+    // Fullscreen triangle, scissored to the viewport.
     const vk::Extent2D extent = renderExtent();
     const glm::ivec2 vpMin = m_renderRect.min;
     const glm::ivec2 vpSize = m_renderRect.getSize();
@@ -1093,8 +1062,7 @@ void RendererState::recordDlss(uint32 frameIdx)
         .sceneColorView = frameData.sceneColor.getColorLayerView(0),
         .renderOrigin = m_renderRect.min,
         .renderSize = m_renderRect.getSize(),
-        // The fused motion blur (DLAA: motionBlurEnabled() is off while upscaling): this pass writes its velocity +
-        // sub-tiles, as TAA does.
+        // Fused motion blur (off while upscaling, DLAA only): writes velocity and sub-tiles, as TAA does.
         .mbVelocityView = m_motionBlurPipeline.getVelocityView(),
         .mbSubTileView = m_motionBlurPipeline.getSubTileView(),
         .mbEnabled = motionBlurEnabled(),
@@ -1103,9 +1071,8 @@ void RendererState::recordDlss(uint32 frameIdx)
     cb.end();
 }
 
-// The DLSS resolve, in the primary (Streamline records straight into it, every frame: the constants and the
-// frame token are per frame): the motion vectors, then the upscale into TAA's resolved image, which the post
-// chain reads as if TAA had written it.
+// DLSS resolve, in the primary (Streamline records straight into it, every frame). Writes the motion vectors, then upscales
+// into TAA's resolved image, which the post chain reads as if TAA had written it.
 void RendererState::recordDlssEvaluate(uint32 frameIdx, vk::CommandBuffer primary)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -1114,12 +1081,8 @@ void RendererState::recordDlssEvaluate(uint32 frameIdx, vk::CommandBuffer primar
     m_gpuProfiler.beginScope(primary, "DLSS");
     m_taaPipeline.beginExternalWrite(primary, frameIdx);
 
-    // A viewport that does not fit the swapchain (the editor layout before it adapts to the window) is cropped
-    // everywhere else, but DLSS cannot take it: its output would not fit, the render rect is clamped below the
-    // feature's dynamic range (NGX InvalidParameter), and the output copy would run out of bounds (device lost -
-    // slEvaluateFeature still returns OK when NGX fails inside it). Skip the upscale on such frames.
-    // Nor a render or output size under NGX's minimum (a startup frame, a collapsed panel): skipped quietly, the output
-    // keeps its last image - a logged failure would also hide a later real one (m_dlssFailed logs once).
+    // Skip the upscale (and reset) when the viewport leaves the swapchain or a size is under NGX's minimum: NGX fails on
+    // those, and slEvaluateFeature still returns OK.
     const vk::Extent2D swapExtent = m_swapChain.getLayout().extent;
     const glm::ivec2 minDlss((int)Streamline::MIN_DLSS_SIZE);
     if (glm::any(glm::lessThan(m_viewportRect.min, glm::ivec2(0)))
@@ -1134,14 +1097,12 @@ void RendererState::recordDlssEvaluate(uint32 frameIdx, vk::CommandBuffer primar
 
     const glm::uvec2 renderTarget(sceneColor.getWidth(), sceneColor.getHeight());
     const glm::uvec2 renderSize(m_renderRect.getSize());
-    // The engine's NDC jitter in render pixels, y down (the viewport's y flip). Verified on screen (2026-09-28):
-    // the opposite sign on either axis (the UE convention) wobbles and softens the image.
+    // Jitter in render pixels, y down (the viewport's y flip). The opposite sign on either axis wobbles the image.
     const glm::vec2 jitterNdc(m_taaJitter);
     const glm::vec2 jitterPx(jitterNdc.x * (float)renderSize.x * 0.5f, -jitterNdc.y * (float)renderSize.y * 0.5f);
 
-    // SL never enables NGX's output subrects: DLSS writes at (0, 0) only. A viewport at the origin (the game,
-    // fullscreen) takes it straight into the resolved image; elsewhere (the editor panel) it lands in DLSS's own
-    // output image and one copy moves it into place.
+    // NGX output subrects are never enabled: DLSS writes at (0, 0). A viewport at the origin resolves directly; elsewhere
+    // one copy moves DLSS's output into place.
     const bool direct = m_viewportRect.min == glm::ivec2(0);
     const Streamline::Image resolved{ .image = m_taaPipeline.getResolvedImage(frameIdx), .view = m_taaPipeline.getResolvedView(frameIdx, 0),
         .layout = vk::ImageLayout::eGeneral, .format = TaaPipeline::RESOLVED_FORMAT,
@@ -1196,8 +1157,7 @@ void RendererState::recordDlssEvaluate(uint32 frameIdx, vk::CommandBuffer primar
     m_gpuProfiler.endScope(primary);
 }
 
-// Motion blur's own small passes: TAA wrote the velocity + sub-tiles (with TAA off, the velocity pass here does);
-// the neighbour max; the composite gathers.
+// Motion blur's small passes. The velocity pass runs only when TAA or DLSS did not write it.
 void RendererState::recordMotionBlur(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -1219,8 +1179,7 @@ void RendererState::recordEyeAdaptation(uint32 frameIdx)
     PerFrameData& frameData = m_perFrameData[frameIdx];
     CommandBuffer& cb = frameData.eyeAdaptCommandBuffer;
     beginComputeSecondary(cb);
-    // No resolve (TAA off, no DLSS): the pass is not recorded or executed at all (see recordCommandBuffers), so
-    // the post chain reads this frame's scene colour directly instead of TAA's resolved image.
+    // Without a resolve, the post chain reads the scene colour directly (see recordCommandBuffers).
     const bool taaOn = resolveActive();
     EyeAdaptationPipeline::RecordParams params{
         .resolvedView = taaOn ? m_taaPipeline.getResolvedView(frameIdx, 0) : frameData.sceneColor.getColorLayerView(0),
@@ -1235,7 +1194,7 @@ void RendererState::recordEyeAdaptation(uint32 frameIdx)
     cb.end();
 }
 
-// The bloom chain (level 0 was written by the eye-adaptation histogram); the composite mixes level 0 in.
+// Bloom chain. Level 0 is written by the eye-adaptation histogram.
 void RendererState::recordBloom(uint32 frameIdx)
 {
     CommandBuffer& cb = m_perFrameData[frameIdx].bloomCommandBuffer;
@@ -1278,19 +1237,16 @@ void RendererState::recordComposite(uint32 frameIdx)
     cb.end();
 }
 
-// The PER-FRAME half of GI: the work whose content changes frame to frame - one-shot static BLAS builds
-// for meshes added since last frame, compaction copies whose size queries matured, the skinned BLAS rebuild
-// from this frame's deformed vertices, the TLAS over this frame's live instance count, and the one-time
-// probe-volume clear. Executed by the primary right before the cached GI secondary (recordGlobalIllum),
-// which traces.
+// ---- GI: per-frame prep ----
+// BLAS builds and compaction, the skinned BLAS rebuild, the TLAS over the live instance count, and the one-time probe clear.
+// The primary runs this right before the cached GI secondary (recordGlobalIllum).
 void RendererState::recordGlobalIllumPrep(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
     CommandBuffer& prepCommandBuffer = frameData.giPrepCommandBuffer;
     vk::CommandBuffer vkPrepCommandBuffer = beginComputeSecondary(prepCommandBuffer);
 
-    // RT master toggle off: nothing is built (no acceleration-structure churn - diagnostic A/B); the
-    // cached secondary then holds only the sky map bake.
+    // RT master toggle off: nothing is built.
     if (!m_rtParams.enabled)
     {
         prepCommandBuffer.end();
@@ -1304,52 +1260,40 @@ void RendererState::recordGlobalIllumPrep(uint32 frameIdx)
             vkPrepCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &bar });
         };
 
-    // The skinning compute (executed earlier in the primary) wrote the deformed vertices that both the
-    // one-time static build (for skinned output regions) and the per-frame skinned rebuild read.
+    // The skinning compute wrote the deformed vertices read by the static build and the skinned rebuild.
     if (!m_skinned.getBlasBuilds().empty())
         fullBarrier(vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
             vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR, vk::AccessFlagBits2::eShaderRead);
 
-    // 1. Build BLASes for meshes added since last frame (one-time per mesh; LOD levels alias their
-    // chain's RT-level BLAS and build nothing) plus any re-streamed meshes queued for a rebuild.
+    // Static BLASes for meshes added since last frame (once per mesh; LOD levels alias their chain's BLAS).
     if (m_rt.hasPendingBuilds(m_meshInfos.count()))
     {
-        // Skinned output regions never build static BLASes, and a recycled slot below the watermark
-        // had its build queued at addMeshInfos time; takeBuildList handles both and moves the watermark.
+        // takeBuildList skips skinned output regions and moves the watermark.
         const oc::vector<uint32> buildList = m_rt.takeBuildList(m_meshInfos.count());
         m_rt.accel().recordBuildBlas(frameIdx, vkPrepCommandBuffer, Globals::meshDataManager.getVertexBuffer(), Globals::meshDataManager.getIndexBuffer(),
             m_meshInfos.getBuffer().getBackingStoreAs<RendererVKLayout::MeshInfo>().data(), m_rt.getVertexCounts(), buildList,
             m_rtParams.blasCompaction);
-        // No GI clear here: new meshes (terrain streaming!) leave the persistent probe volume intact.
-        // Stale irradiance around new geometry self-corrects - embedded probes relocate out the next
-        // frame (with a fast history re-sync), the rest re-converge at the temporal blend rate.
+        // No GI clear here: new geometry self-corrects as its probes relocate and the rest re-converge.
     }
 
-    // 1a. Copy-compact BLASes whose size queries matured, and retire replaced originals.
+    // Copy-compact BLASes whose size queries matured, and retire the replaced originals.
     m_rt.accel().recordCompaction(frameIdx, vkPrepCommandBuffer);
 
-    // Publish this frame slot's pending static BLAS-address changes (build/compaction/eviction) into its
-    // own fenced address buffer. BEFORE the skinned rebuild, so a slot reused static->skinned keeps the
-    // skinned per-slot address (written next), not a stale static value. Other slots pick up their copies
-    // in their own frames -- static slots are never written here while they may be in flight.
+    // Publish this slot's pending static BLAS-address changes into its own fenced buffer. Before the skinned rebuild, so a
+    // slot reused static->skinned keeps its skinned address. Other slots copy in their own frames.
     m_rt.accel().syncFrameAddresses(frameIdx);
 
-    // 1b. Rebuild skinned meshes' BLASes every frame from this frame's deformed vertices, into this frame's
-    // double-buffered slot (the other slot may still be referenced by the previous frame's in-flight TLAS).
+    // Rebuild skinned BLASes every frame into this frame's slot (the other slot may be in an in-flight TLAS).
     if (!m_skinned.getBlasBuilds().empty())
     {
         m_rt.accel().recordBuildSkinnedBlas(vkPrepCommandBuffer, frameIdx,
             Globals::meshDataManager.getVertexBuffer(), Globals::meshDataManager.getIndexBuffer(), m_skinned.getBlasBuilds());
-        // Skinned BLAS builds -> the TLAS build below reads them.
         fullBarrier(vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR, vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
             vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR, vk::AccessFlagBits2::eAccelerationStructureReadKHR);
     }
 
-    // 1c. This frame's TLAS over the LIVE instance count only (present() set it before this record): the
-    // instance write and the build. PER FRAME because a build's primitive count is a recorded CPU value -
-    // cached, it had to cover the whole capacity, which only ever doubles, so the build read and filtered
-    // every slot of the largest scene seen. Always recorded, even at count 0 (an empty TLAS): a skipped
-    // build would leave last frame's records, which may reference freed BLASes.
+    // This frame's TLAS over the LIVE instance count. Per frame, because the build's primitive count is a recorded CPU value.
+    // Always recorded, even at count 0: a skipped build would keep records that may reference freed BLASes.
     if (const vk::AccelerationStructureKHR tlas = m_rt.accel().getTlas(frameIdx))
     {
         InstanceStream::FrameSlot& instances = m_instances.slot(frameIdx);
@@ -1372,22 +1316,19 @@ void RendererState::recordGlobalIllumPrep(uint32 frameIdx)
         };
         m_giProbePipeline.recordTlasInstances(prepCommandBuffer, frameIdx, tlasParams);
 
-        // Instance write -> TLAS build. The build reads the instance buffer as SHADER_READ (AS_READ covers
-        // the source acceleration structures, not the instance data); the static BLAS builds and compaction
-        // above end in their own build -> build barriers.
+        // The build reads the instance buffer as SHADER_READ; AS_READ covers only the source acceleration structures.
         fullBarrier(vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
             vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
             vk::AccessFlagBits2::eAccelerationStructureReadKHR | vk::AccessFlagBits2::eShaderRead);
 
         m_rt.accel().recordBuildTlas(vkPrepCommandBuffer, frameIdx, m_giProbePipeline.getTlasInstanceBuffer(frameIdx), liveCount);
 
-        // TLAS build -> ray-query reads (the GI trace and RTAO compute, the forward fragment pass).
         fullBarrier(vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR, vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
             vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader,
             vk::AccessFlagBits2::eAccelerationStructureReadKHR | vk::AccessFlagBits2::eShaderStorageRead);
     }
 
-    // 2. One-time clear of the persistent probe table/SH (it accumulates across frames thereafter).
+    // One-time clear of the persistent probe table and SH.
     if (m_rtParams.giEnabled && m_giProbePipeline.needsClear())
     {
         m_giProbePipeline.recordClearPersistent(prepCommandBuffer);
@@ -1396,11 +1337,9 @@ void RendererState::recordGlobalIllumPrep(uint32 frameIdx)
     prepCommandBuffer.end();
 }
 
-// The CACHED half of GI (recorded only on invalidation frames, with the scene secondaries): the sky map
-// bake and the probe trace (the TLAS it traces is built per frame, in recordGlobalIllumPrep). Everything
-// per-frame rides the UBO (u_rt_gi*, u_gi, u_frameIndex, u_sceneFocus); the TLAS handle and the instance
-// buffers are stable per slot between invalidations (ensureTlasCapacity / the instance-capacity growth
-// both invalidate), and the RT / GI toggles re-record through their tweak callbacks.
+// ---- GI: cached half ----
+// The sky map bake and the probe trace, recorded on invalidation only. Per-frame values ride the UBO. The TLAS and instance
+// buffers are stable per slot between invalidations; the RT and GI toggles re-record through their tweak callbacks.
 void RendererState::recordGlobalIllum(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -1411,10 +1350,7 @@ void RendererState::recordGlobalIllum(uint32 frameIdx)
     vk::CommandBufferInheritanceInfo globalIllumInheritanceInfo;
     vk::CommandBuffer vkGlobalIllumCommandBuffer = globalIllumCommandBuffer.begin(false, &globalIllumInheritanceInfo);
 
-    // The sky map (GI miss rays + the ocean / terrain-film mirror rays + the skyRadiance(up) ambient in the
-    // forward pass) is baked on EVERY frame, ahead of the RT toggle: the forward shaders sample it whether
-    // or not anything is ray traced. Its own barriers order last frame's reads before the write and the
-    // write before this frame's compute + fragment reads.
+    // The sky map is baked every frame, ahead of the RT toggle: the forward shaders sample it either way.
     m_giProbePipeline.recordSkyMap(globalIllumCommandBuffer, frameIdx, frameData.ubo, m_cloudPipeline.getSkyCloudsView(), m_cloudPipeline.getLinearSampler());
 
     // RT master toggle off, or no TLAS yet (no instances when this slot last invalidated): the sky map alone.
@@ -1432,24 +1368,15 @@ void RendererState::recordGlobalIllum(uint32 frameIdx)
             vkGlobalIllumCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &bar });
         };
 
-    // Make prior writes visible to the GI compute passes:
-    //  - the light grid (compute storage writes) that the trace reuses to shade hits, and
-    //  - the sun cascade shadow map depth writes (late/early fragment tests) that the trace samples.
-    // The shadow render pass only synchronizes its depth writes to the FRAGMENT stage (for the main
-    // pass); without this the compute trace samples the depth image with no dependency, which faults
-    // NVIDIA (depth-compression metadata read from the wrong stage).
+    // Make the light grid and the sun shadow depth visible to the trace. The shadow pass syncs depth only to FRAGMENT;
+    // without this barrier NVIDIA faults on the depth-compression metadata.
     fullBarrier(vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
         vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
         vk::PipelineStageFlagBits2::eComputeShader,
         vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eShaderSampledRead);
 
-    // (The TLAS instance write + build are per frame, in recordGlobalIllumPrep, executed right before this.)
-
-    // 5. Trace rays per clipmap probe and temporally blend irradiance into the SH. The probe set and
-    // its toroidal window are derived from the SCENE FOCUS (this frame's u_sceneFocus in the UBO - the
-    // player in game mode, else the camera); probes that scrolled in since the last TRACED frame (relative
-    // to u_gi_prevFocus, buildUboRayTracing) are full-replaced rather than blended.
-    // Gated by the GI toggle - the TLAS built above still serves RTAO and RT shadows when GI is off.
+    // Trace rays per clipmap probe and blend irradiance into the SH. The probes follow the scene focus; probes that scrolled
+    // in since the last traced frame are replaced, not blended. The GI toggle gates only this trace (RTAO uses the TLAS too).
     if (m_rtParams.giEnabled)
     {
     frameData.giTraceRecorded = true;
@@ -1469,11 +1396,9 @@ void RendererState::recordGlobalIllum(uint32 frameIdx)
     };
     m_giProbePipeline.recordTrace(globalIllumCommandBuffer, frameIdx, traceParams);
 
-    // 6. Bake the traced probes into the irradiance volume the forward lit shaders sample (no-op while the
-    // volume is off). Its own barriers: trace write -> bake read, bake write -> fragment read.
+    // Bake the traced probes into the irradiance volume (no-op while off).
     m_giProbePipeline.recordVolumeBake(globalIllumCommandBuffer, frameIdx, frameData.ubo);
 
-    // trace (SH write) -> fragment read in the main pass + vertex read (per-particle lighting)
     fullBarrier(vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eVertexShader, vk::AccessFlagBits2::eShaderStorageRead);
     }
@@ -1484,14 +1409,11 @@ void RendererState::recordGlobalIllum(uint32 frameIdx)
 
 namespace
 {
-    // Reversed-Z: the far plane / "no geometry" depth is 0.0 (shadow maps stay standard, cleared 1.0). [2] = the
-    // opaque family's motion target: 0 = no object motion. A pass with fewer attachments ignores the extra values.
+    // Reversed-Z: "no geometry" depth is 0.0. [2] = the opaque family's motion target (0 = no object motion).
     constexpr oc::array<vk::ClearValue, 3> s_sceneClears{ vk::ClearColorValue{ std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 1.0f } }, vk::ClearDepthStencilValue{ 0.0f, 0 },
         vk::ClearColorValue{ std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 0.0f } } };
 
-    // Between two scene render-pass instances: the previous instance's attachment writes -> this
-    // instance's loadOp reads + writes. The stage passes cannot carry it - their dependency arrays
-    // must stay identical for render-pass compatibility (see SceneColor).
+    // Between two scene render-pass instances. The stage passes cannot carry it: their dependency arrays must match for compatibility.
     void sceneInstanceBarrier(vk::CommandBuffer cb)
     {
         const vk::PipelineStageFlags2 attStages = vk::PipelineStageFlagBits2::eColorAttachmentOutput
@@ -1514,15 +1436,9 @@ void RendererState::executeScoped(vk::CommandBuffer primary, const char* scope, 
     m_gpuProfiler.endScope(primary);
 }
 
-// A compute->compute barrier waits for ALL earlier compute work in the queue, not only for the resource it protects:
-// with each pass behind barriers of its own, three latency-bound passes ran one after the other, the SMs draining at
-// every boundary. Here every pass of the group records one PHASE at a time (no barriers inside), and the group puts ONE
-// barrier between phases - the passes of a phase run side by side. The barriers are the union of the passes' own:
-//   in  - the depth (parked before), the sky map and the cloud shadow (compute), the TLAS (built in the GI step), this
-//         slot's images last read by their applies (fragment) / temporal passes (compute), the far march's restart clear;
-//   mid - a phase's storage writes -> the next phase's reads;
-//   out - the results -> the scene stages' applies (fragment) and next frame's history reads (compute).
-// "Renderer/Overlap compute" off: the same barriers around each pass alone, each in its own GPU scope (per-pass timing).
+// ---- Post-scene compute group ----
+// Each pass records one phase at a time, with ONE barrier between phases. "Renderer/Overlap compute" off: the barriers
+// go around each pass alone (per-pass timing). The barrier sets are in Frame.md.
 void RendererState::recordPostSceneCompute(uint32 frameIdx, vk::CommandBuffer primary)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -1532,7 +1448,7 @@ void RendererState::recordPostSceneCompute(uint32 frameIdx, vk::CommandBuffer pr
         {
             const char* name;
             uint32 phases;
-            const char* const* phaseNames; // one GPU scope per pass per phase
+            const char* const* phaseNames;
         };
         static constexpr const char* AO_PHASES[] = { "RTAO trace", "RTAO temporal", "RTAO blur" };
         static constexpr const char* CLOUD_PHASES[] = { "Cloud march", "Cloud temporal" };
@@ -1590,9 +1506,7 @@ void RendererState::recordPostSceneCompute(uint32 frameIdx, vk::CommandBuffer pr
             return;
         if (Globals::settings.renderer.overlapCompute)
         {
-            // One GPU scope per PHASE (its ends sit at the barriers) and inside it one per PASS. The passes of a phase run
-            // one after the other in practice (Nsight GPU Trace, 2026-10-07: the cloud march and the far march back to
-            // back, no overlap), so a pass's bottom-of-pipe stamp waits for nothing but its own dispatch: exact, free.
+            // One GPU scope per phase, and one per pass inside it. The passes of a phase run back to back, so each stamp is exact.
             static constexpr const char* PHASE_NAMES[] = { "Trace + marches", "Temporal passes", "Blur + upsample" };
             m_gpuProfiler.beginScope(primary, "Post-scene compute");
             barrierIn();
@@ -1636,45 +1550,33 @@ void RendererState::recordPostSceneCompute(uint32 frameIdx, vk::CommandBuffer pr
         group(nullptr);
 }
 
-// Every cached secondary, on invalidation frames only (setHaveToRecordCommandBuffers).
-// THE scene stage table (see RendererState.ixx): name, gate, cached secondary and per-eye inline recorder.
-// Table order is draw order - the opaque group first (it writes the depth), then the layered group.
-// The GI probe impostors WRITE depth (they sort among themselves through gl_FragDepth), so they run
-// with the opaque scene; the AO trace and the decals then see them as geometry (debug only).
+// ---- Scene stage table ----
+// Table order is draw order: the opaque group first (it writes depth), then the layered group. The GI probe debug impostors
+// write depth too, so they run with the opaque scene.
 oc::array<RendererState::SceneStage, RendererState::NUM_SCENE_STAGES> RendererState::buildSceneStages(uint32 frameIdx)
 {
     PerFrameData& f = m_perFrameData[frameIdx];
     const bool force = m_force.isEnabled();
     return {
         SceneStage{ "Static meshes",     true,  true,                             false, &f.staticMeshCommandBuffer,   &RendererState::recordStaticMesh,   &RendererState::recordStaticMeshInto },
-        // [1], right after the voxel march pass (recordTreeVoxelMarchPass, which both primaries run after stage [0]): the
-        // voxel lighting, the terrain film, the sky and the transparent set.
+        // [1] runs after the voxel march pass: voxel lighting, terrain film, sky and the transparent set.
         SceneStage{ "Static meshes late", true, true,                             false, &f.staticMeshLateCommandBuffer, &RendererState::recordStaticMeshLate, &RendererState::recordStaticMeshLateInto },
         SceneStage{ "GI probe debug",    true,  m_giProbePipeline.isDebugEnabled(), false, &f.giProbeDebugCommandBuffer, &RendererState::recordGiProbeDebug, nullptr },
         SceneStage{ "Decals",            false, m_decalPipeline.isEnabled(),      false, &f.decalCommandBuffer,        &RendererState::recordDecals,       &RendererState::recordDecalsInto },
         SceneStage{ "Debug lines",       false, m_debugLinePipeline.hasBuffers(), true,  &f.debugLineCommandBuffer,    &RendererState::recordDebugLines,   nullptr },
-        // The far-tree volume (TreeVolumePipeline; desktop only). With the fog on, the fog apply composites it
-        // itself at its own distance (like the clouds); this stage is the fog-off path.
-        // Fog off: with the clouds on, the cloud apply composites the trees itself (ordered by distance).
+        // Far-tree volume, desktop only. This stage is the fog-off path (the fog or cloud apply composites it otherwise).
         SceneStage{ "Far trees apply",   false, farTreesActive() && !m_fogParams.enabled && !cloudsEnabled(), false, &f.farTreesApplyCommandBuffer, &RendererState::recordFarTreesApply, nullptr },
-        // With the fog on, the fog apply composites the clouds itself (inside the fog); this stage is the fog-off path.
+        // Fog-off path (with fog on, the fog apply composites the clouds).
         SceneStage{ "Cloud apply",       false, cloudsEnabled() && !m_fogParams.enabled,                false, &f.cloudApplyCommandBuffer,   &RendererState::recordCloudApply,   &RendererState::recordCloudApplyInto },
         SceneStage{ "Fog apply",         false, m_fogParams.enabled,              false, &f.fogApplyCommandBuffer,     &RendererState::recordFogApply,     &RendererState::recordFogApplyInto },
-        // The smoke volumes (SmokePipeline; desktop only), over the composited clouds and fog: the smoke takes the fog in
-        // front of it itself, as a particle does.
+        // Smoke volumes, desktop only, over the clouds and fog.
         SceneStage{ "Smoke apply",       false, smokeActive(),                    false, &f.smokeApplyCommandBuffer,   &RendererState::recordSmokeApply,   nullptr },
-        // The beam cards: the glow of the beams added with addBeamCard, over the fog like the fog apply's own columns.
-        // Gated on this frame's count (uploaded in present, before the record).
+        // Beam glow over the fog. Gated on this frame's count (uploaded in present, before the record).
         SceneStage{ "Beam cards",        false, m_beamCardPipeline.count(frameIdx) > 0, false, &f.beamCardCommandBuffer, &RendererState::recordBeamCards, &RendererState::recordBeamCardsInto },
-        // The particles AFTER the cloud / far-tree / fog composites: those blend (layer + scene x T) over every pixel
-        // whose depth is the sky or the far terrain, and a particle writes no depth, so a drop in front of a cloud was
-        // dimmed by the cloud's transmittance. Each particle fogs itself instead (the froxel volume + aerial LUT, in
-        // the vertex shader); the cost: a particle BEHIND a cloud or a far-tree layer now draws over it.
+        // Particles run after the cloud, far-tree and fog composites, which would otherwise dim them. Each particle fogs itself
+        // in the vertex shader, so a particle behind a cloud or far-tree layer draws over it.
         SceneStage{ "Particles",         false, m_particles.isEnabled(),         false, &f.particleCommandBuffer,     &RendererState::recordParticles,    &RendererState::recordParticlesInto },
-        // The force fields LAST, over the composited clouds, far trees and fog: those volumes write no depth, so a
-        // bubble drawn before them was covered by every cloud and far tree that lies in front of the terrain behind it.
-        // The bubbles are near the player, so they always stand in front of both. The opaque depth test still hides
-        // them behind terrain and buildings; the cost is that the fog no longer lies over a bubble.
+        // Force fields last: the cloud and far-tree volumes write no depth. The opaque depth test still hides them behind terrain.
         SceneStage{ "Force shells",      false, force,                            false, &f.forceFieldCommandBuffer,   &RendererState::recordForceShells,  &RendererState::recordForceFieldBothInto },
         SceneStage{ "Force union blend", false, force,                            false, &f.forceUnionCommandBuffer,   &RendererState::recordForceUnion,   nullptr },
     };
@@ -1683,34 +1585,29 @@ oc::array<RendererState::SceneStage, RendererState::NUM_SCENE_STAGES> RendererSt
 void RendererState::recordSceneSecondaries(uint32 frameIdx)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
-    // Recorded even with no jobs: the dispatch is indirect (CPU-written dims per frame), so skinned
-    // instances spawned later run without a re-record.
+    // Recorded even with no jobs: the dispatch is indirect, so skinned instances spawned later need no re-record.
     recordSkinning(frameIdx);
-    recordOceanSim(frameIdx); // executed only while an ocean is active (OceanParams::enabled)
+    recordOceanSim(frameIdx);
     recordIndirectCull(frameIdx);
     recordLightGrid(frameIdx);
     recordForceCompute(frameIdx); // indirect dispatches: emitter/query changes never re-record
     recordParticleSim(frameIdx); // indirect dispatches: emitter/spawn changes never re-record
-    recordTerrainWetness(frameIdx); // executed only while enabled ("Terrain/Water/Enabled")
+    recordTerrainWetness(frameIdx);
     if (m_sceneViewCount == 1)
     {
-        recordGrassCull(frameIdx);       // executed only while grass is on (grassActive)
-        recordClutterCull(frameIdx);     // executed only while the clutter is on (clutterActive)
-        recordGrassNearShadow(frameIdx); // executed only while its cascade is on (grassNearShadowActive)
+        recordGrassCull(frameIdx);
+        recordClutterCull(frameIdx);
+        recordGrassNearShadow(frameIdx);
     }
     recordShadowCull(frameIdx);
     recordShadowDraw(frameIdx);
     recordVolumetricFog(frameIdx); // shared scatter/integrate (center view in VR)
     recordEyeAdaptation(frameIdx); // shared (samples the left eye's resolved colour in VR)
-    // Composite secondary draws into the desktop swapchain (the left eye / TAA-resolved colour); in VR
-    // it's the desktop-window mirror, so it's recorded in both modes.
+    // Composite draws into the desktop swapchain; in VR it is the desktop-window mirror.
     recordComposite(frameIdx);
-    recordGlobalIllum(frameIdx); // the cached GI half (sky map, TLAS instances + build, trace)
-    // Per-eye forward set: the PREVIOUS slot's AO view (the forward pass reads last frame's AO,
-    // reprojected - see sampleAOBilateral) + this slot's TLAS (UPDATE_AFTER_BIND). Both are stable per slot
-    // between re-records: every RTAO recreateImages site (and the blur-radius tweak, which switches
-    // the returned view) forces a re-record, and a TLAS handle change (first build / capacity growth)
-    // is caught by ensureTlasCapacity in recordCommandBuffers, which invalidates.
+    recordGlobalIllum(frameIdx);
+    // Per-eye forward set: last frame's AO view and this slot's TLAS (UPDATE_AFTER_BIND). Stable per slot between re-records:
+    // RTAO recreateImages and TLAS handle changes (ensureTlasCapacity) invalidate.
     for (uint32 eye = 0; eye < m_sceneViewCount; ++eye)
     {
         m_staticMeshGraphicsPipeline.updateAODescriptor(frameData.staticMeshPipelineDescriptorSet[eye].getDescriptorSet(),
@@ -1718,8 +1615,7 @@ void RendererState::recordSceneSecondaries(uint32 frameIdx)
         if (const vk::AccelerationStructureKHR tlas = m_rt.accel().getTlas(frameIdx))
             m_staticMeshGraphicsPipeline.updateTlasDescriptor(frameData.staticMeshPipelineDescriptorSet[eye].getDescriptorSet(), tlas);
     }
-    // The remaining per-eye screen-space passes (scene stages, AO, fog apply, TAA) are recorded
-    // inline in the primary in VR (recordPrimaryVR); on desktop they stay cached secondaries (one eye).
+    // Desktop only: in VR these are recorded inline in the primary (recordPrimaryVR).
     if (m_sceneViewCount == 1)
     {
         for (const SceneStage& stage : buildSceneStages(frameIdx))
@@ -1729,43 +1625,32 @@ void RendererState::recordSceneSecondaries(uint32 frameIdx)
         recordForceMarch(frameIdx);
         recordAO(frameIdx);
         recordClouds(frameIdx);
-        if (taaActive()) // bypassed entirely when off - nothing to record or execute
+        if (taaActive())
             recordTaa(frameIdx);
         if (dlssActive()) // replaces TAA: its motion vector pass (the upscale is recorded per frame)
             recordDlss(frameIdx);
-        if (motionBlurEnabled()) // the same
+        if (motionBlurEnabled())
             recordMotionBlur(frameIdx);
         if (bloomEnabled())
             recordBloom(frameIdx);
     }
 }
 
-// The primary's pre-scene stages, shared by both view modes: skinning, ocean sim, the culls, the light
-// grid, force + particle compute, terrain wetness, the sun shadow cascades. Enable toggles are tested
-// here (the primary is re-recorded every frame) so they take effect at once; the cached secondaries
-// then just go unexecuted.
+// The primary's pre-scene stages, shared by both view modes. Enable toggles are tested here (the primary is re-recorded
+// every frame), so they apply at once.
 void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer primary)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
-    // Skin first: deforms skinned meshes into their output vertex regions, which the cull / forward /
-    // shadow passes then consume as ordinary static geometry.
+    // Skinning first: its output regions are then read as ordinary static geometry.
     if (m_skinned.hasJobs())
         executeScoped(primary, "Skinning", frameData.skinningCommandBuffer.getCommandBuffer());
-    // FFT ocean simulation (spectrum -> IFFT -> maps + mips); the forward ocean vertex shader and
-    // the ocean fragment shader sample the maps. Skipped entirely while no ocean is active (the maps
-    // rest in SHADER_READ_ONLY, so the samplers stay valid).
+    // FFT ocean sim. Skipped while no ocean is active (the maps rest in SHADER_READ_ONLY).
     if (m_oceanSimPipeline.isOceanEnabled())
         executeScoped(primary, "Ocean sim", frameData.oceanSimCommandBuffer.getCommandBuffer());
-    // The sun shadow cascades FIRST: the shadow cull writes the main cull's out buffers and the shadow draw borrows the
-    // static mesh pass's opaque DGC scratch, so both are free again before the main cull and the scene.
-    // RT sun shadows replace the cascades entirely (forward pass traces, GI uses per-probe sun rays).
+    // Sun shadow cascades first: the shadow cull writes the main cull's out buffers. RT sun shadows replace them entirely.
     const bool shadowCascades = !m_rtParams.effectiveSunShadow();
-    // The cull output (CullOutInstances), the far voxel lists and the scene's colour / motion targets (SceneColor's shared
-    // ones) are ONE copy for all frame slots: the previous frame's reads of them (the draws' vertex, tessellation and
-    // fragment stages, the indirect fetch, the far scatter's compute, TAA / DLSS / eye adaptation / the composite, the VR
-    // copy) finish before this frame's culls write them and its first scene stage clears the targets. Execution only
-    // (write after read; the stage passes' clear from UNDEFINED chains on through their colour-output dependency). The
-    // shadow cascades' pass waits for the same fragment + compute work a moment later anyway (ShadowMap's render pass).
+    // The cull outputs and the scene's colour and motion targets are one copy for all slots. This barrier orders last frame's
+    // reads before this frame's writes (execution only; the scene stages' clears chain on from it).
     const vk::MemoryBarrier2 sharedOutputsBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eDrawIndirect | vk::PipelineStageFlagBits2::eVertexAttributeInput
             | vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eTessellationControlShader
@@ -1775,7 +1660,7 @@ void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer pri
             | vk::PipelineStageFlagBits2::eColorAttachmentOutput,
     };
     primary.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &sharedOutputsBarrier });
-    // The far voxel trees' and far shadow casters' inputs (only while their chunks are listed: the record pool exists).
+    // Far-tree record inputs (the pool exists only while chunks are listed).
     const auto farParams = [&]
     {
         return TreeVoxelFarPipeline::RecordParams{
@@ -1792,8 +1677,7 @@ void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer pri
     };
     if (shadowCascades)
     {
-        // The far shadow casters (the far ring's trees as billboards, TreeVoxelFarPipeline): inline, the chunk count
-        // changes per frame. Off, their draws are emptied.
+        // Far shadow casters, inline (the chunk count changes per frame).
         if (m_treeVoxelFarShadowListed)
         {
             m_gpuProfiler.beginScope(primary, "Far tree shadows");
@@ -1818,8 +1702,7 @@ void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer pri
         primary.executeCommands(1, &vkShadowDrawCommandBuffer);
         primary.endRenderPass();
         m_gpuProfiler.endScope(primary);
-        // The shadow draw's reads of the shared buffers (the commands, the instance indices, the instances, the DGC
-        // scratch) before the main cull's clear + writes and the scene execute's preprocess writes.
+        // The shadow draw's reads of the shared buffers finish before the main cull and the scene write them.
         const vk::MemoryBarrier2 sharedBuffersBarrier{
             .srcStageMask = vk::PipelineStageFlagBits2::eDrawIndirect | vk::PipelineStageFlagBits2::eCommandPreprocessEXT
                 | vk::PipelineStageFlagBits2::eVertexAttributeInput | vk::PipelineStageFlagBits2::eVertexShader,
@@ -1833,36 +1716,30 @@ void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer pri
         primary.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &sharedBuffersBarrier });
     }
     executeScoped(primary, "Indirect cull", frameData.indirectCullCommandBuffer.getCommandBuffer());
-    // The cull has read last frame's node transforms: replace them with this frame's for next frame's cull
-    // (the motion vectors; see InstanceStream). A primary command: the live node count changes per frame.
+    // Copy this frame's node transforms to the previous buffers for the motion vectors (InstanceStream). A primary command: the count varies.
     m_instances.recordPrevCopy(primary, frameIdx, oc::min(m_instances.getNumTransforms(), m_instances.getMaxRenderNodes()));
     executeScoped(primary, "Light grid", frameData.lightGridCommandBuffer.getCommandBuffer());
-    // Forcefield grid build + force/query compute (Force library readbacks land ~2 frames later).
+    // Force compute. Its readbacks land about 2 frames later.
     if (m_force.isEnabled())
         executeScoped(primary, "Force compute", frameData.forceComputeCommandBuffer.getCommandBuffer());
-    // (The particle sim and the rain occlusion trace run after the GI step: recordRainAndParticleSim.)
-    // Terrain wetness clipmap: decay + re-wet under this frame's live ocean surface (after the ocean
-    // sim, before the forward pass samples it). Runs on tick frames only (the wetness tick, decided in
-    // the UBO build that this frame carries); skipped while disabled: the shader presence flag is 0.
+    // Terrain wetness: decay and re-wet under this frame's ocean surface. Tick frames only; skipped while disabled.
     if (Globals::settings.terrain.wetEnabled && m_terrain.isWetnessTicking())
         executeScoped(primary, "Terrain wetness", frameData.terrainWetnessCommandBuffer.getCommandBuffer());
-    // The snow's tracks: this frame's stamps (and the windows' maintenance on a step), before every reader.
+    // Snow tracks: this frame's stamps, before every reader.
     recordSnowDeform(primary, frameIdx);
-    // Grass patch cull (desktop): the draws "Static meshes" executes. Off, the count is cleared instead, so the
-    // recorded draw draws nothing.
+    // Grass patch cull (desktop). Off: the count is cleared, so the draw draws nothing.
     if (m_sceneViewCount == 1)
     {
         if (grassActive())
             executeScoped(primary, "Grass cull", frameData.grassCullCommandBuffer.getCommandBuffer());
         else
             m_grassPipeline.recordClear(primary, frameIdx);
-        // The ground clutter: cull + bucket layout + sort. Off (or no ground this frame), its draws are emptied.
+        // Ground clutter cull. Off, or no ground this frame: draws emptied.
         if (clutterActive() && m_groundTableValid)
             executeScoped(primary, "Clutter cull", frameData.clutterCullCommandBuffer.getCommandBuffer());
         else
             m_clutterPipeline.recordClear(primary, frameIdx);
-        // The far voxel trees: their records expanded, culled and bucketed (inline: the chunk count changes per frame).
-        // Off, their draws are emptied.
+        // Far voxel trees, inline (the chunk count changes per frame). Off: draws emptied.
         if (m_treeVoxelFarListed)
         {
             m_gpuProfiler.beginScope(primary, "Far voxel trees");
@@ -1872,8 +1749,7 @@ void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer pri
         else
             m_treeVoxelFar.recordClear(primary, frameIdx);
     }
-    // The NEAR GRASS CASCADE: its own map, after the grass and clutter culls. Off, the receivers do not read it
-    // (u_grass_nearRange = 0).
+    // Near grass cascade, after the grass and clutter culls.
     if (shadowCascades && m_sceneViewCount == 1 && grassNearShadowActive())
     {
         m_gpuProfiler.beginScope(primary, "Grass near shadow");
@@ -1895,11 +1771,9 @@ void RendererState::recordPrimaryPreScene(uint32 frameIdx, vk::CommandBuffer pri
     }
 }
 
-// ---- VR: per-eye screen-space chain (opaque scene -> AO -> layered scene stages -> TAA), recorded inline ----
-// GI (TLAS build + probe trace) and fog scatter/integrate are shared (built once for the centre view);
-// each eye's scene/AO/TAA then runs against its own images, then eye adaptation and the per-eye LDR
-// composites. Two scene render-pass instances per eye, the same split as the desktop path: the static
-// meshes WRITE the depth, then it turns read-only + sampled for the AO trace and the layered stages.
+// ---- VR primary ----
+// GI and fog scatter run once for the centre view. Each eye then runs its own scene, AO, clouds and TAA inline, with two
+// scene render-pass instances (the desktop split): the opaque stages write depth, then it turns read-only for the layered ones.
 void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffer)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -1910,7 +1784,7 @@ void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffe
     m_gpuProfiler.beginScope(vkCommandBuffer, "GI");
     vk::CommandBuffer vkGiPrepCommandBuffer = frameData.giPrepCommandBuffer.getCommandBuffer();
     vk::CommandBuffer vkGlobalIllumCommandBuffer = frameData.globalIllumCommandBuffer.getCommandBuffer();
-    executeScoped(vkCommandBuffer, "BLAS builds", vkGiPrepCommandBuffer); // per-frame BLAS work, then the cached rest
+    executeScoped(vkCommandBuffer, "BLAS builds", vkGiPrepCommandBuffer);
     executeScoped(vkCommandBuffer, "TLAS + probe trace", vkGlobalIllumCommandBuffer);
     m_gpuProfiler.endScope(vkCommandBuffer);
     recordSnowSite(vkCommandBuffer, frameIdx);           // traces this frame's TLAS (on its tick)
@@ -1918,8 +1792,7 @@ void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffe
     if (m_fogParams.enabled)
         executeScoped(vkCommandBuffer, "Volumetric fog", frameData.volumetricFogCommandBuffer.getCommandBuffer());
 
-    // The same stage table the desktop path executes; VR records the stages inline instead, skipping
-    // the ones with no inline recorder (the debug overlays).
+    // Same stage table as desktop. Stages with no inline recorder (the debug overlays) are skipped.
     const oc::array<SceneStage, NUM_SCENE_STAGES> stages = buildSceneStages(frameIdx);
     bool layered = false;
     for (const SceneStage& stage : stages)
@@ -1928,9 +1801,7 @@ void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffe
     for (uint32 eye = 0; eye < m_sceneViewCount; ++eye)
     {
         m_gpuProfiler.beginScope(vkCommandBuffer, eye == 0 ? "Eye L" : "Eye R");
-        // This eye's forward set (last frame's AO view + TLAS) is written at scene-record time (recordSceneSecondaries).
-        // The opaque stages write this eye's depth, in TWO instances around the voxel march pass (as the desktop path):
-        // "Static meshes" (stage [0]), the march, then the other opaque stages ("Static meshes late" first).
+        // The opaque stages write this eye's depth in two instances, around the voxel march pass.
         vk::RenderPassBeginInfo eyeRpBegin{
             .renderPass = sceneColor.getStageRenderPass(true, false, false),
             .framebuffer = sceneColor.getOpaqueFramebuffer(eye),
@@ -1969,9 +1840,7 @@ void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffe
             vkCommandBuffer.endRenderPass();
         }
 
-        // Scene colour -> TAA compute sampled read. Explicit image barrier (not a global memory barrier -
-        // see the desktop path) naming this eye's colour layer so the finalLayout transition at
-        // endRenderPass is actually resolved for the compute read.
+        // Explicit image barrier on this eye's colour layer, so the finalLayout transition resolves for the compute read.
         vk::ImageMemoryBarrier2 colorToTaa{
             .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
             .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
@@ -1983,15 +1852,14 @@ void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffe
             .subresourceRange = { vk::ImageAspectFlagBits::eColor, 0, 1, eye, 1 },
         };
         vkCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &colorToTaa });
-        recordTaaInto(commandBuffer, frameIdx, eye); // resolve into this eye's history
+        recordTaaInto(commandBuffer, frameIdx, eye);
         m_gpuProfiler.endScope(vkCommandBuffer);
     }
 
     // Eye adaptation samples the left eye's resolved colour (shared exposure, no per-eye flicker).
     executeScoped(vkCommandBuffer, "Eye adaptation", frameData.eyeAdaptCommandBuffer.getCommandBuffer());
 
-    // Tonemap each eye's TAA-resolved colour into its LDR composite target (copied into the OpenXR
-    // eye swapchains in present()). TAA left the resolved images in GENERAL with a write->read barrier.
+    // Tonemap each eye's TAA-resolved colour into its LDR target (copied to the OpenXR swapchains in present()).
     m_gpuProfiler.beginScope(vkCommandBuffer, "VR composite");
     const vk::Extent2D ext = m_swapChain.getLayout().extent;
     for (uint32 eye = 0; eye < 2; ++eye)
@@ -2024,14 +1892,12 @@ void RendererState::recordPrimaryVR(uint32 frameIdx, CommandBuffer& commandBuffe
         m_compositePipeline.record(commandBuffer, eyeComposite);
         vkCommandBuffer.endRenderPass();
     }
-    m_gpuProfiler.endScope(vkCommandBuffer); // VR composite
+    m_gpuProfiler.endScope(vkCommandBuffer);
 }
 
-// ---- Desktop: GI -> fog -> scene opaque (writes the depth) -> RTAO -> force passes -> scene forward
-// (the layered stages, depth read-only + sampled) -> TAA -> eye adaptation ----
-// THERE IS NO DEPTH PREPASS. The opaque scene stages write THE scene depth; one barrier then parks it
-// read-only, and everything that reads this frame's depth runs after that point: the AO trace (whose
-// result the NEXT frame's forward pass reads), the force march, the layered scene stages and TAA.
+// ---- Desktop primary ----
+// There is no depth prepass. The opaque stages write the depth, one barrier parks it read-only, and everything that
+// reads this frame's depth runs after that point.
 void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCommandBuffer)
 {
     PerFrameData& frameData = m_perFrameData[frameIdx];
@@ -2041,23 +1907,17 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
     m_gpuProfiler.beginScope(vkCommandBuffer, "GI");
     vk::CommandBuffer vkGiPrepCommandBuffer = frameData.giPrepCommandBuffer.getCommandBuffer();
     vk::CommandBuffer vkGlobalIllumCommandBuffer = frameData.globalIllumCommandBuffer.getCommandBuffer();
-    executeScoped(vkCommandBuffer, "BLAS builds", vkGiPrepCommandBuffer); // per-frame BLAS work, then the cached rest
+    executeScoped(vkCommandBuffer, "BLAS builds", vkGiPrepCommandBuffer);
     executeScoped(vkCommandBuffer, "TLAS + probe trace", vkGlobalIllumCommandBuffer);
     m_gpuProfiler.endScope(vkCommandBuffer);
     recordSnowSite(vkCommandBuffer, frameIdx);           // traces this frame's TLAS (on its tick)
     recordSnowCaps(vkCommandBuffer, frameIdx);           // reads the map it holds now
     recordRainAndParticleSim(vkCommandBuffer, frameIdx); // traces this frame's TLAS
-    // Fog scatter/integrate compute (the integrated grid was cleared to "no fog" at init when disabled).
     if (m_fogParams.enabled)
         executeScoped(vkCommandBuffer, "Volumetric fog", frameData.volumetricFogCommandBuffer.getCommandBuffer());
-    // The forward set's AO view (LAST frame's) + TLAS are written at scene-record time (recordSceneSecondaries).
 
-    // The scene renders as ONE render-pass instance per stage: timestamps are illegal inside a
-    // SECONDARY_COMMAND_BUFFERS subpass (so the GPU profiler needs the split), and the depth switches
-    // from written to read-only between the two groups. SceneColor's stage variants - the first clears,
-    // the last hands colour to TAA - are compatible with the pass the secondaries/pipelines were built
-    // against, since only load/store ops and layouts differ. The deps must stay identical for that
-    // compatibility, so the inter-instance attachment hazards get an explicit barrier.
+    // One render-pass instance per stage (timestamps are illegal inside a secondary subpass). Inter-instance hazards get
+    // an explicit barrier.
     const oc::array<SceneStage, NUM_SCENE_STAGES> stages = buildSceneStages(frameIdx);
     const SceneStage* lastStage = &stages[0]; // static meshes are always on
     for (const SceneStage& stage : stages)
@@ -2091,8 +1951,7 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
         if (stage.opaque)
         {
             runStage(stage);
-            // THE VOXEL MARCH PASS after "Static meshes" (every other opaque draw is in the depth), before "Static meshes
-            // late" (whose first draw lights the march's hits). Its own pass: the scene depth + the voxel hit target.
+            // Voxel march pass after "Static meshes", before "Static meshes late" (its first draw lights the march's hits).
             if (&stage == &stages[0])
             {
                 sceneInstanceBarrier(vkCommandBuffer);
@@ -2100,17 +1959,12 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
             }
         }
     recordSceneOpaqueToSampled(vkCommandBuffer, sceneColor, 0);
-    m_gpuProfiler.endScope(vkCommandBuffer); // Scene opaque
+    m_gpuProfiler.endScope(vkCommandBuffer);
 
-    // RTAO, the cloud march + temporal, the far-tree march and the smoke march + temporal, interleaved: each reads this
-    // frame's (now read-only) depth; the "Cloud apply" / "Far trees apply" / "Smoke apply" scene stages composite the
-    // latter three.
+    // Post-scene compute: each pass reads this frame's read-only depth. The cloud, far-tree and smoke apply stages composite the results.
     recordPostSceneCompute(frameIdx, vkCommandBuffer);
 
-    // The union march's interval pass + the half-res march: their render passes begin/end HERE (a
-    // secondary cannot begin one), the draws are cached secondaries (recordForceMarch). Gated like the
-    // force compute and the two force scene stages: with the field off the passes would only clear their
-    // targets for a 0-vertex draw.
+    // Force interval and half-res union march passes begin here (a secondary cannot). Gated with the field: off, they would only clear.
     if (m_force.isEnabled())
     {
         vk::CommandBuffer vkForceIntervalCommandBuffer = frameData.forceIntervalCommandBuffer.getCommandBuffer();
@@ -2130,20 +1984,15 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
         }
     }
 
-    // The stages layered over the opaque scene: the depth is their READ-ONLY attachment, which they
-    // also sample (decals, soft particles, force shells, fog apply). None of their pipelines writes depth.
+    // Layered stages: the depth is their read-only attachment, which they also sample. None of their pipelines writes depth.
     m_gpuProfiler.beginScope(vkCommandBuffer, "Scene forward");
     for (const SceneStage& stage : stages)
         if (!stage.opaque)
             runStage(stage);
-    m_gpuProfiler.endScope(vkCommandBuffer); // Scene forward
+    m_gpuProfiler.endScope(vkCommandBuffer);
 
-    // SceneColor's render pass has no 0->EXTERNAL dependency of its own (must stay dependency-identical
-    // to the swapchain pass, see SceneColor.cpp), so its finalLayout->SHADER_READ_ONLY transition at
-    // endRenderPass is only ordered by the implicit (no-access) end dependency. An explicit image
-    // barrier naming the colour image is what actually resolves that transition for TAA's compute read
-    // (a global vk::MemoryBarrier2 was insufficient - validation still saw it as an unsynchronized
-    // layout-transition read). Same-layout SHADER_READ_ONLY->SHADER_READ_ONLY, sync-only.
+    // Explicit image barrier on the colour image: SceneColor's pass has no external dependency of its own, and a global
+    // barrier did not resolve the finalLayout transition for TAA's compute read. Same layout, sync only.
     vk::ImageMemoryBarrier2 colorToTaaImg{
         .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
@@ -2154,13 +2003,11 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
         .image = sceneColor.getColorImage(),
         .subresourceRange = { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 },
     };
-    // No resolve: eye adaptation (compute) and the composite (fragment) sample this image
-    // instead of TAA's resolved one, so the read must be visible to both stages.
+    // No resolve: eye adaptation and the composite read this image, so the read must be visible to fragment too.
     if (!resolveActive())
         colorToTaaImg.dstStageMask |= vk::PipelineStageFlagBits2::eFragmentShader;
     vkCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &colorToTaaImg });
-    // Disabled TAA is skipped outright (it used to run a full-screen copy with feedback 0). DLSS replaces it and
-    // writes the same resolved image.
+    // DLSS replaces TAA and writes the same resolved image.
     if (taaActive())
         executeScoped(vkCommandBuffer, "TAA", frameData.taaCommandBuffer.getCommandBuffer());
     else if (dlssActive())
@@ -2168,10 +2015,9 @@ void RendererState::recordPrimaryDesktop(uint32 frameIdx, vk::CommandBuffer vkCo
     // Motion blur: reads the resolved colour, writes the image the composite tonemaps (its own barriers).
     if (motionBlurEnabled())
         executeScoped(vkCommandBuffer, "Motion blur", frameData.motionBlurCommandBuffer.getCommandBuffer());
-    // Eye adaptation: reads the resolved colour (TAA barrier above), writes the exposure the composite reads.
-    // The unblurred one: the blur moves light around, it does not change the exposure.
+    // Eye adaptation reads the resolved colour. It takes the unblurred scene: blur does not change exposure.
     executeScoped(vkCommandBuffer, "Eye adaptation", frameData.eyeAdaptCommandBuffer.getCommandBuffer());
-    // Bloom: its level 0 came out of the histogram pass above; the chain, then the composite mixes it in.
+    // Bloom chain. Its level 0 comes from the histogram pass above.
     if (bloomEnabled())
         executeScoped(vkCommandBuffer, "Bloom", frameData.bloomCommandBuffer.getCommandBuffer());
 }
@@ -2181,25 +2027,18 @@ void RendererState::recordCommandBuffers()
     const uint32 frameIdx = m_swapChain.getCurrentFrameIndex();
     PerFrameData& frameData = m_perFrameData[frameIdx];
 
-    // Streamed textures: refresh swapped bindless slots in this frame slot's sets before anything
-    // records against them (safe here: present() waited this slot's fence, and the texture
-    // arrays are UPDATE_AFTER_BIND for the cached CBs).
+    // Refresh swapped bindless slots before anything records against them (present() waited this slot's fence).
     ProfileScope descriptorScope("Bindless descriptor writes", EProfileCategory::Renderer);
     m_textures.applyPendingWrites(frameIdx);
 
-    // This slot's TLAS, sized to the instance capacity, BEFORE anything records: every secondary that bakes
-    // the handle (GI, RTAO, fog) and the forward set's descriptor are written from it below, and a handle
-    // change (first build / capacity growth) invalidates them all. Nothing to trace without RT or instances.
+    // This slot's TLAS, sized before anything records: GI, RTAO, fog and the forward set bake the handle. A change invalidates them all.
     if (m_rtParams.enabled && m_instances.getInstanceCount() > 0 && m_rt.accel().ensureTlasCapacity(frameIdx, m_rt.getMaxTlasInstances()))
         setHaveToRecordCommandBuffers();
 
     const bool recordScene = !frameData.updated && m_instances.getInstanceCount() > 0;
 
-    // Baked terrain-data cascades: point this slot's sets at the active ping-pong image
-    // (UPDATE_AFTER_BIND, like the AO/TLAS bindings - a re-bake swaps images without re-recording
-    // anything). The ocean passes read them for water depth/level (shoaling, surf, swash, land cull).
-    // Rewritten only when this slot's sets re-record (recreated sets always come with a
-    // setHaveToRecordCommandBuffers) or the ping-pong flipped since this slot last wrote (generation).
+    // Terrain-data cascades: point this slot's sets at the active ping-pong image. A re-bake swaps images without re-recording.
+    // Rewritten when the sets re-record or the ping-pong generation changed.
     if (recordScene || m_terrain.getDescGen(frameIdx) != m_terrain.getHeightMap().getGeneration())
     {
         m_terrain.setDescGen(frameIdx, m_terrain.getHeightMap().getGeneration());
@@ -2212,8 +2051,7 @@ void RendererState::recordCommandBuffers()
         m_clutterPipeline.updateTerrainDescriptor(frameIdx, m_terrain.getHeightMap().getView(), m_terrain.getHeightMap().getSampler());
         m_oceanSimPipeline.updateTerrainDescriptor(frameIdx, m_terrain.getHeightMap().getView(), m_terrain.getHeightMap().getSampler());
         m_particlePipeline.updateTerrainDescriptor(frameIdx, m_terrain.getHeightMap().getView(), m_terrain.getHeightMap().getSampler());
-        // The wetness clipmap, the GI sky map and the cloud shadow map never change handle; rewritten
-        // alongside so a recreated set gets them.
+        // These handles never change; rewritten here so a recreated set gets them.
         for (uint32 eye = 0; eye < m_sceneViewCount; ++eye)
         {
             m_staticMeshGraphicsPipeline.updateTerrainWetnessDescriptor(frameData.staticMeshPipelineDescriptorSet[eye].getDescriptorSet(),
@@ -2249,7 +2087,6 @@ void RendererState::recordCommandBuffers()
     }
 
     {
-        // The per-frame GI half: one-shot BLAS builds / compaction / the skinned rebuild, the live-count TLAS.
         ProfileScope giScope("Record GI", EProfileCategory::Renderer);
         if (m_instances.getInstanceCount() > 0)
             recordGlobalIllumPrep(frameIdx);
@@ -2268,23 +2105,19 @@ void RendererState::recordCommandBuffers()
     vk::CommandBufferInheritanceInfo inheritance{ .renderPass = m_renderPass.getRenderPass() };
     ProfileScope imguiScope("Record ImGui", EProfileCategory::Renderer); // RenderDrawData copies every UI vertex
     vk::CommandBuffer vkImguiCommandBuffer = frameData.imguiCommandBuffer.begin(true, &inheritance);
-    // From the UI's deep-copied snapshot, never ImGui::GetDrawData(): the next widget pass (a job)
-    // calls ImGui::NewFrame mid-frame, which invalidates the live draw lists. Null until the first
-    // UI::render (frame 0) - the empty secondary CB still executes fine.
+    // Draw from the UI's copied snapshot, never ImGui::GetDrawData(): NewFrame mid-frame invalidates the live lists.
     if (m_imguiDrawData)
         ImGui_ImplVulkan_RenderDrawData(static_cast<ImDrawData*>(const_cast<void*>(m_imguiDrawData)), vkImguiCommandBuffer, nullptr);
     frameData.imguiCommandBuffer.end();
 
     imguiScope.stop();
 
-    // The primary is re-recorded EVERY frame (timestamps, per-frame barriers, executeCommands of the
-    // cached secondaries) - the steady-state cost of this function lives here.
+    // The primary is re-recorded every frame: the steady-state cost of this function is here.
     ProfileScope primaryScope("Record primary", EProfileCategory::Renderer);
     CommandBuffer& commandBuffer = frameData.primaryCommandBuffer;
     vk::CommandBuffer vkCommandBuffer = commandBuffer.begin(true);
-    // GPU pass timings: timestamps live in the primary (re-recorded every frame) and OUTSIDE render
-    // passes only; results are collected by a job kicked in beginFrame when this slot's fence is next
-    // waited - join it before beginRecord resets the slot's scope list + query pool it reads.
+    // Timestamps live in the primary, outside render passes only. The collect job from beginFrame must be joined before
+    // beginRecord resets the query pool it reads.
     Globals::jobSystem.wait(m_gpuCollectCounter);
     m_gpuProfiler.beginRecord(vkCommandBuffer, frameIdx);
     m_gpuProfiler.beginScope(vkCommandBuffer, "GPU Frame");
@@ -2298,8 +2131,7 @@ void RendererState::recordCommandBuffers()
         vkCommandBuffer.pipelineBarrier2(vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &memoryBarrier });
     }
 
-    // The ground fog's step (this frame's cascades: buildUboSmoke), before every reader of its map (the smoke simulation,
-    // the sun shadow, the smoke march). A frame without it drops the map: the next step starts a new one.
+    // Ground fog step (this frame's cascades), before every reader of its map. A frame without it drops the map.
     if (m_groundFogActive)
     {
         m_gpuProfiler.beginScope(vkCommandBuffer, "Ground fog");
@@ -2308,15 +2140,14 @@ void RendererState::recordCommandBuffers()
     }
     else
         m_groundFogMapTexel = 0.0f;
-    // The smoke clipmap's scroll and simulation step (as updateSmokeFrame planned them), before every reader of it.
+    // Smoke clipmap scroll and simulation step, before every reader.
     if (m_smokePipeline.hasSimWork())
     {
         m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke sim");
         recordSmokeSim(frameIdx);
         m_gpuProfiler.endScope(vkCommandBuffer);
     }
-    // The smoke's sun optical-depth volume (this frame's cascades: buildUboSmoke), before every reader (the scene, the
-    // smoke march).
+    // Smoke sun optical-depth volume (this frame's cascades), before every reader.
     if (m_smokeShadowActive)
     {
         m_gpuProfiler.beginScope(vkCommandBuffer, "Smoke shadow");
@@ -2332,14 +2163,14 @@ void RendererState::recordCommandBuffers()
     if (m_instances.getInstanceCount() > 0)
     {
         recordPrimaryPreScene(frameIdx, vkCommandBuffer);
-        // The cloud shadow map, before every reader (the sky clouds, fog scatter, the scene, the cloud march).
+        // Cloud shadow map, before every reader.
         if (m_cloudShadowDrawCount != 0)
         {
             m_gpuProfiler.beginScope(vkCommandBuffer, "Cloud shadow");
             m_cloudPipeline.recordShadow(commandBuffer, frameIdx, m_perFrameData[frameIdx].ubo, oc::span<const CloudPipeline::ShadowDraw>(m_cloudShadowDraws.data(), m_cloudShadowDrawCount));
             m_gpuProfiler.endScope(vkCommandBuffer);
         }
-        // The clouds of the GI sky map (reflections, GI miss rays, sky SH), before GI bakes the sky map.
+        // Clouds for the GI sky map, before GI bakes it.
         if (cloudsEnabled())
         {
             m_gpuProfiler.beginScope(vkCommandBuffer, "Cloud sky");
@@ -2352,7 +2183,7 @@ void RendererState::recordCommandBuffers()
             recordPrimaryDesktop(frameIdx, vkCommandBuffer);
         noteGiFrameRan(frameIdx);
     }
-    // Outside the instance gate above: the preview draws nothing of the scene, so it works in an empty world too.
+    // Outside the instance gate: the preview works in an empty world too.
     for (PreviewSlot& slot : m_previews)
     {
         if (!slot.active)
@@ -2366,13 +2197,9 @@ void RendererState::recordCommandBuffers()
     commandBuffer.end(); // "GPU Frame" stays open: recordPresentCommandBuffer closes it
 }
 
-// THE SWAPCHAIN PASS, in a primary of its own (2026-10-11): the only batch that waits for the acquired image. With the
-// whole frame in one primary, its batch waited on the acquire semaphore before ANY of it ran - the driver starts a batch
-// only once its wait semaphores signal, whatever the stage mask - and the image is released only after the previous
-// frame's present: a gap after every GPU frame. Now the work batch is submitted before the acquire (present()) and
-// starts at once; this one, recorded after the acquire (it names the image's framebuffer), waits alone. The composite
-// reads what the work batch wrote through the work batch's own barriers: a barrier's second scope reaches every command
-// later in submission order, the next batch included.
+// ---- Swapchain pass ----
+// Its own primary, the only batch that waits for the acquired image (so the work batch can start before the acquire).
+// The composite reads the work batch's writes through that batch's own barriers.
 void RendererState::recordPresentCommandBuffer()
 {
     const uint32 frameIdx = m_swapChain.getCurrentFrameIndex();

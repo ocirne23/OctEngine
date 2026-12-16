@@ -5,8 +5,8 @@
 The FAR trees - beyond the voxel trees, "Far start (m)" to "Far end (m)" - as ONE marched volume. This file: the polar volume, the tree floors, the
 storage, what is baked (world tree records, rocks, dead wood), the bake spread over frames and its hand-over to the new bake.
 
-**Code:** `TreeVolumePipeline` (`Code/RendererVK/Private/Pipeline/TreeVolumePipeline.ixx/.cpp`), `TreeRecordPool` (`Private/Data`),
-`RendererTrees.cpp`; `Assets/Shaders/Trees/tree_volume.inc.glsl`, `tree_volume_splat` / `_floor_smooth` / `_records` / `_far` / `_resolve` /
+**Code:** `TreeVolumePipeline` (`Code/RendererVK/Private/Pipeline/TreeVolumePipeline.ixx` / `Code/RendererVK/Private/Pipeline/TreeVolumePipeline.cpp`), `TreeRecordPool` (`Code/RendererVK/Private/Data/`),
+`Code/RendererVK/Private/RendererTrees.cpp`; `Assets/Shaders/Trees/tree_volume.inc.glsl`, `tree_volume_splat` / `_floor_smooth` / `_records` / `_far` / `_resolve` /
 `_floor_max` / `_clear` / `_copy.cs.glsl`; tweaks "Trees/Far ..." (`FarTreeParams`).
 
 **See also:**

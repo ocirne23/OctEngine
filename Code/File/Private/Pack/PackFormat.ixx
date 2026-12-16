@@ -3,19 +3,10 @@ export module File:PackFormat;
 import Core;
 import Core.BitPathTrie;
 
-// The .dat pack on disk. Raw little-endian structs, no compatibility: a layout change bumps VERSION and an old pack
-// refuses to mount (rebuild it).
-//
-//   [Header, one page] [file data ...] [dead data of older versions ...] [TOC]
-//
-// The TOC (every section the Header lists) sits at the END, after the data, so an update appends the new and changed
-// files plus a new TOC behind the old one and then rewrites the header page: the header write is the commit, and the
-// old TOC stays intact until then. File data is never overwritten in place, so a process that has the pack mounted
-// keeps reading the version it mounted. Dead bytes (old versions, old TOCs) are reclaimed by a full rewrite.
-//
-// The TOC is two Core.BitPathTrie tries baked as-is (the file paths and every directory that holds a file, no
-// trailing '/'), plus one Entry per file, indexed by the file trie's key. The trie storage spans point straight into
-// the mapped pack: mounting copies nothing.
+// The .dat pack on disk: raw little-endian structs. A layout change bumps VERSION and an old pack refuses to mount.
+// Layout and update rules: Docs/Context/File/Packs.md.
+// The TOC is two BitPathTrie tries (file paths, and directories holding a file) plus one Entry per file. The trie
+// spans point into the mapped pack, so mounting copies nothing.
 export namespace Pack
 {
     inline constexpr uint32 MAGIC = 0x4B50434Fu; // "OCPK"
@@ -25,7 +16,7 @@ export namespace Pack
     inline constexpr uint64 PAGE_ALIGN = 4096;
     inline constexpr uint64 PAGE_ALIGN_MIN = 64 * 1024; // files at least this big start on a page (streamed ranges)
 
-    // Implicit keys (Core.BitPathTrie's OC_PATH_TRIE_IMPLICIT_KEYS): a key is the path's position in symbol order.
+    // Keys are the path's position in symbol order.
     inline constexpr bool IMPLICIT_KEYS = requires(const oc::BitmapPathTrie& trie) { trie.orderedKeys(); };
 
     enum ESection : uint32
@@ -133,8 +124,7 @@ export namespace Pack
 
     inline char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
 
-    // Lexically normalizes a RELATIVE path into out: '\' -> '/', empty and "." segments dropped, ".." pops one
-    // segment, no leading / trailing '/'. False when ".." climbs above the start or the result does not fit.
+    // Lexically normalizes a relative path into out (no leading or trailing '/'). False when ".." climbs above the start or it does not fit.
     inline bool normalizeRelative(oc::string_view path, char* out, uint32& outLength)
     {
         uint32 length = 0;

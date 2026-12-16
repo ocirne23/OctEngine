@@ -9,9 +9,7 @@ import Core;
 import Core.glm;
 import Core.Transform;
 
-// The numeric kernels of the rigid-bone animators (Entity's SceneAnimatorComponent and
-// HumanoidAnimatorComponent). EVERYTHING here is an inline function or a plain struct of registers: it
-// compiles into its caller, there is no call and no indirection to pay for the sharing.
+// Numeric kernels of the rigid-bone animators. All inline; they compile into the caller.
 
 // The SSE paths load a Transform as two registers: (pos.xyz, scale) and quat (x, y, z, w).
 static_assert(sizeof(Transform) == 32 && offsetof(Transform, pos) == 0 && offsetof(Transform, scale) == 12 && offsetof(Transform, quat) == 16);
@@ -59,10 +57,7 @@ export namespace BoneMath
         }
     }
 
-    // sin(2 pi phase) ALONE, phase in 0..1, with NO branch: phaseTrig's quadrant switch depends on the
-    // data (the walk phases of a crowd are random), so it mispredicts; this folds with min / sign bits
-    // instead. sin(2 pi p) = -sin(2 pi t) for t = p - 0.5, and |t| > 0.25 mirrors onto 0.5 - |t|, so the
-    // polynomial sees 0..pi/2 (degree 9: error < 4e-6).
+    // sin(2 pi phase) with no data-dependent branch (random phases mispredict a switch). Error < 4e-6.
     inline float phaseSin(float phase)
     {
         constexpr float TwoPi = 6.28318530718f;
@@ -76,9 +71,7 @@ export namespace BoneMath
         return _mm_cvtss_f32(_mm_xor_ps(_mm_set_ss(p), _mm_andnot_ps(t, signBit)));
     }
 
-    // composeTransform(parent, local) for MANY locals under ONE parent: the parent is prepared once - its
-    // rotation as three matrix columns (x the scale, w lane 0), its quaternion as the four sign-folded
-    // broadcast rows of a quaternion product. Per local: two loads, six shuffles, seven FMAs, two stores.
+    // composeTransform for many locals under one parent: the parent is prepared once.
     struct ParentCompose
     {
         __m128 col0, col1, col2, origin, scaleLane, qW, qX, qY, qZ;

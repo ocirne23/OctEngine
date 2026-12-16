@@ -27,19 +27,16 @@ namespace
 	float encodeSrgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f; }
 	glm::vec3 decodeSrgb(const glm::vec3& c) { return glm::vec3(decodeSrgb(c.x), decodeSrgb(c.y), decodeSrgb(c.z)); }
 
-	// The autumn tint a leaf's TONE leans to: x the leaf colour (sRGB).
 	constexpr glm::vec3 AUTUMN_TINT{ 1.25f, 1.1f, 0.6f };
 	constexpr float SHADE_SCALE = 0.5f; // the shade as stored: up to 2 fits
 
-	// A NEUTRAL texel (the atlas holds no species colour, TreeLeafTexture.ixx): the tone, the shade, the twig share, as
-	// stored. The tone and the twig share go through the sRGB curve (`toneEncoded`: a leaf's tone, encoded once).
+	// A neutral texel (no species colour, see TreeLeafTexture.ixx). Tone and twig share are sRGB-encoded.
 	glm::vec3 ink(float toneEncoded, float shade, float twigEncoded)
 	{
 		return glm::vec3(toneEncoded, glm::clamp(shade * SHADE_SCALE, 0.0f, 1.0f), twigEncoded);
 	}
 	const glm::vec3 TWIG_INK = ink(0.0f, 1.0f, 1.0f);
 
-	// A leaf's own values: its tone (encoded), its brightness (x the shade) and whether it is an accent leaf.
 	struct LeafInk
 	{
 		float toneEncoded = 0.0f;
@@ -47,7 +44,6 @@ namespace
 		float accent = 0.0f;
 	};
 
-	// Float RGBA canvas: rgb holds the 8-bit texel as 0..1 (a neutral texel, `ink`), a is coverage.
 	struct Canvas
 	{
 		uint32 size = 0;
@@ -66,10 +62,7 @@ namespace
 		Canvas& canvas;
 		glm::vec2 origin; // pixels
 		float cellPx;     // pixels per cell unit
-		// The LEAF NORMAL MAP (tangent space: x along u, y along v, encoded * 0.5 + 0.5), blended with the same coverage
-		// as the colour, and the map of its other two channels beside it: x = the RIM (0 at a leaf's midrib .. 1 at its
-		// edge, 0 on twigs: the normal map's A - the leaf is thicker in its centre, so less sun gets through there),
-		// y = the ACCENT share (the normal map's B).
+		// Normal canvas (tangent space, encoded * 0.5 + 0.5) with the rim (x) and accent (y) canvas beside it.
 		Canvas& normals;
 		Canvas& rims;
 
@@ -110,7 +103,6 @@ namespace
 			if (alpha > 0.0f)
 			{
 				cell.canvas.blend(x, y, color, alpha);
-				// Round across: the normal leans out toward the side the pixel sits on.
 				const glm::vec2 lean = off / glm::max(radius, 1e-5f) * 0.85f;
 				cell.blendNormal(x, y, glm::vec3(lean, std::sqrt(glm::max(1.0f - glm::dot(lean, lean), 0.05f))), alpha);
 			}
@@ -130,28 +122,22 @@ namespace
 	// A broad leaf's surface DETAIL (drawCluster; the pinnate leaflets and needles take none).
 	struct LeafDetail
 	{
-		float cup = 0.0f;              // `Leaves Cup`: the smooth cup (normal map)
-		glm::vec2 tilt{ 0.0f };        // the leaf's own random lean (normal map)
-		float veins = 0.0f;            // `Leaves Veins`: secondary veins - lighter, sunk grooves, thicker tissue
-		float wrinkle = 0.0f;          // `Leaves Wrinkle`: fine bumps over the blade - normal, tone and thickness
+		float cup = 0.0f;
+		glm::vec2 tilt{ 0.0f };
+		float veins = 0.0f;
+		float wrinkle = 0.0f;
 		uint32 seed = 0;
 	};
 
-	// One leaf: origin at the petiole, `dir` along the blade. Pointed ellipse-like profile, lighter midrib,
-	// darker rim, one half slightly shaded (the fold). Its NORMAL (with a normal canvas): `cup` makes the blade a smooth
-	// CONVEX dome - the sides falling away from the midrib (the normal leaning out, growing toward the rim), the tip curled
-	// down (leaning toward the tip) -
-	// plus `tilt` - the whole leaf's own random lean, so neighbouring leaves catch the sun differently. VEINS: secondary
-	// veins leaving the midrib toward the tip and curving out to the edge (lighter, a groove in the normal, thicker - less
-	// sun through them); WRINKLE: fine noise bumps over the blade. Both break up the shading and the transmission.
+	// One leaf: origin at the petiole, `dir` along the blade. Normal: a convex dome, tilted per leaf; veins and wrinkles on top.
 	void drawLeaf(const Cell& cell, glm::vec2 origin, glm::vec2 dir, float length, float halfWidth, const LeafInk& leaf,
 		const LeafDetail& detail = LeafDetail{})
 	{
 		const float cup = detail.cup;
 		const glm::vec2 tilt = detail.tilt;
-		constexpr float VEIN_PAIRS = 4.0f;   // secondary veins per side along the blade
+		constexpr float VEIN_PAIRS = 4.0f;
 		const float spacing = length / VEIN_PAIRS;
-		// In vein spacings, at least ~1.6 texels: thinner veins alias away at the texture's resolution.
+		// Veins at least ~1.6 texels wide: thinner ones alias away.
 		const float veinWidth = glm::max(0.12f, 1.6f / (cell.cellPx * glm::max(spacing, 1e-5f)));
 		const glm::vec2 side(-dir.y, dir.x);
 		const float px = 1.0f / cell.cellPx;
@@ -173,25 +159,21 @@ namespace
 			const float across = glm::clamp(r / glm::max(h, 1e-5f), -1.0f, 1.0f);
 			const float sideSign = r >= 0.0f ? 1.0f : -1.0f;
 
-			// SECONDARY VEINS: lines of constant phase - along the blade minus a slope that grows outward (they leave the
-			// midrib at an angle toward the tip and curve on toward the edge). Faded out at the midrib and the rim.
+			// SECONDARY VEINS: constant-phase lines, leaving the midrib toward the tip. Faded at the midrib and the rim.
 			float vein = 0.0f;
 			glm::vec2 veinGrad(0.0f);
 			float veinSlope = 0.0f;
 			if (detail.veins > 0.0f && spacing > 1e-5f)
 			{
 				const float ay = glm::abs(r), w = glm::max(halfWidth, 1e-5f);
-				// Wavy: a smooth noise over the leaf shifts the phase, so no vein runs straight (and the two sides differ).
 				const float wave = (valueNoise(q * (5.0f / glm::max(length, 1e-5f)), detail.seed + 3u) - 0.5f) * 0.45f;
 				const float phase = (s * length - 0.9f * ay - 0.6f * ay * ay / w) / spacing + wave;
 				const float f = phase - std::floor(phase) - 0.5f;
 				const float fade = glm::smoothstep(0.06f, 0.18f, glm::abs(across)) * (1.0f - glm::smoothstep(0.8f, 0.97f, glm::abs(across)));
 				vein = std::exp(-(f * f) / (veinWidth * veinWidth)) * fade * detail.veins;
-				// The groove's slope across the vein (d vein / d phase), along the phase gradient.
 				veinSlope = -2.0f * f / (veinWidth * veinWidth) * vein;
 				veinGrad = glm::normalize(dir - side * (sideSign * (0.9f + 1.2f * ay / w)));
 			}
-			// WRINKLE: soft bumps (~8 across a leaf's length), the leaf's own seed. (~20 read as blotches.)
 			glm::vec2 bump(0.0f);
 			float tone = 0.0f;
 			if (detail.wrinkle > 0.0f)
@@ -203,21 +185,18 @@ namespace
 
 			float shade = 0.9f + 0.2f * s;
 			if (glm::abs(r) < glm::max(0.07f * h, px * 0.7f))
-				shade *= 1.08f;               // midrib
+				shade *= 1.08f;
 			else if (edge < 2.0f * px)
-				shade *= 0.82f;               // rim
+				shade *= 0.82f;
 			if (r > 0.0f)
-				shade *= 0.92f;               // fold
+				shade *= 0.92f;
 			shade *= (1.0f + 0.14f * vein) * (1.0f + 0.08f * tone);
 			cell.canvas.blend(x, y, ink(leaf.toneEncoded, leaf.bright * shade, 0.0f), alpha);
-			// A smooth CONVEX blade: across it the sides fall away from the midrib (the slope grows linearly - a
-			// parabolic blade, the normal leaning OUT toward the rim), along it the tip curls down - one dome. (Sides
-			// curving up toward the face made a saddle with the tip curl, lit on the wrong half; a crease at the midrib
-			// read as a bright ridge.) The vein grooves and the bumps on top.
+			// A convex dome: the sides fall away from the midrib, the tip curls down. Sides curving up made a saddle, lit on the wrong half;
+			// a crease at the midrib read as a bright ridge.
 			const float fold = cup * 0.5f * across;
 			const glm::vec2 lean = side * fold + dir * (cup * 0.5f * (s - 0.35f)) + tilt
 				+ veinGrad * (0.035f * veinSlope) + bump * 0.35f;
-			// The RIM (the transmission's thickness): thin toward the edge, thick on the veins, uneven with the bumps.
 			const float rim = glm::clamp(glm::abs(across) * (1.0f - 0.65f * glm::min(vein, 1.0f)) + 0.25f * bump.x, 0.0f, 1.0f);
 			cell.blendNormal(x, y, glm::vec3(lean, 1.0f), alpha, rim, leaf.accent);
 		});
@@ -232,7 +211,6 @@ namespace
 	void drawCluster(const Cell& cell, const TreeSpeciesDesc& species, Rng& rng)
 	{
 		const glm::vec2 base(0.5f, 0.02f);
-		// The twig ends where its tip leaf (the longest it can be: 1.15 x 0.75 x the size, below) still fits the cell.
 		const float tipY = glm::clamp(0.97f - species.clusterLeafSize * 0.75f * 1.15f - 0.01f, 0.5f, 0.88f);
 		const glm::vec2 tip(0.5f + rng.signed1() * 0.12f, tipY);
 		const glm::vec2 ctrl(0.5f + rng.signed1() * 0.15f, 0.45f);
@@ -255,8 +233,6 @@ namespace
 			const float angle = last ? rng.signed1() * 0.15f : sideSign * glm::radians(rng.range(35.0f, 65.0f));
 			const glm::vec2 dir(tangent.x * std::cos(angle) - tangent.y * std::sin(angle), tangent.x * std::sin(angle) + tangent.y * std::cos(angle));
 			float length = species.clusterLeafSize * rng.range(0.75f, 1.15f) * (1.0f - 0.25f * t);
-			// The leaf's TONE (the palette leans it toward the autumn tint by `Color LeafVariation`) and its brightness, which
-			// `Color LeafVariation` widens; `Color AccentShare` of the leaves are ACCENT leaves.
 			const float variation = species.leafVariation;
 			LeafInk leaf;
 			leaf.toneEncoded = encodeSrgb(rng.next01());
@@ -267,9 +243,7 @@ namespace
 				leaf.bright = rng.range(0.85f, 1.1f);
 			}
 			const glm::vec2 tilt(rng.signed1() * species.leafTilt, rng.signed1() * species.leafTilt);
-			// Inside the cell: the cell clips the drawing, and a large leaf (the tip leaf above all, which grows on from
-			// v = 0.88) lost its tip. Shrunk until its tip and its widest points (at about 0.6 of its length,
-			// drawLeaf's profile) fit, with a margin for the mip chain.
+			// The cell clips the drawing: shrink the leaf until its tip and widest points fit, with a margin for the mip chain.
 			const glm::vec2 origin = at + dir * 0.01f;
 			const glm::vec2 side(-dir.y, dir.x);
 			const float widthRatio = species.clusterLeafWidth;
@@ -290,9 +264,7 @@ namespace
 		}
 	}
 
-	// `Style Needles`: one conifer SHOOT along the quadratic Bezier base -> ctrl -> tip - a thin twig densely set with
-	// needles on both sides (alternating, slightly curved toward the shoot tip, shorter and steeper toward it) and a
-	// tuft at the tip. `needleLength` in cell units; every needle is shortened until it fits inside the cell.
+	// `Style Needles`: one conifer shoot along the quadratic Bezier base -> ctrl -> tip, needles on both sides.
 	void drawNeedleShoot(const Cell& cell, glm::vec2 base, glm::vec2 ctrl, glm::vec2 tip, float twigRadius, float needleLength, Rng& rng)
 	{
 		constexpr int TWIG_SEGMENTS = 10;
@@ -306,14 +278,13 @@ namespace
 		}
 
 		const float px = 1.0f / cell.cellPx;
-		const float width = glm::max(needleLength * 0.035f, px * 1.2f); // half width at the needle's base
+		const float width = glm::max(needleLength * 0.035f, px * 1.2f);
 		const float spacing = width * 2.0f;
 		const int rows = glm::max((int)(shootLength / spacing), 4);
 		auto needle = [&](glm::vec2 at, glm::vec2 tangent, float angle, float length, float shade)
 		{
 			auto rotate = [](glm::vec2 v, float a) { return glm::vec2(v.x * std::cos(a) - v.y * std::sin(a), v.x * std::sin(a) + v.y * std::cos(a)); };
 			const glm::vec2 dir = rotate(tangent, angle);
-			// The outer half bends back toward the shoot direction (needles curve forward).
 			const glm::vec2 dirOuter = rotate(tangent, angle * 0.75f);
 			auto inside = [](glm::vec2 p) { return p.x >= 0.015f && p.x <= 0.985f && p.y >= 0.015f && p.y <= 0.985f; };
 			for (int k = 0; k < 12 && !inside(at + dir * (length * 0.55f) + dirOuter * (length * 0.45f)); ++k)
@@ -328,33 +299,27 @@ namespace
 			const float t = glm::clamp(((float)i + 0.5f + rng.signed1() * 0.3f) / (float)rows, 0.0f, 1.0f);
 			const glm::vec2 at = bezier(base, ctrl, tip, t);
 			const glm::vec2 tangent = glm::normalize(bezier(base, ctrl, tip, glm::min(t + 0.01f, 1.0f)) - bezier(base, ctrl, tip, glm::max(t - 0.01f, 0.0f)));
-			// Toward the tip the needles get shorter and point more forward.
 			const float lengthScale = glm::mix(0.9f, 0.6f, t * t);
 			const float steep = glm::mix(1.0f, 0.55f, t * t * t);
 			for (const float side : { -1.0f, 1.0f })
 			{
 				const float angle = side * glm::radians(rng.range(40.0f, 72.0f)) * steep;
-				// The far side reads darker (it sits behind the twig), the rest varies per needle.
 				const float shade = rng.range(0.78f, 1.12f) * (side > 0.0f ? 0.88f : 1.0f);
 				needle(at, tangent, angle, needleLength * lengthScale * rng.range(0.85f, 1.1f), shade);
 			}
 		}
-		// The tip tuft: a few short needles fanning forward.
 		const glm::vec2 tipDir = glm::normalize(tip - bezier(base, ctrl, tip, 0.97f));
 		for (int k = 0; k < 5; ++k)
 			needle(tip, tipDir, glm::radians(-28.0f + 14.0f * (float)k + rng.signed1() * 5.0f), needleLength * 0.55f * rng.range(0.85f, 1.1f),
 				rng.range(0.9f, 1.15f));
 	}
 
-	// The cell: `Shoots` needle BRANCHES fanned out from the stem at v = 0 (the middle one straight along v, the others
-	// spread over up to +-18 degrees and a little shorter), each a main shoot with `ClusterLeaves` side shoots (short,
-	// 24..38 degrees off it - wider read as a flat fan, not a spray). One card
-	// then reads as a whole spray, so the tree needs fewer branches and cards for the same fullness.
+	// The cell: `Shoots` needle branches fanned from the stem at v = 0, each with `ClusterLeaves` side shoots.
 	void drawNeedleCluster(const Cell& cell, const TreeSpeciesDesc& species, Rng& rng)
 	{
 		const float needleLength = species.clusterLeafSize;
 		const glm::vec2 base(0.5f, 0.02f);
-		const float reach = needleLength * 0.6f + 0.02f; // the needles around a shoot tip, inside the cell
+		const float reach = needleLength * 0.6f + 0.02f;
 		auto fits = [&](glm::vec2 p) { return p.x >= reach && p.x <= 1.0f - reach && p.y >= reach && p.y <= 1.0f - reach; };
 		auto rotate = [](glm::vec2 v, float a) { return glm::vec2(v.x * std::cos(a) - v.y * std::sin(a), v.x * std::sin(a) + v.y * std::cos(a)); };
 
@@ -367,7 +332,7 @@ namespace
 			{ return glm::abs((float)a - 0.5f * (float)(numBranches - 1)) > glm::abs((float)b - 0.5f * (float)(numBranches - 1)); });
 		for (const int b : drawOrder)
 		{
-			const float spread = numBranches > 1 ? ((float)b / (float)(numBranches - 1)) * 2.0f - 1.0f : 0.0f; // -1..1
+			const float spread = numBranches > 1 ? ((float)b / (float)(numBranches - 1)) * 2.0f - 1.0f : 0.0f;
 			const glm::vec2 dir = rotate(glm::vec2(0.0f, 1.0f), glm::radians(spread * 18.0f + rng.signed1() * 4.0f));
 			float length = (0.95f - 0.2f * glm::abs(spread)) * rng.range(0.9f, 1.0f);
 			for (int k = 0; k < 16 && !fits(base + dir * length); ++k)
@@ -383,12 +348,10 @@ namespace
 				const glm::vec2 at = bezier(base, ctrl, tip, t);
 				const glm::vec2 tangent = glm::normalize(bezier(base, ctrl, tip, t + 0.01f) - bezier(base, ctrl, tip, t - 0.01f));
 				const glm::vec2 sideDir = rotate(tangent, ((i & 1) ? 1.0f : -1.0f) * glm::radians(rng.range(24.0f, 38.0f)));
-				// Shorter higher up and on the outer branches; the shoot and its needles inside the cell.
 				float sideLength = rng.range(0.22f, 0.34f) * (1.0f - 0.45f * t) * length;
 				for (int k = 0; k < 12 && !fits(at + sideDir * sideLength); ++k)
 					sideLength *= 0.85f;
 				const glm::vec2 end = at + sideDir * sideLength;
-				// Bent a little toward the branch's direction (side shoots sweep forward).
 				const glm::vec2 sideCtrl = at + sideDir * (sideLength * 0.5f) + tangent * (sideLength * 0.12f);
 				drawNeedleShoot(cell, at, sideCtrl, end, 0.005f, needleLength * 0.85f, rng);
 			}
@@ -396,12 +359,7 @@ namespace
 		}
 	}
 
-	// `Style Mat`: a lobed PATCH of foliage on a twig SKELETON - a main twig in from the cell's base edge (v = 0) to
-	// beyond its middle, 4-6 side twigs off it (alternating, 35-80 degrees, curving), and `ClusterLeaves` short needle
-	// shoots along all of them (the twig picked by its length, 30-75 degrees off it, both sides), the twigs drawn over the
-	// shoots and a third of the shoots again over the twigs (half hidden in the foliage). Its outline follows the twigs:
-	// uneven lobes, not a disc. No single spray outline either: a big card reads as a mass of foliage (`Leaves Pad`), where
-	// one spray per card read as one big leaf.
+	// `Style Mat`: a lobed foliage patch on a twig skeleton; the outline follows the twigs, not a disc.
 	void drawNeedleMat(const Cell& cell, const TreeSpeciesDesc& species, Rng& rng)
 	{
 		const float needleLength = species.clusterLeafSize;
@@ -466,16 +424,14 @@ namespace
 			drawShoot();
 	}
 
-	// `Style Pinnate`: one BIPINNATE compound leaf (acacia) along base -> ctrl -> tip - a thin greenish rachis with
-	// `pairs` pairs of long pinnae (40-58 degrees forward, shorter toward the tip), each a dense comb of narrow
-	// leaflets of `leafletLength` (cell units) on both sides. Every pinna fits inside the cell.
-	// A cell's CHARACTER (drawPinnateCluster draws one per cell, so the 4 atlas variants differ in more than jitter).
+	// `Style Pinnate`: one bipinnate compound leaf (acacia) along base -> ctrl -> tip, pinnae as leaflet combs.
+	// Each cell draws its own PinnateVariant: jitter alone reads as copies.
 	struct PinnateVariant
 	{
-		float pinnaAngle = 40.0f;   // degrees forward off the rachis, the lower end (+ up to 18)
-		float pinnaScale = 1.0f;    // x the pinna length
-		float stagger = 0.0f;       // the right-hand pinnae sit this much (rachis t) further out: alternate, not opposite
-		float tint = 1.0f;          // x the leaf colour (younger lighter, older darker)
+		float pinnaAngle = 40.0f;
+		float pinnaScale = 1.0f;
+		float stagger = 0.0f;
+		float tint = 1.0f;
 	};
 
 	void drawPinnateLeaf(const Cell& cell, glm::vec2 base, glm::vec2 ctrl, glm::vec2 tip, int pairs, float leafletLength,
@@ -483,7 +439,7 @@ namespace
 	{
 		auto rotate = [](glm::vec2 v, float a) { return glm::vec2(v.x * std::cos(a) - v.y * std::sin(a), v.x * std::sin(a) + v.y * std::cos(a)); };
 		const float px = 1.0f / cell.cellPx;
-		const glm::vec3 stemColor = ink(0.0f, 1.0f, encodeSrgb(0.55f)); // a greenish stem: 0.55 twig, the rest leaf
+		const glm::vec3 stemColor = ink(0.0f, 1.0f, encodeSrgb(0.55f));
 		constexpr int RACHIS_SEGMENTS = 10;
 		float rachisLength = 0.0f;
 		for (int i = 0; i < RACHIS_SEGMENTS; ++i)
@@ -494,9 +450,7 @@ namespace
 			rachisLength += glm::distance(a, b);
 		}
 
-		// The pinnae are COMBS (the reference photo): long, angled forward off the rachis, each densely packed on both
-		// sides with narrow oblong leaflets standing nearly at right angles to it, side by side with no gap.
-		const float leafletWidth = leafletLength * 0.2f; // half width
+		const float leafletWidth = leafletLength * 0.2f;
 		const float leafletSpacing = glm::max(leafletWidth * 2.1f, px * 2.0f);
 		const float reach = leafletLength + 0.015f;
 		auto inside = [&](glm::vec2 p) { return p.x >= reach && p.x <= 1.0f - reach && p.y >= reach && p.y <= 1.0f - reach; };
@@ -514,7 +468,6 @@ namespace
 					pinnaLength *= 0.88f;
 				if (pinnaLength < leafletSpacing * 3.0f)
 					continue;
-				// A slight curve: the outer half turns a little back toward the rachis direction.
 				const glm::vec2 end = at + rotate(dir, -side * glm::radians(8.0f)) * pinnaLength;
 				const glm::vec2 pinnaCtrl = at + dir * (pinnaLength * 0.55f);
 				const int leaflets = glm::max((int)(pinnaLength / leafletSpacing), 3);
@@ -523,24 +476,20 @@ namespace
 					const float s = ((float)j + 0.7f) / (float)leaflets;
 					const glm::vec2 p = bezier(at, pinnaCtrl, end, s);
 					const glm::vec2 pt = glm::normalize(bezier(at, pinnaCtrl, end, glm::min(s + 0.02f, 1.0f)) - bezier(at, pinnaCtrl, end, glm::max(s - 0.02f, 0.0f)));
-					// Full length along most of the pinna, shorter in the last quarter (the pinna's rounded tip).
 					const float len = leafletLength * rng.range(0.92f, 1.06f) * (s > 0.75f ? glm::mix(1.0f, 0.55f, (s - 0.75f) * 4.0f) : 1.0f);
 					for (const float leafSide : { -1.0f, 1.0f })
 					{
 						const glm::vec2 ld = rotate(pt, leafSide * glm::radians(rng.range(72.0f, 84.0f)));
-						// One half of the comb a little darker (the fold of the pinna); small per-leaflet variation.
 						const float shade = pinnaShade * rng.range(0.92f, 1.06f) * (leafSide * side > 0.0f ? 0.9f : 1.0f);
 						drawLeaf(cell, p, ld, len, len * 0.2f, LeafInk{ .bright = shade });
 					}
 				}
-				// The pinna's midrib over its leaflets' bases.
 				drawCapsule(cell, at, end, glm::max(0.0018f, px * 0.6f), glm::max(0.0009f, px * 0.45f), stemColor);
 			}
 		}
 	}
 
-	// The cell: `Shoots` compound leaves fanned from the stem at v = 0 over up to +-28 degrees (the middle one along v,
-	// the outer ones a little shorter), each with `ClusterLeaves` pinna pairs.
+	// The cell: `Shoots` compound leaves fanned from the stem at v = 0, each with `ClusterLeaves` pinna pairs.
 	void drawPinnateCluster(const Cell& cell, const TreeSpeciesDesc& species, Rng& rng)
 	{
 		auto rotate = [](glm::vec2 v, float a) { return glm::vec2(v.x * std::cos(a) - v.y * std::sin(a), v.x * std::sin(a) + v.y * std::cos(a)); };
@@ -548,19 +497,17 @@ namespace
 		const float reach = species.clusterLeafSize + 0.02f;
 		auto fits = [&](glm::vec2 p) { return p.x >= reach && p.x <= 1.0f - reach && p.y >= reach && p.y <= 1.0f - reach; };
 		const int numLeaves = glm::max(species.clusterShoots, 1);
-		// The cell's character: every compound leaf in it shares one.
 		const PinnateVariant variant{
 			.pinnaAngle = rng.range(30.0f, 50.0f),
 			.pinnaScale = rng.range(0.8f, 1.12f),
 			.stagger = rng.next01() < 0.5f ? rng.range(0.04f, 0.09f) : 0.0f,
 			.tint = rng.range(0.88f, 1.12f),
 		};
-		const int pairs = glm::max(species.clusterLeaves + (int)(rng.next() % 3u) - 1, 2); // one more or fewer
+		const int pairs = glm::max(species.clusterLeaves + (int)(rng.next() % 3u) - 1, 2);
 		const float leafletLength = species.clusterLeafSize * rng.range(0.85f, 1.15f);
 		const float lean = rng.signed1() * 12.0f;  // degrees: the whole leaf tilts left or right
 		const float bend = rng.signed1() * 0.16f;  // its rachis curves (x its length)
 		const float lengthScale = rng.range(0.78f, 1.0f);
-		// A short woody twig the leaves grow from.
 		drawCapsule(cell, base, base + glm::vec2(0.0f, 0.03f), 0.008f, 0.006f, TWIG_INK);
 		oc::small_vector<int, 8> drawOrder;
 		for (int b = 0; b < numLeaves; ++b)
@@ -637,7 +584,6 @@ namespace Procedural
 		// The shade is stored x SHADE_SCALE and decoded by the sampler: a shade of 1 must give the colour itself.
 		const float scale = 1.0f / decodeSrgb(SHADE_SCALE);
 		const glm::vec3 leaf = decodeSrgb(glm::clamp(species.leafColor, 0.0f, 1.0f));
-		// Tone 1: the leaf 0.35 x `Color LeafVariation` of the way to its autumn tint (mixed in sRGB, as the tint is authored).
 		const float reach = glm::min(0.35f * species.leafVariation, 1.0f);
 		const glm::vec3 toned = decodeSrgb(glm::clamp(glm::mix(species.leafColor, species.leafColor * AUTUMN_TINT, reach), 0.0f, 1.0f));
 		TreeLeafPalette palette;
@@ -677,7 +623,6 @@ namespace Procedural
 					drawCluster(cell, shape, rng);
 			}
 		outRgba = toRgba8(canvas, 1.0f);
-		// The normal's X / Y; B = the ACCENT share (the shader rebuilds Z), A = the RIM (the leaf FS's transmission thickness).
 		outNormal = toRgba8(normals, 0.0f);
 		for (size_t i = 0; i < rims.px.size(); ++i)
 		{
@@ -687,7 +632,6 @@ namespace Procedural
 	}
 
 	// A texel's four palette weights (leaf, tone, accent, twig), x its shade: its colour = their sum x the palette.
-	// decode = the sRGB curve per byte.
 	static glm::vec4 leafTexelWeights(const uint8* albedo, const uint8* normal, const float* decode)
 	{
 		const float tone = decode[albedo[0]], shade = decode[albedo[1]], twig = decode[albedo[2]];
@@ -729,7 +673,6 @@ namespace Procedural
 			sum += glm::dvec4(leafTexelWeights(&albedo[i], &normal[i], decode) * cover);
 			weight += cover;
 		}
-		// No cover at all: a plain leaf.
 		return weight > 0.0 ? glm::vec4(sum / weight) : glm::vec4(decodeSrgb(SHADE_SCALE), 0.0f, 0.0f, 0.0f);
 	}
 
@@ -755,7 +698,6 @@ namespace Procedural
 					for (uint32 k = 0; k < 4; ++k)
 					{
 						const uint8* p = &src[((size_t)(y * 2 + (k >> 1)) * srcSize + (x * 2 + (k & 1))) * 4];
-						// The texel's unit normal: Z rebuilt from X / Y, as the shader does (B holds the accent share).
 						const glm::vec2 xy = glm::vec2(p[0], p[1]) / 127.5f - 1.0f;
 						n += glm::vec3(xy, std::sqrt(glm::max(1.0f - glm::dot(xy, xy), 0.0f)));
 						accent += p[2];
@@ -780,8 +722,7 @@ namespace Procedural
 		for (size_t i = 0; i < canvas.px.size(); ++i)
 			canvas.px[i] = glm::vec4(level0[i * 4], level0[i * 4 + 1], level0[i * 4 + 2], level0[i * 4 + 3]) * (1.0f / 255.0f);
 
-		// Level 0 as is; every further level keeps level 0's alpha-test coverage (binary search on an alpha
-		// scale). The unscaled alpha feeds the next downsample.
+		// Every level keeps level 0's alpha-test coverage (binary search on an alpha scale); the unscaled alpha feeds the next.
 		out.size = size;
 		out.mips.clear();
 		const float targetCoverage = coverage(canvas, 1.0f);

@@ -90,10 +90,7 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
     m_ownsTargets = shareTargets == nullptr;
     assert(!shareTargets || (shareTargets->m_width == width && shareTargets->m_height == height && shareTargets->m_viewCount == viewCount));
 
-    // The colour/depth images hold one layer per eye; the forward pass renders into each layer in a
-    // separate (non-multiview) pass. TRANSFER_SRC lets the VR path copy each layer into its eye swapchain.
-    // THE scene depth: written by the first scene stages, sampled by everything after them and by the
-    // next frame (TRANSFER_DST = the one-time clear below). Always this instance's own: the next frame reads it.
+    // One layer per eye, each rendered by its own non-multiview pass. The depth is always this instance's own.
     if (!createImage(vkDevice, width, height, SCENE_DEPTH_FORMAT, DEPTH_USAGE, viewCount, m_depthImage, m_depthMemory, "SceneColor.depth")) return false;
     if (m_ownsTargets)
     {
@@ -129,8 +126,7 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
             oc::format("SceneColor.motion[{}]", i).c_str())) return false;
     }
 
-    // ---- BASE render pass (never begun - see getStageRenderPass): colour (ends SHADER_READ_ONLY for
-    // the TAA compute pass) + the written depth ----
+    // ---- BASE render pass (never begun) ----
     oc::array<vk::AttachmentDescription2, 2> attachments{
         vk::AttachmentDescription2{ // 0: scene colour
             .format = colorFormat,
@@ -153,19 +149,13 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
     vk::AttachmentReference2 depthRef{ .attachment = 1, .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal, .aspectMask = vk::ImageAspectFlagBits::eDepth };
     vk::SubpassDescription2 subpass{
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
-        // Non-multiview: each eye is a separate single-layer pass so the forward pass's DGC execution
-        // set is allowed (an execution set requires viewMask == 0).
+        // Non-multiview: the DGC execution set needs viewMask 0.
         .colorAttachmentCount = 1,
         .pColorAttachments = &colorRef,
         .pDepthStencilAttachment = &depthRef,
     };
-    // The external->0 dependencies below MUST match the swapchain pass's (RenderPass.cpp): the static-mesh
-    // and GI-debug pipelines are created against that pass but execute here, and render-pass compatibility
-    // (as enforced by validation) compares them. The 0->EXTERNAL dependency is NOT part of render-pass
-    // compatibility (only attachment references/formats are), so it's safe to declare independently here -
-    // it's what actually resolves the colour attachment's finalLayout->SHADER_READ_ONLY transition for TAA's
-    // compute read (an explicit barrier in Renderer::recordCommandBuffers alone was not picked up by
-    // synchronization validation for this cross-render-pass-boundary transition).
+    // The external -> 0 dependencies MUST match RenderPass.cpp's (render-pass compatibility). The 0 -> EXTERNAL one is not part
+    // of compatibility: it resolves the colour's SHADER_READ_ONLY transition for TAA.
     const vk::PipelineStageFlags depthStages = vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
     oc::array<vk::SubpassDependency2, 3> dependencies{
         vk::SubpassDependency2{
@@ -206,9 +196,7 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
     m_renderPass = rpResult.value;
     Globals::device.setDebugName(m_renderPass, "SceneColor.base");
 
-    // ---- OPAQUE base pass (never begun): the depth-writing stages' family - colour, depth, and the motion
-    // target as attachment 2 = colour location 1. The motion target stays COLOR_ATTACHMENT_OPTIMAL across
-    // the opaque instances (the Renderer's end-of-opaque barrier samples it). Same dependency array. ----
+    // ---- OPAQUE base pass (never begun): colour, depth and the motion target ----
     constexpr vk::ImageLayout colorAttLayout = vk::ImageLayout::eColorAttachmentOptimal;
     const auto motionDesc = [&](bool first)
     {
@@ -273,9 +261,7 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
         Globals::device.setDebugName(m_opaqueFramebuffers[i], oc::format("SceneColor.opaque[{}]", i).c_str());
     }
 
-    // ---- THE VOXEL MARCH PASS (see SCENE_VOXEL_HIT_FORMAT): the hit target, cleared and left SHADER_READ_ONLY for the
-    // voxel lighting's fetch, + the depth, loaded and written, DEPTH_STENCIL_ATTACHMENT before and after (it runs between
-    // two opaque stage instances; the Renderer's inter-instance barrier covers the depth). ----
+    // ---- VOXEL MARCH PASS: the hit target, then the depth loaded and written ----
     {
         const oc::array<vk::AttachmentDescription2, 2> marchAttachments{
             vk::AttachmentDescription2{ // 0: the hit target
@@ -350,14 +336,9 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
         }
     }
 
-    // ---- STAGE variants (see getStageRenderPass): colour first/last x depth written/read-only.
-    // Compatibility with the base pass (and the swapchain pass the pipelines are built against)
-    // allows differences ONLY in load/store ops and layouts - the dependency array is carried
-    // VERBATIM in every variant (it is part of render-pass compatibility), which is also why it
-    // cannot express the inter-instance attachment hazards or the depth's ATTACHMENT -> READ_ONLY
-    // switch: the Renderer emits explicit barriers between the instances instead. A read-only depth
-    // attachment in DEPTH_STENCIL_READ_ONLY may be sampled by the pass that tests against it (a
-    // writable one would be a feedback loop) - every pipeline of those stages has depthWrite off.
+    // ---- STAGE variants (see getStageRenderPass) ----
+    // Only load/store ops and layouts differ. The dependency array is carried verbatim (compatibility), so the
+    // inter-instance hazards are Renderer barriers. A read-only depth may be sampled by its own pass: no writes to it there.
     {
         const auto makePass = [&](oc::span<const vk::AttachmentDescription2> atts,
             const vk::SubpassDescription2& sp, vk::RenderPass& out)
@@ -454,10 +435,8 @@ bool SceneColor::initialize(vk::Format colorFormat, uint32 width, uint32 height,
     m_depthSampler = depthSamplerResult.value;
     Globals::device.setDebugName(m_depthSampler, "SceneColor.depthSampler");
 
-    // One-time layout init to SHADER_READ_ONLY so a never-yet-rendered target (e.g. the other frame's image
-    // sampled before it has been drawn) is in a legal sampling layout. The render pass uses loadOp=Clear with
-    // initialLayout=Undefined, so it does not depend on this. The depth is cleared to the far plane
-    // (reversed-Z 0 = "no geometry" to every reader) and parked in its sampled layout the same way.
+    // One-time init to SHADER_READ_ONLY: a target sampled before its first draw needs a legal layout.
+    // The depth is cleared to the far plane (reversed-Z 0) and parked in its sampled layout the same way.
     {
         CommandBuffer init;
         init.initialize(vk::CommandBufferLevel::ePrimary, "SceneColor.init");

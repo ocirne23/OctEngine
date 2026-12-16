@@ -11,11 +11,10 @@ import Settings;
 
 namespace
 {
-    // rgb = bent normal (world space, the average unoccluded direction), a = scalar AO. The forward pass
-    // evaluates the GI probe SH along the bent normal for directional indirect occlusion.
+    // rgb = bent normal (world space), a = AO. The forward pass evaluates the GI probe SH along the bent normal.
     constexpr vk::Format AO_FORMAT = vk::Format::eR16G16B16A16Sfloat;
 
-    // The dispatch's own values. The tweaks ride the frame UBO (u_rt_ao*: the "Ray tracing" lock bakes them).
+    // Per-dispatch values; the tweaks ride the frame UBO (u_rt_ao*).
     struct AoPC
     {
         uint32 aoWidth;
@@ -32,8 +31,7 @@ void RTAOPipeline::buildTraceLayout(ComputePipelineLayout& layout, uint32 maxTex
 {
     layout.computeShaderDebugFilePath = "Shaders/Lighting/rtao.cs.glsl";
     layout.computeShaderText = FileSystem::readFileStr(layout.computeShaderDebugFilePath);
-    // Alpha-masked rays are a compile-time variant: the opaque path drops the geometry fetch + alpha test
-    // entirely. Toggling the setting rebuilds this pipeline (the Renderer's "RTAO/Alpha Test" listener).
+    // Alpha test is a compile-time variant: toggling it rebuilds this pipeline ("RTAO/Alpha Test" listener).
     if (m_pParams && m_pParams->alphaTest)
         layout.defines.push_back({ "RTAO_ALPHA_TEST", "1" });
     auto storageBinding = [](uint32 binding) {
@@ -45,8 +43,7 @@ void RTAOPipeline::buildTraceLayout(ComputePipelineLayout& layout, uint32 maxTex
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 2, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute }); // depth
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 3, .descriptorType = vk::DescriptorType::eAccelerationStructureKHR, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute });
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 4, .descriptorType = vk::DescriptorType::eStorageImage, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute });
-    // Geometry + materials for the alpha-masked candidate test (binding 5..9), then the variable-count
-    // texture array last (binding 10 = highest, required for eVariableDescriptorCount).
+    // Geometry + materials for the alpha test (5..9); the variable-count texture array (10) must stay the highest binding.
     b.push_back(storageBinding(5)); // vertices
     b.push_back(storageBinding(6)); // indices
     b.push_back(storageBinding(7)); // meshInfos
@@ -60,8 +57,7 @@ void RTAOPipeline::buildTraceLayout(ComputePipelineLayout& layout, uint32 maxTex
 
 void RTAOPipeline::updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view)
 {
-    // Streamed texture slot rewrite in this frame's per-eye trace sets. Binding 10 only feeds the
-    // alpha-masked shader variant, but stale views must never dangle once the old image is destroyed.
+    // Binding 10 feeds only the alpha variant, but stale views must never dangle once the old image is destroyed.
     vk::DescriptorImageInfo imageInfo{ .sampler = m_textureSampler.getSampler(), .imageView = view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
     for (uint32 eye = 0; eye < m_viewCount; ++eye)
     {
@@ -90,7 +86,7 @@ void RTAOPipeline::buildSpatialLayout(ComputePipelineLayout& layout)
     layout.computeShaderText = FileSystem::readFileStr(layout.computeShaderDebugFilePath);
     auto& b = layout.descriptorSetLayoutBindings;
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 0, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute });
-    for (uint32 i : oc::array<uint32, 2>{ 1u, 3u }) // depth, accumulated AO
+    for (uint32 i : oc::array<uint32, 2>{ 1u, 3u })
         b.push_back(vk::DescriptorSetLayoutBinding{ .binding = i, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute });
     b.push_back(vk::DescriptorSetLayoutBinding{ .binding = 4, .descriptorType = vk::DescriptorType::eStorageImage, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute });
     layout.pushConstantRanges.push_back(vk::PushConstantRange{ .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = sizeof(AoPC) });
@@ -162,7 +158,7 @@ void RTAOPipeline::recreateImages(uint32 fullWidth, uint32 fullHeight)
     createImageSet(m_accum, "Rtao.accum");
     createImageSet(m_final, "Rtao.final");
 
-    // One-time UNDEFINED -> GENERAL for every AO image, so the history accum buffer can be sampled on the very first frame
+    // One-time UNDEFINED -> GENERAL, so the history can be sampled on the first frame.
     ImageSet* sets[] = { &m_raw, &m_accum, &m_final };
     oc::vector<vk::ImageMemoryBarrier2> bars;
     for (ImageSet* s : sets)
@@ -231,8 +227,7 @@ void RTAOPipeline::initialize(const RTAOParams* pParams, uint32 fullWidth, uint3
 
 void RTAOPipeline::resizeTextureDescriptors(uint32 numTextureDescriptors)
 {
-    // Variable-count texture binding: only the trace sets are re-allocated with the grown live count; the
-    // layout/pipeline declare the fixed device-limit cap and stay untouched (mirrors the GI probe path).
+    // Only the trace sets are re-allocated with the grown live count; the layout keeps the fixed cap (as the GI probe path).
     for (uint32 f = 0; f < RendererVKLayout::NUM_FRAMES_IN_FLIGHT; ++f)
     for (uint32 e = 0; e < m_viewCount; ++e)
         m_traceSets[slot(f, e)].initialize(m_tracePipeline.getDescriptorSetLayout(), "Rtao.trace", numTextureDescriptors);
@@ -300,12 +295,11 @@ void RTAOPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 
 void RTAOPipeline::recordPhase(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const RecordParams& params, uint32 phase)
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // eye (0/1) selects the per-eye history images; viewIndex selects the UBO matrices (0 = centre/desktop,
-    // 1/2 = the eyes in VR). They differ in VR because u_views[0] is the centre view, not an eye.
+    // eye selects the per-eye history images; viewIndex selects the UBO matrices (0 = centre, 1/2 = VR eyes).
     const uint32 viewIndex = RendererVKLayout::eyeToViewIndex(eye, m_viewCount);
     const uint32 prevFrame = (frameIdx + RendererVKLayout::NUM_FRAMES_IN_FLIGHT - 1) % RendererVKLayout::NUM_FRAMES_IN_FLIGHT;
-    const uint32 cur = slot(frameIdx, eye);   // this eye's images this frame
-    const uint32 prevIdx = slot(prevFrame, eye); // same eye's images last frame (history)
+    const uint32 cur = slot(frameIdx, eye);
+    const uint32 prevIdx = slot(prevFrame, eye);
     vk::PipelineLayout traceLayout = m_tracePipeline.getPipelineLayout();
     vk::PipelineLayout temporalLayout = m_temporalPipeline.getPipelineLayout();
     vk::PipelineLayout spatialLayout = m_spatialPipeline.getPipelineLayout();
@@ -326,9 +320,7 @@ void RTAOPipeline::recordPhase(CommandBuffer& commandBuffer, uint32 frameIdx, ui
             DescriptorSetUpdateInfo{ .binding = 2, .type = vk::DescriptorType::eCombinedImageSampler, .imageInfos = { sampledDepth(params.sceneDepthSampler, params.sceneDepthView) } },
             DescriptorSetUpdateInfo{ .binding = 4, .type = vk::DescriptorType::eStorageImage, .imageInfos = { imgInfoGeneral(m_raw.view[cur]) } },
         };
-        // Instances + materials (8, 9) feed both variants: a hit's material flags (the tessellated terrain's
-        // underside skip). Geometry + texture array (5..7, 10) only feed the alpha-masked variant; skipped
-        // otherwise (the opaque shader declares none of them, and the bindings are PartiallyBound).
+        // Bindings 5..7 and 10 are read only by the alpha-test variant; 8 and 9 feed both.
         updates.push_back(DescriptorSetUpdateInfo{ .binding = 8, .type = vk::DescriptorType::eStorageBuffer, .bufferInfos = { bufInfo(params.meshInstances) } });
         updates.push_back(DescriptorSetUpdateInfo{ .binding = 9, .type = vk::DescriptorType::eStorageBuffer, .bufferInfos = { bufInfo(params.materialInfos) } });
         if (m_pParams->alphaTest)

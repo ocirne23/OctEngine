@@ -54,11 +54,7 @@ public:
     }
     Buffer(const Buffer&) = delete;
 
-    // Requesting a shader-device-address usage allocates the memory with the device-address flag so
-    // getDeviceAddress works.
-    // debugName (optional) is attached to the underlying VMA allocation to identify it in leak reports.
-    // hostAccess selects the memory type for host-visible buffers (see BufferHostAccess); pass
-    // eSequentialWrite for buffers the CPU only writes (never reads) to allow faster write-combined memory.
+    // A shaderDeviceAddress usage allocates with the device-address flag. Pass eSequentialWrite only for CPU-write-only buffers.
     bool initialize(vk::DeviceSize size, vk::BufferUsageFlags2 usage, vk::MemoryPropertyFlags properties, bool useBackingStore = false, const char* debugName = nullptr, BufferHostAccess hostAccess = BufferHostAccess::eRandom);
     void destroy();
 

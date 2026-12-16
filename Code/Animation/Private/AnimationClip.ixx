@@ -4,8 +4,7 @@ import Core;
 import Core.glm;
 import :Skeleton;
 
-// How a key blends to the NEXT key of its track. Linear = lerp (slerp for rotations); Step = hold this value until the next key; Smooth = a cubic through the
-// neighbouring keys (Catmull-Rom tangents over the key times, flat at the first and last key).
+// How a key blends to the NEXT key: Linear (lerp / slerp), Step (hold), Smooth (cubic, Catmull-Rom tangents).
 export enum class KeyInterp : uint8 { Linear, Step, Smooth };
 
 export struct PositionKey { float time; glm::vec3 value; KeyInterp interp = KeyInterp::Linear; };
@@ -38,7 +37,7 @@ export inline float hermite(float p0, float m0, float p1, float m1, float h, flo
     return (2.0f * f3 - 3.0f * f2 + 1.0f) * p0 + (f3 - 2.0f * f2 + f) * h * m0 + (-2.0f * f3 + 3.0f * f2) * p1 + (f3 - f2) * h * m1;
 }
 
-// The Smooth tangent (value per second) at key k of a channel of n keys: Catmull-Rom over the neighbour times, 0 at either end.
+// Smooth tangent (value per second): Catmull-Rom over the neighbour times.
 export template <typename V>
 inline V smoothTangent(const V& prev, const V& next, float prevTime, float nextTime)
 {
@@ -95,7 +94,7 @@ export inline glm::quat sampleQuat(oc::span<const RotationKey> keys, float t, co
     case KeyInterp::Step: return a.value;
     case KeyInterp::Smooth:
     {
-        // A cubic on the 4D components, every neighbour on a's hemisphere, then normalized: close to squad for the key spacing authored by hand.
+        // Cubic on the 4 components, neighbours on a's hemisphere, then normalized.
         const glm::vec4 qa(a.value.x, a.value.y, a.value.z, a.value.w);
         const glm::vec4 qb = alignQuat(b.value, qa);
         const glm::vec4 m0 = i > 0 ? smoothTangent(alignQuat(keys[i - 1].value, qa), qb, keys[i - 1].time, b.time) : glm::vec4(0.0f);
@@ -110,8 +109,7 @@ export inline glm::quat sampleQuat(oc::span<const RotationKey> keys, float t, co
 }
 }
 
-// One animated bone track. Keys are sorted by time (in seconds). boneIndex is resolved against the
-// Skeleton the clip was built for (-1 = the channel targets a node not present in the skeleton).
+// One animated bone track. Keys are sorted by time (seconds). boneIndex -1 = the node is not in the skeleton.
 export struct AnimationChannel
 {
     int32 boneIndex = -1;
@@ -120,8 +118,7 @@ export struct AnimationChannel
     oc::vector<ScaleKey>    scaleKeys;
 };
 
-// A notify tagged at a normalized time (0..1) in a clip; fired when playback crosses it (see
-// AnimationPlayer::getFiredEvents). Authored in .anm as `Event <name> <normalizedTime>`.
+// A notify at a normalized time (0..1), fired when playback crosses it.
 export struct AnimationEventKey
 {
     oc::string name;
@@ -133,12 +130,11 @@ export struct AnimationClip
     oc::string name;
     float duration = 0.0f; // seconds
     oc::vector<AnimationChannel> channels;
-    bool loop = true;                          // false = one-shot: playback clamps + holds the last frame
-    oc::vector<AnimationEventKey> events;     // notifies fired as playback crosses them
+    bool loop = true;                          // false = one-shot: clamps and holds the last frame
+    oc::vector<AnimationEventKey> events;
 };
 
-// A named collection of clips that share one skeleton (e.g. all of a character's animations). Lets an
-// AnimationPlayer resolve clips by name. Owns the clips.
+// Clips that share one skeleton, resolved by name. Owns the clips.
 export struct AnimationSet
 {
     oc::vector<AnimationClip> clips;
@@ -153,9 +149,7 @@ export struct AnimationSet
     }
 };
 
-// A 1D blend space: clips placed along a single parameter axis (e.g. speed -> idle/walk/run). The player
-// blends the two clips bracketing the current parameter. Playback is phase-normalized (all clips share a
-// 0..1 phase advanced at the blended duration) so footfalls stay roughly aligned as the blend shifts.
+// 1D blend space: clips along one parameter axis. The two clips bracketing the parameter are blended, on a shared phase.
 export struct BlendSample1D { const AnimationClip* clip = nullptr; float position = 0.0f; };
 export struct BlendSpace1D
 {
@@ -169,11 +163,8 @@ export struct BlendSpace1D
     }
 };
 
-// Samples animation against a Skeleton each tick into a bone palette (one mat4 per bone,
-// = globalBoneTransform * inverseBind), consumed by GPU skinning. CPU-side. The active "source" is either
-// a single clip or a 1D blend space; switching sources crossfades from a snapshot of the outgoing pose.
-// Sampling is per-bone TRS so rotations blend correctly (slerp), not as matrix lerp. Also supports
-// programmatic per-bone posing layered on top.
+// Samples a clip or blend space each tick into a bone palette (globalBoneTransform * inverseBind) for GPU skinning.
+// Sampling is per-bone TRS. Switching sources crossfades from a snapshot of the outgoing pose.
 export class AnimationPlayer
 {
 public:
@@ -182,13 +173,13 @@ public:
     // Optional clip library for play(name, ...).
     void setClipLibrary(const AnimationSet* pLibrary) { m_pLibrary = pLibrary; }
 
-    // Crossfade to a source over fadeSeconds (0 = instant). play(name) resolves against the clip library.
+    // Crossfade to a source over fadeSeconds (0 = instant).
     void play(const AnimationClip* pClip, float fadeSeconds = 0.0f);
     bool play(const oc::string& name, float fadeSeconds = 0.0f);
     void playBlendSpace(const BlendSpace1D* pBlendSpace, float fadeSeconds = 0.0f);
-    void setClip(const AnimationClip* pClip) { play(pClip, 0.0f); } // instant switch (kept for convenience)
+    void setClip(const AnimationClip* pClip) { play(pClip, 0.0f); }
 
-    // Blend-space axis parameter (e.g. movement speed). Clamped to the sample range. Takes effect next tick.
+    // Blend-space parameter, clamped to the sample range. Takes effect next tick.
     void setBlendParameter(float x) { m_blendParam = x; }
     float getBlendParameter() const { return m_blendParam; }
 
@@ -198,7 +189,7 @@ public:
 
     void tick(float deltaSeconds);
 
-    // Events whose normalized time was crossed during the most recent tick(). Valid until the next tick().
+    // Events crossed during the last tick(). Valid until the next tick().
     oc::span<const oc::string> getFiredEvents() const { return m_firedEvents; }
 
     void setSpeed(float speed) { m_speed = speed; }
@@ -207,16 +198,14 @@ public:
     oc::span<const glm::mat4> getPalette() const { return m_palette; }
     uint32 getNumBones() const { return (uint32)m_palette.size(); }
 
-    // 0..1 progress of the active source (single-clip time/duration, or blend-space phase). Used by the
-    // state machine for exit-time transitions.
+    // 0..1 progress of the active source (used by exit-time transitions).
     float getNormalizedTime() const;
 
-    // Scrub: puts the single-clip source at `seconds` (clamped into the clip) and evaluates at once. No events fire and no crossfade runs. The Animation
-    // Editor drives its preview through this.
+    // Scrub: sets a single-clip source to `seconds` and evaluates. No events, no crossfade.
     void setTime(float seconds);
     float getTime() const { return m_time; }
 
-    // The last evaluate()'s per-bone transforms: the composed model-space ones (modifiers applied), and the sampled LOCAL pose before the modifiers.
+    // Last evaluate(): model-space transforms (modifiers applied), and the sampled local pose before them.
     oc::span<const glm::mat4> getGlobalTransforms() const { return m_globalTransforms; }
     void getSampledLocalPose(uint32 boneIndex, glm::vec3& pos, glm::quat& rot, glm::vec3& scale) const
     {
@@ -226,26 +215,21 @@ public:
     }
 
     // ---- Programmatic bone posing ----
-    // Bones are addressed by name (resolved against the Skeleton) or index. Modifiers are sticky: they
-    // apply every tick until cleared, and take effect on the next tick() (which the app calls per frame,
-    // even while paused). All transforms are the bone's LOCAL (parent-relative) space.
+    // Modifiers are sticky until cleared and apply on the next tick(), even while paused. Transforms are LOCAL.
     const Skeleton* getSkeleton() const { return m_pSkeleton; }
     int32 findBone(const oc::string& name) const;
 
-    // Override: replaces the bone's local transform entirely (ignores the clip/bind for that bone).
+    // Override: replaces the bone's local transform (ignores the clip for that bone).
     void setBoneTransform(const oc::string& name, const glm::mat4& localTransform);
     void setBoneTransform(uint32 boneIndex, const glm::mat4& localTransform);
     void setBoneTransform(const oc::string& name, const glm::vec3& pos, const glm::quat& rot, const glm::vec3& scale = glm::vec3(1.0f));
 
-    // Additive: layered on top of the clip/bind pose for that bone (post-multiplied, i.e. applied in the
-    // bone's local frame). Use the quat overload to simply rotate a bone relative to its animated pose.
+    // Additive: post-multiplied onto the animated pose, in the bone's local frame.
     void setBoneOffset(const oc::string& name, const glm::mat4& localOffset);
     void setBoneOffset(uint32 boneIndex, const glm::mat4& localOffset);
     void setBoneOffset(const oc::string& name, const glm::quat& deltaRotation);
 
-    // Model rotation: turns the bone and its subtree about the bone's own origin by a rotation in MODEL space (the
-    // skeleton root's frame, the mesh's own axes), after the clip pose. Lets a caller say "yaw the hips about up"
-    // without knowing the bone's local axes.
+    // Model rotation: turns the bone and its subtree about its origin by a model-space rotation, after the clip pose.
     void setBoneModelRotation(uint32 boneIndex, const glm::quat& modelRotation);
 
     void clearBoneModifier(const oc::string& name);
@@ -261,8 +245,7 @@ private:
         oc::vector<glm::vec3> scale;
         void resize(uint32 n) { pos.resize(n); rot.resize(n); scale.resize(n); }
     };
-    // The two clips bracketing the current blend parameter (b null when the source is a single clip), and
-    // the weight toward b.
+    // The two clips bracketing the blend parameter (b null for a single clip), and the weight toward b.
     struct BlendResult { const AnimationClip* a = nullptr; const AnimationClip* b = nullptr; float w = 0.0f; };
 
     void beginCrossfade(float fadeSeconds);
@@ -271,9 +254,7 @@ private:
     void sampleForeground(Pose& outPose);
     void blendPose(Pose& inOutA, const Pose& b, float w) const;
     void evaluate();
-    // Appends to m_firedEvents any event of pClip whose normalized time lies in (prevNorm, curNorm],
-    // splitting the interval across 1.0/0.0 when playback wrapped this tick (curNorm < prevNorm).
-    // Backward playback (negative speed) tests [curNorm, prevNorm) instead, wrapping when curNorm > prevNorm.
+    // Appends the events crossed in (prevNorm, curNorm], splitting across 0/1 on a wrap. Backward playback tests the mirror interval.
     void detectEvents(const AnimationClip* pClip, float prevNorm, float curNorm, bool backward);
 
     enum class BoneModifierMode : uint8 { None, Override, Additive, ModelRotate };
@@ -294,8 +275,7 @@ private:
 
     oc::vector<oc::string> m_firedEvents; // event notifies fired during the last tick()
 
-    // Snapshot crossfade: when a new source starts, the outgoing pose is frozen into m_snapshot and the
-    // new source is blended in as m_fade ramps 0 -> 1 over m_fadeDuration seconds.
+    // Snapshot crossfade: the outgoing pose is frozen in m_snapshot; m_fade ramps 0 -> 1.
     float m_fade = 1.0f;
     float m_fadeDuration = 0.0f;
     Pose m_snapshot;
@@ -303,7 +283,7 @@ private:
     Pose m_bind;     // bind-pose local TRS (fallback for bones a clip doesn't animate)
     Pose m_poseA;    // scratch: foreground pose
     Pose m_poseB;    // scratch: second blend-space clip
-    oc::vector<glm::mat4> m_localTransforms;  // scratch: per-bone local TRS matrix (kept: evaluate() runs every tick)
+    oc::vector<glm::mat4> m_localTransforms;  // scratch: per-bone local TRS matrix
     oc::vector<glm::mat4> m_globalTransforms; // scratch: per-bone composed global transform
     oc::vector<glm::mat4> m_palette;
     oc::vector<BoneModifier> m_boneModifiers; // per-bone, sized to the skeleton; None unless posed

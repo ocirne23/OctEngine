@@ -15,9 +15,8 @@ uint8 TeamField::costAt(const glm::ivec2& cell) const
 
 namespace
 {
-    // EDGE WALLS: the side bit of an orthogonal step, and whether a step (orthogonal or diagonal) crosses a walled side.
-    // Symmetric: the step a -> b is walled exactly when b -> a is (the flood's fixpoint needs that). A diagonal step is
-    // walled when any of the four edges around its corner is.
+    // Edge walls. A step is walled symmetrically (the flood's fixpoint needs that); a diagonal is walled when any
+    // edge around its corner is.
     constexpr uint8 sideBit(int dx, int dz) { return uint8(dx > 0 ? 1 : dx < 0 ? 2 : dz > 0 ? 4 : 8); }
     template <typename Walls>
     bool walledStep(const glm::ivec2& c, const glm::ivec2& o, const Walls& walls)
@@ -58,8 +57,7 @@ void TeamField::snapshotCosts(const glm::vec2& center, int radiusCells, CostWind
     out.origin = centerCell - radiusCells;
     out.size = radiusCells * 2 + 1;
     memset(out.cost, 0, size_t(out.size) * size_t(out.size)); // absent chunks stay "open"
-    // Chunk-wise row copies: the window spans at most 2x2 (up to 3x3 at MaxRadius) chunks - a few
-    // hash lookups total instead of one per cell.
+    // Row copies per chunk: a few hash lookups instead of one per cell.
     const glm::ivec2 lo = out.origin, hi = out.origin + (out.size - 1);
     const glm::ivec2 chunkLo = chunkOf(lo), chunkHi = chunkOf(hi);
     for (int cz = chunkLo.y; cz <= chunkHi.y; ++cz)
@@ -80,8 +78,7 @@ void TeamField::snapshotCosts(const glm::vec2& center, int radiusCells, CostWind
 
 float TeamField::CostWindow::freeDistance(const glm::vec2& a, const glm::vec2& dir, float maxLen) const
 {
-    // The same grid DDA as TeamField::freeDistance's centre line, reading the window (plain array)
-    // instead of the chunk hash.
+    // Same DDA as TeamField::freeDistance, over the window.
     glm::ivec2 cell = cellOf(a);
     const glm::vec2 dl = dir * maxLen;
     const glm::ivec2 step(dl.x > 0.0f ? 1 : -1, dl.y > 0.0f ? 1 : -1);
@@ -117,7 +114,6 @@ float TeamField::CostWindow::freeDistance(const glm::vec2& a, const glm::vec2& d
 
 glm::vec2 TeamField::CostWindow::wallPush(const glm::vec2& xz, float range) const
 {
-    // TeamField::wallPush against the window instead of the chunk hash.
     const glm::ivec2 c = cellOf(xz);
     const int r = int(std::ceil(range / CellSize)) + 1;
     glm::vec2 push(0.0f);
@@ -140,14 +136,11 @@ glm::vec2 TeamField::CostWindow::wallPush(const glm::vec2& xz, float range) cons
 
 void TeamField::rasterizeObstacles(oc::span<const NavObstacle> allObstacles, uint8 clearanceCost, int fieldTeam)
 {
-    // TEAM RULES (NavObstacle::openFor / wallFor): the field of team T is walked by the OTHER teams, so an obstacle open
-    // for any team but T is left out of it, and one that is a wall for any team but T is Blocked in it. The raster and
-    // the goals (fieldTeam -1) keep every obstacle, and Block every wallFor one. A filtered copy of the list, built only
-    // when a rule applies.
+    // Team rules (NavObstacle::openFor / wallFor). The raster and the goals (fieldTeam -1) keep every obstacle.
+    // A filtered copy is built only when a rule applies.
     oc::span<const NavObstacle> obstacles = allObstacles;
     const uint8 walkers = fieldTeam >= 0 ? uint8(~(1u << fieldTeam)) : uint8(0xFF);
-    // EDGE WALLS (o.edges) apply in the fields their wallFor teams walk, in the raster and the goals, and everywhere
-    // with wallFor 0; elsewhere they are left out.
+    // Edge walls apply in the fields their wallFor teams walk, in the raster and the goals, and everywhere when wallFor is 0.
     const auto opens = [&](const NavObstacle& o)
     {
         if (o.edges)
@@ -171,12 +164,8 @@ void TeamField::rasterizeObstacles(oc::span<const NavObstacle> allObstacles, uin
         }
         obstacles = m_filteredObstacles;
     }
-    // Blocked cells first, then a clearance ring: cells touching a blocked one cost extra so the
-    // descent hugs the middle of a gap instead of scraping the wall (units have a body radius).
-    // MULTITHREADED (this runs inside the navFieldBuild jobs): every chunk any obstacle (inflated
-    // by the one-cell ring) can touch is created SERIALLY first, so the parallel phases below never
-    // mutate the map - their writes are single bytes where every racing writer writes the SAME
-    // value (Blocked in phase 2, clearanceCost in phase 3), which is the sanctioned kind of race.
+    // Blocked cells first, then a clearance ring so the descent keeps off the walls. Chunks are created serially
+    // first, so the parallel phases never mutate the map; racing writers write the same byte value.
     for (const NavObstacle& o : obstacles)
     {
         const glm::ivec2 lo = chunkOf(cellOf(o.min - CellSize + 1e-3f));
@@ -185,7 +174,7 @@ void TeamField::rasterizeObstacles(oc::span<const NavObstacle> allObstacles, uin
             for (int x = lo.x; x <= hi.x; ++x)
                 m_chunks.getOrCreate(chunkKey(glm::ivec2(x, z)));
     }
-    // EDGE WALLS: serial (a handful of obstacles), into the pre-created chunks; no cost is stamped for them.
+    // Edge walls: serial, into the pre-created chunks; no cost.
     m_hasWalls = false;
     for (const NavObstacle& o : obstacles)
     {
@@ -199,21 +188,16 @@ void TeamField::rasterizeObstacles(oc::span<const NavObstacle> allObstacles, uin
                 {
                     chunk->walls[cellIndex(glm::ivec2(x, z))] |= o.edges;
                     m_hasWalls = true;
-                    // Every chunk holding a cell within one cell of it: a step from there may cross this wall (the
-                    // inflated pre-creation above made those chunks).
+                    // Chunks within one cell of the wall: a step from there may cross it.
                     for (int dz = -1; dz <= 1; ++dz)
                         for (int dx = -1; dx <= 1; ++dx)
                             if (Chunk* near = m_chunks.find(chunkKey(chunkOf(glm::ivec2(x + dx, z + dz)))))
                                 near->wallsNear = 1;
                 }
     }
-    // Pre-emption points between the phases (each phase boundary is a barrier, nothing is half-
-    // done), and the parallelFors run at the build's own LOW priority so their automatic points
-    // between chunks yield to Normal work too, not just High.
     Globals::jobSystem.preemptionPoint();
 
-    // Phase 2: stamp the blocked footprints, one obstacle per work item (breachable obstacles
-    // wait for phase 2b).
+    // Phase 2: stamp the blocked footprints (breachable obstacles wait for 2b).
     struct Ctx { TeamField* self; oc::span<const NavObstacle> obstacles; uint8 clearanceCost; };
     Ctx ctx{ this, obstacles, clearanceCost };
     Globals::jobSystem.parallelFor(0u, uint32(obstacles.size()), 8u, { "Nav raster blocked", EProfileCategory::Game },
@@ -236,10 +220,7 @@ void TeamField::rasterizeObstacles(oc::span<const NavObstacle> allObstacles, uin
         }
     }, EJobPriority::Low);
     Globals::jobSystem.preemptionPoint();
-    // Phase 2b: BREACHABLE obstacles (cost != 0) after the Blocked barrier - their cells stay
-    // walkable at the (1 + cost) multiplier and never override a Blocked cell. Overlapping
-    // breachable obstacles racing on one cell both write a max, which can only lose the larger
-    // of two costs (game footprints never overlap, so it does not happen in practice).
+    // Phase 2b: breachable obstacles after the Blocked barrier. They never override a Blocked cell.
     Globals::jobSystem.parallelFor(0u, uint32(obstacles.size()), 8u, { "Nav raster breachable", EProfileCategory::Game },
         [c = &ctx](uint32 begin, uint32 end)
     {
@@ -267,11 +248,8 @@ void TeamField::rasterizeObstacles(oc::span<const NavObstacle> allObstacles, uin
     if (clearanceCost == 0)
         return;
 
-    // Phase 3: the clearance ring, one chunk per work item; ring cells crossing into a neighbour
-    // chunk write through find() - the inflated pre-creation guarantees it exists. The Blocked set
-    // is FINAL after phase 2's barrier, so the != Blocked filter cannot race with a Blocked write.
-    // Members, not thread_local (this runs inside a build job and the parallelFor parks the fiber -
-    // see FlowField::update) and not stack locals (two chunk-count-sized allocations per build).
+    // Phase 3: clearance ring, one chunk per item. The work lists are members, not thread_local: the parallelFor parks
+    // the fiber.
     oc::vector<Chunk*>& chunks = m_ringChunks;
     oc::vector<uint64>& chunkKeys = m_ringKeys;
     chunks.clear();
@@ -327,22 +305,15 @@ void TeamField::queueChunk(uint64 key, Chunk& chunk)
 void TeamField::beginBuild(oc::span<const NavObstacle> obstacles, oc::span<const NavSource> sources,
     const BuildParams& params)
 {
-    // (The "Nav build" scope is opened by the JobSystem from the navFieldBuild submit's profile.)
     m_chunks.reset(64);
     m_sources.assign(sources.begin(), sources.end());
     m_cellsReached = 0;
     rasterizeObstacles(obstacles, params.clearanceCost, params.fieldTeam);
-    Globals::jobSystem.preemptionPoint(); // raster complete, seeding not started
+    Globals::jobSystem.preemptionPoint();
 
-    // CHUNK-WAVE multi-source Dijkstra: instead of one global heap, each WAVE solves every dirty
-    // chunk to its LOCAL fixpoint in parallel (floodSolveChunk - a 256-cell mini-Dijkstra against
-    // the neighbours' current values), then a serial step turns the solves' borderImproved masks
-    // into the next wave, creating chunks the front wants to enter. Distances only ever decrease
-    // and the relaxation equations have one fixpoint, so the waves converge to EXACTLY the serial
-    // result - a chunk just re-solves when a later wave improves its boundary. Distances in 1/8 m:
-    // an orthogonal step is 16, a diagonal 23; a cell's cost multiplies the step INTO it. Seeds
-    // cover each source's footprint (blocked or not - the front leaves them into free cells only).
-    // The front (m_wave/m_nextWave) is a member so the flood can pause between step jobs.
+    // Chunk-wave multi-source Dijkstra: each wave solves its dirty chunks to their local fixpoint in parallel, then a
+    // serial step queues the next wave. The waves converge to exactly the serial Dijkstra result. Distances are in
+    // 1/8 m: an orthogonal step is 16, a diagonal 23, scaled by the cost of the cell entered.
     m_buildMaxDist = uint32(glm::clamp(params.radius, 1.0f, 8000.0f) * DistScale);
     m_buildIteration = 0;
     m_buildDone = false;
@@ -368,7 +339,7 @@ void TeamField::beginBuild(oc::span<const NavObstacle> obstacles, oc::span<const
                 queueChunk(key, chunk);
             }
         if ((s & 63) == 63)
-            Globals::jobSystem.preemptionPoint(); // thousands of unit sources: a point every 64
+            Globals::jobSystem.preemptionPoint(); // a point every 64 sources
     }
     if (m_nextWave.empty())
         m_buildDone = true; // no sources: an obstacle-only raster is complete as is
@@ -380,10 +351,7 @@ bool TeamField::stepBuild(uint32 maxChunks)
         { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
     struct Ctx { TeamField* self; oc::vector<WaveItem>* wave; uint32 maxDist; };
     Ctx ctx{ this, &m_wave, m_buildMaxDist };
-    // A CHUNK budget, not a wave budget: a wave is cut wherever the budget runs out and its
-    // remainder (m_wave[m_waveCursor..]) resumes next step. The unsolved remainder keeps waveDirty
-    // set, so a neighbour's border improvement cannot double-queue it; it reads the improved
-    // values when its turn comes - relaxation order never changes the fixpoint.
+    // A chunk budget: a cut wave resumes next step. Its unsolved remainder keeps waveDirty set, so it is not double-queued.
     uint32 solved = 0;
     while (solved < maxChunks && m_buildIteration < 4096)
     {
@@ -400,8 +368,7 @@ bool TeamField::stepBuild(uint32 maxChunks)
         const uint32 end = glm::min(uint32(m_wave.size()), begin + (maxChunks - solved));
         for (uint32 i = begin; i < end; ++i)
             m_wave[i].chunk->waveDirty = 0;
-        // LOW priority: the chunk solves fill the gaps between entity batches instead of competing
-        // with them for workers.
+        // Low priority: the solves fill the gaps between entity batches.
         Globals::jobSystem.parallelFor(begin, end, 1u, { "Nav build wave", EProfileCategory::Game },
             [c = &ctx](uint32 b, uint32 e)
         {
@@ -426,9 +393,7 @@ bool TeamField::stepBuild(uint32 maxChunks)
         m_waveCursor = end;
         solved += end - begin;
         m_buildSolved += end - begin;
-        // Pre-emption point per wave: the wave's Low parallelFor already yields between chunk
-        // solves; this covers the serial queueing above. Nothing is half-done here (the front
-        // lives in members, exactly the state a step boundary leaves).
+        // Nothing is half-done here: the front lives in members.
         Globals::jobSystem.preemptionPoint();
     }
     if ((m_waveCursor >= uint32(m_wave.size()) && m_nextWave.empty()) || m_buildIteration >= 4096)
@@ -447,8 +412,7 @@ void TeamField::floodSolveChunk(uint64 key, Chunk& chunk, uint32 maxDist)
         { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
     static constexpr uint32 c_stepCost[8] = { 16, 16, 16, 16, 23, 23, 23, 23 };
     const glm::ivec2 coord = chunkFromKey(key);
-    // The 3x3 chunk neighbourhood, resolved ONCE - every cell access below is index math, never a
-    // hash lookup (the serial flood paid a find() per neighbour per pop).
+    // The 3x3 chunk neighbourhood, resolved once: cell accesses below are index math.
     Chunk* grid[9];
     for (int gz = -1; gz <= 1; ++gz)
         for (int gx = -1; gx <= 1; ++gx)
@@ -480,9 +444,8 @@ void TeamField::floodSolveChunk(uint64 key, Chunk& chunk, uint32 maxDist)
     };
     const bool hasWalls = m_hasWalls && chunk.wallsNear; // a chunk away from every edge wall checks nothing
 
-    // Local lazy-deletion heap over THIS chunk's cells: packed (dist << 16) | cellIndex.
-    // Legal ONLY because this solve never waits (no parallelFor, no join, no JobMutex): the pin
-    // asserts should that ever change - see ThreadLocalScope.
+    // Local heap of packed (dist << 16) | cellIndex. Legal only because this solve never waits: the ThreadLocalScope
+    // pin asserts if that changes.
     static thread_local oc::vector<uint32> heap;
     const ThreadLocalScope tlsPin;
     heap.clear();
@@ -496,14 +459,14 @@ void TeamField::floodSolveChunk(uint64 key, Chunk& chunk, uint32 maxDist)
     const auto borderBits = [](int lx, int lz) -> uint8
     {
         uint8 bits = 0;
-        if (lx == ChunkCells - 1) bits |= 1 << 0;                          // +x
-        if (lx == 0) bits |= 1 << 1;                                       // -x
-        if (lz == ChunkCells - 1) bits |= 1 << 2;                          // +z
-        if (lz == 0) bits |= 1 << 3;                                       // -z
-        if (lx == ChunkCells - 1 && lz == ChunkCells - 1) bits |= 1 << 4;  // +x+z
-        if (lx == ChunkCells - 1 && lz == 0) bits |= 1 << 5;               // +x-z
-        if (lx == 0 && lz == ChunkCells - 1) bits |= 1 << 6;               // -x+z
-        if (lx == 0 && lz == 0) bits |= 1 << 7;                           // -x-z
+        if (lx == ChunkCells - 1) bits |= 1 << 0;
+        if (lx == 0) bits |= 1 << 1;
+        if (lz == ChunkCells - 1) bits |= 1 << 2;
+        if (lz == 0) bits |= 1 << 3;
+        if (lx == ChunkCells - 1 && lz == ChunkCells - 1) bits |= 1 << 4;
+        if (lx == ChunkCells - 1 && lz == 0) bits |= 1 << 5;
+        if (lx == 0 && lz == ChunkCells - 1) bits |= 1 << 6;
+        if (lx == 0 && lz == 0) bits |= 1 << 7;
         return bits;
     };
     uint32 newlyReached = 0;
@@ -519,15 +482,14 @@ void TeamField::floodSolveChunk(uint64 key, Chunk& chunk, uint32 maxDist)
         borderMask |= borderBits(int(idx & (ChunkCells - 1)), int(idx >> ChunkBits));
     };
 
-    // Seed the heap: every already-finite cell (idempotent), plus boundary IMPORTS - an external
-    // neighbour's value relaxed into our border cells.
+    // Seed: finite cells, plus imports from neighbours into the border cells.
     for (uint32 i = 0; i < ChunkArea; ++i)
     {
         if (chunk.dist[i] != Unreached)
             push(chunk.dist[i], i);
         const int lx = int(i & (ChunkCells - 1)), lz = int(i >> ChunkBits);
         if (lx != 0 && lx != ChunkCells - 1 && lz != 0 && lz != ChunkCells - 1)
-            continue; // interior: no external neighbours
+            continue;
         const uint8 ownCost = chunk.cost[i];
         if (ownCost == Blocked)
             continue;
@@ -544,15 +506,14 @@ void TeamField::floodSolveChunk(uint64 key, Chunk& chunk, uint32 maxDist)
                 || costRel(rel + glm::ivec2(0, c_offsets[k].y)) == Blocked))
                 continue; // no corner cutting
             if (hasWalls && walledStep(rel, c_offsets[k], wallsRel))
-                continue; // an edge wall between them
+                continue;
             const uint32 d = extDist + c_stepCost[k] * (1u + ownCost);
             if (d <= maxDist && d < Unreached)
                 tryImprove(i, d, chunkOfRel(n)->src[idxOfRel(n)]);
         }
     }
 
-    // The mini-Dijkstra: pops relax INTERNAL edges (writes stay inside this chunk); edges leaving
-    // the chunk only test whether the neighbour WOULD improve and set its wave bit if so.
+    // Pops relax internal edges; edges leaving the chunk only set the neighbour's wave bit.
     while (!heap.empty())
     {
         oc::pop_heap(heap.begin(), heap.end(), oc::greater<uint32>());
@@ -574,8 +535,8 @@ void TeamField::floodSolveChunk(uint64 key, Chunk& chunk, uint32 maxDist)
                 || costRel(rel + glm::ivec2(0, c_offsets[k].y)) == Blocked))
                 continue; // no corner cutting
             if (hasWalls && walledStep(rel, c_offsets[k], wallsRel))
-                continue; // an edge wall between them
-            const uint32 d = dist + c_stepCost[k] * (1u + cost);
+                continue;
+            const uint32 d = dist +c_stepCost[k] * (1u + cost);
             if (d > maxDist || d >= Unreached)
                 continue;
             if (uint32(n.x) < ChunkCells && uint32(n.y) < ChunkCells)
@@ -598,9 +559,7 @@ bool TeamField::hasData(const glm::vec2& xz) const
 
 TeamField::Sample TeamField::sample(const glm::vec2& xz, uint32 seed) const
 {
-    // 3x3 scan for the lowest neighbour (a per-cell hash of the seed adds < 1 dist unit of jitter,
-    // so equal-distance ties resolve differently per unit). The centre wins only when nothing
-    // around it is lower - at/inside a source's footprint.
+    // Lowest of the 3x3 neighbours. The seed jitters equal-distance ties. The centre wins only when nothing is lower.
     Sample out;
     const glm::ivec2 c = cellOf(xz);
     const glm::ivec2 chunkCoord = chunkOf(c);
@@ -611,7 +570,7 @@ TeamField::Sample TeamField::sample(const glm::vec2& xz, uint32 seed) const
     glm::ivec2 bestCell = c;
     uint16 bestSrc = NoSource;
     uint32 centreDist = Unreached;
-    const bool walls = wallsNear(c); // one lookup: away from every edge wall no neighbour is checked
+    const bool walls = wallsNear(c);
     for (int dz = -1; dz <= 1; ++dz)
         for (int dx = -1; dx <= 1; ++dx)
         {
@@ -629,7 +588,7 @@ TeamField::Sample TeamField::sample(const glm::vec2& xz, uint32 seed) const
             if (d == Unreached)
                 continue;
             if (walls && (dx | dz) && stepWalled(c, glm::ivec2(dx, dz)))
-                continue; // across an edge wall: not this way
+                continue;
             if (dx == 0 && dz == 0)
                 centreDist = d;
             const uint32 jitter = ((seed ^ (uint32(n.x) * 73856093u) ^ (uint32(n.y) * 19349663u)) >> 13) & 7u;
@@ -655,10 +614,7 @@ TeamField::Sample TeamField::sample(const glm::vec2& xz, uint32 seed) const
         out.descentDir = len > 1e-3f ? to / len : glm::vec2(0.0f);
         return out;
     }
-    // Direction = drop-weighted blend of every neighbour lower than the reference (the centre,
-    // or the best neighbour when the centre is unreached): two equally lower neighbours pull
-    // diagonally between them instead of snapping to one cell centre - a straight corridor reads
-    // as a straight line, not a 45° stair. Blocked neighbours never enter (unreached).
+    // Direction: a distance-weighted blend of the lower neighbours, so a straight corridor reads as a straight line.
     const uint32 refDist = centreDist != Unreached ? centreDist : bestDist + 1;
     glm::vec2 blend(0.0f);
     cachedCoord = chunkCoord;
@@ -699,8 +655,7 @@ TeamField::Sample TeamField::sample(const glm::vec2& xz, uint32 seed) const
 
 bool TeamField::steerPoint(const glm::vec2& xz, int maxSteps, float radius, glm::vec2& outPoint) const
 {
-    // Greedy descent walk over cells (lowest 8-neighbour, no corner cutting), then the farthest
-    // visible point wins - the pulled string hugs corners instead of the cell-centre stair.
+    // Greedy descent walk; the farthest visible point wins.
     static constexpr glm::ivec2 c_offsets[8] = {
         { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
     glm::ivec2 cell = cellOf(xz);
@@ -710,7 +665,7 @@ bool TeamField::steerPoint(const glm::vec2& xz, int maxSteps, float radius, glm:
     uint32 dist = chunk->dist[cellIndex(cell)];
     if (dist == Unreached)
     {
-        // Standing inside a blocked/unreached cell: hop to the best reached neighbour first.
+        // In an unreached cell: hop to the best reached neighbour.
         uint32 best = Unreached;
         glm::ivec2 bestCell = cell;
         for (const glm::ivec2& o : c_offsets)
@@ -815,8 +770,7 @@ glm::vec2 TeamField::avoid(const glm::vec2& xz, const glm::vec2& dir, float look
         {
             if (side == 0)
             {
-                // First choice: the side whose wider probe survives; else position parity so a
-                // crowd splits. Latched into `side` - the walker keeps it until the way is clear.
+                // Latch the side: the wider probe that survives, else position parity so a crowd splits.
                 const bool lFar = lineOfSight(xz, xz + l * (reach * 1.5f), radius);
                 const bool rFar = lineOfSight(xz, xz + r * (reach * 1.5f), radius);
                 if (lFar != rFar)
@@ -851,8 +805,7 @@ int TeamField::chooseSide(const glm::vec2& xz, const glm::vec2& dir, const glm::
     bool leftOpen = true, rightOpen = true;
     for (float s = CellSize; s <= maxProbe; s += CellSize)
     {
-        // Probe points slightly FORWARD as well, so a wall we stand against still lets the
-        // sideways walk pass along it.
+        // Probe slightly forward too, so a walk along a wall passes it.
         const glm::vec2 pl = xz + left * s + d * 0.5f;
         const glm::vec2 pr = xz - left * s + d * 0.5f;
         if (leftOpen && !lineOfSight(xz, pl, radius))
@@ -868,8 +821,7 @@ int TeamField::chooseSide(const glm::vec2& xz, const glm::vec2& dir, const glm::
         if (lSees && rSees)
             return glm::distance(pl, target) <= glm::distance(pr, target) ? 1 : -1;
     }
-    // Neither probe sees the target within reach: prefer the side still open, else the side
-    // the target lies on.
+    // Neither probe sees the target: the side still open, else the side the target is on.
     if (leftOpen != rightOpen)
         return leftOpen ? 1 : -1;
     const glm::vec2 to = target - xz;
@@ -922,10 +874,7 @@ float TeamField::freeDistance(const glm::vec2& a, const glm::vec2& dir, float ma
     return best;
 }
 
-// Push AWAY from every blocked cell whose nearest point lies within `range` of xz, weighted by
-// proximity (1 at contact, 0 at range) - the raster-side "keep your distance from walls" term. In
-// a one-cell gap the two side walls cancel (the walker centres itself); at a corner the single
-// wall swings it wide.
+// Push away from blocked cells within range, weighted by proximity. Walls on both sides of a gap cancel.
 glm::vec2 TeamField::wallPush(const glm::vec2& xz, float range) const
 {
     const glm::ivec2 c = cellOf(xz);
@@ -953,7 +902,7 @@ namespace
     using AStarNode = TeamField::AStarNode;
     using AStarOpen = TeamField::AStarOpen;
     inline uint64 packCell(const glm::ivec2& c) { return (uint64(uint32(c.x)) << 32) | uint64(uint32(c.y)); }
-    inline uint64 mixKey(uint64 k) // splitmix64 finalizer: neighbouring cells land in distant slots
+    inline uint64 mixKey(uint64 k) // splitmix64 finalizer
     {
         k ^= k >> 30; k *= 0xbf58476d1ce4e5b9ull;
         k ^= k >> 27; k *= 0x94d049bb133111ebull;
@@ -988,7 +937,7 @@ uint32* TeamField::AStarIndex::find(uint64 key)
 
 void TeamField::AStarIndex::insert(uint64 key, uint32 node)
 {
-    if ((count + 1) * 2 > slots.size()) // keep the load under 1/2: grow (the only allocation) and rehash the live slots
+    if ((count + 1) * 2 > slots.size()) // load under 1/2: grow and rehash the live slots
     {
         oc::vector<Slot> old = oc::move(slots);
         const uint32 live = generation;
@@ -1019,7 +968,7 @@ namespace
     {
         const uint32 dx = uint32(glm::abs(a.x - b.x)), dz = uint32(glm::abs(a.y - b.y));
         const uint32 mn = glm::min(dx, dz), mx = glm::max(dx, dz);
-        return mn * 23 + (mx - mn) * 16; // same 1/8 m units as the field build
+        return mn * 23 + (mx - mn) * 16; // 1/8 m units, as the field build
     }
 }
 
@@ -1034,7 +983,6 @@ bool TeamField::findPath(const glm::vec2& from, const glm::vec2& to, uint32 maxE
         outPath.push_back(to);
         return true;
     }
-    // Straight shot first: most orders need no search at all.
     if (lineOfSight(from, to, radius))
     {
         outPath.push_back(from);
@@ -1102,8 +1050,7 @@ bool TeamField::findPath(const glm::vec2& from, const glm::vec2& to, uint32 maxE
     if (reached == UINT32_MAX)
         return false;
 
-    // Reconstruct start -> goal, then STRING PULL: keep a point only where the line from the last
-    // kept point to the one after it would clip the raster.
+    // String pull: keep a point only where the line from the last kept point to the next would clip.
     oc::vector<glm::vec2>& cells = scratch.cells;
     cells.clear();
     for (uint32 i = reached; i != UINT32_MAX; i = nodes[i].parent)
@@ -1136,7 +1083,7 @@ bool TeamField::lineOfSight(const glm::vec2& a, const glm::vec2& b, float radius
                 return false;
         }
     }
-    // Grid DDA from a to b, testing every crossed cell for Blocked (absent chunk = open).
+    // Grid DDA from a to b; an absent chunk is open.
     glm::ivec2 cell = cellOf(a);
     const glm::ivec2 end = cellOf(b);
     const glm::vec2 d = b - a;
@@ -1158,7 +1105,7 @@ bool TeamField::lineOfSight(const glm::vec2& a, const glm::vec2& b, float radius
         {
             if (tMax.x > 1.0f) return true;
             if (stepWalled(cell, glm::ivec2(step.x, 0)))
-                return false; // the line crosses an edge wall
+                return false;
             cell.x += step.x;
             tMax.x += tDelta.x;
         }

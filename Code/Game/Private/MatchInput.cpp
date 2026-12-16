@@ -20,13 +20,9 @@ import :Player;
 import :Structures;
 import :Npc;
 
-// INTERACTION: the grid hotbar, the modes (Build / Delete / Select), placement (ghosts, the Wall drag, the cable paint stroke), click-to-select, the unit box selection and
-// the RMB orders. Everything here runs in updateWindowed (main thread, windowed instances).
+// Interaction: hotbar, modes, placement, selection and RMB orders. Runs in updateWindowed. See Hotbar.md.
 
-// GRID HOTKEYS (RTS style): the 12 hotbar slots map onto QWER / ASDF / ZXCV, row-major. The ROOT
-// page holds the categories (Q Combat, W Production), the three cables on A/S/D and Delete on X;
-// a category page holds its items in order with Cancel on C (straight back to Select). The same
-// slot index is reached by its key or by clicking the drawn slot.
+// Grid hotkeys: 12 slots on QWER / ASDF / ZXCV, row-major.
 static constexpr int c_gridSlots = 12;
 static constexpr SDL_Scancode c_gridKeys[c_gridSlots] = {
     SDL_Scancode::SDL_SCANCODE_Q, SDL_Scancode::SDL_SCANCODE_W, SDL_Scancode::SDL_SCANCODE_E, SDL_Scancode::SDL_SCANCODE_R,
@@ -34,18 +30,15 @@ static constexpr SDL_Scancode c_gridKeys[c_gridSlots] = {
     SDL_Scancode::SDL_SCANCODE_Z, SDL_Scancode::SDL_SCANCODE_X, SDL_Scancode::SDL_SCANCODE_C, SDL_Scancode::SDL_SCANCODE_V,
 };
 static_assert(oc::size(c_gridKeyLabels) == c_gridSlots);
-// The sandbox world: the same slots on the number row (WASD walk the player there).
 static constexpr SDL_Scancode c_gridNumberKeys[c_gridSlots] = {
     SDL_Scancode::SDL_SCANCODE_1, SDL_Scancode::SDL_SCANCODE_2, SDL_Scancode::SDL_SCANCODE_3, SDL_Scancode::SDL_SCANCODE_4,
     SDL_Scancode::SDL_SCANCODE_5, SDL_Scancode::SDL_SCANCODE_6, SDL_Scancode::SDL_SCANCODE_7, SDL_Scancode::SDL_SCANCODE_8,
     SDL_Scancode::SDL_SCANCODE_9, SDL_Scancode::SDL_SCANCODE_0, SDL_Scancode::SDL_SCANCODE_MINUS, SDL_Scancode::SDL_SCANCODE_EQUALS,
 };
 static_assert(oc::size(c_gridNumberKeyLabels) == c_gridSlots);
-// THE BUILD PAGES (the sandbox world's tabs; the flat maps' root page slots): Emplacement, Unit, Structure, Production,
-// Resource. A page is just its list of placeable types - the shorthand table (c_structureShortNames, Match.ixx) IS each
-// slot's caption.
-static constexpr int c_rootDeleteSlot = 9;     // X
-static constexpr int c_cancelSlot = 10;        // C: straight back to Select (Esc/Tab step back one level instead)
+// Build pages: each is a list of placeable types.
+static constexpr int c_rootDeleteSlot = 9;
+static constexpr int c_cancelSlot = 10;
 static constexpr int c_numCategories = 6;
 static_assert(c_numCategories == c_buildBarTabs && c_numCategories <= c_rootDeleteSlot);
 static constexpr const char* c_buildCategories[c_numCategories] = { "EMPL", "UNIT", "STRC", "PROD", "RSRC", "AREA" }; // slot captions
@@ -73,9 +66,7 @@ static constexpr EStructureType c_unitItems[] = {
     EStructureType::WatchPost,    // WTCH: a tower for the guards and mages to stand on
     EStructureType::MedicStation, // HEAL
 };
-// The ROAD is the carriers' road (placement PAINTS: press + drag, see updateCablePlacement; connections derive from cell
-// adjacency). Its BRIDGE and its crossings are not on the bar: the paint stroke places them itself (roadPieceAt over
-// water, placeCableLine). The power cable and the pipeline are off the hotbar: light moves on beams (Light.cpp).
+// The road paints (press and drag). Its bridge and crossings are placed by the stroke. Power cable and pipeline are off the bar.
 static constexpr EStructureType c_structureItems[] = {
     EStructureType::CableConveyor, // ROAD
     EStructureType::Walkway,       // WALK: a road piece on a scaffold, to stand behind a wall and see over it
@@ -94,8 +85,7 @@ static constexpr EStructureType c_productionItems[] = {
     EStructureType::Solar,      // MIRR
     EStructureType::AmmoWorks,  // AMMO: munitions from stone + light
 };
-// THE BEACON is on no page: while the team has none (the sandbox world), it is the ONLY item of the build bar
-// (GameMatch::beaconFirst); once it stands, the pages below come.
+// The Beacon is the only item until it stands (beaconFirst).
 static constexpr EStructureType c_beaconItems[] = {
     EStructureType::Base, // BEACN: one per team, free, built at once
 };
@@ -106,7 +96,7 @@ static constexpr EStructureType c_resourceItems[] = {
     EStructureType::Lens,        // LENS
     EStructureType::AmmoStore,   // AMST
 };
-// THE AREAS: painted tiles, not structures (updateAreaPaint: hold and drag a box).
+// Areas are painted tiles, not structures (see Areas.md).
 static constexpr EStructureType c_areaItems[] = {
     EStructureType::AreaField,  // FIELD: for the Farms
     EStructureType::AreaMine,   // MINE: for the Quarries
@@ -131,7 +121,7 @@ static oc::span<const EStructureType> buildCategoryItems(bool beaconFirst, int c
     }
 }
 
-// ---- the structure ghost (declared in Match.ixx; packColor / drawCircle are Structures.ixx's) --
+// ---- the structure ghost ----
 
 static void drawStructureGhostExtent(EStructureType type, const glm::vec3& groundPos, uint32 color,
     const glm::ivec2& ext)
@@ -185,8 +175,7 @@ GameMatch::Aim GameMatch::computeAim(const Camera& camera, EStructureType type) 
     const glm::vec3 playerPos = m_player.bodyPos();
     if (onDeck)
     {
-        // ON THE SHIP'S DECK: the deck's own tiles (ship space), whatever its pose. The road pieces do not go there:
-        // its free tiles are road already.
+        // On the ship's deck: the deck's own tiles in ship space.
         if (isCableOrCrossing(type))
             return aim;
         const glm::vec3 local = m_ship.toLocal(pos);
@@ -201,8 +190,7 @@ GameMatch::Aim GameMatch::computeAim(const Camera& camera, EStructureType type) 
         return aim;
     }
 
-    // Clamp to build range around the player, flatten to the whitebox ground plane. THE BASE has no range: it goes
-    // where the aim meets the ground (from the flying ship too) - the first one starts the base.
+    // Clamp to build range and flatten to the ground. The Base has no range.
     glm::vec2 offset = glm::vec2(pos.x, pos.z) - glm::vec2(playerPos.x, playerPos.z);
     const float dist = glm::length(offset);
     if (dist > m_structures.placeRange() && type != EStructureType::Base)
@@ -213,21 +201,17 @@ GameMatch::Aim GameMatch::computeAim(const Camera& camera, EStructureType type) 
     aim.type = roadPieceAt(aim.type, aim.pos);                // a road over water: the bridge piece
 
     aim.valid = true;
-    // A GUN on a road piece or a walkway deck stands on that (placeStructure's own rule), whatever the ground.
+    // A gun on a road piece or walkway deck stands on it.
     if (isGunType(aim.type) && m_structures.cannonStandY(aim.pos, aim.pos.y))
         aim.ground = StructureSystem::EGroundFit::Ok;
-    // The sandbox world's ground (flat enough, dry, no tree or rock) - and the height to stand on.
     else
         aim.ground = m_structures.groundFit(aim.type, aim.pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), aim.pos.y);
     if (aim.ground == StructureSystem::EGroundFit::NoGround)
     {
-        aim.valid = false; // past the streamed collider ring: nothing to show a ghost on
+        aim.valid = false;
         return aim;
     }
-    // Placing a blueprint is free - "affordable" now means the footprint is CLEAR: no structure
-    // (or reserved node) on those cells, and nobody standing in them (drives the red ghost AND
-    // gates the confirm click; placeStructure re-checks both, the MP seam).
-    // THE BASE'S LAND (the sandbox world): inside the Base's circle only - and one Base per team.
+    // Affordable means the footprint is clear and empty of actors, and the Base's land allows it.
     aim.base = m_structures.baseFit(aim.type, aim.pos, (uint8)m_team);
     aim.affordable = aim.ground == StructureSystem::EGroundFit::Ok && aim.base == StructureSystem::EBaseFit::Ok
         && m_structures.cellsFree(aim.type, aim.pos) && !StructureSystem::actorInFootprint(aim.type, aim.pos);
@@ -258,8 +242,7 @@ bool GameMatch::aimGroundPoint(const Camera& camera, glm::vec3& outPos, bool* on
         *onDeck = false;
     if (m_sandboxWorld)
     {
-        // The terrain collider alone (trees, structures and the player's own capsule never stop the aim) - and the
-        // SHIP's deck: the plane of its top over its tiles, when the ray meets it first.
+        // Terrain collider and the ship's deck plane (when the ray meets the deck first).
         constexpr float c_aimReach = 250.0f;
         float deckT = FLT_MAX;
         glm::vec3 deckPoint(0.0f);
@@ -295,11 +278,9 @@ bool GameMatch::aimGroundPoint(const Camera& camera, glm::vec3& outPos, bool* on
         outPos = hit.point;
         return true;
     }
-    // Analytic ray vs the y=0 ground plane - the world floor IS flat, and a physics raycast kept
-    // hitting the tall border-wall colliders (and other bodies) instead of the ground behind them,
-    // which made near-wall placement jumpy.
+    // Analytic ray vs the y = 0 plane (a physics ray hit the tall border walls instead).
     if (ray.dir.y > -1e-4f)
-        return false; // looking at/above the horizon - no ground under the cursor
+        return false;
     outPos = ray.origin + ray.dir * (-ray.origin.y / ray.dir.y);
     return true;
 }
@@ -328,9 +309,7 @@ EStructureType GameMatch::armedType() const
 
 // ---- the hotbar and the modes ----
 
-// The hotbar page for the current state: ROOT (Select/Delete: categories + Delete on X) or the
-// picked category's items (+ Back on V). Called every windowed frame - counts stay live and the
-// highlight always mirrors the real state (the engine's number-key routing may poke selectSlot).
+// Root page (categories) or the picked category's items. Called every windowed frame.
 bool GameMatch::isRootPage() const
 {
     return m_mode != EPlayerMode::Build || m_buildCategory < 0;
@@ -339,13 +318,7 @@ bool GameMatch::isRootPage() const
 void GameMatch::refreshBuildHotbar()
 {
     GameHud& hud = Globals::gameHud;
-    // HOVER CARDS: the full type name + StructureSystem's description (one sentence, then the
-    // exact per-second flows). Formatted from the LIVE tweaks, so they are rebuilt on a slow
-    // cadence instead of per frame - this runs every frame for the counts, and 26 formatted
-    // strings a frame is pure waste for text that only moves when someone drags a tweak. The
-    // cadence is REAL seconds, not a frame count: the rate must not follow the frame rate, and a
-    // paused game still updates its cards. The setters below then early-out on an unchanged
-    // string, so a steady frame allocates nothing.
+    // Hover cards are rebuilt once per real second (their tweaks are live); the setters early-out when unchanged.
     const double now = Globals::time.getElapsedSec(); // real clock: the cards refresh while paused too
     if (now - m_typeCardTime >= 1.0)
     {
@@ -398,7 +371,7 @@ void GameMatch::setMode(EPlayerMode mode)
     if (m_mode == mode)
         return;
     m_mode = mode;
-    m_boxSelectBlocked = m_lmbDown; // a press that changed the mode (a demolish click) is not the start of a box select
+    m_boxSelectBlocked = m_lmbDown;
     m_selectedId = 0;
     m_wallPlacing = false;
     m_cablePainting = false;
@@ -408,15 +381,13 @@ void GameMatch::setMode(EPlayerMode mode)
     refreshBuildHotbar();
     switch (mode)
     {
-    case EPlayerMode::Build:  break; // the category entry logs its own line (activateSlot)
+    case EPlayerMode::Build:  break;
     case EPlayerMode::Delete: Log::info("Delete mode (X): click a structure to demolish (one, then back to Select) - X cancels"); break;
     case EPlayerMode::Select: Log::info("Select mode: click inspects, RMB routes / moves - Q/W/E/R/A build pages, X delete"); break;
     }
 }
 
-// One level back: a half-finished two-click step drops first, then the armed item disarms, then
-// the category page (or Delete mode) returns to Select. Esc/Tab (the C "Cancel" slot goes straight
-// back to Select).
+// One level back: a half-finished step drops first, then the armed item, then the page.
 void GameMatch::cancelOneLevel()
 {
     if (m_mode == EPlayerMode::Build && m_buildSelection >= 0)
@@ -434,7 +405,7 @@ void GameMatch::cancelOneLevel()
         setMode(EPlayerMode::Select);
 }
 
-// The sandbox world's TAB STRIP (a click on a page tab): shows that page with nothing armed (a click on an item arms it).
+// A click on a page tab shows that page with nothing armed.
 void GameMatch::activateTab(int page)
 {
     if (!m_sandboxWorld || page < 0 || page >= c_buildBarTabs)
@@ -450,12 +421,12 @@ void GameMatch::activateTab(int page)
     refreshBuildHotbar();
 }
 
-// ONE entry point for a hotbar slot, whether its key was pressed or the drawn slot was clicked.
+// One entry point for a hotbar slot, by key or by click.
 void GameMatch::activateSlot(int slot)
 {
     if (slot < 0 || slot >= c_gridSlots)
         return;
-    if (m_sandboxWorld) // the build bar: a slot arms the open page's item (the pages are the tab strip: activateTab)
+    if (m_sandboxWorld)
     {
         m_buildUi = true;
         if (slot < (int)buildCategoryItems(beaconFirst(), buildBarPage()).size())
@@ -466,7 +437,6 @@ void GameMatch::activateSlot(int slot)
     }
     if (isRootPage())
     {
-        // ROOT page
         if (slot < c_numCategories)
         {
             setMode(EPlayerMode::Build);
@@ -479,18 +449,18 @@ void GameMatch::activateSlot(int slot)
         else if (slot == c_rootDeleteSlot)
             setMode(m_mode == EPlayerMode::Delete ? EPlayerMode::Select : EPlayerMode::Delete);
         else if (slot == c_cancelSlot)
-            setMode(EPlayerMode::Select); // cancels Delete mode; a no-op in Select
+            setMode(EPlayerMode::Select);
         return;
     }
     // CATEGORY page
     if (slot == c_cancelSlot)
     {
-        setMode(EPlayerMode::Select); // straight back, whatever was armed
+        setMode(EPlayerMode::Select);
         return;
     }
     if (slot == c_rootDeleteSlot)
     {
-        setMode(EPlayerMode::Delete); // X works on every page, not just the root
+        setMode(EPlayerMode::Delete);
         return;
     }
     if (slot >= (int)buildCategoryItems(beaconFirst(), m_buildCategory).size() || slot >= c_rootDeleteSlot)
@@ -520,7 +490,7 @@ void GameMatch::armPageItem(int category, int selection)
 
 void GameMatch::toggleBuildUi()
 {
-    if (m_buildUi) // open already: Tab is the NEXT PAGE, Shift+Tab the previous one (both wrap), armed on that page's last item
+    if (m_buildUi) // Tab: the next page, Shift+Tab: the previous one
     {
         const int step = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0 ? c_buildBarTabs - 1 : 1;
         const int next = (buildBarPage() + step) % c_buildBarTabs;
@@ -528,7 +498,7 @@ void GameMatch::toggleBuildUi()
         return;
     }
     m_buildUi = true;
-    armPageItem(m_lastPage, m_pageSelection[m_lastPage]); // open on what was armed last: Tab + a click builds again
+    armPageItem(m_lastPage, m_pageSelection[m_lastPage]);
 }
 
 int GameMatch::buildBarPage() const
@@ -536,9 +506,7 @@ int GameMatch::buildBarPage() const
     return m_mode == EPlayerMode::Build && m_buildCategory >= 0 ? m_buildCategory : m_lastPage;
 }
 
-// The sandbox world's hotbar: nothing in PLAY, the build bar in the BUILD UI - the TAB STRIP of the five pages over
-// the bar (GameHud::setTabs: click a tab, or Tab / Shift+Tab), and the bar = the open page's items in slots 0.. on the
-// number keys 1, 2, ... The cursor is free there, so every slot and tab is a button; a slot has its hover card.
+// Sandbox build bar: a tab strip of pages over the open page's items (number keys). Nothing shows in PLAY.
 void GameMatch::refreshBuildBar()
 {
     GameHud& hud = Globals::gameHud;
@@ -555,7 +523,6 @@ void GameMatch::refreshBuildBar()
     }
     const int page = buildBarPage();
     const bool building = m_mode == EPlayerMode::Build;
-    // NO BEACON YET (the sandbox world): the bar holds the Beacon alone, under one tab - nothing else can be built.
     const bool beaconOnly = beaconFirst();
     static constexpr oc::string_view c_beaconTab[1] = { "Place the Beacon" };
     if (beaconOnly)
@@ -597,10 +564,10 @@ void GameMatch::stepSelection(int direction)
     m_buildUi = true;
     if (m_mode != EPlayerMode::Build || m_buildCategory < 0)
     {
-        armPageItem(m_lastPage, m_pageSelection[m_lastPage]); // from Select: back to what was armed last
+        armPageItem(m_lastPage, m_pageSelection[m_lastPage]);
         return;
     }
-    // ONE list over all pages: past a page's last item comes the next page's first (and the other way), wrapping.
+    // One list over all pages, wrapping.
     int page = m_buildCategory;
     int selection = m_buildSelection < 0 ? (direction > 0 ? 0 : (int)buildCategoryItems(beaconFirst(), page).size() - 1) : m_buildSelection + direction;
     if (selection >= (int)buildCategoryItems(beaconFirst(), page).size())
@@ -616,9 +583,7 @@ void GameMatch::stepSelection(int direction)
     armPageItem(page, selection);
 }
 
-// F TAPPED: the ship first, else the rally flag. At the helm: let go. With the crosshair ON THE SHIP'S DECK (from under a
-// flying hull too - the aim meets the deck): take the helm - the player goes to its place there (up the ship's side when
-// it was not on board). Anywhere else: the RALLY FLAG where the crosshair aims.
+// F tap: the helm (or let go of it), else the rally flag at the crosshair. See Ship.md.
 void GameMatch::onFTap(const Camera& camera)
 {
     if (m_ship.exists() && m_player.entity())
@@ -632,7 +597,7 @@ void GameMatch::onFTap(const Camera& camera)
         bool onDeck = false;
         if (aimGroundPoint(camera, deckAim, &onDeck) && onDeck)
         {
-            m_piloting = true; // the next tickShip seats it at the helm (from anywhere: boarding)
+            m_piloting = true;
             if (m_buildUi)
                 setMode(EPlayerMode::Select);
             return;
@@ -655,7 +620,7 @@ void GameMatch::setRally(bool active, const glm::vec3& pos)
     m_rallyMarker = Globals::world.spawnAssetFile("Entities/Game/rallyFlag.pre", Transform(pos, 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)), true);
     if (m_rallyMarker)
         Globals::world.addRootEntity(m_rallyMarker);
-    m_followTimer = 0.0f; // the units start toward it at once
+    m_followTimer = 0.0f;
 }
 
 void GameMatch::updateModeSwitching()
@@ -664,8 +629,7 @@ void GameMatch::updateModeSwitching()
     const bool focused = input.isWindowHasFocus() && Globals::ui.isViewportFocused();
     if (m_sandboxWorld)
     {
-        // THE BEACON WAS PLACED (or is gone: a load): the bar's lists changed. Nothing stays armed - the item under the
-        // old selection is another one now - and every page opens on its first item.
+        // The Beacon was placed or removed: the bar's lists changed, so nothing stays armed.
         if (const bool first = beaconFirst(); first != m_beaconFirstWas)
         {
             m_beaconFirstWas = first;
@@ -677,8 +641,7 @@ void GameMatch::updateModeSwitching()
                 selection = 0;
             refreshBuildHotbar();
         }
-        // F: A TAP (released within a second) is the ship's helm or the RALLY FLAG (onFTap, which needs the camera's aim:
-        // updateGameInput runs it right after this); HELD for a second it clears the flag.
+        // F tap: onFTap runs in updateGameInput. F held for a second clears the rally flag.
         const bool fKey = focused && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_F);
         const double now = Globals::time.getElapsedSec(); // the real clock: a hold is a hold, paused or not
         if (fKey && !m_shipKeyWasDown)
@@ -694,13 +657,11 @@ void GameMatch::updateModeSwitching()
         if (!fKey && m_shipKeyWasDown && !m_fHoldFired)
             m_fTapPending = true;
         m_shipKeyWasDown = fKey;
-        // L at the helm: LAND on the grid at the ground under the ship (tickShip settles it), or take off again.
         const bool landKey = focused && m_piloting && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_L);
         if (landKey && !m_landKeyWasDown)
             toggleShipLanding();
         m_landKeyWasDown = landKey;
-        // THE PAGE KEYS: Z X C V B N open the build UI on that page (Emplacement .. Areas), armed on the page's last
-        // item, like Tab. Not at the helm (X is the ship's brake there).
+        // Page keys Z X C V B N open the build UI on that page. Not at the helm.
         static constexpr SDL_Scancode c_pageKeys[c_buildBarTabs] = { SDL_Scancode::SDL_SCANCODE_Z, SDL_Scancode::SDL_SCANCODE_X,
             SDL_Scancode::SDL_SCANCODE_C, SDL_Scancode::SDL_SCANCODE_V, SDL_Scancode::SDL_SCANCODE_B, SDL_Scancode::SDL_SCANCODE_N };
         for (int page = 0; page < c_buildBarTabs; ++page)
@@ -720,14 +681,13 @@ void GameMatch::updateModeSwitching()
             const bool down = focused && input.isKeyDown(c_buildKeys[k]) && (SDL_GetModState() & SDL_KMOD_CTRL) == 0;
             if (m_piloting)
             {
-                // AT THE HELM a build key is L (no building there): the landing placement, or take off. While the
-                // landing ghost is up, Q / E turn it (updateLandPlacement) instead. G (delete) does nothing there.
+                // At the helm a build key is the landing key; Q / E turn the landing ghost.
                 const bool turnKey = k == 1 || k == 2;
                 if (down && !m_buildKeyWasDown[k] && !(m_landPlacing && turnKey) && k != 3)
                 {
                     toggleShipLanding();
                     if (turnKey)
-                        m_landRotKeyWasDown[k - 1] = true; // the press that opened the ghost does not also turn it
+                        m_landRotKeyWasDown[k - 1] = true;
                 }
                 m_buildKeyWasDown[k] = down;
                 continue;
@@ -755,8 +715,7 @@ void GameMatch::updateModeSwitching()
             m_buildKeyWasDown[k] = down;
         }
     }
-    // R TURNS a rotated placement (the Cannon) by an eighth of a turn, while one is armed. On the flat maps R is also a
-    // grid key: there it turns the piece instead of arming a slot.
+    // R turns a rotated placement (the Cannon) while one is armed.
     const bool rotating = isRotatedPlacement(armedType());
     {
         const bool down = focused && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_R);
@@ -771,9 +730,7 @@ void GameMatch::updateModeSwitching()
         const bool down = focused && input.isKeyDown(gridKeys[k]) && (SDL_GetModState() & SDL_KMOD_CTRL) == 0;
         if (down && !m_gridKeyWasDown[k] && !(rotating && gridKeys[k] == SDL_Scancode::SDL_SCANCODE_R))
         {
-            // A SELECTED OWN BARRACKS in PLAY (the sandbox world, build UI closed): the number keys pick what it makes,
-            // in the order of its popup (c_barracksMenu). The mouse is the camera there, so the popup cannot be clicked.
-            // A selected own STORE (a Storehouse, a Crystal store, the Beacon): 1..3 pick its priority (EStorePriority order).
+            // A selected own barracks takes the number keys as its unit type; a selected own store as its priority.
             const int sel = m_selectedId != 0 ? m_structures.structureIndexById(m_selectedId) : -1;
             const bool ownSel = m_sandboxWorld && !m_buildUi && sel >= 0 && m_structures.structureTeam(sel) == (uint8)m_team;
             if (ownSel && isBarracksType(m_structures.structureType(sel)) && k < (int)oc::size(c_barracksMenu))
@@ -787,19 +744,18 @@ void GameMatch::updateModeSwitching()
         }
         m_gridKeyWasDown[k] = down;
     }
-    // Escape/Tab: one level back.
+    // Escape (and Tab outside the sandbox world): one level back.
     const bool backDown = focused && (input.isKeyDown(SDL_Scancode::SDL_SCANCODE_ESCAPE)
-        || (!m_sandboxWorld && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_TAB))); // the sandbox world: Tab = the pages
+        || (!m_sandboxWorld && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_TAB)));
     if (backDown && !m_modeKeyWasDown[0])
         cancelOneLevel();
     m_modeKeyWasDown[0] = backDown;
-    // The build UI closes when the mode is back at Select (Esc at the end of its chain, Tab, a finished demolish).
+    // The build UI closes when the mode is back at Select.
     if (m_buildUi && m_mode == EPlayerMode::Select)
     {
         m_buildUi = false;
         refreshBuildHotbar();
     }
-    // F9 save / F10 load (authority only - a client has no sim to save).
     const bool saveDown = focused && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_F9);
     if (saveDown && !m_saveKeyWasDown)
         saveGame();
@@ -813,7 +769,7 @@ void GameMatch::updateModeSwitching()
 void GameMatch::showBuildReason(const char* reason)
 {
     if (reason == m_shownBuildReason)
-        return; // the HUD only hears the edges (the reasons are static strings)
+        return;
     m_shownBuildReason = reason;
     if (!reason || !reason[0])
         Globals::gameHud.removeCounter("Hint|Can't build");
@@ -824,7 +780,7 @@ void GameMatch::showBuildReason(const char* reason)
 void GameMatch::showBuildNote()
 {
     if (m_frameBuildNote == m_shownBuildNote)
-        return; // the HUD only hears the changes
+        return;
     m_shownBuildNote = m_frameBuildNote;
     if (m_shownBuildNote.empty())
         Globals::gameHud.removeCounter("Hint|Land");
@@ -838,26 +794,18 @@ void GameMatch::disarmBuild()
     m_wallPlacing = false;
     m_cablePainting = false;
     m_cablePendingValid = false;
-    refreshBuildHotbar(); // the slot highlight follows in the same frame
+    refreshBuildHotbar();
 }
 
 // ---- placement ----
 
-// The Crossing's axis rotation for a ±X/±Z facing - the SAME formula placeStructure applies to
-// the request's facing, so a client-side cellsFree probes exactly the cells it will cover.
+// Crossing rotation for a facing. Same formula as placeStructure, so the probe covers the cells it will use.
 static glm::quat crossingRotation(const glm::vec2& dir)
 {
     return glm::angleAxis(std::atan2(-dir.x, -dir.y), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
-// Fill the auto-bent L between two snapped 1-cell positions - the dominant leg first, then the
-// perpendicular one - requesting a placement per FREE cell (occupied cells are skipped, so a line
-// across an existing run just fills the gaps). The stroke HOLDS its newest cell back until the
-// cell after it is known (m_cablePending): when that next cell holds a plain cable of ANOTHER
-// medium, the stroke's OWN medium's Crossing goes over it with its long axis along the stroke -
-// the held cell and the cell beyond are its two END cells and are never painted - so a stroke
-// across a foreign run bridges it instead of leaving a gap. A crossing the cells refuse falls
-// back to the plain skip.
+// Fill an auto-bent L between two cells, one placement per free cell. A foreign cable on the way becomes a Crossing.
 void GameMatch::placeCableLine(EStructureType armed, const glm::vec3& from, const glm::vec3& to)
 {
     constexpr float step = StructureSystem::GridCellSize;
@@ -886,7 +834,7 @@ void GameMatch::placeCableLine(EStructureType armed, const glm::vec3& from, cons
     {
         if (i == count - 1)
         {
-            m_cablePending = points[i]; // held until the next sample or the release
+            m_cablePending = points[i];
             m_cablePendingValid = true;
             m_cablePaintLast = points[i];
             return;
@@ -897,14 +845,11 @@ void GameMatch::placeCableLine(EStructureType armed, const glm::vec3& from, cons
         {
             const glm::vec2 dir(glm::sign(next.x - points[i].x), glm::sign(next.z - points[i].z));
             const EStructureType crossing = crossingForMedium(cableMediumOf(armed));
-            // planCrossing, not cellsFree: an END cell holding our OWN medium is replaced, so a
-            // stroke crosses a foreign line even where its own run already stands.
             glm::vec3 at = next;
             if (m_structures.planCrossing(crossing, next, crossingRotation(dir), (uint8)m_team).valid
                 && !StructureSystem::actorInFootprint(crossing, next) && fitGround(crossing, at, crossingRotation(dir)))
             {
                 requestPlace(crossing, at, glm::vec3(dir.x, 0.0f, dir.y));
-                // points[i] and the cell beyond `next` are the crossing's END cells: never cables.
                 const glm::vec3 farEnd = next + glm::vec3(dir.x, 0.0f, dir.y) * step;
                 i += i + 2 < count && sameCell(points[i + 2], farEnd) ? 2 : 1;
                 continue;
@@ -929,16 +874,14 @@ void GameMatch::finishCableStroke(EStructureType armed)
     m_cablePainting = false;
 }
 
-// Cable segments place by PAINTING (see Match.ixx): a press starts the stroke at its cell and,
-// while held, the stroke places the cells the cursor crosses (L-filled between samples so the run
-// never breaks). Release ends the stroke; a plain click is a one-cell stroke.
+// Cable painting: the stroke places the cells the cursor crosses. Release ends it.
 void GameMatch::updateCablePlacement(const Camera& camera, EStructureType armed, bool confirmEdge)
 {
     const Aim aim = computeAim(camera, armed);
     if (m_cablePainting)
     {
         if (!m_lmbDown)
-            finishCableStroke(armed); // release ends the stroke (and lands the held cell)
+            finishCableStroke(armed);
         else if (aim.valid && glm::distance(glm::vec2(aim.pos.x, aim.pos.z),
             glm::vec2(m_cablePaintLast.x, m_cablePaintLast.z)) > 0.1f)
             placeCableLine(armed, m_cablePaintLast, aim.pos);
@@ -957,8 +900,8 @@ void GameMatch::updateCablePlacement(const Camera& camera, EStructureType armed,
     drawStructureGhost(aim.type, aim.pos, color);
     if (confirmEdge && aim.affordable)
     {
-        m_cablePainting = true; // hold + drag paints from here
-        m_cablePending = aim.pos; // the press's cell is held back one step (see placeCableLine)
+        m_cablePainting = true;
+        m_cablePending = aim.pos;
         m_cablePendingValid = true;
         m_cablePaintLast = aim.pos;
     }
@@ -967,20 +910,15 @@ void GameMatch::updateCablePlacement(const Camera& camera, EStructureType armed,
 
 void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool cancelEdge)
 {
-    // (Grid keys / slot clicks arm items through activateSlot - see updateModeSwitching and the
-    // hotbar click in updateWindowed.)
     if (m_buildCategory < 0 || m_buildSelection < 0)
     {
-        // Nothing armed - browsing the category: clicks inspect, LMB drag box-selects units and
-        // RMB orders them, exactly as Select mode. Only an ARMED item takes the clicks away.
+        // Nothing armed: clicks inspect and select, as in Select mode.
         updateSelectionClick(camera, confirmEdge, /*allowPick*/ true);
         updateUnitSelection(camera);
         return;
     }
-    // RMB CANCELS, one step at a time: a half-finished flow (Wall line, cable paint stroke) drops first, and the next RMB disarms the item itself. Only once nothing
-    // is armed does RMB go back to its Select-mode meaning (barracks route / move order) above.
     const EStructureType armed = armedType();
-    if (armed == EStructureType::Count) // (the page's list changed under the selection: the Beacon was placed)
+    if (armed == EStructureType::Count)
     {
         m_buildSelection = -1;
         return;
@@ -1009,11 +947,7 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
         return;
     }
 
-    // (Crossings are never armed: the paint stroke places them - placeCableLine.)
-
-    // LINE DRAG (the Wall, the Gate - isLineType): the press anchored the line start; while held,
-    // segments preview along the line to the cursor, and the RELEASE queues one placement per segment.
-    // RIGHT-click cancels the stroke before the release.
+    // Line drag (Wall, Gate): the press anchors the line; the release queues one placement per segment.
     if (m_wallPlacing)
     {
         if (cancelEdge)
@@ -1029,9 +963,7 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
             const float len = glm::length(span);
             const int segments = glm::clamp((int)(len / c_wallSegmentSpacing) + 1, 1, c_wallMaxSegments);
             const glm::vec2 dir = len > 1e-3f ? span / len : glm::vec2(0.0f);
-            // Snap each sample to the SAME grid placeStructure uses - the preview circles must sit
-            // exactly where the segments will land. Diagonal lines can snap two samples into the
-            // same cell; dedup so it draws (and places) once.
+            // Snap to the placement grid; drop duplicate cells.
             glm::vec3 points[c_wallMaxSegments];
             int count = 0;
             for (int s = 0; s < segments; ++s)
@@ -1045,7 +977,7 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
             }
             for (int s = 0; s < count; ++s)
             {
-                const bool fits = fitGround(armed, points[s]); // + its stand height (the water surface for a Gate)
+                const bool fits = fitGround(armed, points[s]);
                 const bool free = fits && m_structures.cellsFree(armed, points[s])
                     && !StructureSystem::actorInFootprint(armed, points[s]);
                 drawStructureGhost(armed, points[s],
@@ -1056,39 +988,36 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
                     requestPlace(armed, points[s], glm::vec3(0.0f));
         }
         if (release)
-            m_wallPlacing = false; // a release off the ground (no valid end) just drops the stroke
+            m_wallPlacing = false;
         return;
     }
 
-    if (cancelEdge) // nothing half-placed (the two-click flows returned above): drop the ghost
+    if (cancelEdge)
     {
         disarmBuild();
-        return; // NOT consumed: cancelling and moving are one press (see the RMB chain)
+        return;
     }
 
     const Aim aim = computeAim(camera, armed);
     if (!aim.valid)
     {
-        // No ghost here (off-map). Clicks still inspect.
         updateSelectionClick(camera, confirmEdge, /*allowPick*/ true);
         return;
     }
     m_frameBuildReason = aim.ground != StructureSystem::EGroundFit::Ok ? StructureSystem::groundFitReason(aim.ground)
-                                                                        : StructureSystem::baseFitReason(aim.base); // the HUD names a refusal
+                                                                        : StructureSystem::baseFitReason(aim.base);
     const uint32 color = packColor(aim.affordable ? glm::vec3(0.3f, 1.0f, 0.4f) : glm::vec3(1.0f, 0.3f, 0.2f));
     if (aim.ship)
-        drawShipGhost(aim.type, aim.local, color); // on the deck: turned and tilted with the ship
+        drawShipGhost(aim.type, aim.local, color);
     else
-        drawStructureGhost(aim.type, aim.pos, color); // the exact box that will be built
-                                                      // (crossings are auto-placed by the paint stroke)
-    if (isEmitterType(aim.type)) // show the field footprint the powered variant would get
+        drawStructureGhost(aim.type, aim.pos, color);
+    if (isEmitterType(aim.type))
         drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.emitterReachOf(aim.type) * 0.5f, color, 32);
     if (aim.type == EStructureType::Constructor) // show the build/repair reach it would cover
         drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.constructorRange(), color, 40);
     if (isGunType(aim.type))
     {
-        // THE ARC it fires in (R turns it): its two edges and the near and far rings over the arc, plus the barrel. On the
-        // deck the facing turns with the ship. (The Ballista has no near ring: it fires at any distance.)
+        // Firing arc (R turns it). The ballista has no near ring.
         glm::vec3 fwd = buildFacing();
         if (aim.ship)
             fwd = m_ship.rotation() * fwd;
@@ -1115,12 +1044,11 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
     }
     if (m_structures.lightBeams())
     {
-        // Light on beams: a hub shows the reach it would feed, a Mirror how far its beam reaches a hub.
         if (aim.type == EStructureType::Battery)
             drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.lightHubReach(), packColor(glm::vec3(1.0f, 0.85f, 0.4f)), 48);
         if (aim.type == EStructureType::Solar)
             drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.mirrorBeamRange(), packColor(glm::vec3(1.0f, 0.85f, 0.4f)), 64);
-        if (aim.type == EStructureType::Lens) // how far it reaches the next lens / a store, and feeds what uses light
+        if (aim.type == EStructureType::Lens)
             drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.lensRange(), packColor(glm::vec3(1.0f, 0.85f, 0.4f)), 64);
     }
     if (aim.type == EStructureType::Searchlight) // how far its cone reaches
@@ -1133,7 +1061,7 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
         drawCircle(aim.pos + glm::vec3(0.0f, 0.3f, 0.0f), m_structures.armoryPostRange(), color, 48);
     if (isHarvestType(aim.type) && !aim.ship)
     {
-        // How far its workers walk, in its area's colour, and the tiles of that area it would reach from here.
+        // Worker range in the area colour, and the tiles in reach.
         const EAreaKind kind = harvestAreaOf(aim.type);
         m_structures.drawGroundRing(aim.pos, m_structures.gatherRange(), packColor(StructureSystem::areaColor(kind)), 64);
         const float range = m_structures.gatherRange();
@@ -1151,7 +1079,7 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
     }
     if (aim.type == EStructureType::Base && !aim.ship)
     {
-        // THE BASE'S LAND: the circle the team will build in, and what stands in it (the survey answers a frame later).
+        // The Base's land: the build circle, and what stands in it (the survey answers a frame later).
         const float radius = m_structures.baseBuildRadius();
         m_structures.drawGroundRing(aim.pos, radius, color, 128);
         if (const oc::vector<StructureSystem::SurveyRecord>* records = askSurvey(glm::vec2(aim.pos.x, aim.pos.z), radius))
@@ -1168,26 +1096,22 @@ void GameMatch::updateBuildMode(const Camera& camera, bool confirmEdge, bool can
             m_frameBuildNote = "surveying...";
     }
     if (confirmEdge && aim.affordable && aim.ship)
-        requestShipPlace(aim.type, aim.local, isRotatedPlacement(aim.type) ? m_buildTurn : 0); // one piece (no wall line on the deck)
+        requestShipPlace(aim.type, aim.local, isRotatedPlacement(aim.type) ? m_buildTurn : 0);
     else if (confirmEdge && aim.affordable)
     {
         if (isLineType(aim.type))
         {
-            m_wallPlacing = true; // the press anchors the line start; the release ends it
+            m_wallPlacing = true;
             m_wallStart = aim.pos;
         }
         else
             requestPlace(aim.type, aim.pos, isRotatedPlacement(aim.type) ? buildFacing() : glm::vec3(0.0f));
     }
-    // A click the placement REFUSES (occupied cells - i.e. on a building) inspects it instead of
-    // doing nothing; a click that can place always places.
+    // A refused click inspects instead.
     updateSelectionClick(camera, confirmEdge, /*allowPick*/ !aim.affordable);
 }
 
-// AN AREA BOX. The press anchors a corner at the aimed cell, the drag sizes the box (at most "Max painted box side" tiles
-// a side), and the release paints every tile of the box that fits the kind (StructureSystem::areaCellFit: the Base's
-// land, dry free ground, and the kind's rule against the trees and rocks around - the survey, one frame behind). SHIFT
-// held at the press: the box ERASES the team's tiles of every kind. RMB drops the box, then the item.
+// Area box: the press anchors a corner, the release paints the tiles that fit. Shift erases. See Areas.md.
 void GameMatch::updateAreaPaint(const Camera& camera, EStructureType armed, bool confirmEdge, bool cancelEdge)
 {
     if (cancelEdge)
@@ -1230,7 +1154,6 @@ void GameMatch::updateAreaPaint(const Camera& camera, EStructureType armed, bool
     op.h = (uint8)size.y;
     op.mask.assign((size_t)(size.x * size.y + 7) / 8, 0);
 
-    // The survey around the box: its half diagonal, the kind's reach and room for a large rock's own size.
     const glm::vec3 cLo = StructureSystem::cellCentre(lo.x, lo.y), cHi = StructureSystem::cellCentre(hi.x, hi.y);
     const glm::vec2 centre((cLo.x + cHi.x) * 0.5f, (cLo.z + cHi.z) * 0.5f);
     const float radius = glm::ceil(glm::distance(glm::vec2(cLo.x, cLo.z), glm::vec2(cHi.x, cHi.z)) * 0.5f) + 24.0f;
@@ -1307,8 +1230,8 @@ void GameMatch::updateDeleteMode(const Camera& camera, bool confirmEdge)
         packColor(deletable ? glm::vec3(1.0f, 0.25f, 0.2f) : glm::vec3(0.5f, 0.5f, 0.5f)), 20);
     if (confirmEdge && deletable)
     {
-        requestDemolish(m_structures.structureId(hover)); // validated in the authority tick (server)
-        setMode(EPlayerMode::Select); // one demolish per arm: the Delete button releases itself
+        requestDemolish(m_structures.structureId(hover));
+        setMode(EPlayerMode::Select);
     }
 }
 
@@ -1320,10 +1243,7 @@ void GameMatch::updateSelectMode(const Camera& camera, bool confirmEdge, bool /*
 
 // ---- selection and orders ----
 
-// BOX SELECTION of own-team units (Select mode): LMB drag draws the box on the ground; on
-// release every visible own unit whose screen position falls inside it is selected (SHIFT adds).
-// A plain click (no drag) clears the unit selection. Selected units carry a ring; RMB orders send
-// them along with the player (see the move-order block in updateWindowed).
+// Box selection of own units: a drag selects the visible units inside it (Shift adds). A plain click clears.
 void GameMatch::updateUnitSelection(const Camera& camera)
 {
     static constexpr float c_dragPx = 8.0f;
@@ -1336,7 +1256,7 @@ void GameMatch::updateUnitSelection(const Camera& camera)
         out = ray.origin + ray.dir * (-ray.origin.y / ray.dir.y);
         return true;
     };
-    if (m_boxSelectBlocked) // the held press belongs to another mode: no box, and its release selects nothing
+    if (m_boxSelectBlocked) // the press belongs to another mode
     {
         m_boxSelectBlocked = m_lmbDown && !m_lmbReleased;
         m_lmbReleased = false;
@@ -1367,7 +1287,7 @@ void GameMatch::updateUnitSelection(const Camera& camera)
         {
             const glm::vec2 lo = glm::min(m_lmbDownPos, m_mousePos), hi = glm::max(m_lmbDownPos, m_mousePos);
             oc::vector<Entity*> units;
-            NpcSystem::queryVisibleUnits(camera, FLT_MAX, units); // a box select reaches every unit on screen, however far
+            NpcSystem::queryVisibleUnits(camera, FLT_MAX, units);
             for (Entity* e : units)
             {
                 const GameUnitComponent* u = getComponent<GameUnitComponent>(e);
@@ -1404,9 +1324,7 @@ void GameMatch::pruneSelectedUnits()
     }
 }
 
-// A barracks route becomes a LANE in the team's flow field: one A* per leg (barracks -> wp1 ->
-// ...), written as flow the marching units simply follow - no unit plans anything. The lane decays
-// like any other ("Nav/Flow decay"), and the units walking it keep it alive.
+// A barracks route becomes a lane in the flow field, one path per leg.
 void GameMatch::seedRouteLane(uint32 structureId)
 {
     if (m_isClient)
@@ -1424,10 +1342,7 @@ void GameMatch::seedRouteLane(uint32 structureId)
     }
 }
 
-// Centroid of the LARGEST CLUSTER of the selected units (single-linkage flood fill with
-// `linkRadius`): the lane a move order seeds must start where the BULK of the group is, and a plain
-// average would be dragged off by one straggler across the map. Selections are small, so O(n^2) is
-// the right amount of machinery here.
+// Centroid of the largest cluster of units (single-linkage), so one straggler does not pull the lane.
 static bool largestClusterCentroid(oc::span<const EntityPtr> units, float linkRadius, glm::vec3& out)
 {
     const size_t n = units.size();
@@ -1481,23 +1396,16 @@ static bool largestClusterCentroid(oc::span<const EntityPtr> units, float linkRa
     return true;
 }
 
-// THE right-click move order, shared by the RMB handler and the profiling scenario: the player and
-// the selected units walk to a world position (a fresh order: the lane is seeded from the group).
+// Right-click move order: the player and the selected units walk to a world position.
 bool GameMatch::moveOrderAt(const glm::vec3& worldPos, bool includePlayer)
 {
-    // A click that lands inside co-op rock clamps to the nearest open cell - a target on blocked
-    // cells fails the lane A* and every unit's own plan request (the pointOutsideFootprint rule,
-    // applied to terrain).
     const glm::vec3 dest = clampToOpenGround(glm::vec3(worldPos.x, 0.0f, worldPos.z));
     if (includePlayer)
         m_player.setMoveTarget(dest);
     return orderSelectedUnits(dest, true);
 }
 
-// A clicked ground point on a structure, pushed just OUTSIDE its footprint along the side it fell
-// on: the capsule ends up at that face instead of grinding into the wall, and the Nav A* has a
-// reachable goal (a point inside the footprint is blocked cells - no lane, and every unit's own
-// plan request to it fails too).
+// A click on a structure, pushed just outside its footprint so the goal is reachable.
 glm::vec3 GameMatch::pointOutsideFootprint(const glm::vec3& clicked, int structure) const
 {
     const glm::vec3 center = m_structures.structurePos(structure);
@@ -1507,7 +1415,7 @@ glm::vec3 GameMatch::pointOutsideFootprint(const glm::vec3& clicked, int structu
     const float deepest = glm::max(glm::abs(d.x), glm::abs(d.y));
     if (deepest < half) // inside the inflated footprint: push out to the nearest face
     {
-        if (deepest < 1e-3f) // dead center: come from the player's side
+        if (deepest < 1e-3f)
             d = glm::vec2(m_player.bodyPos().x - center.x, m_player.bodyPos().z - center.z);
         const float scale = glm::max(glm::abs(d.x), glm::abs(d.y));
         d = scale > 1e-3f ? d * (half / scale) : glm::vec2(half, 0.0f);
@@ -1521,24 +1429,15 @@ bool GameMatch::orderSelectedUnits(const glm::vec3& target, bool freshOrder)
         if (GameUnitComponent* u = getComponent<GameUnitComponent>(p.get()))
             u->orderMove(glm::vec3(target.x, 0.0f, target.z), freshOrder);
     bool laneSeeded = false;
-    // A FRESH order seeds a planned LANE from the group to the destination: one A* (a job; Nav
-    // writes the lane on a later update), into the team flow, and the units follow it as crowd flow - the group routes around
-    // buildings without any of them planning. The start is the largest cluster's centre, so a lone
-    // straggler cannot pull the lane's origin away from the bulk of the group.
+    // A fresh order seeds a lane from the group's largest cluster to the target.
     glm::vec3 groupPos;
     if (freshOrder && largestClusterCentroid(m_selectedUnits, m_settings.selectionClusterRadius, groupPos))
         laneSeeded = Globals::navSystem.seedPath(uint32(m_team), groupPos, target, laneSeedSpeed(), laneSeedWidth());
-    // (No group re-seed timer: while they walk, the units themselves ask for a lane on their own
-    // timers and Nav's proximity dedup turns the whole group's requests into one plan - see
-    // GameUnitComponent's plan request and NavSystem::requestSeedPath.)
     return laneSeeded;
 }
 
 
-// Click-to-select, shared by Select AND Build mode so inspecting a building never needs a mode
-// switch: hover ring, LMB picks (empty ground deselects), and the selection keeps its highlight.
-// allowPick false = this frame's click belongs to something else (a valid placement), so only the
-// rings draw - the selection still shows while building.
+// Click-to-select, shared by Select and Build. allowPick false: the click belongs to a placement, so only rings draw.
 void GameMatch::updateSelectionClick(const Camera& camera, bool confirmEdge, bool allowPick)
 {
     const int hover = hoveredStructure(camera);
@@ -1553,9 +1452,9 @@ void GameMatch::updateSelectionClick(const Camera& camera, bool confirmEdge, boo
     {
         selected = m_structures.structureIndexById(m_selectedId);
         if (selected < 0)
-            m_selectedId = 0; // it died
+            m_selectedId = 0;
     }
-    if (selected >= 0) // highlight ring; the info block rides the world label (buildWorldLabels)
+    if (selected >= 0)
         drawCircle(m_structures.structureGroundPos(selected) + glm::vec3(0.0f, 0.3f, 0.0f), 2.0f,
             packColor(glm::vec3(0.3f, 1.0f, 0.4f)), 24);
 }

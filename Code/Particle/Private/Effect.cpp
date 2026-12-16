@@ -30,8 +30,7 @@ ParticleEmitterGpu ParticleEmitterDesc::toGpu(uint16 textureIdx) const
     gpu.sizeParams = glm::vec4(glm::max(sizeStart, 0.0f), glm::max(sizeEnd, 0.0f), glm::clamp(sizeVariance, 0.0f, 1.0f), velocityStretch);
     gpu.colorStart = colorStart;
     gpu.colorEnd = colorEnd;
-    // x > 0 (the fade-in divide); y < 1 (smoothstep(y, 1) needs edge0 < edge1, and the sim's water-floor age
-    // push max(age, life * y) stays below the life); w = 1 / soft fade distance.
+    // Shader ranges: x > 0 (fade-in divide), y < 1 (smoothstep edge0 < edge1), w = 1 / soft fade distance.
     gpu.fadeParams = glm::vec4(glm::max(fadeIn, 1e-3f), glm::min(fadeOutStart, 0.999f), additivity,
         1.0f / glm::max(softFadeDistance, 1e-3f));
     gpu.spinParams = glm::vec4(spinMax, randomRotation ? 1.0f : 0.0f, emissiveFloor, heightFalloff > 0.0f ? glm::max(heightFalloff, 0.01f) : 0.0f);
@@ -53,8 +52,7 @@ ParticleEmitterGpu ParticleEmitterDesc::toGpu(uint16 textureIdx) const
             flags |= PARTICLE_FLAG_PRECIPITATION;
         gpu.volumeParams = glm::vec4(glm::max(volume, glm::vec3(1e-3f)), glm::max(windResponse, 0.0f));
     }
-    // Water-side flags apply to every emitter: the sim's relocation is volume-only by itself, the draw's
-    // camera gate is not (the ocean spray is a non-volume emitter that hides under the sea).
+    // Water flags apply to every emitter; the draw's camera gate is not volume-only.
     if (underwater)
         flags |= PARTICLE_FLAG_UNDERWATER;
     if (aboveWater)

@@ -5,9 +5,9 @@
 The GPU side of the ground clutter: pebbles, fallen branches, mushrooms, cacti and flowers (ferns, reeds, grains, weeds), placed on the GPU every
 frame - no CPU memory per object, no CPU work per frame but the clutter frame's header. Desktop only (as the grass).
 
-**Code:** `ClutterPipeline` (`Code/RendererVK/Private/Pipeline/ClutterPipeline.ixx/.cpp`), `Assets/Shaders/Clutter/*`
+**Code:** `ClutterPipeline` (`Code/RendererVK/Private/Pipeline/ClutterPipeline.ixx` / `Code/RendererVK/Private/Pipeline/ClutterPipeline.cpp`), `Assets/Shaders/Clutter/*`
 (`clutter_cull` / `_prefix` / `_scatter.cs`, `clutter.vs/fs`, `clutter_flower.vs/fs`, `clutter.inc`), `Terrain/cactus.inc.glsl`;
-`uploadClutterFrame` (`RendererScene.cpp`); tweaks "Clutter" (`ClutterSettings`).
+`uploadClutterFrame` (`Code/RendererVK/Private/RendererScene.cpp`); tweaks "Clutter" (`ClutterSettings`).
 
 **See also:**
 * [Procedural Clutter.md](../Procedural/Clutter.md) - the types, the `.clutter` grammar, the meshes and the FOREST FLOOR MAP.

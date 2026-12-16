@@ -12,12 +12,10 @@ import :SmokePipeline;
 namespace
 {
     constexpr vk::Format DENSITY_FORMAT = vk::Format::eR16Sfloat;
-    // Mips 0..3: down to one texel per brick. Every one is an exact 2x2x2 mean (a box is whole bricks, and it lies on
-    // whole bricks in its toroidal texture).
+    // Mips are exact 2x2x2 means, down to one texel per brick.
     constexpr uint32 MIP_LEVELS = 4;
     static_assert((1u << (MIP_LEVELS - 1)) == RendererVKLayout::SMOKE_BRICK_CELLS);
-    // The clouds' half-res layout. Color: rgb = in-scatter, a = transmittance. Depth: log2 distances (first hit, weighted,
-    // limit) + steps.
+    // Color: rgb = in-scatter, a = transmittance. Depth: log2 distances (first hit, weighted, limit) + steps.
     constexpr vk::Format MARCH_FORMAT = vk::Format::eR16G16B16A16Sfloat;
 
     constexpr vk::Format VELOCITY_FORMAT = vk::Format::eR16G16B16A16Sfloat;
@@ -48,8 +46,7 @@ namespace
         float relief;    // "Relief" (m)
         float gate;      // "Formation gate" (0..1)
     };
-    // smoke_march.cs.glsl and cloud_temporal.cs.glsl SMOKE_TEMPORAL: what sizes the dispatch. The march's and the temporal
-    // pass's tweaks ride the frame UBO (u_smoke_*), so a lock bakes them.
+    // smoke_march.cs.glsl and cloud_temporal.cs.glsl SMOKE_TEMPORAL: sizes the dispatch. Their tweaks ride the frame UBO.
     struct ViewPC
     {
         uint32 viewIndex;
@@ -553,8 +550,7 @@ void SmokePipeline::createCascades()
         createImage3D(c.ground, glm::uvec3(cells.x, cells.z, 0), VELOCITY_FORMAT, (name + "/Ground").c_str()); // r = the terrain, gba = the ground fog
     }
 
-    // One set per pass, written once (smoke_sim.cs.glsl: binding 0 / 1 / 4 = the inputs, 2 / 7 / 8 = the outputs, 3 = the
-    // ground map, 5 / 6 = the coarser cascade's velocity / density). A binding a pass does not use holds a scratch image.
+    // A binding a pass does not use holds a scratch image.
     static constexpr uint32 PASS_OF_SET[NumSimSets] = { 0, 1, 3, 3, 4, 5, 7, 8 };
     for (uint32 k = 0; k < m_config.cascades; ++k)
     {
@@ -581,14 +577,13 @@ void SmokePipeline::createCascades()
             }
             Globals::device.getDevice().updateDescriptorSets((uint32)writes.size(), writes.data(), 0, nullptr);
         };
-        //    the set           A        B        C        the output   output B                   output C
         write(SetAdvectVelocity, v0,      v0,      v0,      v1,          spare,                     spare);
         write(SetForces,         v0,      v1,      density, v2,          spare,                     spare);
         write(SetJacobi0,        p0,      v2,      v2,      p1,          spare,                     spare);
         write(SetJacobi1,        p1,      v2,      v2,      p0,          spare,                     spare);
         write(SetProject,        v2,      p0,      p0,      v0,          spare,                     spare);
         write(SetAdvectDensity,  density, v0,      v0,      s0,          spare,                     spare);
-        for (DescriptorSet& set : c.densitySets) // density, s0, v0 -> s1: written per step (recordSim)
+        for (DescriptorSet& set : c.densitySets) // written per step (recordSim)
             set.initialize(m_simPipelines[6].getDescriptorSetLayout(), "Smoke.simDensity");
         write(SetScroll,         spare,   spare,   spare,   v0,          p0,                        c.density.storageView);
         write(SetRestrict,       v0,      density, spare,   coarse.velocity[0].view, coarse.density.storageView, spare);
@@ -636,10 +631,7 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
     const glm::ivec3 bricks = cells / int(SMOKE_BRICK_CELLS);
     const glm::dvec3 centre(params.centre);
     const double below = glm::clamp((double)params.belowCentre, 0.0, 0.5);
-    // THE BOTTOMS, finest first. The finest box's bottom lies `belowCentre` of its height under the centre, on the brick at
-    // or BELOW that (a bottom that rounded up would lift the smoke off the ground). Each coarser box starts ONE OF ITS
-    // BRICKS BELOW the finer one's bottom (floored to its own bricks first): the wider a box, the lower the ground it
-    // must reach (terrain that falls away from the centre).
+    // Bottoms, finest first: each coarser box starts one of its bricks below the finer one's bottom.
     oc::array<int, MAX_SMOKE_VOLUMES> bottomBricks{};
     for (uint32 k = 0; k < count; ++k)
     {
@@ -647,18 +639,15 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
         bottomBricks[k] = k == 0 ? (int)std::floor((centre.y - below * brick * bricks.y) / brick)
                                  : (int)std::floor(bottomBricks[k - 1] * 0.5) - 1; // a finer brick is half of this one
     }
-    // THE BOXES, coarsest first (a finer one is kept inside the coarser one).
+    // Boxes, coarsest first: a finer one stays inside the coarser one.
     oc::array<glm::ivec3, MAX_SMOKE_VOLUMES> minCells{};
     for (uint32 k = count; k-- > 0;)
     {
         const double brick = double(cellSize(m_config.firstLod + k)) * SMOKE_BRICK_CELLS;
-        // x, z: the box's middle on the brick corner NEAREST the centre (the centre is at most half a brick off the middle;
-        // an odd brick count has no middle corner: the half brick goes to the low side).
+        // x, z: the box's middle on the brick corner nearest the centre.
         glm::ivec3 minBrick = glm::ivec3(glm::floor(centre / brick + 0.5)) - (bricks + 1) / 2;
         minBrick.y = bottomBricks[k];
         minCells[k] = minBrick * int(SMOKE_BRICK_CELLS);
-        // Inside the coarser box (its cells are two of these; both bounds are whole bricks): the bottoms of the cascades
-        // lie close together, and each snaps to its own bricks.
         if (k + 1 < count)
             minCells[k] = glm::clamp(minCells[k], minCells[k + 1] * 2, minCells[k + 1] * 2 + cells);
     }
@@ -670,7 +659,7 @@ void SmokePipeline::prepareFrame(uint32 frameIdx, const FrameParams& params)
         const float cell = cellSize(m_config.firstLod + k);
         const glm::ivec3 minCell = minCells[k];
         scroll[k] = c.placed ? minCell - c.minCell : glm::ivec3(0);
-        // No last place, or a jump of a whole box: nothing of the last map is in the new box.
+        // No last place, or a whole-box jump: nothing of the last map is in the new box.
         isNew[k] = !c.placed || glm::any(glm::greaterThanEqual(glm::abs(scroll[k]), cells));
         m_scrolled[k] = isNew[k] || scroll[k] != glm::ivec3(0);
         m_frameScrolled = m_frameScrolled || m_scrolled[k];
@@ -723,9 +712,7 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
     const uint32 count = m_table.count;
-    // Between any two of the simulation's passes, copies and blits: the first one's writes -> the next one's reads and
-    // writes. Also the way in: the earlier frames' readers of the densities (the march, the shadow build), the frame
-    // UBO's copy (the ground map pass).
+    // Barriers between the simulation's passes, copies and blits. Also the way in for the earlier frames' readers.
     const auto barrier = [&cmd]()
     {
         using S = vk::PipelineStageFlagBits2;
@@ -770,7 +757,7 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
     }
     barrier();
 
-    const glm::uvec3 groups(getCells() / 4u); // 4x4x4 workgroups: a box is whole bricks
+    const glm::uvec3 groups(getCells() / 4u); // 4x4x4 workgroups
     const auto dispatchSet = [&](uint32 k, uint32 pass, vk::DescriptorSet vkSet)
     {
         const ComputePipeline& pipeline = m_simPipelines[pass];
@@ -781,7 +768,7 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
         cmd.dispatch(groups.x, groups.y, groups.z);
     };
     const auto dispatch = [&](uint32 k, uint32 pass, ESimSet which) { dispatchSet(k, pass, m_cascades[k].sets[which].getDescriptorSet()); };
-    // The ground map's turn: one cascade per stepped frame, so every map follows the terrain data as it streams in.
+    // The ground map's turn: one cascade per stepped frame.
     if (m_frameStep)
         m_groundCursor = (m_groundCursor + 1) % count;
 
@@ -859,7 +846,7 @@ void SmokePipeline::recordSim(CommandBuffer& commandBuffer, uint32 frameIdx, Buf
             .regionCount = 1, .pRegions = &region });
         barrier();
     }
-    // Finest first: each cascade into the coarser one where it lies, so the coarser one carries the same smoke on.
+    // Finest first: each cascade is copied into the coarser one where it lies.
     if (m_frameStep)
     {
         for (uint32 k = 0; k + 1 < count; ++k)
@@ -950,7 +937,7 @@ void SmokePipeline::recordGroundFog(CommandBuffer& commandBuffer, uint32 frameId
     if (params.restart)
         m_groundFogOrigins = params.origins; // a new map: no last step to read
 
-    // In: the earlier frames' readers of both maps (the march, the shadow build) and the last step's writes.
+    // Barriers: the earlier frames' readers of both maps, and the last step's writes.
     vk::MemoryBarrier2 toStep{
         .srcStageMask = vk::PipelineStageFlagBits2::eClear | vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eShaderSampledRead,
@@ -1047,8 +1034,7 @@ void SmokePipeline::setRenderSize(uint32 fullWidth, uint32 fullHeight)
     m_height = (fullHeight + 1) / 2;
 }
 
-// The half-res images, cleared to "no smoke" (transmittance 1, far distances): the first frame's history reads valid
-// data that the distance test rejects.
+// Cleared to "no smoke" at creation: the first frame's history reads are rejected by the distance test.
 bool SmokePipeline::ensureImages()
 {
     if (hasImages() || m_width == 0 || m_height == 0)
@@ -1106,8 +1092,7 @@ bool SmokePipeline::ensureImages()
     return true;
 }
 
-// No barriers here: the post-scene compute group's (in: this slot's images, last read by its apply and by the other
-// slot's temporal pass, the clipmap, the maps, the light grid; between the phases; out: to the apply).
+// No barriers here: the post-scene compute group orders the phases.
 void SmokePipeline::recordMarchPhase(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 phase, const MarchParams& params)
 {
     assert(hasImages() && phase < NUM_MARCH_PHASES);

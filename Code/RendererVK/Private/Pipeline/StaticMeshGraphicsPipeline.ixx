@@ -82,21 +82,15 @@ public:
 		vk::Sampler voxelHitSampler;
     };
 
-    // The three parts of a frame slot's static mesh draws, each in a render-pass instance of its own:
-    // Opaque     - an opaque scene stage: writes the set's descriptors, then the opaque set, the tessellated ground, the
-    //              grass, the clutter and the flowers.
-    // VoxelMarch - SceneColor's voxel march pass (the scene depth + the voxel hit target): the trees' voxel tier, both
-    //              tiers, after every other opaque draw.
-    // Late       - an opaque scene stage: the voxel lighting (one full-screen draw over the hit target), the terrain
-    //              film, the sky and the transparent set.
+    // Each phase is its own render-pass instance: Opaque (the opaque set, tess ground, grass, clutter), VoxelMarch
+    // (the voxel tier's march), Late (voxel lighting, terrain film, sky, transparent set).
     enum class RecordPhase { Opaque, VoxelMarch, Late };
 
-    // voxelMarchPass = SceneColor::getVoxelMarchRenderPass (the march pipelines are built against it).
+    // voxelMarchPass: SceneColor::getVoxelMarchRenderPass.
     void initialize(vk::RenderPass renderPass, vk::RenderPass voxelMarchPass, uint32 maxUniqueMeshes, uint32 maxTextures, bool stereo = false);
     void reloadShaders(vk::RenderPass renderPass, vk::RenderPass voxelMarchPass, uint32 maxTextures);
     void resizeMeshCapacity(uint32 maxUniqueMeshes);
-    // The opaque DGC scratch is SHARED with the shadow pass: its execute is done long before the scene's (a barrier
-    // after the shadow draw, Renderer::recordPrimaryPreScene). Grows the scratch to hold `size` too. GPU idle.
+    // The opaque DGC scratch is shared with the shadow pass. Grows it to hold `size`. GPU idle.
     void reserveOpaquePreprocess(vk::DeviceSize size);
     Buffer& getOpaquePreprocessBuffer(uint32 frameIdx) { return m_preprocessBuffers[frameIdx]; }
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, RecordParams& params, RecordPhase phase);
@@ -114,29 +108,20 @@ public:
     // Points the terrain wetness clipmap binding (18) at the wetness image (GENERAL layout).
     void updateTerrainWetnessDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView wetView, vk::Sampler wetSampler);
     void update(uint32 frameIdx, oc::vector<ObjectContainer*>& objectContainers);
-    // Ocean variant: light refraction/reflection ray hits with the grid lights (OCEAN_HIT_LIGHTS define).
-    // Takes effect on the next reloadShaders (the Renderer reloads when the tweak flips).
+    // Baked shader defines: they take effect at the next reloadShaders().
     void setOceanHitLights(bool enabled) { m_oceanHitLights = enabled; }
-    // Ocean variant: the ray-traced mirror of the scene (OCEAN_RT_REFLECTIONS define). Same reload rule.
     void setOceanRtReflections(bool enabled) { m_oceanRtReflections = enabled; }
-    void setOceanDebugMode(int mode) { m_oceanDebugMode = mode; } // OCEAN_DEBUG_MODE define, same reload rule
-    // "Editor/Wireframe" (Globals::settings.renderer.wireframe): global wireframe, scene variants rasterize as lines.
-    // It is baked pipeline state (polygonMode), so a change must wait for the GPU, reloadShaders() this pipeline and
-    // re-record. "Renderer/Textures/Anisotropy" (renderer.anisotropyLevel): the scene texture sampler's max
-    // anisotropy - wait for the GPU, recreateSampler() and re-record (record() rewrites every texture slot with the
-    // sampler). The Renderer's listeners do both.
+    void setOceanDebugMode(int mode) { m_oceanDebugMode = mode; }
+    // Wireframe is baked pipeline state: GPU wait, reloadShaders() and re-record. Anisotropy: GPU wait, recreateSampler() and re-record.
     void recreateSampler();
-    // The scene texture sampler's LOD bias (the DLSS render scale, see Renderer::applyRenderResolution). Takes
-    // effect on the next recreateSampler().
+    // Takes effect at the next recreateSampler().
     void setMipLodBias(float bias) { m_mipLodBias = bias; }
     float getMipLodBias() const { return m_mipLodBias; }
     void setShadowDebugMode(int mode) { m_shadowDebugMode = mode; }       // SHADOW_DEBUG define on the lit + terrain fragments
     void setLightGridDebugMode(int mode) { m_lightGridDebugMode = mode; } // LIGHT_GRID_DEBUG define, same shaders
-    // LIT_RT_SUN_SHADOW / LIT_RT_LIGHT_SHADOWS (0/1) on the same shaders: the EFFECTIVE flags (RT master AND
-    // the toggle), matching the UBO's u_rt_sunShadow / u_rt_lightShadows. Same reload rule.
+    // Effective RT shadow flags (RT master AND the toggle), matching the UBO.
     void setRtShadows(bool sun, bool lights) { m_rtSunShadow = sun; m_rtLightShadows = lights; }
-    // The terrain relief, BAKED (same reload rule): TERRAIN_POM on the terrain fragment shaders; tess = whether
-    // the tessellated terrain pipeline is built and its draws recorded (the cull's routing is baked apart).
+    // Baked: pom = TERRAIN_POM; tess = the tessellated terrain pipeline is built and recorded.
     void setTerrainRelief(bool pom, bool tess) { m_terrainPom = pom; m_terrainTess = tess; }
     bool getTerrainPom() const { return m_terrainPom; }
     bool getTerrainTess() const { return m_terrainTess; }
@@ -152,54 +137,40 @@ private:
     static constexpr uint32 TEXTURES_BINDING = 28;
 
     void buildPipelineLayout(GraphicsPipelineLayout& layout, uint32 maxTextures);
-    // The tessellated terrain from the main layout: its bindings (so the SAME descriptor set binds - the set
-    // layouts are identically defined), vertex input and push ranges, and the terrain ground / overlay
-    // variants' fragment shaders with every baked define. Variant 0 = ground, 1 = overlay.
+    // Tessellated terrain: same bindings as the main layout, so the SAME set binds. Variant 0 = ground, 1 = overlay.
     void buildTerrainTessLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& tess);
-    // The grass blades from the main layout: its bindings (the SAME descriptor set binds: the lit core), their own
-    // vertex input (the patch record, instance rate) and shaders. Desktop only.
+    // Grass blades, from the main layout's bindings. Desktop only.
     void buildGrassLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& grass);
-    // The ground clutter the same way: the rigid meshes (their vertices + the record, instance rate) or the flowers
-    // (the record only: built in the VS). Desktop only.
+    // Ground clutter: rigid meshes, or flowers (the record only, built in the VS). Desktop only.
     void buildClutterLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& clutter, bool flowers);
-    // The snow caps the same way: no vertex input (snow_cap.vs.glsl reads the prepare's words), static, both faces.
+    // Snow caps: no vertex input, both faces.
     void buildSnowCapLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& caps);
-    // THE VOXEL MARCH PASS's two pipelines (built against SceneColor's voxel march pass, not the opaque one), from the main
-    // layout's bindings: the near tier (the main vertex input, instanced_indirect.vs.glsl TREE_VOXEL) and the far voxel
-    // trees (+ the record, instance rate; tree_voxel_far.vs.glsl; desktop only), both with Trees/tree_voxel_march.fs.glsl.
+    // Voxel march pipelines, built against SceneColor's voxel march pass: the near tier and the far voxel trees (desktop only).
     void buildTreeVoxelMarchLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& march, bool far);
     void buildTreeVoxelMarch(const GraphicsPipelineLayout& main, bool reload);
     void buildDesktopExtras(const GraphicsPipelineLayout& main, bool reload); // grass + clutter + flowers + snow caps
 
     GraphicsPipeline m_graphicsPipeline;
-    // NOT in the execution set (its stages differ from the set's initial pipeline): drawn by plain indirect
-    // draws in record(), between the opaque and the transparent executes.
+    // Outside the execution set: plain indirect draws in record(), between the opaque and transparent executes.
     GraphicsPipeline m_terrainTessPipeline;
-    // The grass blades: also outside the execution set, one indexed indirect draw per visible patch (GrassPipeline).
     GraphicsPipeline m_grassPipeline;
     bool m_grassBuilt = false;
     GraphicsPipeline m_grassSimplePipeline; // the far rings: grass.fs.glsl with GRASS_SIMPLE
     bool m_grassSimpleBuilt = false;
-    // The ground clutter (ClutterPipeline): one indexed indirect draw per bucket, outside the execution set too.
     GraphicsPipeline m_clutterPipeline;
     GraphicsPipeline m_flowerPipeline;
     GraphicsPipeline m_texturedFlowerPipeline; // the textured flower buckets: alpha-tested (CLUTTER_TEXTURED)
     bool m_clutterBuilt = false;
     bool m_flowerBuilt = false;
     bool m_texturedFlowerBuilt = false;
-    // The snow caps (SnowCapPipeline): one indexed indirect draw per LOD, before the opaque set (the tops under them fail
-    // early depth), outside the execution set.
     GraphicsPipeline m_snowCapPipeline;
     bool m_snowCapBuilt = false;
-    // The voxel march pass's pipelines: the near tier (the main cull's voxel list) and the far voxel trees
-    // (TreeVoxelFarPipeline: one indexed indirect draw per voxel mesh). They write FragDepth and the hit target.
+    // Voxel march pipelines (they write FragDepth and the hit target).
     GraphicsPipeline m_treeVoxelMarchPipeline;
     bool m_treeVoxelMarchBuilt = false;
     GraphicsPipeline m_treeVoxelFarPipeline;
     bool m_treeVoxelFarBuilt = false;
-    // Two sets over the same variants: a set needs ONE fragment output interface. The opaque sequence runs the
-    // opaque family (colour + the motion target), the transparent sequence the transparent family (colour only;
-    // RendererVKLayout::PIPELINE_TRANSPARENT_MASK).
+    // Two sets: a set needs one fragment output interface. Opaque (colour + motion) and transparent (colour only).
     IndirectExecutionSet m_indirectExecutionSet;
     IndirectExecutionSet m_transparentExecutionSet;
     IndirectCommandsLayout m_indirectCommandsLayout;

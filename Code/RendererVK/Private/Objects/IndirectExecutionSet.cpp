@@ -19,9 +19,7 @@ bool IndirectExecutionSet::initialize(const GraphicsPipeline& pipeline, const ch
 
     vk::Device vkDevice = Globals::device.getDevice();
 
-    // The initial pipeline establishes the state all other variants must be compatible with (the fragment
-    // output interface included): the set's lowest variant. Slots outside the mask stay unwritten - a
-    // sequence must never select them.
+    // The initial (lowest) variant sets the state every other variant must match. Slots outside the mask stay unwritten.
     uint32 initialVariant = 0;
     while (((variantMask >> initialVariant) & 1u) == 0)
         ++initialVariant;

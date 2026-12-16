@@ -14,7 +14,7 @@ static void writeOverrides(Entity* entity, AssetNode& node, const oc::string& to
     if (entity->hasName() && entity->getName() != tokenName)
         node.set("Name", entity->getName());
     if (!entity->isEnabled())
-        node.set("Enabled", false); // enabled is the default, so only the disabled state is authored
+        node.set("Enabled", false);
     if (entity->isGlobal())
         node.set("Global", true);
     if (const EntitySpawnTemplate* tmpl = entity->getSpawnTemplate(); tmpl && tmpl->mover)
@@ -112,8 +112,7 @@ static void writeEntityBody(Entity* entity, AssetNode& node, const oc::string& t
                 for (const EntityPtr& child : sc->children)
                     writeSceneChild(child, comp);
 
-        // Scene and Network are written even when empty: Scene is what makes the entity able to hold
-        // children, and Network is pure presence (netIds are code-assigned, nothing to serialize).
+        // Scene and Network are written even when empty: Scene allows children, Network is presence only.
         if (comp.children.empty() && id != EComponentID_Scene && id != EComponentID_Network)
             continue;
         node.children.push_back(oc::move(comp));
@@ -148,8 +147,7 @@ static bool keyEq(const oc::string& a, oc::string_view b)
     return true;
 }
 
-// Gather every prefab reference (`Prefab <name>`) nested anywhere under `node`. References carry only
-// overrides, never nested declarations, so we don't descend into a reference node itself.
+// Every nested `Prefab <name>` reference under `node`. A reference holds only overrides, so do not descend into it.
 static void collectAssetPrefabRefs(const AssetNode& node, oc::vector<oc::string>& out)
 {
     for (const AssetNode& child : node.children)
@@ -167,7 +165,7 @@ static bool prefabFileReaches(const oc::string& name, const oc::string& target, 
     if (name == target)
         return true;
     if (!visited.insert(name).second)
-        return false; // already explored (guards against a pre-existing cyclic graph on disk)
+        return false; // already explored (a cyclic graph on disk)
 
     const oc::string* path = Globals::assetRegistry.findPrefab(name);
     if (!path)
@@ -189,8 +187,7 @@ static bool prefabFileReaches(const oc::string& name, const oc::string& target, 
     return false;
 }
 
-// Prefab instances serialize as a bare reference (not their subtree), so collect the names they spawn;
-// descend only through inline entities, whose bodies are written out in full.
+// A prefab instance serializes as a bare reference: collect its name, descend only into inline entities.
 static void collectLivePrefabRefs(Entity* entity, oc::vector<oc::string>& out)
 {
     SceneComponent* sc = getComponent<SceneComponent>(entity);
@@ -222,7 +219,7 @@ oc::string serializePrefabText(Entity* root, const oc::string& id)
     if (!root)
         return {};
 
-    AssetNode doc; // synthetic root; its children are the top-level declarations
+    AssetNode doc;
     AssetNode& node = doc.addChild("Prefab");
     node.values.emplace_back(id);
     writeEntityBody(root, node, id);

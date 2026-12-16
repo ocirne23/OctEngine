@@ -8,8 +8,8 @@ import Script;
 import Entity;
 import UI;
 
-// ScriptEditorSim: the real Script Editor panel with simulated keyboard input and no window, GPU or engine. See
-// Docs/Context/ScriptEditorSim/CONTEXT.md for the key syntax and the commands.
+// ScriptEditorSim: the real Script Editor panel driven by simulated keys, with no window, GPU or engine.
+// Key syntax and commands: Docs/Context/ScriptEditorSim/CONTEXT.md.
 
 namespace
 {
@@ -36,7 +36,7 @@ namespace
 		bool alt = false;
 	};
 
-	// The inverse of the editor's charFromKeycode (US QWERTY): the physical key and shift state that type `c`.
+	// Physical key and shift state that types `c` (US QWERTY).
 	SimKey keyFromChar(char c)
 	{
 		static constexpr oc::string_view shifted = "!@#$%^&*()_+{}|:\"<>?~";
@@ -257,10 +257,7 @@ namespace
 		oc::string outPath; // the final document as .dsl text, for DslCompiler --compile
 	};
 
-	// Plain characters press their key, {name} a named key: {enter} {bs} {del} {esc} {tab} {up} {down} {left} {right}
-	// {home} {end} {pgup} {pgdn}, with the modifiers c-, s- and a- ({c-s}, {s-tab}, {a-down}) and a repeat ({bs*5}). The mouse
-	// is {mdown:<line>} {mmove:<line>} {mup} {sclick:<line>}. The control commands are {show} (print the state) and
-	// {png:path}; '{{' types a '{'. Line breaks in a program mean nothing.
+	// Key program syntax: see Docs/Context/ScriptEditorSim/CONTEXT.md.
 	bool runProgram(const oc::string& program, ScriptEditor& editor, Session& session, const Options& options)
 	{
 		const auto press = [&](const SimKey& key, const oc::string& label)

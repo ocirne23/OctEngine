@@ -15,22 +15,18 @@ GameProjectileParams GameProjectileComponent::params;
 
 namespace
 {
-    // The impact lights (GameProjectileComponent::drawImpactLights): the last c_maxImpacts impacts, by their real time. A
-    // FIRE impact (the mage's fireball) is a smaller, orange light.
     constexpr int c_maxImpacts = 32;
     constexpr float c_impactSeconds = 0.3f, c_impactRange = 10.8f, c_impactIntensity = 500.0f;
     constexpr float c_fireRange = 6.0f, c_fireIntensity = 160.0f;
     struct ImpactLight { glm::vec3 pos{ 0.0f }; double born = -1.0; bool fire = false; };
     ImpactLight g_impacts[c_maxImpacts];
     int g_impactNext = 0;
-    // The impacts' CRATERS in the snow (Renderer::addSnowCrater): queued by destroy (which may run outside the frame's
-    // submission window), handed to the renderer by drawImpactLights. Past c_maxCraters between two hand-overs, the later drop.
     constexpr int c_maxCraters = 64;
     struct Crater { glm::vec3 pos{ 0.0f }; float radius = 0.0f; double born = 0.0; };
-    constexpr double c_craterSeconds = 0.5; // older at the hand-over: a teardown's or the last match's (dropped)
+    constexpr double c_craterSeconds = 0.5; // older craters are dropped at the hand-over
     Crater g_craters[c_maxCraters];
     int g_craterCount = 0;
-    std::mutex g_impactMutex; // (constant-initialized: safe at namespace scope) - both rings
+    std::mutex g_impactMutex; // constant-initialized: safe at namespace scope (threadSafeInit-)
 }
 
 void GameProjectileComponent::drawImpactLights()
@@ -43,8 +39,6 @@ void GameProjectileComponent::drawImpactLights()
         {
             const Crater& c = g_craters[i];
             Globals::rendererVK.addSnowCrater(c.pos, c.radius, glm::min(0.1f + 0.25f * c.radius, 1.0f));
-            // AN IMPACT IN THE WATER (on it, or on the bed under at most 3 m of it): a splash on the surface over it
-            // (Renderer::addWaterSplash: a dent that goes out as rings).
             if (water)
             {
                 const float surface = Globals::physics.sampleWaterHeight(c.pos.x, c.pos.z);
@@ -83,7 +77,7 @@ void GameProjectileComponent::spawn(Entity& entity, const SpawnInfo& info, const
     deflectDrain = glm::max(info.deflectDrain, 0.0f);
     pierce = (uint8)glm::min((int)info.pierce, MaxPierce);
     origin = lastPos = entity.pos;
-    if (muzzleFlash) // the launch, as big as an impact: a few puffs of shards, the impact's flash and smoke where it starts (the light: update)
+    if (muzzleFlash)
     {
         for (int k = 0; k < 3; ++k)
             Globals::particleSystem.emitPuff(params.muzzlePuff, entity.pos + glm::vec3(0.0f, 0.3f * (float)k, 0.0f));
@@ -92,7 +86,6 @@ void GameProjectileComponent::spawn(Entity& entity, const SpawnInfo& info, const
     }
     if (ForceComponent* fc = getComponent<ForceComponent>(&entity))
         fc->emitter.setTeam(team);
-    // The shot's sound, on every role (a replicated shell spawns here too).
     GameUnitComponent::reportSound(splashRadius > 0.0f ? GameUnitComponent::ESoundCue::LobFired : GameUnitComponent::ESoundCue::ShotFired, entity.pos);
 }
 
@@ -103,18 +96,18 @@ void GameProjectileComponent::destroy(Entity& entity, const SpawnInfo&)
     GameUnitComponent::reportSound(splashRadius > 0.0f ? GameUnitComponent::ESoundCue::SplashImpact : GameUnitComponent::ESoundCue::ShotImpact,
         entity.pos, glm::max(splashRadius, 1.0f));
     {
-        const std::lock_guard lock(g_impactMutex); // its crater in the snow (drawImpactLights hands it over)
+        const std::lock_guard lock(g_impactMutex);
         if (g_craterCount < c_maxCraters)
             g_craters[g_craterCount++] = { entity.pos, glm::max(0.5f * splashRadius, 0.3f), Globals::time.getElapsedSec() };
     }
-    if (impactPuff || fireImpact) // the burst: a few puffs of shards (embers) over the impact and one flash (capped by the particle system)
+    if (impactPuff || fireImpact)
     {
         const int puffs = fireImpact ? 2 : 3;
         for (int k = 0; k < puffs; ++k)
             Globals::particleSystem.emitPuff(fireImpact ? params.fireImpactPuff : params.impactPuff,
                 entity.pos + glm::vec3(0.0f, 0.4f * (float)k, 0.0f));
         Globals::particleSystem.emitPuff(fireImpact ? params.fireImpactFlash : params.impactFlash, entity.pos);
-        const std::lock_guard lock(g_impactMutex); // ... and its light (drawImpactLights)
+        const std::lock_guard lock(g_impactMutex);
         g_impacts[g_impactNext] = { entity.pos, Globals::time.getElapsedSec(), fireImpact };
         g_impactNext = (g_impactNext + 1) % c_maxImpacts;
     }
@@ -122,9 +115,8 @@ void GameProjectileComponent::destroy(Entity& entity, const SpawnInfo&)
 
 void GameProjectileComponent::update(Entity& entity, float deltaSec)
 {
-    age += deltaSec; // (every role: the muzzle light's time, and destroy's impact test)
-    // THE MUZZLE FLASH's light: a point light where it started, bright at once and gone in c_flashSeconds. addLightInfo
-    // is lock-free (the entity pass runs this on workers).
+    age += deltaSec; // every role
+    // Muzzle flash light: lock-free addLightInfo (workers).
     constexpr float c_flashSeconds = 0.15f, c_flashRange = 12.0f, c_flashIntensity = 700.0f;
     if (muzzleFlash && age < c_flashSeconds)
     {
@@ -132,7 +124,7 @@ void GameProjectileComponent::update(Entity& entity, float deltaSec)
         Globals::rendererVK.addLightInfo(PointLight(origin, c_flashRange, glm::vec3(0.6f, 0.9f, 1.0f), c_flashIntensity * fade * fade));
     }
     if (Globals::networkManager.role() == ENetRole::Client)
-        return; // replicated shots fly on the owner's spawn velocities; the server despawns them
+        return; // the server despawns replicated shots
     PhysicsComponent* pc = getComponent<PhysicsComponent>(&entity);
     const glm::vec3 pos = pc && pc->body.isValid() ? pc->body.getPosition() : entity.pos;
     if (spent || age > lifetime || pos.y < params.voidY)
@@ -142,10 +134,7 @@ void GameProjectileComponent::update(Entity& entity, float deltaSec)
         spent = true;
         return;
     }
-    // THE PIERCE (the ballista's bolt): its body flies through the units, so the hits are a swept test - every enemy unit
-    // whose body the segment since the last tick passes (planar within its radius + c_boltRadius, and within its height)
-    // takes the damage once, up to `pierce` of them; then the bolt is spent. Without HitsShadows a SHADOW (not solid) is
-    // passed and not counted. damage() is the atomic inbox: legal from the entity pass's workers.
+    // Pierce: a swept test over the segment since the last tick. damage() is atomic, legal on workers.
     if (pierce > 0)
     {
         constexpr float c_boltRadius = 0.35f, c_maxBody = 2.0f;
@@ -188,9 +177,7 @@ void GameProjectileComponent::update(Entity& entity, float deltaSec)
             Globals::physics.queueBodyCommand(pc->body, PhysicsWorld::EBodyCommand::ApplyImpulse,
                 force * deltaSec * params.pushGain * pressure);
     }
-    // FIELD DEFLECTION (a shot with no field of its own): an enemy bubble bends its flight out of it, sideways only - down
-    // its planar field gradient, by the depth in the field (0 at the shell's outer fringe, full at the iso value). The
-    // bake is one slice at one height, so a shell high over a small bubble reads it too: "slightly" is the authored rate.
+    // Field deflection: sideways only, down the baked field's planar gradient, by the depth in the field.
     if (fieldDeflect > 0.0f && pc && pc->body.isValid())
     {
         const ForceSystem::FieldSample fs = Globals::forceSystem.sampleBakedField(pos, team);
@@ -204,12 +191,10 @@ void GameProjectileComponent::update(Entity& entity, float deltaSec)
             const float dv = fieldDeflect * depth * deltaSec;
             Globals::physics.queueBodyCommand(pc->body, PhysicsWorld::EBodyCommand::ApplyImpulse,
                 glm::vec3(away.x, 0.0f, away.y) * (dv * pc->body.getMass()));
-            // THE COST of bending it: "DeflectDrain" energy/s x the depth, from the battery of the NEAREST enemy unit whose
-            // live bubble covers the shell (planar, its equilibrium radius; up to c_bubbleSearch away), through its
-            // atomic inbox (drainShield: the entity pass runs this on workers).
+            // Cost: DeflectDrain x depth, from the nearest enemy unit whose live bubble covers the shell (drainShield is atomic).
             if (deflectDrain > 0.0f)
             {
-                constexpr float c_bubbleSearch = 16.0f; // m: past the largest demon bubble (the Titan's ~13 m)
+                constexpr float c_bubbleSearch = 16.0f; // m: past the largest demon bubble
                 GameUnitComponent* owner = nullptr;
                 float bestSq = FLT_MAX;
                 Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), c_bubbleSearch, SpatialLayer_Render, [&](uint64 user)
@@ -269,7 +254,6 @@ void GameProjectileComponent::onContact(Entity& self, Entity* other, bool begin)
             const glm::vec3 d = victim->pos - self.pos;
             if (glm::dot(d, d) > r2)
                 return;
-            // THE FALLOFF: the full damage at the centre, splashEdge of it at the edge, linear between.
             const float share = glm::mix(1.0f, splashEdge, std::sqrt(glm::dot(d, d)) / splashRadius);
             if (GameUnitComponent* unit = getComponent<GameUnitComponent>(victim); unit && unit->team != team)
                 unit->damage(unitDamage * share, hitsShadows);

@@ -6,8 +6,8 @@ The small things on the ground - pebbles, fallen branches, mushrooms, flowers, r
 and its placement terms, the generated meshes and flower textures, and the two maps baked from the tree and rock records (the forest floor map, the
 canopy map).
 
-**Code:** `Code/Procedural/Private/ClutterSystem.ixx` / `.cpp` (`bakeFloor`), `ClutterType.ixx` / `.cpp` (the `.clutter` file),
-`ClutterGenerator.ixx` / `.cpp` (meshes), `ClutterTexture.ixx` / `.cpp` (flower textures); assets `Assets/Clutter/*.clutter`. Tweaks: "Clutter",
+**Code:** `Code/Procedural/Private/ClutterSystem.ixx` / `Code/Procedural/Private/ClutterSystem.cpp` (`bakeFloor`), `Code/Procedural/Private/ClutterType.ixx` / `Code/Procedural/Private/ClutterType.cpp` (the `.clutter` file),
+`Code/Procedural/Private/ClutterGenerator.ixx` / `Code/Procedural/Private/ClutterGenerator.cpp` (meshes), `Code/Procedural/Private/ClutterTexture.ixx` / `Code/Procedural/Private/ClutterTexture.cpp` (flower textures); assets `Assets/Clutter/*.clutter`. Tweaks: "Clutter",
 "Clutter/Floor map", "Clutter/LOD", "Clutter/Look" (`Settings.Clutter`).
 
 **See also:** [GroundClutter.md](../RendererVK/GroundClutter.md) (RendererVK: the GPU placement, culling and drawing), [Rocks.md](Rocks.md) (the

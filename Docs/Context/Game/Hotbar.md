@@ -5,7 +5,7 @@ the six build pages, every key, unit selection and RMB move orders, and the inte
 Read [CONTEXT.md](CONTEXT.md) first.
 
 **Code:** `Code/Game/Private/MatchInput.cpp` (`updateGameInput`, `updateModeSwitching`, `buildCategoryItems`, `refreshBuildHotbar`,
-`refreshBuildBar`), `Structures.cpp` (`describeType`), `Code/Core/Public/GameHud.ixx`, `Code/UI/Private/GameHud/GameHudOverlay.ixx`.
+`refreshBuildBar`), `Code/Game/Private/Structures.cpp` (`describeType`), `Code/Core/Public/GameHud.ixx`, `Code/UI/Private/GameHud/GameHudOverlay.ixx`.
 
 **See also:**
 

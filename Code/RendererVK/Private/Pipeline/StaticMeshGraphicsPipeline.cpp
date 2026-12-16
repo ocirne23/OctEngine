@@ -31,18 +31,11 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
     graphicsPipelineLayout.vertexShader.text = FileSystem::readFileStr(graphicsPipelineLayout.vertexShader.debugFilePath);
     graphicsPipelineLayout.fragmentShader.text = FileSystem::readFileStr(graphicsPipelineLayout.fragmentShader.debugFilePath);
 
-    // This pass WRITES the scene depth (there is no prepass): the layout's reversed-Z eGreater default.
-    // It is of the opaque family: the MOTION TARGET is colour location 1. Only the variants that draw meshes
-    // which can MOVE write it (lit opaque / masked, unlit opaque - instanced_indirect.vs.glsl passes the
-    // motion); the others mask it, which is exact for static surfaces (0 = camera-only reprojection) and
-    // keeps the opaque surface's motion under a blended one. The ocean cannot write it: dual-source blending
-    // allows ONE fragment output location (maxFragmentDualSrcAttachments).
+    // Writes the scene depth (no prepass). Motion target = colour location 1; see PostProcess.md ("Motion vectors").
     graphicsPipelineLayout.motionTarget = true;
     graphicsPipelineLayout.writeMotion = true; // variant 0: LitOpaque
 
-    // Variant 1 (MeshShaderVariant::LitTransparent): same lit shader, alpha-blended, no depth write.
-    // NO_MOTION_OUTPUT: the transparent family's fragment output interface (location 0 only) - see
-    // RendererVKLayout::PIPELINE_TRANSPARENT_MASK; every opaque-family fragment shader writes location 1 too.
+    // Variant 1 (LitTransparent): NO_MOTION_OUTPUT, the transparent family's interface (location 0 only).
     graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
         .fragmentShader = ShaderSource{
             .text = graphicsPipelineLayout.fragmentShader.text,
@@ -72,10 +65,8 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.blendEnable = true,
 		.depthWrite = false,
 	});
-	// Variant 4 (EPipelineIndex::Sky): analytic sky + sun disc. Not in a DGC set: record() draws it directly, one
-	// fullscreen triangle on the far plane (reversed-Z 0, the depth clear value), after every depth writer. Depth test
-	// GREATER_OR_EQUAL: only the pixels nothing covered pass, and early depth rejects the rest. NO DEPTH WRITE: a sky
-	// pixel's depth stays at the far plane, which is how every depth reader tells "sky".
+	// Variant 4 (Sky): not in a DGC set; record() draws one fullscreen triangle at the far plane. No depth write:
+	// a sky pixel keeps the far depth, which is how every depth reader tells "sky".
 	const oc::string skyVertexPath = "Shaders/Sky/sky.vs.glsl";
 	const oc::string skyVariantPath = "Shaders/Sky/sky.fs.glsl";
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
@@ -91,10 +82,9 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.depthGreaterOrEqual = true,
 		.cullMode = vk::CullModeFlagBits::eNone,
 	});
-	// Variants 5-7 (Wireframe + gizmos) all shade by vertex position (debug color).
     const oc::string& gizmoVariantPath = unlitVariantPath;
 	const oc::string& gizmoVariantText = unlitVariantText;
-	// Variant 5 (EPipelineIndex::WireframeTransparent): tangent-debug color, drawn as lines.
+	// Variant 5 (WireframeTransparent): debug colour, drawn as lines.
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.fragmentShader = ShaderSource{
 			.text = gizmoVariantText,
@@ -106,11 +96,8 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.polygonMode = vk::PolygonMode::eLine,
 		.cullMode = vk::CullModeFlagBits::eNone, // wireframe: show every edge, both facings
 	});
-	// Variant 6 (EPipelineIndex::GizmoUI): tangent-debug color that stamps the nearest depth. A vertex
-	// shader override (FORCE_NEAR_DEPTH) forces gl_Position.z = 0 (NDC near) without touching x/y/w, so
-	// the shape is unchanged; with depth test+write on it passes eLess against any scene depth (drawn on
-	// top of everything) and writes 0.0 so nothing drawn afterwards beats it. Forcing depth in the vertex
-	// shader (not gl_FragDepth) keeps early-Z intact and leaves the IES fragment interface uniform.
+	// Variant 6 (GizmoUI): FORCE_NEAR_DEPTH sets gl_Position.z = 0 in the vertex shader, so the gizmo draws on top.
+	// Not gl_FragDepth: that would break early-Z.
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.vertexShader = ShaderSource{
 			.text = graphicsPipelineLayout.vertexShader.text,
@@ -126,8 +113,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.depthTest = true,
 		.cullMode = vk::CullModeFlagBits::eNone, // gizmo: double-sided so it reads from any angle
 	});
-	// Variant 7 (EPipelineIndex::GizmoWorld): tangent-debug color, depth tested (occluded by geometry),
-	// alpha-blended, no depth write (world-space gizmo).
+	// Variant 7 (GizmoWorld): depth tested, alpha-blended, no depth write.
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.fragmentShader = ShaderSource{
 			.text = gizmoVariantText,
@@ -136,12 +122,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		},
 		.cullMode = vk::CullModeFlagBits::eNone, // gizmo: double-sided so it reads from any angle
 	});
-	// Variant 8 (EPipelineIndex::TerrainLit): same lighting core as variant 0 (instanced_indirect_lit.inc),
-	// but a dedicated fragment shader splats climate-picked procedural textures instead of sampling the
-	// material's own (procedural terrain chunks carry no textures). Opaque, back-face culled, depth write
-	// on (all layout defaults).
-	// A dedicated vertex shader passes only world position + normal (the terrain FS builds its own tangent
-	// bases and needs no UV), trimming the interpolated attributes from a full TBN+UV to two vec3s.
+	// Variant 8 (TerrainLit): the lit core with the terrain's own fragment shader (Terrain.md).
 	const oc::string terrainVertexPath = "Shaders/Terrain/instanced_indirect_terrain.vs.glsl";
 	const oc::string terrainVariantPath = "Shaders/Terrain/instanced_indirect_terrain.fs.glsl";
 	const oc::string terrainFilmPath = "Shaders/Terrain/terrain_film.fs.glsl"; // variant 11 (TerrainOverlay)
@@ -158,25 +139,16 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 			.debugFilePath = terrainVariantPath,
 		},
 	});
-	// Variant 9 (EPipelineIndex::Ocean): FFT/Tessendorf water. A dedicated vertex shader (same pipeline
-	// layout/interface as the shared one) displaces the clipmap grid by the OceanSimulationPipeline's
-	// displacement maps (binding 7); a dedicated fragment shader shades the surface (Fresnel, GGX sun
-	// glint, RAY-TRACED refraction with Beer-Lambert absorption, Jacobian foam). Depth write on, and a
-	// DUAL-SOURCE composite (out = ocean * a + scene * (1 - a), the alpha too - it owns TAA's ocean flag):
-	// the ocean fades out over its last "Ocean edge fade (m)" of water column onto the ground and the film
-	// under it. That needs the ground drawn first, so the cull routes the ocean into the TRANSPARENT sequence
-	// (after the opaque execute and the tessellated ground + film). Elsewhere it writes a = 1: opaque.
-	// Back-face culled: the clipmap carries
-	// every triangle in both windings (OceanGenerator::rebuildGrid), so the underside draws from below.
+	// Variant 9 (Ocean): dual-source composite, so the cull routes it into the transparent sequence after the ground.
+	// Back-face culled; the clipmap carries both windings, so the underside draws from below (Procedural/Ocean.md).
 	const oc::string oceanVertexPath = "Shaders/Ocean/instanced_indirect_ocean.vs.glsl";
 	const oc::string oceanVariantPath = "Shaders/Ocean/ocean.fs.glsl";
 	const oc::string oceanVariantText = FileSystem::readFileStr(oceanVariantPath);
-	// OCEAN_HIT_LIGHTS: also evaluate the scene's grid lights at refraction/reflection ray hits
-	// ("Ocean/Shading/Hit lighting" tweak; toggling reloads this pipeline via setOceanParams).
+	// OCEAN_HIT_LIGHTS: the grid lights at ray hits ("Ocean/Shading/Hit lighting").
 	oc::vector<ShaderDefine> oceanFragDefines;
 	if (m_oceanHitLights)
 		oceanFragDefines.push_back({ "OCEAN_HIT_LIGHTS", "1" });
-	// OCEAN_RT_REFLECTIONS: the ray-traced scene mirror ("Ocean/RT/Reflections" tweak, same reload path).
+	// OCEAN_RT_REFLECTIONS: the ray-traced scene mirror ("Ocean/RT/Reflections").
 	if (m_oceanRtReflections)
 		oceanFragDefines.push_back({ "OCEAN_RT_REFLECTIONS", "1" });
 	if (m_oceanDebugMode != 0) // "Ocean/Debug mode"
@@ -196,8 +168,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.dualSourceAlpha = true,
 		.cullMode = vk::CullModeFlagBits::eBack,
 	});
-	// Variant 10 (EPipelineIndex::LitMasked): the lit shader WITH the alpha-mask discard. Only this variant (and the
-	// tree variants) carries a discard, so the LitOpaque variant keeps early depth writes.
+	// Variant 10 (LitMasked): the alpha-mask discard.
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.vertexShader = ShaderSource{
 			.text = graphicsPipelineLayout.vertexShader.text,
@@ -211,18 +182,8 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		},
 		.writeMotion = true,
 	});
-	// Variant 11 (EPipelineIndex::TerrainOverlay): the terrain chunks inside the wetness clipmap drawn AGAIN
-	// over the ground - the surface-water film today, the place for later terrain surface layers (snow ...).
-	// The terrain VS compiled with TERRAIN_OVERLAY_PASS and the film's own FS (terrain_film.fs.glsl; the part it
-	// shares with the ground FS is terrain_common.inc.glsl). NEVER tessellated, also over the tessellated
-	// ground: inside the tessellation range the VS lifts it to its WATER LEVEL in the relief band (as the
-	// ground's evaluation stage displaces the ground), elsewhere it lies on the mesh. Depth test
-	// GREATER_OR_EQUAL: where it has no lift it is bit-identical to the flat ground (`invariant gl_Position`);
-	// the displaced ground hides it where it stands higher (rock out of a puddle), and anything in front - an
-	// ocean wave running up the sand - hides it as it hides the ground. The FS composites DUAL-SOURCE, out = K +
-	// ground * factor, so it never reads the scene colour. No depth write. Kept out of the ground's shader so
-	// the film's work no longer sets the register allocation of every terrain pixel. The main cull emits it
-	// (never a material): see instanced_indirect.cs.glsl.
+	// Variant 11 (TerrainOverlay): the surface-water film over the terrain, never tessellated. Depth test GREATER_OR_EQUAL;
+	// the FS composites dual-source, so it never reads the scene colour. Terrain.md / TerrainWetness.md.
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.vertexShader = ShaderSource{
 			.text = FileSystem::readFileStr(terrainVertexPath),
@@ -238,11 +199,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.depthWrite = false,
 		.depthGreaterOrEqual = true,
 	});
-	// Variant 12 (EPipelineIndex::LitRock): the procedural rocks. The lit core again, with the surface from the
-	// CLIMATE: the terrain splat's bedrock entries in world-space biplanar projection, the terrain's snow, a ground
-	// cover and a contact band (instanced_indirect_rock.fs.glsl; RockParams). Its own VS passes position + normal
-	// and evaluates the ground height and the climate per vertex, as the terrain's. Opaque, back-face culled,
-	// depth write on; static (the motion target stays masked).
+	// Variant 12 (LitRock): the lit core with the climate surface (TerrainMaterial.md; Procedural/Rocks.md).
 	const oc::string rockVertexPath = "Shaders/Terrain/instanced_indirect_rock.vs.glsl";
 	const oc::string rockVariantPath = "Shaders/Terrain/instanced_indirect_rock.fs.glsl";
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
@@ -255,11 +212,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 			.debugFilePath = rockVariantPath,
 		},
 	});
-	// Variant 13 (EPipelineIndex::River): river ribbons and lake surfaces (Procedural RiverSystem). Its own shaders,
-	// the ocean's shading without the waves (Fresnel, the RT mirror + RT refraction under the ocean's "RT" toggles - the
-	// same defines, minus its debug views - Beer-Lambert to the bed, flow-mapped ripples). Composited DUAL-SOURCE like
-	// the ocean (it fades out at its edges over the ground), so the cull routes it into the transparent sequence after
-	// the ground; depth write on. No back-face cull: a ribbon is one-sided.
+	// Variant 13 (River): ribbons and lakes. The ocean's shading without the waves; dual-source, so transparent sequence. No back-face cull.
 	const oc::string riverVertexPath = "Shaders/River/river.vs.glsl";
 	const oc::string riverVariantPath = "Shaders/River/river.fs.glsl";
 	oc::vector<ShaderDefine> riverFragDefines;
@@ -281,10 +234,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		.dualSourceAlpha = true,
 		.cullMode = vk::CullModeFlagBits::eNone,
 	});
-	// Variant 14 (EPipelineIndex::LitTree): the procedural tree MESHES (Procedural TreeSystem: the leaf clusters and the
-	// bark / leaf crossfade copies) - LitMasked plus the tree terms (the distance fade, the leaf shadow / N.V bend /
-	// transmission), in its own fragment shader so they never set LitMasked's register count. The VS is LitMasked's plus
-	// TREE_ORIGIN (the instance origin: the distance fade is per tree).
+	// Variant 14 (LitTree): LitMasked plus the tree terms, in its own fragment shader (TreeShading.md).
 	const oc::string treeVariantPath = "Shaders/Mesh/instanced_indirect_tree.fs.glsl";
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.vertexShader = ShaderSource{
@@ -298,13 +248,8 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		},
 		.writeMotion = true,
 	});
-	// Variant 15 (EPipelineIndex::LitTreeVoxel): THE LIGHTING of the procedural trees' VOXEL tier (Procedural TreeSystem).
-	// The tier's instances carry this pipeline index, and the culls route them by it; what draws them is the VOXEL MARCH
-	// PASS (buildTreeVoxelMarchLayout: the scene depth + the voxel hit target, after every other opaque draw - the march
-	// alone, at its own register count). This variant is ONE FULL-SCREEN TRIANGLE (the sky's VS) over the hit target: per
-	// pixel that holds a hit it finds the hit again and lights it with the foliage terms - once per final pixel. No depth
-	// test and no depth write (the march wrote the hits' depth); it writes the motion target. Not in a DGC set: record()
-	// draws it directly, at the start of the late phase.
+	// Variant 15 (LitTreeVoxel): lights the voxel tier's hits. One fullscreen triangle over the hit target, no depth test;
+	// not in a DGC set (record() draws it at the start of the late phase).
 	const oc::string voxelVariantPath = "Shaders/Mesh/instanced_indirect_tree_voxel.fs.glsl";
 	graphicsPipelineLayout.additionalVariants.push_back(PipelineVariant{
 		.vertexShader = ShaderSource{
@@ -344,9 +289,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
 		}
 	}
 
-    // VR: every shader in this pipeline selects the per-eye view (u_views[u_viewIndex]) from one push
-    // constant, gated behind STEREO. Define it once across all shader sources (and add the range once)
-    // rather than per-variant; shaders that don't reference STEREO just ignore the define.
+    // VR: one push constant selects the per-eye view, gated behind STEREO in every shader source.
     if (m_stereo)
     {
         // The tess stages too: the tessellated terrain (buildTerrainTessLayout) shares this layout's ranges.
@@ -366,11 +309,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
         }
     }
 
-    // Debug overlays are BAKED defines, never uniforms: SHADOW_DEBUG ("Shadows/Debug mode") and
-    // LIGHT_GRID_DEBUG ("Graphics/LOD/Light grid/Debug mode") live in the lit core
-    // (instanced_indirect_lit.inc.glsl / shadows.inc.glsl), and each switch reloads this pipeline
-    // through the Renderer's tweak callback. Only the shaders that include the lit core get them: the
-    // lit opaque/transparent fragment, the terrain fragments and the rock fragment.
+    // Debug overlays are baked defines, never uniforms. Only the shaders that include the lit core get them.
     const auto defineLitDebug = [&](const char* name, int mode)
     {
         if (mode == 0)
@@ -382,9 +321,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
                 || isLitCoreFragment(variant))
                 variant.fragmentShader.defines.push_back({ name, modeText });
     };
-    // The terrain's surface-water film could mirror the scene with the ocean's ray, under the ocean's toggle.
-    // DISABLED: that ray query set the terrain's register allocation for every pixel (see terrainFilmMirror in
-    // terrain_film.fs.glsl); the film reflects the sky only.
+    // The terrain film reflects the sky only: its ray query raised the register count of every terrain pixel.
     constexpr bool TERRAIN_FILM_RT_MIRROR = false;
     if (TERRAIN_FILM_RT_MIRROR && m_oceanRtReflections)
         for (PipelineVariant& variant : graphicsPipelineLayout.additionalVariants)
@@ -392,8 +329,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
                 variant.fragmentShader.defines.push_back({ "TERRAIN_FILM_RT_MIRROR", "1" });
     defineLitDebug("SHADOW_DEBUG", m_shadowDebugMode);
     defineLitDebug("LIGHT_GRID_DEBUG", m_lightGridDebugMode);
-    // The RT shadow toggles, always defined (0/1) on the lit-core fragments: only the active sun-shadow
-    // path and (when off) no light ray query is compiled, so the register allocation covers less code.
+    // RT shadow toggles, always defined (0/1): a disabled path compiles no ray query.
     const auto defineLit = [&](const char* name, bool on)
     {
         const ShaderDefine define{ name, on ? "1" : "0" };
@@ -405,8 +341,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
     };
     defineLit("LIT_RT_SUN_SHADOW", m_rtSunShadow);
     defineLit("LIT_RT_LIGHT_SHADOWS", m_rtLightShadows);
-    // TERRAIN_POM (0/1, "Terrain/Textures/Parallax"): the parallax march + its self-shadow, compiled in or out of
-    // the terrain fragment shaders (the tessellated copies inherit it through buildTerrainTessLayout).
+    // TERRAIN_POM (0/1): the parallax march, compiled in or out of the terrain fragments.
     for (PipelineVariant& variant : graphicsPipelineLayout.additionalVariants)
         if (isTerrainFragment(variant))
             variant.fragmentShader.defines.push_back({ "TERRAIN_POM", m_terrainPom ? "1" : "0" });
@@ -420,8 +355,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
     // No instance attribute: the cull writes each instance at its draw slot and the vertex shaders read it by gl_InstanceIndex.
 
     auto& attributeDescriptions = graphicsPipelineLayout.vertexLayoutInfo.attributeDescriptions;
-    // The texCoord rides positionU.w / normalV.w (see MeshVertex): a vertex shader that needs no uv declares
-    // vec3 inputs at locations 0 / 1 and the extra component is dropped.
+    // The texCoord rides positionU.w / normalV.w (see MeshVertex).
     attributeDescriptions.push_back(vk::VertexInputAttributeDescription{ // position + u
         .location = 0,
         .binding = 0,
@@ -441,8 +375,7 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
         .offset = offsetof(RendererVKLayout::MeshVertex, tangent),
     });
 
-    // The tessellated terrain's pipeline copies these bindings, so its control / evaluation stages are named on
-    // the ones they read: the UBO (factors, fade, frustum) and the texture array (the height maps).
+    // The tessellated terrain copies these bindings: its control and evaluation stages read the UBO and the texture array.
     constexpr vk::ShaderStageFlags TESS_STAGES = vk::ShaderStageFlagBits::eTessellationControl | vk::ShaderStageFlagBits::eTessellationEvaluation;
     auto& descriptorSetBindings = graphicsPipelineLayout.descriptorSetLayoutBindings;
     descriptorSetBindings.push_back(vk::DescriptorSetLayoutBinding{ // UBO
@@ -614,12 +547,8 @@ void StaticMeshGraphicsPipeline::buildPipelineLayout(GraphicsPipelineLayout& gra
             | vk::ShaderStageFlagBits::eVertex // the grass and flower VS: grass.inc.glsl's value noise (the terrain noise texture)
     });
 
-    // Per-binding flags (parallel to descriptorSetBindings): the AO (13), TLAS (11), terrain wetness (18),
-    // baked terrain height (19), sky map (20), cloud shadow map (22), faction map (24) and smoke shadow (27) bindings are refreshed after
-    // the (cached) draw CB is recorded -> UPDATE_AFTER_BIND; the GI volume (21) is written at record only for the
-    // live cascades (partially bound; the images change only with the grid, which re-records); the texture
-    // array (TEXTURES_BINDING) is variable-count (allocated at the live texture capacity), only partially written, and
-    // UPDATE_AFTER_BIND so the TextureStreamer can rewrite swapped slots without re-recording the cached draw CBs.
+    // Per-binding flags (parallel to descriptorSetBindings). Bindings refreshed after the cached draw CB is recorded are
+    // UPDATE_AFTER_BIND; the GI volume (21) is partially bound; the texture array is variable-count and UPDATE_AFTER_BIND.
     graphicsPipelineLayout.descriptorBindingFlags.resize(descriptorSetBindings.size());
     for (size_t i = 0; i < descriptorSetBindings.size(); ++i)
     {
@@ -657,9 +586,7 @@ void StaticMeshGraphicsPipeline::buildTerrainTessLayout(const GraphicsPipelineLa
     tess.tessControlShader = source("Shaders/Terrain/terrain_tess.tcs.glsl");
     tess.tessEvalShader = source("Shaders/Terrain/terrain_tess.tes.glsl");
 
-    // The ground only (layout defaults: opaque, depth write, back-face culled). TERRAIN_TESS on the fragment
-    // shader too: it lights from the evaluation stage's undisplaced position. The film is NEVER tessellated: it
-    // draws untessellated over every chunk (variant 11), lifted to its water level in the terrain VS.
+    // Ground only. The film is never tessellated (variant 11).
     tess.fragmentShader = ground.fragmentShader;
     tess.fragmentShader.defines.push_back({ "TERRAIN_TESS", "1" });
     tess.polygonMode = ground.polygonMode;
@@ -707,8 +634,7 @@ void StaticMeshGraphicsPipeline::buildClutterLayout(const GraphicsPipelineLayout
     clutter.cullMode = vk::CullModeFlagBits::eNone; // two-sided petals; the branch ends are open
     clutter.polygonMode = main.polygonMode;
 
-    // The rigid meshes: binding 0 = the mesh's vertices, binding 1 = the record (instance rate, firstInstance = the
-    // bucket's range). The flowers: binding 0 = the record only.
+    // Rigid meshes: binding 0 = vertices, binding 1 = the record. Flowers: binding 0 = the record only.
     auto& bindings = clutter.vertexLayoutInfo.bindingDescriptions;
     auto& attributes = clutter.vertexLayoutInfo.attributeDescriptions;
     const uint32 instanceBinding = flowers ? 0 : 1;
@@ -757,14 +683,12 @@ void StaticMeshGraphicsPipeline::buildTreeVoxelMarchLayout(const GraphicsPipelin
     march.descriptorBindingFlags = main.descriptorBindingFlags;
     march.pushConstantRanges = main.pushConstantRanges;
     march.indirectBindable = false;
-    // Built against SceneColor's VOXEL MARCH pass: ONE colour attachment, the hit target (RG32UI: no blend), + the scene
-    // depth, tested and written (the layout's reversed-Z defaults). Always filled: a tree's voxels are a volume, not a mesh.
+    // Built against SceneColor's voxel march pass: the hit target (RG32UI, no blend) and the scene depth, tested and written.
     march.cullMode = vk::CullModeFlagBits::eNone; // a screen rectangle, built from the box's bottom quad: no winding to rely on
     // "Trees/Voxel march shading rate": set per draw (setVoxelMarchShadingRate), so a change only re-records.
     march.dynamicShadingRate = true;
 
-    // Binding 0 = the mesh mega-buffer's MeshVertex (as the main layout); the far trees: binding 1 =
-    // TreeVoxelFarPipeline::InstanceGpu (the near tier reads the main cull's instance at its draw slot).
+    // Binding 0 = MeshVertex, as the main layout; the far trees' binding 1 = TreeVoxelFarPipeline::InstanceGpu.
     auto& bindings = march.vertexLayoutInfo.bindingDescriptions;
     auto& attributes = march.vertexLayoutInfo.attributeDescriptions;
     bindings.push_back(vk::VertexInputBindingDescription{ .binding = 0, .stride = sizeof(RendererVKLayout::MeshVertex), .inputRate = vk::VertexInputRate::eVertex });
@@ -851,7 +775,7 @@ void StaticMeshGraphicsPipeline::updateTextureDescriptor(vk::DescriptorSet descr
 
 void StaticMeshGraphicsPipeline::updateCloudShadowDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView shadowView, vk::Sampler shadowSampler)
 {
-    // The cloud Beer shadow map (22): one image for life, GENERAL, rewritten in place by CloudPipeline::recordShadow.
+    // The cloud Beer shadow map (22): GENERAL for life.
     vk::DescriptorImageInfo imageInfo{ .sampler = shadowSampler, .imageView = shadowView, .imageLayout = vk::ImageLayout::eGeneral };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 22, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -860,7 +784,7 @@ void StaticMeshGraphicsPipeline::updateCloudShadowDescriptor(vk::DescriptorSet d
 
 void StaticMeshGraphicsPipeline::updateSmokeShadowDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView shadowView, vk::Sampler shadowSampler)
 {
-    // The smoke's sun optical-depth volume (27): one image for life, GENERAL, rewritten in place by SmokePipeline::recordShadow.
+    // The smoke's sun optical-depth volume (27): GENERAL for life.
     vk::DescriptorImageInfo imageInfo{ .sampler = shadowSampler, .imageView = shadowView, .imageLayout = vk::ImageLayout::eGeneral };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 27, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -869,8 +793,7 @@ void StaticMeshGraphicsPipeline::updateSmokeShadowDescriptor(vk::DescriptorSet d
 
 void StaticMeshGraphicsPipeline::updateSkyMapDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView skyView, vk::Sampler skySampler)
 {
-    // The GI sky bake (20) is rewritten every frame by GIProbePipeline::recordSkyMap and lives in GENERAL;
-    // the ocean / terrain-film mirror rays and the constant skyRadiance(up) ambient sample it.
+    // The GI sky bake (20) is rewritten every frame and lives in GENERAL.
     vk::DescriptorImageInfo imageInfo{ .sampler = skySampler, .imageView = skyView, .imageLayout = vk::ImageLayout::eGeneral };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 20, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -879,9 +802,7 @@ void StaticMeshGraphicsPipeline::updateSkyMapDescriptor(vk::DescriptorSet descri
 
 void StaticMeshGraphicsPipeline::updateTerrainHeightDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView terrainView, vk::Sampler terrainSampler)
 {
-    // Refreshed every frame (UPDATE_AFTER_BIND): the terrain-data cascades (19) are a ping-pong pair
-    // whose active image swaps when the CPU re-bakes it, without touching the cached draw CBs. The
-    // ocean VS/FS read them for water depth/level.
+    // Terrain-data cascades (19): refreshed every frame (UPDATE_AFTER_BIND), so a CPU re-bake needs no re-record.
     vk::DescriptorImageInfo imageInfo{ .sampler = terrainSampler, .imageView = terrainView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 19, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -890,7 +811,7 @@ void StaticMeshGraphicsPipeline::updateTerrainHeightDescriptor(vk::DescriptorSet
 
 void StaticMeshGraphicsPipeline::updateFactionMapDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView factionView, vk::Sampler factionSampler)
 {
-    // The game's faction layer (24): a ping-pong pair like the terrain-data cascades, swapped when the game sends a new copy.
+    // The game's faction layer (24): a ping-pong pair like the terrain-data cascades.
     vk::DescriptorImageInfo imageInfo{ .sampler = factionSampler, .imageView = factionView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 24, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -899,8 +820,7 @@ void StaticMeshGraphicsPipeline::updateFactionMapDescriptor(vk::DescriptorSet de
 
 void StaticMeshGraphicsPipeline::updateTerrainWetnessDescriptor(vk::DescriptorSet descriptorSet, vk::ImageView wetView, vk::Sampler wetSampler)
 {
-    // The wetness clipmap (18) is written in place by the wetness compute pass and lives in GENERAL for
-    // its whole life; the terrain fragment shader texelFetches it (terrain_wetness.inc.glsl).
+    // The wetness clipmap (18): GENERAL for its whole life.
     vk::DescriptorImageInfo imageInfo{ .sampler = wetSampler, .imageView = wetView, .imageLayout = vk::ImageLayout::eGeneral };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 18, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -909,10 +829,7 @@ void StaticMeshGraphicsPipeline::updateTerrainWetnessDescriptor(vk::DescriptorSe
 
 void StaticMeshGraphicsPipeline::updateAODescriptor(vk::DescriptorSet descriptorSet, vk::ImageView aoView, vk::Sampler aoSampler)
 {
-    // The cached draw command buffer binds this set by handle, so the AO image binding is rewritten when
-    // the slot re-records: it points at the PREVIOUS slot's denoised AO image (the forward pass reads
-    // last frame's AO, reprojected). The AO images stay in GENERAL layout (written by the compute
-    // denoise, sampled here).
+    // Points at the PREVIOUS slot's AO image (the forward pass reads last frame's AO). The AO stays GENERAL.
     vk::DescriptorImageInfo imageInfo{ .sampler = aoSampler, .imageView = aoView, .imageLayout = vk::ImageLayout::eGeneral };
     vk::WriteDescriptorSet write{ .dstSet = descriptorSet, .dstBinding = 13, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &imageInfo };
@@ -921,8 +838,7 @@ void StaticMeshGraphicsPipeline::updateAODescriptor(vk::DescriptorSet descriptor
 
 void StaticMeshGraphicsPipeline::updateTlasDescriptor(vk::DescriptorSet descriptorSet, vk::AccelerationStructureKHR tlas)
 {
-    // Same recorded-once CB situation as the AO image: the TLAS is double-buffered and rebuilt every frame
-    // (its handle can change on resize), so the binding is refreshed per frame via UPDATE_AFTER_BIND.
+    // The TLAS handle can change on resize: refreshed per frame via UPDATE_AFTER_BIND.
     vk::WriteDescriptorSetAccelerationStructureKHR asInfo{ .accelerationStructureCount = 1, .pAccelerationStructures = &tlas };
     vk::WriteDescriptorSet write{ .pNext = &asInfo, .dstSet = descriptorSet, .dstBinding = 11, .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eAccelerationStructureKHR };
@@ -960,8 +876,7 @@ void StaticMeshGraphicsPipeline::createExecutionSets()
 {
     m_indirectExecutionSet.destroy();
     m_transparentExecutionSet.destroy();
-    // The sky is drawn directly (record), never by a sequence; so are the trees' voxel tier (it writes FragDepth, which
-    // the set's other pipelines do not) and the terrain film (in the transparent mask, its own list).
+    // Drawn directly by record(), never by a sequence: the sky and the voxel tier (it writes FragDepth).
     constexpr uint32 skyBit = 1u << (uint32)RendererVKLayout::EPipelineIndex::Sky;
     constexpr uint32 voxelBit = 1u << (uint32)RendererVKLayout::EPipelineIndex::LitTreeVoxel;
     m_indirectExecutionSet.initialize(m_graphicsPipeline, "StaticMesh.executionSet", ~(RendererVKLayout::PIPELINE_TRANSPARENT_MASK | skyBit | voxelBit));
@@ -975,13 +890,8 @@ void StaticMeshGraphicsPipeline::resizeMeshCapacity(uint32 maxUniqueMeshes)
 
 void StaticMeshGraphicsPipeline::createPreprocessBuffers(uint32 maxUniqueMeshes)
 {
-    // Size the preprocess scratch buffer for the worst case (one sequence per unique mesh), the larger of the
-    // two execution sets' needs. The requirement also depends on the sets' PIPELINES (the wireframe variants need
-    // 1 MB more than the fill ones at 85 MB), so reloadShaders asks again after it rebuilds the sets - it used
-    // to keep the old size, and the execute then failed VUID-VkGeneratedCommandsInfoEXT-preprocessSize-11071.
-    // GROW-ONLY: a requirement the buffers already cover keeps them (a reload does not reallocate 4 x 85 MB).
-    // The GPU is idle here (initialize, a mesh-capacity growth, a shader reload), and the caller re-records.
-    // The opaque scratch also holds the shadow pass's requirement (reserveOpaquePreprocess).
+    // Worst case: one sequence per unique mesh. The requirement depends on the sets' pipelines too, so reloadShaders asks again.
+    // Grow-only; the GPU is idle here and the caller re-records. The opaque scratch also holds the shadow pass's requirement.
     m_maxUniqueMeshes = maxUniqueMeshes;
     vk::DeviceSize required = 0;
     for (const IndirectExecutionSet* executionSet : { &m_indirectExecutionSet, &m_transparentExecutionSet })
@@ -1021,8 +931,7 @@ void StaticMeshGraphicsPipeline::reserveOpaquePreprocess(vk::DeviceSize size)
 
 void StaticMeshGraphicsPipeline::reloadShaders(vk::RenderPass renderPass, vk::RenderPass voxelMarchPass, uint32 maxTextures)
 {
-    // sceneColor's render passes are recreated on window resize, so refresh the cached handles rather than
-    // reloading against the (possibly dangling) ones captured at initialize().
+    // Render passes are recreated on window resize: refresh the cached handles.
     m_renderPass = renderPass;
     m_voxelMarchPass = voxelMarchPass;
     if (!m_renderPass)
@@ -1239,8 +1148,7 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
     if (phase == RecordPhase::Opaque)
         commandBuffer.cmdUpdateDescriptorSets(m_graphicsPipeline.getPipelineLayout(), vk::PipelineBindPoint::eGraphics, descriptorSet,
             oc::span<DescriptorSetUpdateInfo>(graphicsDescriptorSetUpdateInfos.data(), numUpdates));
-    // Pipeline, set, view index and vertex/index buffers: bound again after every generated-commands execute,
-    // which leaves the graphics state it bound undefined.
+    // Bound again after every generated-commands execute, which leaves the graphics state undefined.
     const auto bindForDraws = [&](vk::Pipeline pipeline, vk::PipelineLayout layout)
     {
         vkCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
@@ -1250,10 +1158,7 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
         vkCommandBuffer.bindVertexBuffers(0, { params.vertexBuffer.getBuffer() }, { 0 });
         vkCommandBuffer.bindIndexBuffer(params.indexBuffer.getBuffer(), 0, vk::IndexType::eUint32);
     };
-    // THE STAGE'S DRAW GROUPS AS NSIGHT SUB-RANGES ("Renderer/Label static mesh draws"; a change re-records): each group
-    // below opens its debug label, which closes the group before it. Labels only, no GpuProfiler scope: its timestamp
-    // queries are per frame, and this command buffer is cached. Every group records at least a bind and a draw, so no
-    // range is empty of commands; a group that draws nothing this frame (a count of 0) is a range with no workload.
+    // Nsight sub-ranges ("Renderer/Label static mesh draws"). Labels only: no GpuProfiler scope in a cached command buffer.
     const bool labelDraws = Globals::settings.renderer.labelStaticMeshDraws;
     bool labelOpen = false;
     const auto closeDrawGroup = [&]()
@@ -1281,15 +1186,10 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
     };
 
     // ---- THE VOXEL MARCH PASS (SceneColor's: the scene depth + the voxel hit target) ----
-    // The trees' VOXEL tier, after every other opaque draw of the scene: a tree the scene hides is rejected by early depth
-    // before it marches. The near tier (the main cull's voxel list), then the FAR voxel trees (TreeVoxelFarPipeline: one
-    // indexed indirect draw per voxel mesh over its sorted records, the record instance-rate at binding 1; the unused
-    // buckets draw 0 instances). Both draw the box mesh's first quad, as a screen rectangle.
+    // Voxel tier, after every other opaque draw so early depth rejects hidden trees: the near tier, then the far voxel trees.
     if (phase == RecordPhase::VoxelMarch)
     {
-        // THE MARCH'S SHADING RATE ("Trees/Voxel march shading rate"; dynamic state of both march pipelines, set after each
-        // bind): one march per 2 x 1 or 2 x 2 pixels. Its hit word, its distance and its depth go to every pixel of the
-        // fragment; the lighting finds the hit on each pixel's own ray (a hit voxel that reads empty there: a neutral leaf).
+        // Shading rate is dynamic state, set after each bind. A hit word covers its whole fragment; the lighting re-finds the hit per pixel.
         const auto setMarchRate = [&]()
         {
             if (!Globals::device.supportsFragmentShadingRate())
@@ -1327,14 +1227,11 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
     // ---- THE LATE PHASE (an opaque stage instance of its own, after the voxel march pass) ----
     if (phase == RecordPhase::Late)
     {
-        // THE VOXEL TREES' LIGHTING: one full-screen triangle over the hit target the march pass filled (always: the pass
-        // runs every frame, and clears the target), before everything that blends over the scene.
+        // Voxel trees' lighting: one fullscreen triangle over the hit target, before everything that blends over the scene.
         drawGroup("Tree voxel lighting");
         bindForDraws(m_graphicsPipeline.getPipelineVariant((uint32)RendererVKLayout::EPipelineIndex::LitTreeVoxel), m_graphicsPipeline.getPipelineLayout());
         vkCommandBuffer.draw(3, 1, 0, 0);
-        // The terrain FILM over all of the ground, before the transparent execute: the ocean then always blends over the
-        // film (in the transparent sequence their order was undefined - a seam where the film drew after the ocean). The
-        // film variant is indirect-bindable, and binds normally too. After the voxel march: the trees' depth hides it.
+        // Terrain film before the transparent execute, so the ocean always blends over it.
         drawGroup("Terrain film");
         drawSequences(m_graphicsPipeline.getPipelineVariant((uint32)RendererVKLayout::EPipelineIndex::TerrainOverlay), m_graphicsPipeline.getPipelineLayout(),
             params.terrainFilmCommandBuffer, 3);
@@ -1354,8 +1251,7 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
     }
 
     // ---- THE OPAQUE PHASE ----
-    // THE SNOW CAPS FIRST (the first draws after the clear): the object tops under them then fail early depth (the lit
-    // variants have no discard). One indexed draw per LOD over SnowCapPipeline's lists; the execute rebinds after.
+    // Snow caps first: the object tops under them then fail early depth.
     if (params.snowCaps && m_snowCapBuilt)
     {
         drawGroup("Snow caps");
@@ -1364,8 +1260,8 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
         vkCommandBuffer.bindIndexBuffer(params.snowCaps->indices->getBuffer(), 0, vk::IndexType::eUint16);
         vkCommandBuffer.drawIndexedIndirect(params.snowCaps->commands->getBuffer(), 0, RendererVKLayout::SNOW_CAP_LODS, 5 * sizeof(uint32));
     }
-    // Each execute needs its set's INITIAL pipeline bound (the opaque set's: variant 0).
-    // The opaque set in ONE execute: lit, masked, unlit, the tree meshes (LitTree), the rocks and the untessellated ground.
+    // Each execute needs its set's initial pipeline bound.
+    // The opaque set in one execute.
     drawGroup("Opaque set");
     bindForDraws(m_graphicsPipeline.getPipelineVariant(m_indirectExecutionSet.getInitialVariant()), m_graphicsPipeline.getPipelineLayout());
     recordExecuteGeneratedCommands(vkCommandBuffer, m_indirectExecutionSet, params.indirectCommandBuffer, m_preprocessBuffers[frameIdx], params.drawCountBuffer, 0);
@@ -1376,12 +1272,7 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
         drawGroup("Tessellated ground");
         drawSequences(m_terrainTessPipeline.getPipelineVariant(0), m_terrainTessPipeline.getPipelineLayout(), params.terrainTessCommandBuffer, 2);
     }
-    // The GRASS after the ground (its depth rejects the buried blade parts early), before the film (which then stays
-    // under the blades): one indexed draw per ring cell slot, the slots near to far, the cell record an instance-rate
-    // attribute, the blade index buffer of vertex ids (grass.vs.glsl). No vertex buffer of geometry.
-    // TWO PIPELINES over the slots: the near rings with the full fragment shader, the far rings (from grass.simpleFirst)
-    // with the simple one (GRASS_SIMPLE). The count is every slot, or 0 on a frame without the cull: each draw's maximum
-    // cuts its share out of it.
+    // Grass after the ground, before the film. Near rings use the full fragment shader, far rings the simple one.
     if (params.grass && m_grassBuilt)
     {
         drawGroup("Grass");
@@ -1404,10 +1295,7 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
                 grass.maxDraws - simpleFirst, stride);
         }
     }
-    // THE GROUND CLUTTER, with the grass (before the film: a pebble in a puddle stays under its water): one indexed
-    // draw per bucket of ClutterPipeline's sorted records - the rigid meshes' (mesh, LOD) buckets, their count written
-    // by the prefix pass, then the flowers' fixed (textured, topology, LOD) buckets: the untextured half opaque, the
-    // textured half alpha-tested through its own pipeline, so the discard does not cost the others their early depth.
+    // Ground clutter, with the grass, before the film. Textured flowers are alpha-tested through their own pipeline.
     if (params.clutter)
     {
         using namespace RendererVKLayout;
@@ -1443,8 +1331,7 @@ void StaticMeshGraphicsPipeline::record(CommandBuffer& commandBuffer, uint32 fra
 
 void StaticMeshGraphicsPipeline::recordExecuteGeneratedCommands(vk::CommandBuffer vkCommandBuffer, const IndirectExecutionSet& executionSet, Buffer& indirectCommandBuffer, Buffer& preprocessBuffer, Buffer& drawCountBuffer, uint32 countIdx)
 {
-    // The sequence count is the cull's compacted count (DrawCompactPipeline), clamped by maxSequenceCount = the
-    // buffer capacity the preprocess scratch was sized for, so registering meshes never re-records.
+    // Count = the cull's compacted count, clamped to the scratch's capacity, so registering meshes never re-records.
     const uint32 maxSequences = (uint32)(indirectCommandBuffer.getSize() / sizeof(RendererVKLayout::IndirectDrawSequence));
     vk::GeneratedCommandsInfoEXT generatedCommandsInfo{
         .shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,

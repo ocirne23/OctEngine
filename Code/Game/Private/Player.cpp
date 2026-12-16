@@ -14,7 +14,7 @@ import Force;
 import Nav;
 import :Player;
 
-static constexpr uint64 c_navGoalSlot = Nav::NavSystem::GoalKeyPlayer; // the local player's move-order goal field
+static constexpr uint64 c_navGoalSlot = Nav::NavSystem::GoalKeyPlayer;
 
 void GamePlayer::spawn(const glm::vec3& pos)
 {
@@ -34,7 +34,7 @@ void GamePlayer::spawn(const glm::vec3& pos)
         Globals::world.addRootEntity(m_entity);
     }
     m_jumpWasDown = true; // swallow a Space held through spawn
-    setTeam(m_team);      // re-apply to the fresh capsule's emitter (prefab authors team 0)
+    setTeam(m_team);      // the prefab authors team 0
 }
 
 void GamePlayer::setTeam(uint32 team)
@@ -48,7 +48,7 @@ void GamePlayer::setTeam(uint32 team)
 void GamePlayer::clientAdopt(const glm::vec3& respawnPos)
 {
     if (m_entity && getComponent<PhysicsComponent>(m_entity.get()))
-        return; // already adopted and alive
+        return;
     for (const EntityPtr& root : Globals::world.rootEntities())
     {
         NetworkComponent* net = getComponent<NetworkComponent>(root.get());
@@ -57,7 +57,7 @@ void GamePlayer::clientAdopt(const glm::vec3& respawnPos)
             continue;
         const GameUnitComponent* unit = getComponent<GameUnitComponent>(root.get());
         if (!getComponent<PhysicsComponent>(root.get()) || !unit || !unit->puppet)
-            continue; // our player is the owned capsule with a PUPPET unit component (the player prefabs)
+            continue; // the player capsule carries a PUPPET unit component
         const GamePlayerSettings& s = Globals::settings.game.player;
         m_entity = root;
         m_spawnPos = respawnPos;
@@ -67,7 +67,7 @@ void GamePlayer::clientAdopt(const glm::vec3& respawnPos)
         m_graceTimer = s.spawnGraceSec;
         for (float& h : m_outputHistory)
             h = s.shieldMaxOutput;
-        setTeam(m_team); // the replicated prefab authors team 0 - re-team the local twin's field
+        setTeam(m_team);
         m_locomotion.reset(0.0f);
         Log::info("Adopted our player capsule from the server");
         return;
@@ -81,8 +81,7 @@ void GamePlayer::despawn()
     m_entity = EntityPtr();
 }
 
-// Distance from the body center to the shape's lowest point, world units (grounds the jump
-// raycast). Same derivation as the testbed's InputControls::shapeBottomDistance.
+// Body centre to the shape's lowest point, world units.
 static float shapeBottomDistance(const Entity* entity)
 {
     const PhysicsComponent::SpawnInfo* si = getPhysicsSpawnInfo(entity);
@@ -103,15 +102,14 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     ProfileScope scope("Player movement", EProfileCategory::Game);
     const GamePlayerSettings& s = Globals::settings.game.player;
     Input& input = Globals::input;
-    // No input (unfocused, the camera detached: WASD flies it, or the controls locked: the player steers the ship) still
-    // runs the velocity below with no move: a player on the SHIP's deck must go with it.
+    // Runs the velocity even with no input: a player on the ship's deck must go with it.
     const bool inputOk = input.isWindowHasFocus() && Globals::ui.isViewportFocused() && !cameraDetached() && !m_controlsLocked;
     if (!inputOk && !m_onPlatform)
         return;
     PhysicsComponent* pc = m_entity ? getComponent<PhysicsComponent>(m_entity.get()) : nullptr;
     if (!pc || pc->bodyType != EPhysicsBodyType::Dynamic || !pc->body.isValid())
         return;
-    if (m_seated) // the seat placed the body this tick (setSeat): it stands, facing the camera
+    if (m_seated) // setSeat placed the body this tick
     {
         if (m_directControl)
             m_locomotion.update(*m_entity, glm::vec3(0.0f), std::atan2(cameraForwardPlanar.x, cameraForwardPlanar.z), deltaSec);
@@ -124,7 +122,7 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     }
     else if (m_directControl)
     {
-        // Third person: camera-relative WASD (the grid hotkeys sit on the number keys in this mode).
+        // Third person: camera-relative WASD.
         const glm::vec3 forward = glm::dot(cameraForwardPlanar, cameraForwardPlanar) > 1e-6f
             ? glm::normalize(cameraForwardPlanar) : glm::vec3(0.0f, 0.0f, -1.0f);
         const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
@@ -138,11 +136,7 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     }
     else if (m_hasMoveTarget)
     {
-        // RMB move order: steer planar toward the target and STOP inside the arrive radius (the
-        // capsule coasts the last bit - braking is the same accel clamp below, with move = 0).
-        // The route comes from a Nav GOAL field (one-source flow field around the order, so the
-        // capsule walks AROUND buildings); straight line until the field is built / where it
-        // does not reach.
+        // RMB move order: steer toward the target and stop inside the arrive radius.
         const glm::vec3 bodyPos = pc->body.getPosition();
         const glm::vec2 toTarget(m_moveTarget.x - bodyPos.x, m_moveTarget.z - bodyPos.z);
         const float dist = glm::length(toTarget);
@@ -157,11 +151,10 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
             Globals::navSystem.setGoal(c_navGoalSlot, m_moveTarget, dist * 1.5f + 40.0f);
             if (const Nav::TeamField* goal = Globals::navSystem.goalField(c_navGoalSlot))
             {
-                // Straight whenever the destination is visible across the raster; the field's
-                // descent only where something stands in between.
+                // Straight line while the target is visible; the goal field only where something stands between.
                 const glm::vec2 here(bodyPos.x, bodyPos.z);
                 glm::vec2 steer;
-                const float bodyRadius = 0.6f; // capsule + margin: corners are tested for the body, not a point
+                const float bodyRadius = 0.6f; // capsule + margin; corners tested, not a point
                 if (!goal->lineOfSight(here, glm::vec2(m_moveTarget.x, m_moveTarget.z), bodyRadius)
                     && goal->steerPoint(here, 96, bodyRadius, steer))
                 {
@@ -175,10 +168,8 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     }
     else
         Globals::navSystem.clearGoal(c_navGoalSlot);
-    // SPRINT burns the shield battery, gated on the COLLAPSE LATCH (a plain energy > 0 test never
-    // bit - tickShieldAndHealth's regen runs right after this and lifts the battery off zero
-    // before its own latch check ever sees it): emptying the battery collapses the shield HERE,
-    // and both the bubble and the boost stay down until the battery refills to "Reboot energy".
+    // SPRINT gates on the collapse latch, not on energy > 0: the regen in tickShieldAndHealth lifts the battery
+    // off zero before its latch check sees it.
     const bool sprinting = inputOk && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_LSHIFT)
         && glm::dot(move, move) > 1e-4f && !m_shieldCollapsed;
     if (sprinting)
@@ -187,13 +178,11 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
         if (m_energy <= 0.0f)
             m_shieldCollapsed = true; // the same latch applyDamage trips
     }
-    // Direct control runs at the testbed capsule's speeds (the locomotion clips are tuned against them).
+    // Direct control: the testbed capsule's speeds (the locomotion clips are tuned to them).
     const AppControlsSettings& direct = Globals::settings.appControls;
     const float speed = (m_directControl ? direct.playerMoveSpeed : s.moveSpeed) * (sprinting ? s.sprintMult : 1.0f);
 
-    // THE PLATFORM (the ship's deck under the player, setPlatform): the walk is RELATIVE to it - the wanted velocity is
-    // the deck's plus the walk - and the body goes up and down with it, so the deck carries it through every turn and
-    // climb. Off a platform m_platformVel is zero.
+    // PLATFORM (the ship's deck, setPlatform): the walk is relative to it; the body rides its height.
     glm::vec3 vel = pc->body.getLinearVelocity();
     const glm::vec3 platform = m_onPlatform ? m_platformVel : glm::vec3(0.0f);
     glm::vec3 dv = glm::vec3(move.x * speed + platform.x - vel.x, 0.0f, move.z * speed + platform.z - vel.z);
@@ -204,8 +193,7 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
         dv *= maxDv / dvLen;
     vel.x += dv.x;
     vel.z += dv.z;
-    // What is under the feet: the jump's test (0.3 m), and the platform hold's (0.5 m: a deck that sinks a little in a
-    // tick still counts). One ray, only while it matters.
+    // One ray, only while it matters.
     float footGap = FLT_MAX;
     const bool jumpDown = inputOk && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_SPACE);
     if (m_onPlatform || (jumpDown && !m_jumpWasDown))
@@ -217,8 +205,7 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
         if (hit.hit)
             footGap = pos.y - hit.point.y - bottom;
     }
-    // STANDING on the deck (not on the way up from a jump, and not in the air over it - a fall must stay a fall): with
-    // the deck.
+    // Standing on the deck follows its height; a jump or a fall does not.
     if (m_onPlatform && footGap <= 0.5f && vel.y < platform.y + 0.5f)
         vel.y = platform.y;
 
@@ -235,10 +222,7 @@ void GamePlayer::applyDamage(float amount)
     if (m_graceTimer > 0.0f || amount <= 0.0f)
         return;
     const GamePlayerSettings& s = Globals::settings.game.player;
-    // The battery eats the hit FIRST: a live shield converts damage into energy at "Damage absorb"
-    // energy per hp, and only what the battery cannot pay reaches health. An emptied battery
-    // collapses right here (same latch tickShieldAndHealth uses) and flushes the co-op mirror, so
-    // the bubble drops the moment a swarm chews through it instead of at the next tick.
+    // The battery takes the hit first. An emptied battery collapses here (same latch as tickShieldAndHealth).
     if (!m_shieldCollapsed && s.damageAbsorb > 0.0f && m_energy > 0.0f)
     {
         const float absorbedHp = glm::min(amount, m_energy / s.damageAbsorb);
@@ -260,14 +244,12 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
     if (!pc || !pc->body.isValid())
         return;
 
-    // THE FIELD IS OPTIONAL: a capsule with no ForceComponent (the player prefabs author none) has no bubble - no
-    // pressure, no push-out, no cover and no squish damage. The battery stays: it pays for the sprint and absorbs hits.
+    // No ForceComponent means no bubble; the battery still pays for sprint and hits.
     const float pressure = fc ? fc->emitter.getPressure() : 0.0f;
     m_lastPressure = pressure;
 
     const glm::vec3 bodyPos = pc->body.getPosition();
-    // Territory at the body from the CPU pressure bake (no GPU query slot): the strongest team's
-    // field there, normalized to Output units, is the cover density.
+    // Cover density from the baked pressure field (no GPU query).
     float density = 0.0f, coverSurplus = 0.0f;
     if (fc)
     {
@@ -286,8 +268,7 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
         m_graceTimer -= deltaSec;
         drainMult = 0.0f;
     }
-    // Surface tension: contact stiffens superlinearly with pressure - the same factor scales the
-    // push-out below, so shoving deep into a bubble both resists harder and drains faster.
+    // Contact stiffens superlinearly with pressure; the same factor scales the push-out.
     const float tension = 1.0f + s.shieldTension * pressure;
     m_energy = glm::clamp(m_energy - pressure * tension * s.energyDrainRate * drainMult * deltaSec
         + s.energyRegenRate * m_regenScale * deltaSec, 0.0f, s.energyMax);
@@ -299,10 +280,8 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
     {
         fc->emitter.setOutput(m_shieldCollapsed ? 0.01f : s.shieldMaxOutput);
 
-        // Physical push-out, INDEPENDENT of the shield state: getAppliedForce scales with the
-        // emitter's own output, so it is normalized by the output that produced the readback (the
-        // oldest history entry, matching the ~2-frame latency - dividing by the CURRENT output would
-        // spike ~150x on the collapse frame). A collapsed shield pushes exactly like a full one.
+        // Push-out applies in either shield state. Normalise by the oldest output in history (~2-frame readback
+        // latency): dividing by the current output spikes on the collapse frame.
         const glm::vec3 force = fc->emitter.getAppliedForce() / glm::max(m_outputHistory[0], 1e-3f);
         if (glm::dot(force, force) > 1e-8f)
             pc->body.applyImpulse(force * deltaSec * s.shieldPushGain * pressure * tension * drainMult);
@@ -312,20 +291,14 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
     m_outputHistory[2] = m_shieldCollapsed ? 0.01f : s.shieldMaxOutput;
 
     const float iso = Globals::forceSystem.getParams().isoThreshold;
-    // Exposure scales with how far the shield squished below "Damage radius": 1% under = 1% of
-    // the drain rate, fully collapsed (radius 0) = the full rate - grazing contact only stings.
+    // Exposure: 0 at the damage radius, 1 fully collapsed.
     const float exposure = glm::clamp(1.0f - shieldRadius() / glm::max(s.damageRadius, 1e-3f), 0.0f, 1.0f);
     if (fc && !inGrace && coverSurplus <= 0.0f && exposure > 0.0f && pressure > iso)
         m_health -= s.healthDrainRate * exposure * deltaSec;
     if (bodyPos.y < m_killFloor)
         m_health = 0.0f; // fell out of the world - respawn below
 
-    // HEIGHT LIMIT: the same ceiling the units obey (the capsule's puppet GameUnitComponent
-    // carries the per-prefab override, the shared default is "Game/Actors/Height limit") -
-    // launched above it, the capsule is put back AT the ceiling with its climb cancelled, planar
-    // velocity kept. Owner-side: the server holds its twin under the same ceiling in the puppet's
-    // unit tick, so the two land together and the next claim re-anchors. Teleport contract as the
-    // respawn below (main thread, pre-physics - direct setters are sanctioned here).
+    // Height limit: clamp to the unit ceiling. Teleport contract as the respawn below.
     {
         const GameUnitComponent* unit = getComponent<GameUnitComponent>(m_entity.get());
         const float ceiling = unit ? unit->effectiveHeightLimit() : Globals::settings.game.unitParams.heightLimit;
@@ -342,30 +315,25 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
 
     if (m_health <= 0.0f)
     {
-        // Death: hard respawn at the start position. Teleport contract: stomp the interpolation
-        // poses too, or the render mix runs backward on stepping frames.
+        // Teleport contract: also reset the interpolation poses (snapPose).
         Log::info("Player down - respawning");
-        // The anchor may sit under a building by now: the resolver walks to the nearest free cell.
+        // The resolver walks to the nearest free cell (the anchor may sit under a building).
         const glm::vec3 spawnAt = m_respawnResolver ? m_respawnResolver(m_spawnPos) : m_spawnPos;
         Globals::physics.teleportBody(pc->body, spawnAt, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
         pc->body.setLinearVelocity(glm::vec3(0.0f));
         pc->snapPose(*m_entity, spawnAt, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
         m_health = s.healthMax;
         m_energy = s.energyMax;
-        m_materials = 0.0f; // death drops the carried construction stock
+        m_materials = 0.0f;
         m_shieldCollapsed = false;
         m_graceTimer = s.spawnGraceSec;
-        m_hasMoveTarget = false; // do not walk back to where we died
-        m_seated = false;        // off the helm (GameMatch::tickShip lets go)
+        m_hasMoveTarget = false;
+        m_seated = false;        // off the helm
     }
-    // Publish into the capsule's PUPPET GameUnitComponent - the state's network surface. The
-    // entity snapshot/claim game blob packs from and applies to it (change-detected server-side,
-    // so a collapse edge flushes on the very next snapshot tick). Materials flow the OTHER way on
-    // a client: server-authoritative, snapshot-applied to the component, read back here.
+    // Publish to the PUPPET GameUnitComponent, the state's network surface. Materials flow the other way on a client.
     if (GameUnitComponent* unit = getComponent<GameUnitComponent>(m_entity.get()))
     {
-        // Damage other actors banked on our puppet inbox (unit melee, enemy projectiles - the
-        // same damage() call every victim gets) applies through the shield-absorb rules.
+        // Damage banked on the puppet inbox goes through the shield-absorb rules.
         applyDamage(unit->takePendingDamage());
         unit->healthMax = s.healthMax;
         unit->health = m_health;
@@ -375,10 +343,7 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
         const NetworkComponent* net = getComponent<NetworkComponent>(m_entity.get());
         if (net && net->authority() == ENetAuthority::LocalOwner)
         {
-            // Client: materials AND team are the server's to decide - read both off the component
-            // (the snapshot game blob writes them), never stamp over them. Gated on a snapshot
-            // having actually landed: until then the component still holds the PREFAB's authored
-            // team, and latching that would look like a real assignment.
+            // Client: materials and team are the server's. Latch the team only once a snapshot has landed.
             m_materials = glm::clamp(unit->materialsFrac, 0.0f, 1.0f) * s.materialsMax;
             if (net->state && net->state->client.hasTarget && unit->team != m_team)
                 setTeam(unit->team);
@@ -393,7 +358,7 @@ void GamePlayer::tickShieldAndHealth(float deltaSec)
 
 float GamePlayer::shieldRadius() const
 {
-    // Pressure-aware equilibrium estimate from the Force library (average radius, ~2 frames latent).
+    // Pressure-aware equilibrium estimate (Force), ~2 frames latent.
     const ForceComponent* fc = m_entity ? getComponent<ForceComponent>(m_entity.get()) : nullptr;
     return fc ? fc->emitter.getEquilibriumRadius() : 0.0f;
 }
@@ -403,7 +368,7 @@ void GamePlayer::teleport(const glm::vec3& pos)
     PhysicsComponent* pc = m_entity ? getComponent<PhysicsComponent>(m_entity.get()) : nullptr;
     if (!pc || !pc->body.isValid())
         return;
-    const glm::quat rot = pc->body.getRotation(); // the capsule keeps its upright pose
+    const glm::quat rot = pc->body.getRotation();
     Globals::physics.teleportBody(pc->body, pos, rot);
     pc->body.setLinearVelocity(glm::vec3(0.0f));
     pc->snapPose(*m_entity, pos, rot);

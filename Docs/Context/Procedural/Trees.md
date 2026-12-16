@@ -5,8 +5,8 @@ tree variants with their wind payload, and the one GPU tree set that all trees d
 
 > Part of the Procedural documentation ([`Docs/Context/Procedural/CONTEXT.md`](CONTEXT.md)) — read that first.
 
-**Code:** `Code/Procedural/Private/TreeGenerator.cpp` / `.ixx` (the library, the composite, the meshes, the variant bake), `TreeSystem.cpp` / `.ixx`
-(the load, the set), `TreeSpecies.ixx`. Tweaks: "Trees" (`Code/Settings/Private/Trees.cpp`).
+**Code:** `Code/Procedural/Private/TreeGenerator.cpp` / `Code/Procedural/Private/TreeGenerator.ixx` (the library, the composite, the meshes, the variant bake), `Code/Procedural/Private/TreeSystem.cpp` / `Code/Procedural/Private/TreeSystem.ixx`
+(the load, the set), `Code/Procedural/Private/TreeSpecies.ixx`. Tweaks: "Trees" (`Code/Settings/Private/Trees.cpp`).
 
 ## Which file for which change
 

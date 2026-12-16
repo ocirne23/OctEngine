@@ -7,9 +7,7 @@ import File;
 import Physics;
 import Spatial;
 
-// Stripped CPU snapshot of a container's scene: mesh positions/indices plus the node tree. Captured from
-// the same ISceneData the render container is built from (World::loadContainer), so the source file is
-// imported once; per-node collision geometry is then derived from this without touching the file.
+// CPU copy of a container's meshes and node tree, captured from the same ISceneData as the render container.
 struct CollisionSource
 {
     struct Mesh
@@ -30,8 +28,7 @@ struct CollisionSource
     oc::unordered_set<oc::string> proxiedNames; // names that have a "Col_" proxy (prefix stripped)
 };
 
-// Flattened collision geometry for one spawnable node (positions + triangle indices, node transforms
-// applied), built transiently from a CollisionSource for hull/mesh physics shapes.
+// Flattened geometry (node transforms applied), built transiently for hull and mesh shapes.
 struct PhysicsGeometry
 {
     oc::vector<glm::vec3> vertices;
@@ -47,8 +44,7 @@ static glm::mat4 nodeLocalTransform(const INodeData& node)
     glm::vec3 pos, scale;
     glm::quat rot;
     node.getTransform(pos, scale, rot);
-    // The renderer flattens node scale to uniform scale.x (ObjectContainer::initializeNodes); collision
-    // must match what is drawn, not the source data.
+    // Uniform scale.x, as the renderer draws it (ObjectContainer::initializeNodes).
     return glm::translate(glm::mat4(1.0f), pos) * glm::mat4_cast(rot) * glm::scale(glm::mat4(1.0f), glm::vec3(scale.x));
 }
 
@@ -71,9 +67,8 @@ static void gatherProxiedNames(const CollisionSource::Node& node, oc::unordered_
         gatherProxiedNames(child, outNames);
 }
 
-// Appends a snapshot node subtree's meshes into collision space. Mirrors ObjectContainer's spawn
-// rebasing: a ROOT spawn keeps the scene root's own transform (baked into the render offsets), while a
-// sub-node spawn excludes the start node's transform (the entity transform places the node's pivot).
+// Appends a node subtree's meshes. Like ObjectContainer's spawn: a root spawn keeps the root transform,
+// a sub-node spawn skips its own (the entity transform places the pivot).
 static void appendNodeGeometry(const CollisionSource& source, const CollisionSource::Node& node,
     const glm::mat4& parentTransform, bool skipOwnTransform, PhysicsGeometry& outGeometry)
 {
@@ -82,8 +77,7 @@ static void appendNodeGeometry(const CollisionSource& source, const CollisionSou
     for (uint32 meshIdx : node.meshIndices)
     {
         const CollisionSource::Mesh& mesh = source.meshes[meshIdx];
-        // "Col_*" proxy meshes always collide; a render mesh is skipped when a proxy exists for its
-        // (or its node's) name - the proxy replaces it.
+        // A render mesh is skipped when a Col_ proxy exists for its name.
         if (!nodeIsProxy && !isCollisionName(mesh.name)
             && (oc::contains(source.proxiedNames, mesh.name) || oc::contains(source.proxiedNames, node.name)))
             continue;
@@ -181,7 +175,7 @@ oc::shared_ptr<PhysicsMesh> CollisionCache::getOrBuildMesh(const oc::string& con
     if (!mesh->isValid())
         return nullptr;
     m_meshes.emplace(key, mesh);
-    // The same flattened geometry doubles as the occlusion-culling occluder source (largest triangles).
+    // Same geometry feeds the occlusion culler.
     m_occluders.emplace(key, OcclusionBuffer::extractOccluders(geometry.vertices, geometry.indices,
         uint32(Globals::occlusionBuffer.getMaxTriangles())));
     return mesh;

@@ -53,7 +53,6 @@ struct alignas(64) WorkerContext
     uint64 busyNs = 0;       // summed measured job time
 };
 
-// Everything of the JobSystem but its public API (JobSystem.ixx): the state and the private helpers.
 export class JobSystemState
 {
 protected:

@@ -19,8 +19,8 @@ namespace
 	using namespace Procedural;
 
 	constexpr uint32 MESH_CACHE_MAGIC = 0x434D434Fu; // "OCMC"
-	constexpr int32 MESH_CACHE_ZSTD_LEVEL = 3;       // fast: a species is tens of MB raw
-	constexpr int32 TEXTURE_CACHE_ZSTD_LEVEL = 9;    // a few MB, written once: smaller files (decompression speed is the same)
+	constexpr int32 MESH_CACHE_ZSTD_LEVEL = 3;
+	constexpr int32 TEXTURE_CACHE_ZSTD_LEVEL = 9;
 	enum EMeshCacheKind : uint32 { MeshCacheTree = 1, MeshCacheRock = 2, MeshCacheClutter = 3, MeshCacheTexture = 4 };
 
 	struct Header
@@ -30,7 +30,7 @@ namespace
 		uint32 version = 0;
 		uint32 reserved = 0;
 		uint64 hash = 0;
-		uint64 rawSize = 0; // the payload before compression
+		uint64 rawSize = 0;
 	};
 
 	struct Writer
@@ -87,8 +87,7 @@ namespace
 		}
 	};
 
-	// The file: the header, then the zstd payload. A missing file, another kind / version / hash, or a damaged payload
-	// is a miss.
+	// A missing, damaged or mismatched file is a miss.
 	bool readCacheFile(const oc::string& path, uint32 kind, uint32 version, uint64 hash, oc::vector<uint8>& outRaw)
 	{
 		oc::vector<uint8> file;

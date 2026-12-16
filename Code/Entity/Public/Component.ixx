@@ -1,7 +1,6 @@
 export module Entity:Component;
 
-// The components and their accessors. Each component type lives in its own partition under Private/Components; they are re-exported here so importing
-// :Component yields the whole set. The inline layout the accessors read is ComponentLayout.ixx.
+// The components and their accessors. Each type is a partition under Private/Components.
 export import :SceneComponent;
 export import :RenderComponent;
 export import :AnimatorComponent;
@@ -14,8 +13,8 @@ export import :NetworkComponent;
 export import :GameUnitComponent;
 export import :GameStructureComponent;
 export import :GameProjectileComponent;
-export import :BoneModel; // not a component: what the two bone-model animators below share
-export import :SceneAnimatorComponent; // PARKED: compiled and kept, but it has NO component id / type bit - see its .ixx
+export import :BoneModel;
+export import :SceneAnimatorComponent; // PARKED: no component id / type bit
 export import :HumanoidAnimatorComponent;
 export import :ScriptComponent;
 
@@ -24,10 +23,9 @@ import Core.OcBit;
 
 import :EntityState;
 import :Entity;
-import :ComponentLayout; // the inline layout
+import :ComponentLayout;
 
-// The entity's component of type T, or null when it has none. Components sit in the entity's own allocation, at offsets its typeBits give. They take
-// the state base, so the entity's own state members can pass `this`.
+// The entity's component of type T, or null. Components sit in the entity's allocation at the offsets typeBits give.
 export template <typename T>
 bool hasComponent(const EntityState* entity)
 {
@@ -45,7 +43,7 @@ T* getComponent(EntityState* entity)
     return reinterpret_cast<T*>(reinterpret_cast<uint8*>(entity) + EntityComponentDetail::componentByteOffset(typeBits, id));
 }
 
-// The SpawnInfo recipe the entity's template holds for component T (null: no template, or no T): the template's spawnInfos run in component-bit order.
+// The SpawnInfo recipe the entity's template holds for component T (null: no template, or no T).
 export template <typename T>
 const typename T::SpawnInfo* getSpawnInfo(const Entity* entity)
 {
@@ -57,7 +55,7 @@ const typename T::SpawnInfo* getSpawnInfo(const Entity* entity)
     return idx < tmpl->spawnInfos.size() ? static_cast<const typename T::SpawnInfo*>(tmpl->spawnInfos[idx].get()) : nullptr;
 }
 
-// The same read on a template alone, no entity needed (the Entity Editor loads its documents from templates).
+// The same read on a template alone.
 export template <typename T>
 const typename T::SpawnInfo* getTemplateSpawnInfo(const EntitySpawnTemplate& tmpl)
 {

@@ -74,7 +74,6 @@ namespace Procedural
 		readFloat(*type, "Sink", out.sink);
 		readFloat(*type, "Align", out.align);
 		readRockShapeKeys(*type, out);
-		// A cactus wears its own skin unless the file says otherwise.
 		if (out.shape == ERockShape::Cactus)
 			out.surface = ERockSurface::Cactus;
 		if (const AssetNode* n = type->find("Surface"))
@@ -96,7 +95,6 @@ namespace Procedural
 			readFloat(*placement, "ClimateWidth", p.climateWidth);
 			if (const AssetNode* n = placement->find("Slope"))
 			{
-				// `min max`: a hard band. `none full full none`: soft edges.
 				const float a = n->asFloat(0, 0.0f), b = n->asFloat(1, a);
 				p.slope = n->numValues() >= 4 ? glm::vec4(a, b, n->asFloat(2, b), n->asFloat(3, b)) : glm::vec4(a, a, b, b);
 				p.slope.y = glm::max(p.slope.y, p.slope.x);
@@ -112,11 +110,11 @@ namespace Procedural
 			}
 			readRange(*placement, "Altitude", p.altitude);
 			readFloat(*placement, "Plains", p.plains);
-			readRange(*placement, "Rugged", p.rugged); // low end, high end (one value: both)
+			readRange(*placement, "Rugged", p.rugged);
 			readFloat(*placement, "Valley", p.valley);
-			readRange(*placement, "Forest", p.forest); // open, forest (one value: both)
-			readRange(*placement, "River", p.river);   // none, full (one value: both)
-			readRange(*placement, "Flow", p.flow);     // slow, fast (one value: both)
+			readRange(*placement, "Forest", p.forest);
+			readRange(*placement, "River", p.river);
+			readRange(*placement, "Flow", p.flow);
 			if (p.density <= 0.0f)
 				continue;
 			p.climateWidth = glm::max(p.climateWidth, 0.01f);
@@ -131,7 +129,7 @@ namespace Procedural
 			out.placements.push_back(p);
 		}
 
-		// Clamp what would break the generator; everything else is the author's call.
+		// Clamp only what would break the generator.
 		out.scale = glm::clamp(out.scale, glm::vec2(0.1f), glm::vec2(ROCK_MAX_SIZE));
 		out.scale.y = glm::max(out.scale.y, out.scale.x);
 		out.variantCount = glm::clamp(out.variantCount, 1, 32);
@@ -152,7 +150,6 @@ namespace Procedural
 		f.flat = glm::max(a.x, a.z);
 		if (type.shape == ERockShape::Cactus)
 		{
-			// The stem (Aspect x its thickness): the arms stand clear of the ground.
 			f.radius = 0.5f * a.x;
 			f.flat = a.x;
 			return f;
@@ -164,7 +161,6 @@ namespace Procedural
 			widest = glm::max(widest, w);
 		if (type.lying)
 		{
-			// Along X; the thickness is the widest of the profile.
 			f.halfLength = 0.5f * a.x;
 			f.radius = 0.5f * glm::max(a.y, a.z);
 			return f;
@@ -202,7 +198,7 @@ namespace Procedural
 		}
 		if (const AssetNode* n = type.find("Lying"))
 			out.lying = n->asFloat(0, 1.0f) > 0.5f;
-		readRange(type, "Break", out.breakDepth); // top, base (one value: both)
+		readRange(type, "Break", out.breakDepth);
 		if (const AssetNode* n = type.find("RootPlate"))
 		{
 			out.rootPlateChance = n->asFloat(0, out.rootPlateChance);
@@ -300,7 +296,7 @@ namespace Procedural
 		out.group = glm::clamp(out.group, 1, ROCK_MAX_PILE);
 		out.groupShrink = glm::clamp(out.groupShrink, 0.2f, 1.0f);
 		out.noiseStretch = glm::clamp(out.noiseStretch, 0.1f, 10.0f);
-		out.resolution = glm::clamp(out.resolution, 0.5f, 8.0f); // a long thin log needs ~8 (its thickness in cells)
+		out.resolution = glm::clamp(out.resolution, 0.5f, 8.0f);
 		out.breakDepth = glm::clamp(out.breakDepth, glm::vec2(0.0f), glm::vec2(8.0f));
 		out.rootPlateChance = glm::clamp(out.rootPlateChance, 0.0f, 1.0f);
 		out.rootPlateSize = glm::clamp(out.rootPlateSize, 1.5f, 10.0f);

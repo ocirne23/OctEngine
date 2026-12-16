@@ -6,7 +6,7 @@ import :Layout;
 import :Allocator;
 import Settings.fwd;
 #ifndef _MSC_VER
-import :Device; // Linux: InitSeg.h's order as an import - the data managers go before the device
+import :Device; // Linux: InitSeg.h's order as an import
 #endif
 
 // One mip level's byte range in the source .dds file plus its dimensions.
@@ -18,9 +18,7 @@ export struct TextureMipRange
     uint16 height = 0;
 };
 
-// Streaming metadata a Texture builds while parsing its DDS header. TextureManager::upload moves it
-// into the TextureStreamer (only the manager knows the texture's index). Textures that never produce
-// one (procedural, embedded, non-DDS, cubemap/array/3D) stay pinned at full residency.
+// Built while parsing the DDS header; TextureManager::upload moves it into the streamer. Textures without one stay pinned.
 export struct StreamedTextureMeta
 {
     oc::string filePath;              // resolved source path; mip byte ranges are re-read from it
@@ -31,8 +29,7 @@ export struct StreamedTextureMeta
     uint8 initialResidentTop = 0;      // first mip the load-time image spans (tail-only load > 0)
 };
 
-// The always-resident low-res tail = the smallest mips (maxDim <= tailMaxDim, at least the last one).
-// Shared by the load path (tail-only initial upload) and the streamer's registration.
+// The always-resident tail: mips with maxDim <= tailMaxDim (at least the last one).
 export inline uint8 computeStreamTailTop(const StreamedTextureMeta& meta, uint32 tailMaxDim)
 {
     uint8 tailTop = (uint8)(meta.mips.size() - 1);
@@ -46,11 +43,7 @@ export inline uint8 computeStreamTailTop(const StreamedTextureMeta& meta, uint32
     return tailTop;
 }
 
-// Streams texture mips in/out of VRAM against a fixed memory budget, prioritized by camera distance.
-// Residency = "top K mips dropped": a residency change creates a new image spanning [residentTop..numMips),
-// re-uploads its mips from the source file (read on the worker thread), rewrites the texture's slot in the
-// bindless descriptor arrays (update-after-bind), and retires the old image after NUM_FRAMES_IN_FLIGHT
-// frames. The low-res mip tail (maxDim <= tailMaxDim) is always resident so a texture never disappears.
+// Streams texture mips in and out of VRAM against a memory budget, prioritized by camera distance. See Streaming.md.
 export class TextureStreamer final
 {
 public:
@@ -58,44 +51,31 @@ public:
     TextureStreamer();
     bool initialize();
     ~TextureStreamer();
-    // Stops the disk worker and destroys any images still awaiting retirement (waits the GPU if needed).
-    // Called from Renderer's teardown (after its waitIdle); the destructor is an idempotent fallback.
+    // Stops the worker and destroys retiring images (waits the GPU). Called from Renderer teardown after its waitIdle.
     void shutdown();
     // The GPU is known idle (capacity growth, shader reload, swapchain recreate): retire immediately.
     void onGpuIdle();
 
-    // Called by TextureManager::upload for textures qualified for streaming. meta.initialResidentTop =
-    // highest-resolution mip currently in VRAM, residentBytes = the live image's VMA allocation size.
+    // meta.initialResidentTop: the highest mip in VRAM. residentBytes: the live image's allocation size.
     void registerTexture(uint16 texIdx, StreamedTextureMeta&& meta, uint64 residentBytes);
-    // Unstreamable textures report their allocation size for stats/budget accounting only.
+    // Unstreamable textures count for budget accounting only.
     void notePinned(uint64 allocatedBytes);
-    // Called by TextureManager::free before the texture is destroyed: drops the slot's streaming state
-    // and accounting, and orphans any in-flight op (its completion is discarded). allocatedBytes is the
-    // live image's allocation size, used to reverse notePinned for unstreamable textures.
+    // Called before the texture is destroyed: drops its streaming state; an in-flight op is orphaned.
     void unregisterTexture(uint16 texIdx, uint64 allocatedBytes);
 
     // Whether new DDS textures should load tail-only and stream up (checked at Texture load time).
     bool isStreamingEnabled() const;
     uint32 tailMaxDim() const;
 
-    // Priority pass: a rendered instance using texIdx reports how many texels it can display this frame
-    // (log2 of its projected screen size in pixels). Folds into a per-texture "wanted top mip" via an
-    // atomic min, so it is callable from renderNodeThreadSafe. Cheap enough for one call per material
-    // texture per instance per frame.
+    // Priority pass: the texel density a rendered instance can show (log2 of its projected pixels). One atomic min per
+    // texture, so it is callable from renderNodeThreadSafe.
     void noteUse(uint16 texIdx, float log2TexelsAvailable);
 
-    // Per-frame streaming step, called from Renderer::present() BEFORE StagingManager::update() (so
-    // stream-in uploads join this frame's staging batch). Folds the frame's noteUse accumulators into
-    // hysteresis-filtered desired mips, then (M4+) issues/completes streaming ops against the budget.
+    // Once per frame from Renderer::present(), BEFORE StagingManager::update() so uploads join this frame's batch.
     void update();
 
-    // Queues a bindless-slot rewrite of texIdx into every frame-in-flight's descriptor sets (after an
-    // image swap). The CURRENT view is fetched at apply time, so entries survive descriptor set
-    // re-allocation (texture capacity growth), shader reloads, and re-swaps of the same texture.
-    // The Renderer drains one frame slot per recordCommandBuffers (its fence has been waited there).
-    // ANY THREAD (TextureManager's uploads run on jobs): under m_pendingWritesMutex. The drain TAKES the slot's list in one
-    // swap - a read, then a clear, lost every write queued between the two (a slot never written: its descriptor
-    // undefined, an MMU fault in the voxel trees' first frames on another PC).
+    // Rewrites texIdx's bindless slot in every frame slot's descriptor sets. Any thread. The drain swaps the list out in
+    // one step: a read then a clear would lose writes made between them.
     void queueDescriptorWrite(uint16 texIdx);
     void takePendingDescriptorWrites(uint32 frameIdx, oc::vector<uint16>& out);
     bool debugRewriteAllSlots() const;
@@ -135,11 +115,7 @@ private:
         uint32 opId = 0;           // id of the in-flight op (stale completions are dropped)
     };
 
-    // A disk-read request for mips [targetTop..dataMipEnd) of one texture (contiguous in the file), and
-    // its result. With GPU mip copies enabled, promotions read only the mips the live image lacks
-    // (dataMipEnd = residentTop at issue time); the rest is copied out of the old image on the GPU.
-    // The worker thread only does CRT file IO into a plain buffer; every Vulkan/allocator interaction
-    // stays on the main thread in update().
+    // Disk read of mips [targetTop..dataMipEnd). The worker does file IO only; Vulkan work stays on main in update().
     struct StreamRequest
     {
         uint16 texIdx = 0;
@@ -148,7 +124,7 @@ private:
         uint32 opId = 0;
         uint64 fileOffset = 0;
         uint32 byteCount = 0;
-        oc::unique_ptr<const char[]> filePath; // owned copy (null-terminated); the meta's string must not be referenced cross-thread
+        oc::unique_ptr<const char[]> filePath; // owned copy: the meta's string must not be read cross-thread
     };
     struct StreamCompletion
     {
@@ -168,7 +144,7 @@ private:
         uint32 swapFrame = 0; // streamer frame the swap happened; safe to destroy NUM_FRAMES_IN_FLIGHT later
     };
 
-    // The residency solver's grant heap entry (update step 3): one mip level owed to a texture.
+    // Solver grant: one mip level owed to a texture.
     struct Grant { uint8 deficit; uint32 cost; uint32 texIdx; };
     static bool grantLowerPriority(const Grant& a, const Grant& b)
     {
@@ -179,10 +155,7 @@ private:
 
     void workerRun(std::stop_token stopToken);
     void applyCompletion(StreamCompletion&& completion);
-    // Replaces the live image with one spanning [targetTop..numMips): uploads mips [targetTop..dataMipEnd)
-    // from pMipData, GPU-copies [dataMipEnd..numMips) out of the old image, swaps, queues the descriptor
-    // rewrite, and parks the old image for deferred destruction. Demotions pass pMipData == nullptr with
-    // dataMipEnd == targetTop (pure GPU copy, no disk data).
+    // Replaces the live image with one spanning [targetTop..numMips). Demotions pass pMipData == nullptr (GPU copy only).
     bool swapResidency(uint16 texIdx, StreamState& state, uint8 targetTop, const uint8* pMipData, uint8 dataMipEnd);
     void issueOps();
 
@@ -194,11 +167,11 @@ private:
     oc::deque<StreamRequest> m_requests;      // guarded by m_requestMutex
     std::mutex m_completionMutex;
     oc::deque<StreamCompletion> m_completions; // guarded by m_completionMutex
-    oc::deque<StreamCompletion> m_completionScratch; // update() swaps the queue into this (kept: no per-frame deque)
-    // update()'s per-frame scratch, kept so the solver allocates nothing once warm
-    oc::vector<Grant> m_grantHeap;      // step 3: the grant priority heap (push_heap/pop_heap)
-    oc::vector<uint32> m_retainOrder;   // step 3: retention order
-    oc::vector<uint32> m_promotions;    // issueOps: promotion order
+    oc::deque<StreamCompletion> m_completionScratch;
+    // update() scratch, kept so it allocates nothing once warm
+    oc::vector<Grant> m_grantHeap;
+    oc::vector<uint32> m_retainOrder;
+    oc::vector<uint32> m_promotions;
 
     oc::vector<RetiredImage> m_retiredImages;
     uint32 m_opCounter = 0;
@@ -214,11 +187,10 @@ private:
     uint64 m_committedBytes = 0;       // file-byte estimate of resident + in-flight promotions (ledger)
     uint32 m_numStreamable = 0;
     uint32 m_frameCounter = 0;         // incremented once per update()
-    // noteUse's per-frame part of the wanted mip: mipBias - log2(texelRatio). Set by update() (and the constructor), so the
-    // pushes of the next frame read one value instead of taking a log2 per call. Atomic: a late job may still note.
+    // mipBias - log2(texelRatio), set by update(): one value per frame instead of a log2 per noteUse. Atomic: a late job may note.
     oc::atomic<float> m_wantMipBias = 0.0f;
 
-    const TextureStreamingSettings& m_settings; // "Texture Streaming" (Globals::settings.textureStreaming)
+    const TextureStreamingSettings& m_settings; // "Texture Streaming" tweaks
 };
 
 export namespace Globals

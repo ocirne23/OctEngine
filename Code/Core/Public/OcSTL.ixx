@@ -1,47 +1,20 @@
-// The engine's container vocabulary. Every container, string, view, smart pointer, atomic and the
-// utilities around them are spelled oc::<name> EVERYWHERE in the codebase -- this file is the only
-// place that names the backing library. Swapping that backing is an edit here, not at the ~6500
-// call sites: `#define EASTL` and every oc:: name resolves to eastl:: instead of std::.
-//
-// ALIASES ONLY -- one line per type, nothing with a body. The engine's own containers live next to
-// this file in their own module (Core.SmallVector), which imports this one; never the reverse.
-//
-// Deliberately NOT aliased: iostreams/sstream, chrono, mutex/thread/condition_variable/future,
-// type_traits, <cmath> and the other C runtime surface. Those are platform/runtime facilities, not
-// container surface, and no replacement library ships them -- code keeps saying std:: for them, and
-// this file re-exports them so Core.ixx has no std import of its own.
-//
-// <bit> is NOT re-exported at all: its functions are written for any x86 baseline, so they carry a
-// runtime CPU-support dispatch or a portable BSF/BSR fixup around what is one instruction under the
-// engine's /arch:AVX2. Core.OcBit names those instructions directly and owns the whole vocabulary
-// (oc::popcnt / oc::tzcnt / oc::lzcnt / oc::bitWidth / oc::bitCeil / oc::bitCast / ...).
-//
-// Alias templates cannot be specialized: a std::hash specialization is still written as
-// `namespace std { template<> struct hash<X> ... }`, and is picked up through oc::hash.
-//
-// NOT aliased either, because the two backings cannot express them the same way: allocator_traits
-// (EASTL has none) and basic_string / basic_string_view (EASTL's take no traits parameter, so the
-// arity differs). A vocabulary entry that silently means something different per backing is worse
-// than no entry -- name the concrete string/string_view types instead.
+// The oc:: vocabulary: the only file that names the backing library (EASTL or std). Aliases only, one line per type.
+// See OcSTL.md. Not aliased: allocator_traits and basic_string/basic_string_view (the arity differs by backing).
+// Alias templates cannot be specialized: a std::hash specialization is written in namespace std.
 module;
 
-// THE BACKING SWITCH. Comment this out to go back to the std containers; it is deliberately a define
-// in this file rather than a compiler flag, since this is the only TU that has to see it (every
-// other file spells oc::, which resolves through the aliases below). Core links EASTL(d).lib and
-// Core.cpp supplies the allocation + Vsnprintf hooks EASTL expects the application to provide.
+// Backing switch. Comment this out to use the std containers. Core.cpp supplies the hooks EASTL needs.
 #define EASTL
 
-// ...and immediately translated, then undefined. EASTL is ALSO the include-directory name, and an
-// `import <EASTL/x.h>;` macro-expands its header name (a #include does not -- there the lexer forms
-// one header-name token), so leaving the macro defined rewrites every import below into `</x.h>`.
+// Translated and undefined right away: EASTL is also the include directory name, and an `import <EASTL/x.h>;`
+// would otherwise macro-expand its header name.
 #ifdef EASTL
     #define OC_EASTL
     #undef EASTL
 #endif
 
 #if !defined(_MSC_VER) && defined(OC_EASTL)
-// clang (Linux): CMake drives no header units outside MSVC, so EASTL is a textual GMF include here, and the free
-// operators the header units would have exported are re-exported by name at the end of the eastl shims below.
+// clang (Linux): textual GMF includes. The free operators are re-exported by name at the end of the eastl shims.
 #include <EASTL/algorithm.h>
 #include <EASTL/allocator.h>
 #include <EASTL/array.h>
@@ -78,10 +51,7 @@ module;
 export module Core.OcSTL;
 
 #if defined(OC_EASTL) && defined(_MSC_VER)
-// HEADER UNITS, not textual includes in the global module fragment: a GMF include leaves EASTL's
-// free operators (string ==, string +, container comparisons) unreachable to every importer of
-// Core, since only the class templates are decl-reachable from the aliases below. Imported this
-// way the whole header is exported, operators included -- the same thing Core.SDL/Core.imgui do.
+// Header units, not GMF includes: a GMF include hides EASTL's free operators from importers.
 export import <EASTL/algorithm.h>;
 export import <EASTL/allocator.h>;
 export import <EASTL/array.h>;
@@ -95,8 +65,7 @@ export import <EASTL/map.h>;
 export import <EASTL/memory.h>;
 export import <EASTL/numeric_limits.h>;
 export import <EASTL/optional.h>;
-export import <EASTL/priority_queue.h>; // also carries eastl::push_heap/pop_heap/make_heap
-                                        // (<EASTL/heap.h> itself is not header-unit-importable)
+export import <EASTL/priority_queue.h>; // also carries push_heap/pop_heap/make_heap (heap.h is not importable)
 export import <EASTL/queue.h>;
 export import <EASTL/set.h>;
 export import <EASTL/shared_ptr.h>;
@@ -116,11 +85,8 @@ export import <EASTL/weak_ptr.h>;
 #endif
 
 #if !defined(OC_EASTL) && defined(_MSC_VER)
-// PRIVATE: the headers behind the oc:: aliases. Not re-exported -- the aliases stay usable anyway,
-// since an exported alias keeps its target reachable. This does NOT make std::vector unreachable
-// for importers: a header unit re-exports its entire include closure, so the exported <iostream>
-// below hands out <string>/<vector>/<memory> regardless. Keeping them private is tidiness; the
-// oc:: rule is a convention the compiler cannot enforce.
+// Private: the headers behind the oc:: aliases. A header unit re-exports its whole include closure, so the
+// exported <iostream> below exposes <vector> anyway. The oc:: rule is a convention.
 import <algorithm>;
 import <array>;
 import <bitset>;
@@ -146,17 +112,12 @@ import <variant>;
 import <vector>;
 #endif
 
-// Needed by BOTH backings: EASTL has no atomic_ref, and it does not define its own initializer_list
-// (EASTL/initializer_list.h defers to std::initializer_list, which is what the compiler generates
-// braced lists as anyway).
+// Needed by both backings: EASTL has no atomic_ref and no initializer_list of its own.
 #ifdef _MSC_VER
 import <atomic>;
 import <initializer_list>;
 
-// EXPORTED: the std facilities with no oc:: spelling, moved here out of Core.ixx so every std header
-// unit the engine imports enters through this one file. NO <fstream> / <filesystem> on purpose: ALL
-// file and directory access goes through the File library's FileSystem (string paths, main-thread
-// assert). Only File itself includes them; a library that needs the disk links File.
+// Exported std facilities with no oc:: spelling. No <fstream> or <filesystem>: all disk access goes through FileSystem.
 export import <iostream>;
 export import <sstream>;
 export import <format>;
@@ -174,16 +135,12 @@ export import <new>;
 export import <cmath>;
 export import <random>;
 #else
-// clang (Linux): the std named module in place of the header units above. std.compat: the header units also hand out
-// the global C names (size_t, printf, memcpy). It exports all of std, so std:: containers are reachable too - the same
-// convention-only wall as the header units' include closure.
+// clang (Linux): std.compat replaces the header units. It also exports the global C names (size_t, printf, memcpy).
 export import std.compat;
 #endif
 
 #ifdef OC_EASTL
-// EASTL knows nothing about <iostream> or <format>, so the handoff points would each need a manual
-// conversion. These shims keep them compiling as written. They live in namespace eastl so ADL finds
-// them from any importer; the formatters must be in std, next to the primary template.
+// Shims so iostream and format calls accept EASTL strings. In namespace eastl for ADL; the formatters go in std.
 export namespace eastl
 {
     inline std::ostream& operator<<(std::ostream& stream, const eastl::string& text)
@@ -224,8 +181,7 @@ export namespace std
 }
 
 #ifndef _MSC_VER
-// The GMF includes above leave EASTL's free operators unreachable to importers (only what the aliases name is), so
-// re-export them by name, the way libc++'s own std.cppm does: string ==/+, container comparisons, iterator arithmetic.
+// Re-export EASTL's free operators by name, as libc++'s std.cppm does.
 export namespace eastl
 {
     using eastl::operator==;
@@ -239,26 +195,15 @@ export namespace eastl
     using eastl::swap;
     using eastl::begin;
     using eastl::end;
-    using eastl::get; // structured bindings over pair / tuple find it by ADL
+    using eastl::get;
 }
 #endif
 #endif
 
-// WHAT THE SWITCH COSTS BEYOND THIS FILE. oc::string stops BEING std::string, so every handoff to a
-// std facility (the exported list above) and to every third-party API that speaks std:: has to be
-// crossed explicitly. That crossing is oc::toStd / oc::fromStd, and the places that need it are:
-// Vulkan-Hpp's enumerate* (they return std::vector), vk::ClearColorValue and vk::ResultValue's tuple
-// conversion (std::array / std::tie), glslang's preprocess/GlslangToSpv/OutputSpvBin (std::string
-// and std::vector<unsigned> by reference), ONNX Runtime's Session::Run (std::vector<Ort::Value>,
-// move-only so it cannot even be converted), <filesystem> in File, the iostream/sstream parsers, and
-// the Nsight Aftermath to_string overloads. All of them are marked at the call site.
-//
-// EASTL also lacks pieces of the C++20 library the engine used: no member .contains(), no
-// starts_with/ends_with, no string_view operator+= or assign, no atomic wait/notify -- oc::contains,
-// oc::startsWith, oc::endsWith and the std-pinned atomics above cover those.
+// Under EASTL, oc::string is not std::string: every crossing to std is oc::toStd / oc::fromStd, marked at the call site.
+// EASTL also lacks C++20 members (contains, starts_with, atomic wait): use oc::contains, oc::startsWith, oc::endsWith.
 
-// THE switch. Everything below names this, never std:: or eastl:: directly, so a name that exists in
-// both backings needs no #ifdef of its own -- only the handful that genuinely differ do.
+// The switch. Everything below names this, never std:: or eastl:: directly.
 #ifdef OC_EASTL
 namespace ocstl = eastl;
 #else
@@ -267,15 +212,10 @@ namespace ocstl = std;
 
 export namespace oc
 {
-    // ---- allocation (global new/delete route through Globals::allocator: the default allocator is tracked by the MemoryTracker) ----
+    // ---- allocation ----
 #ifdef OC_EASTL
-    // EASTL never rebinds an allocator: one object serves all of a container's blocks (its nodes, a
-    // hash table's bucket array) in raw bytes. This one is element-typed anyway, so EVERY block of a
-    // container uses alignof(T), and deallocate frees through the operator delete form that matches
-    // its operator new. That is what lets Globals::allocator hand out blocks with no header: it is
-    // told the alignment on every free. (eastl::allocator frees an over-aligned block with plain
-    // delete[], which a headerless allocator cannot serve - see Core.Allocator.) alignof is taken in
-    // the member bodies, so a container of a still-incomplete T (a tree node's children) is fine.
+    // Element-typed allocator: every block uses alignof(T), and deallocate names the same alignment, since
+    // Globals::allocator has no block header. (eastl::allocator frees over-aligned blocks with plain delete[].)
     template<typename T>
     class allocator
     {
@@ -316,8 +256,7 @@ export namespace oc
     template<typename T> using allocator = ocstl::allocator<T>;
 #endif
 
-    // Raw array allocation, the one place the two allocator models have to be spelled apart. This is
-    // what Core.SmallVector allocates through -- it must not care which backing is active.
+    // Raw array allocation, used by Core.SmallVector. Hides the byte-vs-element difference between backings.
     template<typename T> T* allocateArray(size_t count)
     {
 #ifdef OC_EASTL
@@ -341,9 +280,8 @@ export namespace oc
     template<typename T = void> using equal_to = ocstl::equal_to<T>;
     template<typename T> using hash = ocstl::hash<T>;
     template<typename T> using numeric_limits = ocstl::numeric_limits<T>;
-    template<typename T> using initializer_list = std::initializer_list<T>; // std in both backings
-    // std in both backings too: EASTL ships no char_traits (its basic_string takes no traits
-    // parameter), and this one is a trait over raw char buffers -- it does not care who owns them.
+    template<typename T> using initializer_list = std::initializer_list<T>;
+    // std in both backings: EASTL has no char_traits.
     template<typename T> using char_traits = std::char_traits<T>;
 
     // ---- value types ----
@@ -373,23 +311,21 @@ export namespace oc
     using u8string = ocstl::u8string;
     using ocstl::to_string;
     using ocstl::to_wstring;
-    using ocstl::getline; // std::getline, or the eastl shim above
+    using ocstl::getline;
 
     // ---- views (non-owning, never allocate) ----
     using string_view = ocstl::string_view;
     using wstring_view = ocstl::wstring_view;
     using u8string_view = ocstl::u8string_view;
 #ifdef OC_EASTL
-    // eastl::dynamic_extent is declared `static`, i.e. internal linkage, which a header unit does
-    // not export (a textual include would have carried it). Same value, spelled once here.
+    // eastl::dynamic_extent has internal linkage and is not exported by a header unit.
     inline constexpr size_t dynamic_extent = size_t(-1);
 #else
     using ocstl::dynamic_extent;
 #endif
     template<typename T, size_t Extent = dynamic_extent> using span = ocstl::span<T, Extent>;
 
-    // Byte view over any span. Ours in BOTH backings: std::as_bytes does not accept an eastl::span,
-    // and EASTL ships no equivalent of its own.
+    // Byte view over any span (std::as_bytes rejects eastl::span).
     template<typename T, size_t Extent>
     span<const std::byte> as_bytes(span<T, Extent> source)
     {
@@ -436,11 +372,8 @@ export namespace oc
     template<typename T> using weak_ptr = ocstl::weak_ptr<T>;
     template<typename T> using enable_shared_from_this = ocstl::enable_shared_from_this<T>;
 #ifdef OC_EASTL
-    // NOT ocstl::make_unique for arrays. EASTL's is `new T[n]` -- DEFAULT-initialized -- where std's
-    // is `new T[n]()`, value-initialized. That divergence is silent and vicious: BitRangeAllocator's
-    // grown tail came back as garbage bits (i.e. fully allocated), and the script-data / profiler
-    // record / char buffers all assume zeroed memory too. The oc:: vocabulary must mean the same
-    // thing under either backing, so both forms are spelled out here.
+    // Both forms are spelled out: EASTL's array make_unique default-initializes, std's value-initializes.
+    // Engine code assumes zeroed arrays.
     template<typename T, typename... Args>
     ocstl::enable_if_t<!std::is_array_v<T>, unique_ptr<T>> make_unique(Args&&... args)
     {
@@ -451,9 +384,7 @@ export namespace oc
     {
         return unique_ptr<T>(new std::remove_extent_t<T>[count]()); // the () is the whole point
     }
-    // NOT ocstl::make_shared either: EASTL's allocates the control block (with T inside) through
-    // eastl::allocator's plain allocate, which neither aligns an over-aligned T nor frees it through
-    // the matching delete. oc::allocator<T> does both.
+    // eastl::make_shared neither aligns an over-aligned T nor frees it with the matching delete.
     template<typename T, typename... Args>
     shared_ptr<T> make_shared(Args&&... args)
     {
@@ -476,11 +407,7 @@ export namespace oc
     using ocstl::invoke;
 
     // ---- atomics ----
-    // std in BOTH backings, deliberately. An atomic is not a container: it allocates nothing and is
-    // a thin wrapper over compiler intrinsics, so there is nothing to swap. EASTL's atomic is also a
-    // strict subset -- no atomic_ref, no C++20 wait/notify (the JobSystem's eventcount and JobMutex
-    // are built on it), and its memory orders are distinct TAG TYPES rather than one memory_order
-    // enum, which would not mix with any std::atomic the engine still has to touch.
+    // std in both backings: an atomic is not a container. EASTL lacks atomic_ref and C++20 wait/notify.
     template<typename T> using atomic = std::atomic<T>;
     template<typename T> using atomic_ref = std::atomic_ref<T>;
     using atomic_flag = std::atomic_flag;
@@ -554,12 +481,10 @@ export namespace oc
     using ocstl::erase;
     using ocstl::erase_if;
 
-    // Member .contains() is C++20 and EASTL's associative containers do not have it; this reads the
-    // same at the call site and works on both backings.
+    // Works on both backings, unlike member .contains().
     template<typename Container, typename Key>
     bool contains(const Container& container, const Key& key) { return container.find(key) != container.end(); }
 
-    // Likewise C++20 members EASTL's basic_string does not have.
     inline bool startsWith(string_view text, string_view prefix)
     {
         return text.size() >= prefix.size() && string_view(text.data(), prefix.size()) == prefix;
@@ -570,30 +495,22 @@ export namespace oc
     }
 
     // ---- std interop ----
-    // Under the EASTL backing oc::string stops BEING std::string, but the std facilities the engine
-    // kept (iostreams, format) and every third-party API that speaks std::string still have to be
-    // fed. These two are the sanctioned crossing; they are a no-op copy under the std backing, so
-    // call sites stay backing-agnostic.
+    // The sanctioned crossings to std. No-op copies under the std backing.
     inline std::string toStd(string_view text) { return std::string(text.data(), text.size()); }
     inline string fromStd(const std::string& text) { return string(text.data(), text.size()); }
 
-    // Same crossing for sequences: Vulkan-Hpp, assimp and friends hand back std::vector by value.
-    // Through POINTERS, not iterators: EASTL's iterator-range constructor does not accept MSVC's
-    // checked std iterators. Both sides are contiguous, so data()..data()+size() is exact.
+    // Through pointers: EASTL's iterator-range constructor rejects MSVC's checked iterators.
     template<typename T> vector<T> fromStd(const std::vector<T>& source) { return vector<T>(source.data(), source.data() + source.size()); }
     template<typename T> std::vector<T> toStd(const vector<T>& source) { return std::vector<T>(source.data(), source.data() + source.size()); }
 
-    // std::format hands back a std::string; this hands back an oc::string, so a formatted result
-    // feeds straight into the engine's own vocabulary. Under the EASTL backing the formatter
-    // specializations above are what make an oc::string a valid ARGUMENT here too.
+    // Returns an oc::string. Use this, never std::format.
     template<typename... Args>
     string format(std::format_string<Args...> spec, Args&&... args)
     {
 #ifdef _MSC_VER
         return fromStd(std::format(spec, std::forward<Args>(args)...));
 #else
-        // libc++: std::format's overload set instantiates wformat_string<Args...> for a const char* argument, a hard
-        // error; vformat has no wide overload to consider. spec was checked at compile time already.
+        // libc++: vformat avoids the wformat_string overload that std::format instantiates for const char*.
         return fromStd(std::vformat(spec.get(), std::make_format_args(args...)));
 #endif
     }

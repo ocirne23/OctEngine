@@ -34,11 +34,8 @@ namespace Procedural
 		Globals::jobSystem.wait(m_renderCounter); // main helps; a no-op once the job is done
 		if (m_renderPending)
 		{
-			// The job's outputs for the renderer, stored HERE on main (present reads them right after):
-			// the trough sinks the underwater-fog boundary below live troughs; the extent pads the GPU
-			// per-instance frustum cull (the CPU sector radii read the same value); the surface under the
-			// camera gates the particle draw's Underwater / AboveWater emitters (-FLT_MAX = no water here:
-			// land past the run-up band, readback not primed - the gate falls back to the calm level).
+			// Job outputs for the renderer, stored on main: the trough, the extent (GPU cull pad), and the surface under the camera
+			// (-FLT_MAX = no water: land past the run-up band, or readback not primed).
 			m_renderPending = false;
 			Renderer& renderer = Globals::rendererVK;
 			renderer.setOceanWaveTrough(m_waveTrough);
@@ -72,21 +69,10 @@ namespace Procedural
 		if (!m_material.isValid())
 			m_material = RenderMaterial::createForMesh(RendererVKLayout::EPipelineIndex::Ocean, false); // the animated surface isn't in the TLAS
 
-		// Geometry clipmap: ring 0 is a full NxN-cell grid at m_settings.ringCell; each outer ring is a square
-		// annulus at double the cell size whose hole is the previous ring's coverage. Per vertex, the
-		// texcoord carries (ring cell size, morph weight): the vertex shaders read them to pick the
-		// ring-matched displacement mip and to run the CDLOD boundary morph (over each ring's outer band,
-		// odd vertices collapse onto the next ring's lattice and the mip blends +1, so adjacent rings meet
-		// exactly - no stitching geometry needed).
-		// Built as SECTORS (terrain-chunk style): ring 0 whole, each annulus as 8 rectangular blocks
-		// around its hole, the horizon band as its 4 sides - each its own container/node + spatial entry
-		// so both cull paths (Spatial gate + GPU per-instance frustum test) drop off-screen water.
-		// Sector borders duplicate identical vertices: same position, cell size and morph -> watertight.
-		// Every triangle is emitted in both windings, back to back, so the back-face-culled
-		// Ocean pipeline draws the surface from either side and the scene depth holds the nearest face
-		// from below as well as above. Adjacent copies hit the vertex cache; only the index count doubles.
+		// Geometry clipmap (Ocean.md): ring 0 a full NxN grid, each outer ring an annulus at double the cell. Built as sectors
+		// (one node and spatial entry each); borders duplicate identical vertices, so they stay watertight.
 		const int   N = glm::clamp(m_settings.ringRes & ~3, 16, 1024); // multiple of 4: hole/sector edges stay on the lattice
-		const float c0 = glm::max(m_settings.ringCell * m_settings.worldScale, 0.001f); // world metres: the cell rides the scale like the waves it holds
+		const float c0 = glm::max(m_settings.ringCell * m_settings.worldScale, 0.001f); // world metres
 		const int   rings = glm::clamp(m_settings.rings, 1, 12);
 		constexpr float MORPH_BAND_START = 0.7f; // morph over the outer 30% of each ring
 
@@ -99,10 +85,7 @@ namespace Procedural
 			indices.push_back(a); indices.push_back(c); indices.push_back(b); // down-facing
 		};
 
-		// Wraps the accumulated arrays into one sector: ONE mesh (no ObjectContainer; the material every
-		// sector shares) + its node. No LOD chain: the clipmap IS its own LOD - a generated level would
-		// collapse the lattice the CDLOD morph and ring-matched mips depend on. The culling entries are
-		// registered after the whole grid is built (see the end of rebuildGrid).
+		// Wraps the accumulated arrays into one sector (one mesh, one node). No LOD chain: a generated level would break the lattice the morph needs.
 		bool emittingHorizonBand = false;
 		RenderMeshData meshData;
 		const auto emitSector = [&]() {
@@ -175,7 +158,7 @@ namespace Procedural
 			}
 		};
 
-		// Ring 0: one sector (always around the camera, never worth splitting).
+		// Ring 0: one sector.
 		emitBlock(0, 0, N, 0, N);
 		emitSector();
 		// Outer rings: the hole is exactly the central [N/4, 3N/4) cell block (the previous ring's
@@ -193,20 +176,8 @@ namespace Procedural
 			emitBlock(r, q3, N, q, q3);  emitSector();
 		}
 
-		// Horizon band: a coarse quad ring from the outermost ring's edge to the camera far plane, so
-		// the sea reaches the horizon in every view direction instead of ending at the ring reach. Its
-		// inner edge sits on the last ring's fully-morphed lattice (2x its cell, which the CDLOD morph
-		// collapses the edge onto - morph hits exactly 1 there) with the matching texcoord cell size, so
-		// the seam is watertight and mip-continuous by the same construction the rings use. Outer verts
-		// carry a proportionally scaled cell size: they band-limit to the coarsest mips (near-flat), which
-		// is what sub-pixel waves at that distance resolve to anyway; shading stays per-pixel regardless.
-		// Chebyshev half-extent = far plane covers every Euclidean far-plane point (diagonals clip first).
-		// One sector per side (corner vertices duplicated between sides - identical, watertight).
-		// The cell size is stored NEGATED: that flags the band to the vertex shaders, which take abs()
-		// for the mip/morph math and skip the land cull. The cull deletes a vertex once its +-3-cell
-		// footprint is buried, which assumes no co-triangle vertex lies further away - true for the
-		// rings, FALSE here (a band triangle spans from the ring edge out to the far plane), so one
-		// buried inner vertex would take a kilometre-wide slice of the horizon with it.
+		// Horizon band: a coarse quad ring from the outer ring's edge to the far plane (Ocean.md). Its cell size is stored NEGATED,
+		// which flags it to the vertex shaders: the land cull must skip it, since a buried inner vertex would drop a km-wide slice of horizon.
 		if (m_settings.horizonBand && m_lastFar > 0.0f)
 		{
 			const float lastCell = c0 * float(1 << (rings - 1));
@@ -249,10 +220,7 @@ namespace Procedural
 			}
 		}
 
-		// Register the culling entries now that m_sectors is complete (no more reallocation, so &node
-		// is final): SpatialLayer_Terrain like terrain chunks - render culling only, invisible to
-		// gameplay queries - with userData = the node's address tagged SpatialTerrainTag_Ocean (the
-		// terrain's shadow ball skips it); no spawn guard, the sectors stamp on the next markVisibleSet.
+		// Culling entries, registered once m_sectors is final (&node stays valid): userData = the node address tagged SpatialTerrainTag_Ocean.
 		for (Sector& s : m_sectors)
 			s.spatialEntry = SpatialEntry(Globals::spatialIndex.registerEntry(
 				glm::dvec3(s.localCenter) + glm::dvec3(0.0, m_seaLevel, 0.0),
@@ -276,19 +244,9 @@ namespace Procedural
 		m_sectors.clear(); // moved-from: already empty, clear() makes it explicit
 	}
 
-	// Baked flow -> simulation wind. The FFT field travels along the wind its SPECTRUM was built with, and
-	// the spectrum regenerates every frame - so turning that wind is the one continuous way to make the
-	// whole sea (every cascade, chop, foam) genuinely travel toward the local shore. The per-pixel
-	// alternative - rotating each texel's sample position by its own flow angle (oceanFlowRotation) - is
-	// disabled in the shader: the rotation pivots on the world origin, so the sea creased along every
-	// 8-bit angle contour, worse with distance.
-	// Here the baked shore directions around the camera vote (ocean texels carrying a direction; land and
-	// undirected open sea abstain) and the sim wind slews toward their mean at a bounded rate, morphing
-	// the spectrum smoothly through the turn. The baked field itself eases back to the base wind offshore
-	// (FlowField::oceanFade), so far-from-land votes already agree with the tweak angle and leaving the
-	// coast hands back to it by construction.
-	// The base sim wind angle: THE wind's ("Sky/Wind"), turned to the spectrum's convention - its dominant waves travel
-	// AGAINST the wind vector (see swellTravelAngle), so the sim takes the heading the wind blows FROM.
+	// Shore-flow steering (Ocean.md, Wind): the sim wind slews toward the camera's shore vote, so the whole sea travels inland.
+	// The per-pixel flow rotation (oceanFlowRotation) stays disabled in the shader: it creases the sea.
+	// Base sim wind: the wind's heading, turned to the spectrum's convention (its waves travel AGAINST the wind vector).
 	float OceanGenerator::baseWindAngle() const
 	{
 		return glm::radians(Globals::rendererVK.getWindParams().angleDeg) + 3.14159265f;
@@ -335,11 +293,7 @@ namespace Procedural
 					sum += glm::vec2(std::cos(a), std::sin(a));
 				}
 		}
-		// Needs a net vote worth at least one texel: a lone sliver of coast at the range's edge may turn
-		// the sea, a wash of mutually cancelling directions may not. Votes are the direction the water
-		// should TRAVEL; the sim's dominant waves travel AGAINST its wind vector (see swellTravelAngle),
-		// so the wind target points the opposite way - offshore votes (faded to the travel heading) then
-		// negate right back to the base tweak.
+		// Needs a net vote of at least one texel. Votes give the direction the water TRAVELS; the wind target is the reverse.
 		const float target = glm::dot(sum, sum) > 1.0f ? std::atan2(-sum.y, -sum.x) : baseAngle;
 		float d = target - m_steeredWindAngle;
 		d -= std::floor(d * (1.0f / 6.283185307f) + 0.5f) * 6.283185307f; // shortest arc
@@ -349,12 +303,7 @@ namespace Procedural
 		return m_steeredWindAngle;
 	}
 
-	// The ONE place the world scale is applied: the tweaks are model metres, the renderer and the CPU
-	// mirror (which reads m_params) get world metres. Froude similarity keeps the spectrum a shrunk copy
-	// of itself - U x sqrt(s), fetch/depth/patch sizes x s - every other length rides s, every 1/m
-	// optical density rides 1/s (the same water column, in fewer metres), dimensionless ratios
-	// (amplitude, choppiness, the approach-band fraction, swash amplitude, foam thresholds - the break
-	// acceleration is a fraction of g, invariant under Froude scaling) pass through untouched.
+	// The ONE place the world scale is applied (Ocean.md, World scale): tweaks are model metres, m_params is world metres.
 	void OceanGenerator::pushOceanParams(Renderer& renderer, const Camera& camera)
 	{
 		const float windAngle = steeredWindAngle(camera); // base wind, turned toward the local shore flow
@@ -407,16 +356,14 @@ namespace Procedural
 		params.foamFineWaves = m_settings.foamFineWaves;
 		params.foamDetail = m_settings.foamDetail; // a slope scale: dimensionless
 		params.foamDriftSpeed = m_settings.foamDrift * 0.01f * modelWind * s; // model m/s: a speed scales like a length
-		// The ocean shader's underside path only while the camera is really under the water: a back face
-		// seen from above is a fold (high choppiness) and shades as the top side.
+		// Underside path only when the camera is really under the water (a back face seen from above is a fold).
 		params.cameraUnderwater = hasWater() && camera.position.y < sampleWaterHeight(camera.position.x, camera.position.z);
 		params.shoalScale = m_settings.shoalScale;
 		params.horizonDepth = w.horizonDepth;
 		params.horizonDepthRange = w.horizonDepthRange;
 		params.timeScale = w.timeScale; // Froude periods are x sqrt(s); slow the clock to the model's periods
 		params.worldScale = s;           // the renderer scales the spray + the ocean-bound fog metres by it
-		// The surf band narrows with the wind: full width from "Foam wind full" up, off in a calm (the MODEL wind,
-		// so it holds at any world scale).
+		// Surf band narrows with the MODEL wind (scale-independent).
 		const float windT = glm::smoothstep(0.0f, glm::max(m_settings.foamWindFull, 0.01f), modelWind);
 		params.shoreFoamDepth = m_settings.shoreFoamDepth * s * windT;
 		// Only a near-calm thins the surf's cap: none below 0.5 m/s of MODEL wind, easing in to full at 2 m/s.
@@ -453,10 +400,8 @@ namespace Procedural
 				return; // parked: no profile scope, no per-frame params churn
 			m_disabledIdle = true;
 			m_seaLevel = seaLevel;
-			// Release the clipmap (retired: this frame's hand-over may still name its nodes);
-			// rebuildGrid() restores it on re-enable (m_sectors.empty()). Drop the CPU snapshots:
-			// hasWater() is false either way so the buoyancy pass keeps skipping, and the dry grid
-			// rebuilds off the next adopted bake.
+			// Release the clipmap (retired: the hand-over may still name its nodes); rebuildGrid() restores it on re-enable.
+			// Drop the CPU snapshots too.
 			retireGrid();
 			m_terrainData = nullptr;
 			m_dryGridSource = nullptr;
@@ -475,19 +420,13 @@ namespace Procedural
 		m_disabledIdle = false;
 
 		ProfileScope profileScope("Ocean", EProfileCategory::Procedural);
-		// ONE sea level, owned by the terrain (see the header). Adopted here every frame rather than
-		// tweaked separately: this used to be its own slider, and the two silently forked - the water plane
-		// moved while the terrain kept reporting its water at the old datum, which does not merely look
-		// wrong. The swash gate fades on |baked water level - sea level|, so a metre of disagreement turned
-		// the swash off planet-wide.
+		// ONE sea level, owned by the terrain: adopted every frame. The swash gate compares the baked water level with it,
+		// so a fork would switch the swash off everywhere.
 		m_seaLevel = seaLevel;
-		// Adopt the streamer's active bake (the GPU passes read the same one): buoyancy and wind steering
-		// sample this snapshot until the next update.
+		// Adopt the streamer's active bake: buoyancy and wind steering sample this snapshot until the next update.
 		m_terrainData = oc::move(terrainData);
 
-		// A new bake rebuilds the dry-sector block grid: per-block MAX of (water level - height) over the
-		// COARSEST cascade (largest coverage; its max is at least as wet as any finer view of the same
-		// ground). One ~quarter-ms pass per shipped bake - every ~range/4 of camera travel.
+		// A new bake rebuilds the dry-sector block grid: per-block max of (water level - height) over the coarsest cascade.
 		if (m_terrainData.get() != m_dryGridSource)
 		{
 			ProfileScope profileScope2("dry grid", EProfileCategory::Procedural);
@@ -530,37 +469,20 @@ namespace Procedural
 			rebuildGrid();
 		if (m_sectors.empty())
 			return;
-		// Follow the camera, snapped to a multiple of the ring lattices so vertices re-land on the exact
-		// same world positions (a clipmap's whole point: each world point keeps its sample position and
-		// ring-fixed mip, so waves are rock-stable under camera motion). 8*cell aligns rings 0-2 perfectly;
-		// coarser rings shift sub-texel, which is invisible against their band-limited content.
+		// Follow the camera, snapped to a multiple of the ring lattices so each world point keeps its sample position (waves stay rock-stable).
 		const float snap = 8.0f * glm::max(m_settings.ringCell * m_settings.worldScale, 0.001f); // the scaled cell rebuildGrid used
 		const float px = std::floor(camera.position.x / snap + 0.5f) * snap;
 		const float pz = std::floor(camera.position.z / snap + 0.5f) * snap;
 		const Transform xf(glm::vec3(px, m_seaLevel, pz), 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 
-		// Dry-sector test: skippable only when every block the footprint overlaps is buried deeper than
-		// the vertex cull's margin + swash reach, plus DRY_COARSE_ERROR: the grid is the COARSE-stage
-		// cascade, not the drawn mesh. Out-of-range footprints count as wet.
-		//
-		// FENCED ON THE STREAMED MESH RADIUS, exactly like oceanVertexCulled: past the terrain mesh
-		// nothing is drawn to hide the water, so the VS deliberately never culls out there and the sea
-		// is what fills the horizon. A CPU test that skipped those sectors on baked "land" would delete
-		// water the VS was going to draw - which is what left no horizon water behind unloaded terrain.
-		// So a sector is only skippable when its WHOLE footprint sits under loaded mesh; anything
-		// reaching past it renders, and the VS still culls the buried part per vertex. The horizon
-		// band always reaches past the mesh, so it is never dropped here (and, if the streamer's ring
-		// ever grew out to cover it, being under real mesh is exactly when dropping it is right).
+		// Dry-sector test (Ocean.md): a sector is skippable only when its whole footprint sits under loaded mesh (fenced on the
+		// streamed mesh radius, like oceanVertexCulled). Out-of-range footprints count as wet.
 		const float meshRadius = renderer.getTerrainMeshRadius();
 		const glm::vec2 camXZ(camera.position.x, camera.position.z);
 		const float wetNeed = glm::max(m_params.cullMargin, 0.0f) + swashReach() + DRY_COARSE_ERROR;
 
-		// Re-center every sector's spatial entry (and node transform) on the snapped position, padded by
-		// this frame's displacement extent - but only when one of those CHANGED: the snap moves the
-		// clipmap in 8-cell steps and the extent is refreshed every 15 frames (estimateWaveExtents), so
-		// most frames touch no sector at all. Stays on main: the scatter registers entries (pool
-		// growth) later this frame, which an updateEntry on a worker could race.
-		// One padding for every sector this frame: the vertex shader displaces them all by the same field.
+		// Re-center each sector's entry and node on the snapped position, only when something changed. Stays on main:
+		// updateEntry must not race the entry registrations made later this frame.
 		const float cullPad = displacementExtent();
 		if (px != m_lastPx || pz != m_lastPz || m_seaLevel != m_lastSeaLevel || cullPad != m_lastPad)
 		{
@@ -578,8 +500,7 @@ namespace Procedural
 			}
 		}
 
-		// The dry test, decided HERE for every sector as its node's pass mask (0 = skipped by whoever
-		// pushes it - TerrainStreamer's hand-over walk or this generator's own job).
+		// The dry test sets each sector's pass mask (0 = skipped by whoever pushes it).
 		const bool dryCull = m_settings.drySectorCull && m_dryGridValid && meshRadius > 0.0f;
 		for (Sector& s : m_sectors)
 			s.node.setPassMask(dryCull && !s.horizonBand && sectorDry(s, px, pz, camXZ, meshRadius, wetNeed)
@@ -589,22 +510,8 @@ namespace Procedural
 		m_renderReady = true; // render() kicks the job (from TerrainStreamer::render)
 	}
 
-	// The visible sectors come from the cull job's Main stamp WITHOUT walking the grid: the stamp
-	// collects the SpatialLayer_Terrain userData values (slot 1) - each sector's &node, tagged - and
-	// TerrainStreamer's render job pushes them in its ONE walk, with the node's own pass mask
-	// (PASS_MAIN, or 0 when dry). The ocean draws PASS_MAIN only, so a culled sector has nothing to
-	// push at all - the GPU per-instance frustum cull refines whatever the CPU gates let through.
-	// Every sector instead, pushed by THIS job, when culling is Off. A rebuilt grid (rare: tweaks,
-	// far plane, re-enable) draws from the next real stamp on - one frame without water, accepted; the
-	// walk skips the old grid's nodes meanwhile (destroyed at retirement).
-	//
-	// The rest of the frame's ocean work runs on a WORKER, joined in joinRender (main.cpp, right
-	// before present): the CPU copy of the GPU displacement readback - the slot's buffer is stable
-	// between beginFrame and present, and physics (buoyancy, sampleWaterHeight) runs BEFORE the
-	// kick and after the join, so the copy never races a reader - the sparse wave-extent re-scan,
-	// and the water-surface sample under the camera. The three renderer stores those feed are
-	// applied on main in joinRender. renderNode is lock-free from any job between beginFrame and
-	// present, so the two push jobs run side by side.
+	// Visible sectors come from the cull job's Main stamp (TerrainStreamer's render walk pushes them); with culling Off this job pushes them.
+	// The readback copy, the wave-extent re-scan and the camera surface sample run on a worker, joined in joinRender before present.
 	void OceanGenerator::render(bool culled)
 	{
 		if (!m_renderReady)
@@ -635,9 +542,7 @@ namespace Procedural
 		}, { "oceanReadback", EProfileCategory::Procedural }, EJobPriority::High, &m_renderCounter);
 	}
 
-	// Dry-sector test: skippable only when every block the footprint overlaps is buried deeper than
-	// wetNeed (the vertex cull's margin + swash reach + DRY_COARSE_ERROR). Out-of-range footprints count
-	// as wet. The horizon band is the caller's to exclude (it is the horizon itself: never dropped for terrain).
+	// Dry-sector test against wetNeed. The horizon band is the caller's to exclude.
 	bool OceanGenerator::sectorDry(const Sector& s, float px, float pz, glm::vec2 camXZ, float meshRadius, float wetNeed) const
 	{
 		const glm::vec2 center(px + s.localCenter.x, pz + s.localCenter.z);
@@ -656,8 +561,7 @@ namespace Procedural
 		return true;
 	}
 
-	// FP16 -> FP32 (readback texels are RGBA16F). Fabian Giesen's half_to_float_fast: rebias the
-	// exponent in float position; the multiply trick renormalizes subnormals.
+	// FP16 -> FP32 (readback texels are RGBA16F), after Fabian Giesen's half_to_float_fast.
 	static float halfToFloat(uint16 h)
 	{
 		const uint32 shiftedExp = 0x7C00u << 13;
@@ -675,12 +579,8 @@ namespace Procedural
 		return oc::bitCast<float>(o);
 	}
 
-	// (water depth, water surface level) at (x, z) from the terrain-data map's CPU copy (near cascade) -
-	// the CPU mirror of the shaders' oceanSampleShoreData (depth = local water level - terrain height).
-	// Outside the near cascade / without terrain data: open-ocean depth at sea level. One knowing
-	// omission vs the shader: the far-cascade fallback - buoyancy queries only matter near the camera,
-	// well inside the near cascade's range.
-	// Everything below reads m_params - the world-scaled set the shaders got - never the model-metre tweaks.
+	// (water depth, water level) at (x, z): CPU mirror of oceanSampleShoreData, from the near cascade. Outside it: open-ocean depth.
+	// Reads m_params (world-scaled, like the shaders), never the model-metre tweaks.
 	glm::vec2 OceanGenerator::sampleShoreData(float x, float z) const
 	{
 		if (!m_terrainData || m_terrainData->texels.empty() || m_terrainData->ranges.x <= 1.0f)
@@ -703,13 +603,8 @@ namespace Procedural
 		return glm::vec2(hw.y - hw.x, hw.y);
 	}
 
-	// The current wave field's extremes from the readback: the sum of each cascade's layer extreme bounds
-	// any combined one (cascades add; their extremes rarely coincide, so this is conservative - right for
-	// hiding fog under the surface and for padding a cull). The extremes over the WHOLE tiling patch are
-	// sea-state statistics, near-stationary frame to frame, so re-scan sparsely.
-	//
-	// The horizontal reach is kept RAW (the maps store raw Dx/Dz; the shader applies the choppiness
-	// lambda), so the live "Choppiness" tweak scales it without a re-scan.
+	// Wave extremes from the readback, summed over cascades (conservative: for hiding fog and padding a cull). Re-scanned sparsely.
+	// The horizontal reach is kept RAW (the shader applies choppiness), so that tweak needs no re-scan.
 	void OceanGenerator::estimateWaveExtents()
 	{
 		ProfileScope profileScope2("estimateWaveExtents", EProfileCategory::Procedural);
@@ -722,8 +617,7 @@ namespace Procedural
 		{
 			const size_t n = (size_t)m_dispTileRes * m_dispTileRes; // even: a power-of-two tile
 			const uint16* layer = m_dispTile.data() + (size_t)c * n * 4;
-			// F16C, two RGBA16F texels per vector: lanes (Dx, h, Dz, w) x 2. Whole-vector min / max / |max|
-			// accumulate every channel; the lanes are picked at the end (h = 1, 5; Dx, Dz = 0, 2, 4, 6).
+			// F16C: two RGBA16F texels per vector; the lanes are picked at the end (h = 1, 5; Dx, Dz = 0, 2, 4, 6).
 			const __m256 signMask = _mm256_set1_ps(-0.0f);
 			__m256 lo = _mm256_setzero_ps(), hi = _mm256_setzero_ps(), mag = _mm256_setzero_ps();
 			for (size_t i = 0; i < n; i += 2)
@@ -749,14 +643,8 @@ namespace Procedural
 		m_waveHoriz = horizSum;
 	}
 
-	// Worst-case distance a clipmap vertex moves from its authored lattice position - the padding both
-	// culls need, because both were built from the UNDISPLACED mesh.
-	//
-	// The vertical term is the obvious one. The HORIZONTAL term is the one that bites: the choppy
-	// displacement is lambda x the raw Dx/Dz, so raising "Choppiness" pushes vertices sideways out of
-	// bounds that never moved - sectors get dropped while their crests are still on screen, and the gaps
-	// show at the screen edges, where a sector's own bounding sphere has the least incidental slack.
-	// The swash tongue's backflow rides on top, already soft-capped in the shader.
+	// Worst-case distance a clipmap vertex moves from its undisplaced lattice position: the cull padding. The HORIZONTAL term
+	// bites first: choppiness pushes vertices sideways out of bounds that never moved, so sectors must not be dropped early.
 	float OceanGenerator::displacementExtent() const
 	{
 		if (!m_settings.enabled)
@@ -767,17 +655,13 @@ namespace Procedural
 		return glm::length(glm::vec3(horizontal, vertical, horizontal));
 	}
 
-	// Swash run-up reach (m). MIRRORS RendererUbo.cpp's u_ocean_swashReach - the conservative
-	// max run-up height derived from the wave-trough estimate this class itself publishes. It sizes the
-	// on-land band the shaders draw the tongue in, so it is also the band buoyancy must find water in.
-	// The amplitude is >= 0.04 (the tweak min) and the trough >= 0, so the reach is >= 0.01.
+	// Swash run-up reach (m). MIRRORS RendererUbo.cpp's u_ocean_swashReach; sizes the on-land band that buoyancy also searches.
 	float OceanGenerator::swashReach() const
 	{
 		return glm::clamp(m_params.swashAmp, 0.04f, 4.0f) * (m_waveTrough + 0.25f);
 	}
 
-	// CPU mirror of oceanSwashWeight (ocean_wave.inc.glsl): the swash base faded in across the approach
-	// band - the weight that gates the tongue behaviours (the backflow). depth < 0 = land height.
+	// CPU mirror of oceanSwashWeight (ocean_wave.inc.glsl). depth < 0 = land height.
 	float OceanGenerator::swashWeight(float depth, float waterLevel) const
 	{
 		const float amp = glm::clamp(m_params.swashAmp, 0.04f, 4.0f);
@@ -791,8 +675,7 @@ namespace Procedural
 		return amp * seaFade * landFade * fadeIn;
 	}
 
-	// CPU mirror of oceanSwashBase: the fraction of the raw wave field that runs up the beach - the
-	// swash amplitude x the sea-connection fade x the land-height fade, no approach fade-in.
+	// CPU mirror of oceanSwashBase (no approach fade-in).
 	float OceanGenerator::swashBase(float depth, float waterLevel) const
 	{
 		const float amp = glm::clamp(m_params.swashAmp, 0.04f, 4.0f);
@@ -802,14 +685,8 @@ namespace Procedural
 		return amp * seaFade * landFade;
 	}
 
-	// CPU mirror of oceanSampleDisplacement (ocean_wave.inc.glsl) at an UNDISPLACED world XZ, bilinear-
-	// wrapped over the readback tile: the raw cascade sum times the surface weight, then the swash
-	// backflow - same order, same clamps, y relative to the LOCAL water level like the shader's. The
-	// shader is what you SEE and this is what floats on it, so any change
-	// there has to land here too; the divergence is invisible until a body sinks through a drawn wave.
-	// Two knowing omissions: the ring-matched vertex mip (the readback is one fixed band limit - the
-	// physics surface is the same waves minus the finest detail) and the flow rotation (disabled in the
-	// shader; if OCEAN_FLOW_SAMPLE_ROTATION ever comes back it must come back here too).
+	// CPU mirror of oceanSampleDisplacement (ocean_wave.inc.glsl). Any shader change must land here too, or bodies float wrong.
+	// Known omissions: the ring-matched vertex mip, and the flow rotation (OCEAN_FLOW_SAMPLE_ROTATION, if it returns, must return here too).
 	glm::vec3 OceanGenerator::sampleDisplacement(glm::vec2 worldXZ) const
 	{
 		const glm::vec2 shoreHW = sampleShoreData(worldXZ.x, worldXZ.y); // (depth, water level)
@@ -817,12 +694,11 @@ namespace Procedural
 		const float reach = swashReach();
 		glm::vec3 disp(0.0f);
 		float sw = 0.0f;
-		// Buried deeper than the run-up band: the surface weight is zero, so the sampling below would
-		// displace nothing - skip it (bit-identical, no fetches).
+		// Buried deeper than the run-up band: nothing is displaced, so skip the fetches.
 		if (depth > -reach)
 		{
 			const uint32 res = m_dispTileRes;
-			// Bilinear with wrap (the FFT patch tiles); texel centers at integer + 0.5.
+			// Bilinear with wrap (the FFT patch tiles).
 			const auto sampleCascade = [&](uint32 c, float L) {
 				const glm::vec2 t = glm::fract(worldXZ / L) * (float)res - 0.5f;
 				const int x0 = (int)std::floor(t.x), z0 = (int)std::floor(t.y);
@@ -846,17 +722,13 @@ namespace Procedural
 				rawY += d.y;
 				rawXZ += glm::vec2(d.x, d.z);
 			}
-			// The raw sum times the ONE depth weight (mirrors oceanSurfaceWeight): 1 in open water,
-			// easing to the swash base across the approach band (the same fade-in swashWeight uses).
-			// The shader's "Horizon depth" floor is knowingly omitted: it only engages a kilometre out or
-			// past the near data cascade (this mirror reads the near cascade only), and nothing floats there.
+			// Raw sum times the depth weight (mirrors oceanSurfaceWeight). The shader's "Horizon depth" floor is omitted on purpose: nothing floats there.
 			const float fadeIn = 1.0f - glm::smoothstep(0.0f,
 				glm::max(2.0f * reach, glm::max(m_params.shoalScale, 0.0f) * glm::max(m_params.cascadeSizes.y, 1.0f)), depth);
 			const float base = swashBase(depth, shoreHW.y);
 			disp = glm::vec3(rawXZ.x * chop, rawY, rawXZ.y * chop) * (1.0f - fadeIn * (1.0f - base));
 			sw = base * fadeIn; // = swashWeight, with the shared base and fade-in evaluated once
-			// Backflow: the tongue slides seaward as the wave recedes, gated by its thickness above the
-			// sand and soft-capped to ~the reach (a buried surface must not keep sliding).
+			// Backflow: the tongue slides seaward as the wave recedes, gated by its thickness above the sand.
 			const float flowFade = glm::smoothstep(0.0f, 0.35f, rawY * sw + depth);
 			glm::vec2 flowOff = rawXZ * (chop * glm::max(m_params.swashFlow, 0.0f) * sw * flowFade);
 			const float flowCap = glm::clamp(0.5f * reach, 0.25f, 1.0f);
@@ -864,8 +736,7 @@ namespace Procedural
 			disp.x += flowOff.x;
 			disp.z += flowOff.y;
 		}
-		// No waterline floor (mirrors the shader): the surface is the wave, and a trough that dips under
-		// the seabed beaches a floating body exactly as the depth buffer exposes the sand there.
+		// No waterline floor (mirrors the shader): a trough under the seabed beaches a floating body, as the depth buffer does.
 		return disp;
 	}
 
@@ -873,14 +744,10 @@ namespace Procedural
 	{
 		if (!m_settings.enabled || m_dispTile.empty() || m_dispTileRes == 0)
 			return -FLT_MAX;
-		// Land beyond the run-up band: the surface weight is zero there, so the shaders draw no live
-		// water - the same gate the displacement uses, one shore fetch instead of the whole inverse.
-		// Inside the band this DOES return water above the drawn shoreline: that is the tongue, and a
-		// body in it floats until the receding wave dips under the sand and beaches it.
+		// Land past the run-up band has no live water (-FLT_MAX). Inside the band, water above the shoreline is the swash tongue.
 		if (sampleShoreData(x, z).x <= -swashReach())
 			return -FLT_MAX;
-		// The maps store where the UNDISPLACED grid point ENDS UP; a fixed world column needs the
-		// inverse. A few fixed-point iterations: find p whose displaced position lands on (x, z).
+		// The maps store where the UNDISPLACED point ENDS UP, so invert with fixed-point iterations.
 		const glm::vec2 query(x, z);
 		glm::vec2 p = query;
 		for (int i = 0; i < 2; ++i)
@@ -888,8 +755,7 @@ namespace Procedural
 			const glm::vec3 d = sampleDisplacement(p);
 			p = query - glm::vec2(d.x, d.z);
 		}
-		// Waves ride the LOCAL water surface, read at the SOURCE point like the clipmap vertex does
-		// (its base y is the water table under the undisplaced vertex, not under where it lands).
+		// Waves ride the LOCAL water level, read at the source point (as the clipmap vertex does).
 		return sampleShoreData(p.x, p.y).y + sampleDisplacement(p).y;
 	}
 }

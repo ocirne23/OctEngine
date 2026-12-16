@@ -47,7 +47,6 @@ MeshDataManager::~MeshDataManager()
 
 bool MeshDataManager::initialize(size_t vertexBufSize, size_t indexBufSize)
 {
-    // Round to whole buckets so the allocators and byte sizes stay in lockstep.
     m_vertex.bufSize = (vertexBufSize + VERTEX_BUCKET_BYTES - 1) / VERTEX_BUCKET_BYTES * VERTEX_BUCKET_BYTES;
     m_index.bufSize = (indexBufSize + INDEX_BUCKET_BYTES - 1) / INDEX_BUCKET_BYTES * INDEX_BUCKET_BYTES;
     m_vertex.allocator.resize(uint32(m_vertex.bufSize / VERTEX_BUCKET_BYTES));
@@ -61,14 +60,10 @@ bool MeshDataManager::initialize(size_t vertexBufSize, size_t indexBufSize)
     m_skinning.bucketTag.resize(RendererVKLayout::INITIAL_SKINNING_DATA / SKINNING_BUCKET_BYTES, 0);
     m_tagNames[0] = "<untagged>";
 
-    // Extra usage beyond vertex/index: the GI ray tracer builds BLASes directly from these mega-buffers
-    // (eAccelerationStructureBuildInputReadOnlyKHR + eShaderDeviceAddress) and fetches hit-triangle
-    // attributes from them in the probe-trace compute shader (eStorageBuffer). eTransferSrc enables the
-    // GPU copy that carries contents over on capacity growth.
+    // rtUsage: BLAS builds and the GI probe trace read these buffers; eTransferSrc carries contents over a grow.
     m_vertex.buffer.initialize(m_vertex.bufSize, vertexBufferUsage(), vk::MemoryPropertyFlagBits::eDeviceLocal, false, poolName(PoolVertex));
     m_index.buffer.initialize(m_index.bufSize, indexBufferUsage(), vk::MemoryPropertyFlagBits::eDeviceLocal, false, poolName(PoolIndex));
 
-    // Skinning influences for skeletal meshes; sized lazily on first skinned upload (grows on demand).
     m_skinning.bufSize = RendererVKLayout::INITIAL_SKINNING_DATA;
     m_skinning.buffer.initialize(m_skinning.bufSize, skinningBufferUsage(), vk::MemoryPropertyFlagBits::eDeviceLocal, false, poolName(PoolSkinning));
 
@@ -78,20 +73,13 @@ bool MeshDataManager::initialize(size_t vertexBufSize, size_t indexBufSize)
 void MeshDataManager::growBuffer(Buffer& buffer, size_t& bufSize, size_t usedSize, size_t neededSize, size_t bucketBytes,
     vk::BufferUsageFlags2 usage)
 {
-    // 1.1x, not 2x: these are the largest device-local buffers, and a doubling left up to half of one unused.
-    // Rounded up to whole buckets so the allocator's resize covers every byte of the fresh tail.
     size_t newSize = oc::max(neededSize, bufSize + bufSize / 10);
     newSize = (newSize + bucketBytes - 1) / bucketBytes * bucketBytes;
 
-    // Drain first: this buffer is shared (not per-frame-in-flight) and read full-range every frame by GI
-    // probe trace / RTAO / BLAS builds, so an already-submitted dispatch may still be reading it while a
-    // queued staging copy (from an unrelated uploadVertexData/uploadIndexData earlier this frame) is about
-    // to write into it - WRITE_AFTER_READ, same as Renderer::waitForGpuAndFlushStaging.
+    // Drain first: a submitted dispatch may still read this shared buffer (see GpuUploads.md).
     auto waitResult = Globals::device.graphicsQueueWaitIdle();
     assert(waitResult == vk::Result::eSuccess && "Failed to wait for device idle in MeshDataManager::growBuffer");
-    // Now safe to submit those queued copies (they target the buffer about to be moved-from/destroyed
-    // below) - then drain again so that submission itself completes before the destroy, avoiding
-    // "buffer currently in use by command buffer" at vkDestroyBuffer.
+    // Submit queued copies that target the old buffer, then drain again before it is destroyed.
     Globals::stagingManager.flushPending();
     waitResult = Globals::device.graphicsQueueWaitIdle();
     assert(waitResult == vk::Result::eSuccess && "Failed to wait for device idle after staging flush in MeshDataManager::growBuffer");
@@ -115,8 +103,7 @@ void MeshDataManager::growBuffer(Buffer& buffer, size_t& bufSize, size_t usedSiz
     Log::info(oc::format("MeshDataManager: grew {} to {:.1f} MB", buffer.getDebugName(), (double)newSize / (1024.0 * 1024.0)));
 }
 
-// The longest run of free buckets (the grow log's fragmentation figure). Under the grow lock, EXCLUSIVE: no allocation
-// changes the bits meanwhile.
+// Longest run of free buckets (the grow log's fragmentation figure). Under the grow lock, exclusive.
 uint32 MeshDataManager::largestFreeRun(const Pool& pool) const
 {
     uint32 best = 0, run = 0;
@@ -131,11 +118,7 @@ uint32 MeshDataManager::largestFreeRun(const Pool& pool) const
     return best;
 }
 
-// The fast path holds m_growMutex SHARED: the allocator is lock-free, and the shared lock only keeps a grow from
-// replacing the buffer (and the allocator's bit array) while this thread allocates and its staging copy names the
-// buffer by handle. A full allocator takes it EXCLUSIVE, retries (another thread may have grown it meanwhile), and
-// only then grows. Before 2026-10-05 a plain mutex covered the allocation alone: a grow on another thread replaced
-// the buffer between an upload's allocation and its staging copy.
+// Fast path: lock-free allocation under the shared grow lock. A full allocator retries under the exclusive lock, then grows.
 size_t MeshDataManager::allocate(Pool& pool, size_t bucketBytes, vk::BufferUsageFlags2 usage, size_t size, const void* pData, uint16 tag)
 {
     assert(m_holder.load(oc::memory_order_relaxed) != std::this_thread::get_id()
@@ -150,8 +133,6 @@ size_t MeshDataManager::allocate(Pool& pool, size_t bucketBytes, vk::BufferUsage
         const size_t offset = (size_t)bucketStart * bucketBytes;
         if (pData)
         {
-            // Shared (not per-frame-in-flight), read every frame by GI probe trace / RTAO / BLAS builds: see
-            // StagingManager::uploadShared.
             Globals::stagingManager.uploadShared(pool.buffer.getBuffer(), size, pData, offset);
         }
         return offset;
@@ -166,10 +147,7 @@ size_t MeshDataManager::allocate(Pool& pool, size_t bucketBytes, vk::BufferUsage
     int bucketStart = pool.allocator.acquireRange(numBuckets);
     if (bucketStart < 0)
     {
-        // No contiguous free run: grow the buffer (the whole old range is copied over - it may be
-        // fragmented, so everything allocated must survive) and retry in the fresh tail.
-        // Why it is full: the pool's use NOW against its size (a load-time peak, or fragmentation: the use well under the
-        // size), the request and its owner, and the largest free run there is.
+        // No contiguous free run: grow (the whole used range is copied, since it may be fragmented) and retry in the tail.
         constexpr double MB = 1.0 / (1024.0 * 1024.0);
         Log::info(oc::format("MeshDataManager: {} full - {:.1f} of {:.1f} MB used, largest free run {:.2f} MB, request {:.2f} MB for '{}'",
             poolName(pool.id), (double)pool.bytesAllocated.load(oc::memory_order_relaxed) * MB, (double)pool.bufSize * MB,
@@ -189,7 +167,7 @@ void MeshDataManager::release(Pool& pool, size_t bucketBytes, size_t offset, siz
 {
     assert(m_holder.load(oc::memory_order_relaxed) != std::this_thread::get_id()
         && "mesh data freed inside this thread's BufferHold - see MeshDataManager::BufferHold");
-    const std::shared_lock lock(m_growMutex); // a grow replaces the bit array (and the bucket tags)
+    const std::shared_lock lock(m_growMutex);
     const uint32 numBuckets = uint32((size + bucketBytes - 1) / bucketBytes);
     const uint16 tag = pool.bucketTag[offset / bucketBytes]; // before the release: a new range may start there at once
     pool.allocator.releaseRange(int(offset / bucketBytes), numBuckets);

@@ -4,10 +4,9 @@ import Core;
 import Core.glm;
 import Core.Transform;
 import :SpatialTypes;
-import :OcclusionState; // the occluder set and the depth raster
+import :OcclusionState;
 
-// CPU software occlusion (Globals::occlusionBuffer): the largest static-collider triangles rasterized into a small depth buffer; the cull job's Main
-// stamp drops the cells it hides. Conservative toward visible. The state is in OcclusionState.ixx; the multi-line bodies are below the classes.
+// CPU software occlusion (Globals::occlusionBuffer). Conservative toward visible: see Spatial Visibility.md.
 
 export struct OccluderData // triangle list (3 verts per triangle), container-local space
 {
@@ -42,7 +41,7 @@ public:
 
     void initialize();
 
-    // The largest maxTriangles triangles by area of an indexed mesh (degenerates dropped).
+    // The largest maxTriangles triangles by area; degenerates dropped.
     static oc::shared_ptr<const OccluderData> extractOccluders(oc::span<const glm::vec3> vertices, oc::span<const uint32> indices, uint32 maxTriangles);
     SpatialHandle addOccluder(const oc::shared_ptr<const OccluderData>& data, const Transform& world); // wrap the handle in a SpatialOccluder
     int getMaxTriangles() const { return m_settings.maxTriangles; } // "Max occluder tris": the budget extractOccluders is called with

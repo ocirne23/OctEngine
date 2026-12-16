@@ -5,9 +5,6 @@ import :Device;
 import :Allocator;
 import :CommandBuffer;
 
-// 16-bit UNORM: half the memory of D32 (the 4096^2 x 4 cascades: 128 MB, not 256). The cascades are orthographic, so the
-// depth is linear: one step = the slab depth / 65536 - with the 4000 m caster pad ~6 cm in every cascade, far under the
-// texel size past the first cascade. The rasterizer's constant bias (1.25 steps) covers the step.
 constexpr vk::Format SHADOW_DEPTH_FORMAT = vk::Format::eD16Unorm;
 
 ShadowMap::ShadowMap() {}
@@ -80,10 +77,7 @@ bool ShadowMap::initialize(const char* debugName, uint32 resolution, uint32 numC
         .pDepthStencilAttachment = &depthRef,
     };
     oc::array<vk::SubpassDependency2, 2> dependencies{
-        // Wait for prior shader reads of this layer to finish before we overwrite the depth.
-        // Compute included: GI probe trace and volumetric fog sample the cascades from compute. ONE copy serves every frame
-        // slot (RendererState m_shadowMap), so this also orders the PREVIOUS frame's reads: a reader in another stage must
-        // be added here.
+        // Waits for prior reads of this layer. One copy serves every frame slot, so add any new reader's stage here.
         vk::SubpassDependency2{
             .srcSubpass = vk::SubpassExternal,
             .dstSubpass = 0,
@@ -92,8 +86,7 @@ bool ShadowMap::initialize(const char* debugName, uint32 resolution, uint32 numC
             .srcAccessMask = vk::AccessFlagBits::eShaderRead,
             .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
         },
-        // Make the written depth (and the endRenderPass layout transition) visible to the lighting
-        // fragment shader and the compute consumers (GI probe trace, fog scatter).
+        // Makes the depth visible to the fragment and compute readers.
         vk::SubpassDependency2{
             .srcSubpass = 0,
             .dstSubpass = vk::SubpassExternal,
@@ -117,7 +110,6 @@ bool ShadowMap::initialize(const char* debugName, uint32 resolution, uint32 numC
     Globals::device.setDebugName(m_renderPass, debugName);
 
     // ---- Single layered framebuffer (multiview targets the array view) ----
-    // With multiview the framebuffer has layers = 1; the array view supplies one layer per view.
     vk::FramebufferCreateInfo fbInfo{
         .renderPass = m_renderPass,
         .attachmentCount = 1,
@@ -172,8 +164,7 @@ bool ShadowMap::initialize(const char* debugName, uint32 resolution, uint32 numC
     m_depthSampler = depthSamplerResult.value;
     Globals::device.setDebugName(m_depthSampler, oc::format("{}.depth", debugName).c_str());
 
-    // One-time UNDEFINED -> SHADER_READ_ONLY so the image is in its sampled layout even if the cascade
-    // render pass never runs (RT sun shadows skip it); the render pass starts from UNDEFINED anyway.
+    // One-time UNDEFINED -> SHADER_READ_ONLY: the image is sampled even when the cascade pass never runs (RT sun shadows skip it).
     vk::ImageMemoryBarrier2 initBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eTopOfPipe,
         .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader,

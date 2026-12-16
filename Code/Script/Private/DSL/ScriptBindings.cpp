@@ -37,12 +37,7 @@ DSLType ScriptBindings::registerComponentType(const char* memberName, const char
 	m_componentTypeNames.push_back(typeName);
 	m_componentBits.push_back(componentBit);
 	m_componentFetchEmits.push_back(fetchEmit);
-	// self must already be registered by now (guaranteed by the caller -- see Entity's registerScriptDslBindings)
-	// -- appended to IN PLACE, not re-registered, so every OTHER caller's earlier self.<member>s survive. The
-	// member's own gate IS `type` itself (see DSL::requiredComponents) -- there's nothing else it could sensibly
-	// be. Its emit is the host-cached pointer ("scriptData->" + the member's own name), valid precisely because
-	// that gate guarantees the component exists; reaching ANOTHER entity's component goes through `ifexist`
-	// and componentFetchEmit instead, which is where the null case is handled.
+	// Appended to the existing "self" object, so other libraries' self members survive.
 	for (BindingObject& object : m_objectDefs)
 		if (object.name != nullptr && oc::string_view(object.name) == "self")
 		{
@@ -53,17 +48,13 @@ DSLType ScriptBindings::registerComponentType(const char* memberName, const char
 	return type;
 }
 
-// The three DERIVED access types (sequence / optional / namespace) all take a name from the same range and,
-// except for a namespace, a BindingObject carrying only templates -- which half is filled in is the whole
-// difference between them, and is what dslTypeName reads back to spell each one. This allocates the type and
-// the object; each caller then fills its own half.
+// Sequence / optional / namespace types: which half of the object the caller fills tells them apart.
 DSLType ScriptBindings::allocateDerivedType(const char* name, BindingObject& outObject)
 {
 	const DSLType type = dslSequenceType(static_cast<int>(m_sequenceTypeNames.size()));
 	m_sequenceTypeNames.push_back(name);
 	outObject.name = name;
 	outObject.type = type;
-	// Never a sidebar root of its own: a derived type is only ever reached through whatever produces one.
 	outObject.sidebarTopLevel = false;
 	return type;
 }
@@ -71,8 +62,6 @@ DSLType ScriptBindings::allocateDerivedType(const char* name, BindingObject& out
 DSLType ScriptBindings::registerSequenceType(const char* name, DSLType elementType, const char* countEmit,
 	const char* atEmit, const char* lookupEmit, const char* elementSetEmit)
 {
-	// A BindingObject like any other, so objectFor/findMember/the editor/the transpiler need no new case -- it
-	// just happens to carry only the sequence templates.
 	BindingObject object;
 	const DSLType type = allocateDerivedType(name, object);
 	object.sequenceElementType = elementType;
@@ -80,14 +69,11 @@ DSLType ScriptBindings::registerSequenceType(const char* name, DSLType elementTy
 	object.sequenceAtEmit = atEmit;
 	if (lookupEmit != nullptr)
 	{
-		// Indexable from `ifexist` too.
 		object.lookupKeyType = DSLType::Int;
 		object.lookupValueType = elementType;
 		object.lookupEmit = lookupEmit;
 	}
-	// Without a write-back the elements stay READ-ONLY (a view over an engine collection, not storage the
-	// script owns) and `ref` is refused; with one, `foreach ref`/`ifexist ref` bind a copy that the block's
-	// end applies back through it.
+	// Without a write-back the elements are read-only and `ref` is refused.
 	if (elementSetEmit != nullptr)
 	{
 		object.elementWritable = true;
@@ -99,8 +85,7 @@ DSLType ScriptBindings::registerSequenceType(const char* name, DSLType elementTy
 
 DSLType ScriptBindings::registerOptionalType(const char* name, DSLType valueType, const char* lookupEmit)
 {
-	// Fills only the lookup half, and takes no key: sequence* is what makes a type iterable, lookup* is what
-	// makes it ifexist-able, and an optional is only ever the latter.
+	// Fills only the lookup half.
 	BindingObject object;
 	const DSLType type = allocateDerivedType(name, object);
 	object.lookupKeyType = DSLType::Void;
@@ -112,8 +97,7 @@ DSLType ScriptBindings::registerOptionalType(const char* name, DSLType valueType
 
 DSLType ScriptBindings::registerNamespace(const char* name)
 {
-	// Fills NEITHER half -- which is exactly how dslTypeName tells the three apart (see there). The object it
-	// allocates is discarded: the caller registers its own, with the functions the namespace groups.
+	// Fills neither half; the object allocated here is discarded.
 	BindingObject unused;
 	return allocateDerivedType(name, unused);
 }
@@ -147,11 +131,7 @@ void ScriptBindings::build(oc::vector<oc::unique_ptr<DSLSymbol>>& sidebarOut, oc
 		return;
 	}
 
-	// One FunctionDeclaration builtin per exposed function -- what the editor/loader resolve against. Shared
-	// by binding-object functions, struct member functions (requiresReceiver=true), and struct constructors
-	// (free positional calls named like the struct itself). `selfType` (struct rows only) resolves any
-	// DSLType::ThisBinding in `returnType`/a param's type to the struct's own concrete type -- Void everywhere
-	// else, where no BindingFunc ever spells ThisBinding.
+	// One FunctionDeclaration per exposed function. selfType resolves ThisBinding for struct rows only.
 	auto buildFunction = [&](const char* name, DSLType returnType, const oc::vector<BindingParam>& params,
 		const char* emit, bool requiresReceiver, bool isPositionalCall, DSLType selfType = DSLType::Void,
 		bool isVariadic = false, bool mutatesContainer = false) -> DSLSymbol*
@@ -171,12 +151,8 @@ void ScriptBindings::build(oc::vector<oc::unique_ptr<DSLSymbol>>& sidebarOut, oc
 		return funcSymbol;
 	};
 
-	// ARRAY types (T[]) get a synthetic BindingObject each, generated here rather than registered by anyone:
-	// they're derived from the element types, so the set is only knowable once every registration is in. Doing
-	// it this way means arrays need no special-casing downstream at all -- objectFor/findMember/functionSymbols/
-	// emitFor and the whole editor + transpiler treat "int[]" exactly like any other chainable binding.
-	// Appended to m_objectDefs BEFORE the build loop below, so that loop picks them up with everything else
-	// (and nothing holds a pointer into the vector across the append).
+	// Array types (T[]) get a synthetic BindingObject each. Appended before the build loop below: no pointer
+	// into m_objectDefs may be held across the append.
 	{
 		oc::vector<DSLType> elementTypes{ DSLType::Int, DSLType::Float, DSLType::Bool, DSLType::String, DSLType::Entity };
 		for (size_t i = 0; i < m_structDefs.size(); ++i)
@@ -184,40 +160,30 @@ void ScriptBindings::build(oc::vector<oc::unique_ptr<DSLSymbol>>& sidebarOut, oc
 
 		for (DSLType elementType : elementTypes)
 		{
-			// Every array function routes through the same generic ABI (see OcArray in ScriptAPI.h): "$r" is the
-			// handle field itself, so push takes its ADDRESS to create the array on first use and write the id
-			// back. The generated helpers (see Transpiler's preamble) do the null-check and the cast, which is
-			// what keeps a stale handle or an out-of-range index from ever touching memory.
-			// The C++ spelling, NOT the DSL one: the template argument has to be the type the ABI actually
-			// writes through the void* (Entity* / const char* / the value type), and for a struct it has to be
-			// a name that exists in the generated TU ("glm::vec3", not "vec3").
+			// "$r" is the handle field itself: push takes its address to create the array on first use. The element
+			// type is the C++ spelling (cppTypeName), since the ABI writes through a void*.
 			const oc::string elementName = cppTypeName(elementType);
 			m_arrayEmits.push_back(oc::make_unique<oc::string>(
 				"ocArrPush<" + elementName + ">(ctx, self, &$r, " + oc::to_string(static_cast<int>(elementType)) + ", $1)"));
 			const char* pushEmit = m_arrayEmits.back()->c_str();
 
 			BindingObject arrayObject;
-			arrayObject.name = "array";   // never shown: sidebarTopLevel is false, so it's only ever reached by
-			arrayObject.type = dslArrayOf(elementType); // dotting into an array-typed value
+			arrayObject.name = "array";
+			arrayObject.type = dslArrayOf(elementType);
 			arrayObject.sidebarTopLevel = false;
 			arrayObject.functions = {
 				{ "push",  DSLType::Void, { { "value", elementType } }, pushEmit,
 					/*isPositionalCall*/ false, /*isVariadic*/ false, /*mutatesContainer*/ true },
 				{ "clear", DSLType::Void, {},                           "ctx->arrayClear($r)",
 					/*isPositionalCall*/ false, /*isVariadic*/ false, /*mutatesContainer*/ true },
-				// The only way to drop ONE element. Out of range is a no-op, matching every other indexed write
-				// -- `ifexist` is still the only way to READ an element, so nothing here needs a success flag.
+				// Out of range is a no-op.
 				{ "removeAt", DSLType::Void, { { "index", DSLType::Int } }, "ctx->arrayRemoveAt($r, $1)",
 					/*isPositionalCall*/ false, /*isVariadic*/ false, /*mutatesContainer*/ true },
 			};
 			arrayObject.members = {
 				{ "count", DSLType::Int, "ctx->arrayCount($r)", /*writable*/ false },
 			};
-			// An array is iterable by construction -- this is what "foreach int v in self.data.scores" walks.
-			// The loop resolves the container ONCE (sequenceBeginEmit) and the count/at emits below read that
-			// local. A POD element type resolves to the raw storage and indexes it directly, so an element costs
-			// a load and the whole loop costs one ABI call; Entity and String elements have no raw element to
-			// point at (refcounted handles / engine-owned std::strings) and keep the checked per-element read.
+			// Iterable: the container is resolved once (sequenceBeginEmit). Only POD elements index raw storage.
 			arrayObject.sequenceElementType = elementType;
 			if (elementType == DSLType::Entity || elementType == DSLType::String)
 			{
@@ -225,8 +191,7 @@ void ScriptBindings::build(oc::vector<oc::unique_ptr<DSLSymbol>>& sidebarOut, oc
 				arrayObject.sequenceCountEmit = "ctx->arrayViewCount($r)";
 				m_arrayEmits.push_back(oc::make_unique<oc::string>("ocArrViewGet<" + elementName + ">(ctx, $r, $i)"));
 				arrayObject.sequenceAtEmit = m_arrayEmits.back()->c_str();
-				// A `ref` write-back goes through the resolved view too. Without this it would fall back to the
-				// handle form, whose receiver is a source local that a begin-emit container no longer declares.
+				// The ref write-back goes through the resolved view too (no source local to fall back on).
 				m_arrayEmits.push_back(oc::make_unique<oc::string>("ocArrViewSet<" + elementName + ">(ctx, $r, $1, $v)"));
 				arrayObject.sequenceElementSetEmit = m_arrayEmits.back()->c_str();
 			}
@@ -247,11 +212,7 @@ void ScriptBindings::build(oc::vector<oc::unique_ptr<DSLSymbol>>& sidebarOut, oc
 				arrayObject.sequenceElementRefEmit = m_arrayEmits.back()->c_str();
 			}
 
-			// ...and indexable, but ONLY through `ifexist`: arrayGet's own return value IS the bounds check
-			// (1 on success, outValue untouched otherwise -- see ScriptAPI.h), which is exactly the flag the
-			// construct branches on. There is deliberately no unchecked read anywhere in the DSL.
-			// A POD element resolves to its own ADDRESS and the read is a typed load off it (the pointer IS the
-			// success flag); Entity and String elements have no raw element, so they keep the copying accessors.
+			// Indexable only through `ifexist`: the lookup's return value is the bounds check.
 			arrayObject.lookupKeyType = DSLType::Int;
 			arrayObject.lookupValueType = elementType;
 			const bool rawElements = elementType != DSLType::Entity && elementType != DSLType::String;
@@ -264,8 +225,7 @@ void ScriptBindings::build(oc::vector<oc::unique_ptr<DSLSymbol>>& sidebarOut, oc
 					+ "*>(ctx->arrayElem($r, $1, (int)sizeof(" + elementName + ")))"));
 				arrayObject.lookupRefEmit = m_arrayEmits.back()->c_str();
 			}
-			// Elements are writable via a `ref` binding; the write-back re-resolves the handle and range-checks
-			// at write time, so a body that pushed or cleared drops the write instead of corrupting anything.
+			// The write-back re-resolves the handle and range-checks at write time.
 			arrayObject.elementWritable = true;
 			m_arrayEmits.push_back(oc::make_unique<oc::string>(rawElements
 				? "ocArrStore(ctx, $r, $1, $v)"
@@ -401,15 +361,12 @@ oc::span<const BindingStruct> ScriptBindings::structs() const
 	return m_structDefs;
 }
 
-// Reads m_structDefs, NOT m_builtStructs (structFor's source): build() needs this while generating the array
-// objects, which happens before the struct loop populates m_builtStructs.
+// Reads m_structDefs, not m_builtStructs: the array objects are generated before the struct loop fills that.
 const char* ScriptBindings::cppTypeName(DSLType type) const
 {
-	// An array is a HANDLE on the script side -- the elements live engine-side (see OcArray in ScriptAPI.h),
-	// which is what lets one sit in ScriptData and survive a hot-reload without being copied.
+	// An array is an OcArray handle on the script side.
 	if (dslIsArrayType(type))
 		return "OcArray";
-	// Engine-defined structs carry their own C++ spelling in the registry.
 	if (dslIsStructType(type))
 	{
 		const int index = dslStructIndex(type);
@@ -424,14 +381,13 @@ const char* ScriptBindings::cppTypeName(DSLType type) const
 	case DSLType::Float:   return "float";
 	case DSLType::Bool:    return "bool";
 	case DSLType::String:  return "const char*";
-	case DSLType::Entity:  return "Entity*"; // the ABI mirror struct (ScriptAPI.h) -- always by pointer, and nullable
+	case DSLType::Entity:  return "Entity*";
 	default: break;
 	}
-	// Component handles cross the ABI as opaque void* (every component function takes one), so an
-	// component variable bound by `ifexist` declares as void* and passes straight through with no cast.
+	// Component handles cross the ABI as void*.
 	if (dslIsComponentType(type))
 		return "void*";
-	return "/* unsupported DSLType */ void*"; // the other engine-object kinds never declare values
+	return "/* unsupported DSLType */ void*";
 }
 
 const BindingStruct* ScriptBindings::structFor(DSLType type) const

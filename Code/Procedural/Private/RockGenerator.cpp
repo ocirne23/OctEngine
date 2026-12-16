@@ -1,6 +1,6 @@
 module;
 
-#include <meshoptimizer/meshoptimizer.h> // the base mesh: the dense surface simplified
+#include <meshoptimizer/meshoptimizer.h>
 
 module Procedural;
 
@@ -9,7 +9,7 @@ import Core.glm;
 
 import :RockType;
 import :RockGenerator;
-import :TreeGenerator; // treeHash
+import :TreeGenerator;
 
 namespace
 {
@@ -36,7 +36,6 @@ namespace
 		auto grad = [&](int dx, int dy, int dz)
 		{
 			const uint32 h = treeHash(seed ^ treeHash((uint32)(c.x + dx) + treeHash((uint32)(c.y + dy) + treeHash((uint32)(c.z + dz)))));
-			// 12 edge directions of a cube.
 			static constexpr float G[12][3] = { { 1, 1, 0 }, { -1, 1, 0 }, { 1, -1, 0 }, { -1, -1, 0 }, { 1, 0, 1 }, { -1, 0, 1 },
 				{ 1, 0, -1 }, { -1, 0, -1 }, { 0, 1, 1 }, { 0, -1, 1 }, { 0, 1, -1 }, { 0, -1, -1 } };
 			const float* g = G[h % 12u];
@@ -49,9 +48,7 @@ namespace
 		return glm::mix(glm::mix(x00, x10, u.y), glm::mix(x01, x11, u.y), u.z);
 	}
 
-	// Superellipsoid |x/a|^n + |y/b|^n + |z/c|^n = 1 (n = squareness: 2 ellipsoid, 3 a rounded block, 8 near a box):
-	// the Boulder / Block primitive (a Pillar is pillarSdf). k = the n-norm of q / h; the distance to first
-	// order is (k - 1) / |grad k|.
+	// Superellipsoid |x/a|^n + |y/b|^n + |z/c|^n = 1 (n = squareness). First-order distance: (k - 1) / |grad k|.
 	float superellipsoidSdf(const glm::vec3& q, const glm::vec3& h, float n)
 	{
 		const glm::vec3 a = glm::abs(q) / h;
@@ -64,7 +61,6 @@ namespace
 		return gradLen > 1e-8f ? (k - 1.0f) / gradLen : -glm::min(h.x, glm::min(h.y, h.z));
 	}
 
-	// The low-frequency domain warp: flat fracture faces bulge and straight edges bend (weathered, not cut).
 	glm::vec3 warpPoint(const RockShape& s, const glm::vec3& p)
 	{
 		if (s.warpAmplitude <= 0.0f)
@@ -74,14 +70,7 @@ namespace
 			gradientNoise(q + glm::vec3(5.2f), s.noiseSeed ^ 0xB517u), gradientNoise(q + glm::vec3(9.7f), s.noiseSeed ^ 0xC623u));
 	}
 
-	// The body without strata, noise and pits: blocks, fracture planes, the split. In the SHAPE frame.
-	// EROSION is a Minkowski rounding: the body is built `erosion` smaller (blocks and planes pulled in), then the field
-	// is grown by it - every convex edge and corner becomes a radius-`erosion` round, the size stays. The pile's
-	// joints blend wider with it too (weathering fills the concave seams a little).
-	// A PILLAR's side, in its block's frame: a superellipse section (n = squareness, the block's x / z half sizes)
-	// whose width follows the block's PROFILE over its height - a Catmull-Rom spline through ROCK_PROFILE_POINTS
-	// widths, base to top. It runs on below the block (the group's floor cuts it: bodySdf) and above it (the caller
-	// cuts the top). First-order distance: (r - width(y)) / |its gradient|. `e`: the erosion shrink.
+	// The body without strata, noise and pits, in the SHAPE frame. `e` is the erosion shrink.
 	float pillarSdf(const glm::vec3& q, const glm::vec3& half, const float* profile, float n, float e)
 	{
 		const float radius = glm::min(half.x, half.z);
@@ -109,7 +98,7 @@ namespace
 		return 0.5f * (2.0f * p1 + f * ((p2 - p0) + f * ((2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) + f * (3.0f * (p1 - p2) + p3 - p0))));
 	}
 
-	// A cone with rounded ends from a (radius ra) to b (radius rb) - a branch stub, a root (iq's sdRoundCone).
+	// A cone with rounded ends, radius ra at a and rb at b (iq's sdRoundCone).
 	float roundConeSdf(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b, float ra, float rb)
 	{
 		const glm::vec3 ba = b - a;
@@ -132,9 +121,7 @@ namespace
 		return (std::sqrt(x2 * a2 * il2) + y * rr) * il2 - ra;
 	}
 
-	// A limb's frame: its axis (unit, a -> b) and two unit vectors across it - u its `side` made perpendicular to the axis,
-	// or (no side) picked from the axis. The angle around a limb - the wood coordinates' (woodCoords), a cactus's ribs
-	// (ribIndent) - is measured in it.
+	// A limb's frame: unit axis (a -> b) and two unit vectors across it, u from the limb's `side`.
 	struct LimbFrame
 	{
 		glm::vec3 dir, u, v;
@@ -153,10 +140,7 @@ namespace
 		return f;
 	}
 
-	// A cactus segment's RIBS: the surface pushed in by up to ribDepth x the segment's radius between two crests - broad
-	// crests, narrow valleys (((1 - cos) / 2)^2 of the angle). The crests lie where cos(ribs x (angle + pi)) = 1, the angle
-	// in the segment's LimbFrame: the shaders find them from woodCoords' coordinates (cactus.inc.glsl). Faded out toward
-	// the axis, so a dome's apex closes.
+	// Cactus ribs, pushed in between crests. The angle is in LimbFrame: cactus.inc.glsl derives the same crests.
 	float ribIndent(const RockShape& s, const RockShape::Limb& l, const glm::vec3& p)
 	{
 		const LimbFrame f = limbFrame(l);
@@ -167,9 +151,7 @@ namespace
 		return s.ribDepth * r * valley * valley * glm::smoothstep(0.15f * r, 0.6f * r, glm::length(off));
 	}
 
-	// THE CACTUS: its segments (the limbs: the stem, each arm's elbow and its upright part) - round cones, ribbed around
-	// their own axes - blended into one body with fillets half a segment's radius wide, cut flat at the ground line. A
-	// segment's ribs only push its surface in, so a segment already past the fillet's reach skips them.
+	// The cactus: round-cone limbs blended with fillets, cut flat at the ground line.
 	float cactusSdf(const RockShape& s, const glm::vec3& p, float e)
 	{
 		float d = 1e9f;
@@ -184,8 +166,7 @@ namespace
 		return glm::max(d, s.groundY + e - p.y);
 	}
 
-	// A BROKEN END over the trunk's section (u: the section point / the end's radius): 1 where the wood reaches the end
-	// (a splinter's tip), 0 at the deepest point of the break - long ridged splinters, the break leaning across (`slant`).
+	// A broken end over the trunk's section: 1 where the wood reaches the end, 0 at the deepest point of the break.
 	float splinter(glm::vec2 u, uint32 seed, glm::vec2 slant)
 	{
 		const float ridge = glm::clamp(1.0f - glm::abs(gradientNoise(glm::vec3(u * 2.3f, 0.37f), seed) * 1.6f), 0.0f, 1.0f);
@@ -193,10 +174,7 @@ namespace
 		return glm::clamp(0.2f + glm::dot(u, slant) + 0.6f * ridge * ridge * ridge + 0.15f * fine, 0.0f, 1.0f);
 	}
 
-	// THE TRUNK (block 0, its axis the block's Y): the profile's side, the two ends and the hollow core. An end is BROKEN
-	// - the surface `breakDepth` x the end's radius deep where splinter() is 0, at the end where it is 1 - or, with no
-	// depth, worn round by the erosion; a standing trunk's base is cut flat (it goes into the ground). The ends' terms
-	// are scaled down by their steepness: the field stays near a distance for the projection.
+	// The trunk (block 0, axis = block Y). Its end terms are scaled down by their steepness: the field stays a distance for the projection.
 	float trunkSdf(const RockShape& s, const glm::vec3& p, float e)
 	{
 		const glm::vec3 q = s.blockRot[0] * (p - s.blockCentre[0]);
@@ -216,8 +194,6 @@ namespace
 			const float base = -half.y + e + s.breakDepth.y * rBase * (1.0f - splinter(section / rBase, s.noiseSeed ^ 0x3B5Du, s.breakSlant[1]));
 			d = smax(d, (base - q.y) / (1.0f + 3.0f * s.breakDepth.y), k);
 		}
-		// The hollow core runs the whole axis (open at the broken ends; a standing trunk's base is in the ground). The
-		// cavity grows by the erosion (the Minkowski shrink).
 		if (s.hollow > 0.0f)
 		{
 			const float core = s.hollow * radius * profileAt(s.blockProfile[0], (q.y + half.y) / (2.0f * half.y));
@@ -226,8 +202,6 @@ namespace
 		return d;
 	}
 
-	// The whole dead tree: the trunk, its root plate (a lumpy disc across the base) and its limbs (stubs, roots), each
-	// blended in with a fillet as wide as its own size.
 	float trunkBodySdf(const RockShape& s, const glm::vec3& p, float e)
 	{
 		float d = trunkSdf(s, p, e);
@@ -253,7 +227,6 @@ namespace
 			const glm::vec3 q = s.blockRot[b] * (p - s.blockCentre[b]);
 			if (s.kind == ERockShape::Pillar)
 			{
-				// The side, cut at the block's top; the pillars of a group merge at their bases.
 				const float side = pillarSdf(q, s.blockHalf[b], s.blockProfile[b], s.squareness, e);
 				d = smin(d, smax(side, q.y - (s.blockHalf[b].y - e), 0.01f + e * 0.5f), 0.03f + e * 0.5f);
 				continue;
@@ -274,8 +247,7 @@ namespace
 			d = smax(d, glm::dot(p, glm::vec3(s.planes[i])) - (s.planes[i].w - e), s.round * 0.5f);
 		if (s.split)
 			d = glm::max(d, -(glm::abs(glm::dot(p, glm::vec3(s.splitPlane)) - s.splitPlane.w) - s.splitGap * 0.5f - e));
-		// A group of pillars stands on ONE flat floor: the UNWARPED point, so the warp cannot wave it (the sink must
-		// cover whatever of the base shows).
+		// A pillar group's floor uses the UNWARPED point, so the warp cannot open a gap under a foot.
 		if (s.kind == ERockShape::Pillar)
 			d = glm::max(d, s.floorY + e - pIn.y);
 		return d - e;
@@ -348,9 +320,7 @@ namespace
 				oc::swap(m.indices[i + 1], m.indices[i + 2]);
 	}
 
-	// Surface nets over `s`'s bounds: one vertex per cell the surface crosses (the mean of its edge crossings), one quad
-	// per grid edge it crosses. Positions only (+ indices); the caller projects and shades. False when the body reaches
-	// the grid's outer border: the mesh is then OPEN there (no cell outside to close it) - the caller grows the bounds.
+	// Surface nets over `s`'s bounds. False when the body reaches the grid's outer border: the mesh is then open, and the caller grows the bounds.
 	bool surfaceNets(const RockShape& s, uint32 resolution, RockMesh& out, float& outCell)
 	{
 		const glm::vec3 extent = s.boundsMax - s.boundsMin;
@@ -442,9 +412,7 @@ namespace
 		return closed;
 	}
 
-	// `src` simplified to about `triangles` (positions, normals, the cavity / bark and a wood mesh's coordinates; unused
-	// vertices dropped, the index order optimized for the vertex cache). Returns the simplification's error in `src`'s
-	// own units (meshopt reports it relative to the mesh extent).
+	// `src` simplified to about `triangles`. Returns the error in `src`'s own units (meshopt reports it relative to the extent).
 	float simplifyRockMesh(const RockMesh& src, uint32 triangles, RockMesh& out)
 	{
 		oc::vector<uint32> simplified(src.indices.size());
@@ -470,9 +438,7 @@ namespace
 		return error * meshopt_simplifyScale(&src.positions[0].x, src.positions.size(), sizeof(glm::vec3));
 	}
 
-	// The CAVITY at a surface point (1 = open, 0 = deep in a crevice): an ambient occlusion from the field itself -
-	// five taps out along the normal, each counting how much nearer the surface is than the tap's own distance
-	// (Quilez' SDF occlusion). A flat face gives 1; a right-angle inner corner about 0.5.
+	// The cavity at a surface point: 1 = open, 0 = deep in a crevice (SDF occlusion, five taps along the normal).
 	float rockCavity(const RockShape& s, const glm::vec3& p, const glm::vec3& n)
 	{
 		float occlusion = 0.0f, weight = 1.0f;
@@ -485,11 +451,8 @@ namespace
 		return glm::clamp(1.0f - 8.0f * occlusion, 0.0f, 1.0f);
 	}
 
-	// A WOOD vertex (RockMesh): the part it lies on - the trunk, the nearest limb, or the root plate (the trunk's frame) -
-	// by the smallest distance; its coordinates along and across that part, and its BARK cover: the outer skin is bark,
-	// anything inside the part's radius (a break, the hollow, a splinter's inner face) bare wood. Along is in units of the
-	// part's base CIRCUMFERENCE - the bark texture's v, as on a tree branch (the shader's u is the angle around). A
-	// CACTUS: its nearest segment, the same way (no cut faces). Anything else: the shape frame, all bark.
+	// A wood vertex's nearest part (trunk, limb or root plate): its coordinates on that part, and its bark cover (the outer skin only).
+	// Along is in units of the part's base circumference (the bark texture's v).
 	void woodCoords(const RockShape& s, const glm::vec3& pIn, glm::vec3& coords, float& bark)
 	{
 		constexpr float TWO_PI = 6.28318531f;
@@ -533,14 +496,11 @@ namespace
 			coords = glm::vec3(along / (TWO_PI * glm::max(l.ra, 1e-3f)) + l.along0, glm::dot(off, f.u), glm::dot(off, f.v));
 			outer = s.kind == ERockShape::Cactus ? 0.0f : glm::mix(l.ra, l.rb, glm::clamp(along / glm::max(f.length, 1e-6f), 0.0f, 1.0f));
 		}
-		// Below ~70 % of the radius: a cut. The surface noise moves the skin in and out by a few % - still bark.
 		if (outer > 0.0f)
 			bark = glm::smoothstep(0.68f, 0.86f, glm::length(glm::vec2(coords.y, coords.z)) / outer);
 	}
 
-	// Moves every vertex onto the field's zero set (Newton steps along the gradient), then shades it from the gradient
-	// and takes its cavity (texCoords.x) - and for WOOD its bark cover (texCoords.y) and wood coordinates (the tangent); a
-	// CACTUS skin the same coordinates and texCoords.y = 3 + its rib count / 100. In the SHAPE frame.
+	// Projects each vertex onto the field's zero set, then shades it: texCoords.x = cavity. Wood also sets texCoords.y (bark) and the tangent.
 	void projectAndShade(const RockShape& s, RockMesh& m, float cell, uint32 steps)
 	{
 		m.normals.resize(m.positions.size());
@@ -568,11 +528,7 @@ namespace
 		}
 	}
 
-	// THE TRUNK's random decisions (buildRockShape; before the normalization, in the aspect's units): block 0 turned so
-	// its axis runs along the shape's X when it lies (shape Y -> block -X: the block's x half is the vertical
-	// thickness), a slight lean when it stands; its profile; the breaks and the hollow; the limbs - roots out of a
-	// standing trunk's base, branch stubs along the upper trunk (a lying one's never into the ground) - and a lying
-	// trunk's root plate.
+	// The trunk's random decisions, drawn before the normalization (the aspect's units).
 	void buildTrunk(const RockTypeDesc& type, RockShape& s, auto&& rnd)
 	{
 		const auto rnds = [&](uint32 salt) { return rnd(salt) * 2.0f - 1.0f; };
@@ -585,7 +541,7 @@ namespace
 		}
 		else
 		{
-			const float leanAxis = rnd(60) * 6.28318531f; // up to ~5 degrees
+			const float leanAxis = rnd(60) * 6.28318531f;
 			const glm::quat lean = glm::angleAxis(rnd(50) * 0.09f, glm::vec3(std::cos(leanAxis), 0.0f, std::sin(leanAxis)));
 			s.blockRot[0] = glm::transpose(glm::mat3_cast(lean));
 		}
@@ -613,9 +569,8 @@ namespace
 				return;
 			RockShape::Limb& l = s.limbs[s.limbCount];
 			l = { toShape * a + s.blockCentre[0], toShape * b + s.blockCentre[0], ra, rb };
-			l.along0 = 0.37f * (float)++s.limbCount; // each limb its own stretch of bark
+			l.along0 = 0.37f * (float)++s.limbCount;
 		};
-		// Roots: out of a standing trunk's base and down into the ground, thick at the trunk.
 		const int roots = s.standing ? type.rootCount : 0;
 		for (int i = 0; i < roots; ++i)
 		{
@@ -625,7 +580,7 @@ namespace
 			addLimb(out * (0.55f * rBase) + glm::vec3(0.0f, -half.y + 0.6f * rBase, 0.0f), out * reach + glm::vec3(0.0f, -half.y - 0.35f * rBase, 0.0f),
 				rBase * (0.35f + 0.15f * rnd(760 + (uint32)i)), rBase * 0.1f);
 		}
-		// Branch stubs, leaning toward the top; a lying trunk's within 126 degrees of up (block -X is up).
+		// Branch stubs (a lying trunk's point up along block -X).
 		for (int i = 0; i < type.stubCount; ++i)
 		{
 			const uint32 k = 800u + 8u * (uint32)i;
@@ -638,8 +593,6 @@ namespace
 			const float ra = r * (0.25f + 0.2f * rnd(k + 3));
 			addLimb(a, a + dir * (r + type.stubLength * (0.5f + 0.5f * rnd(k + 4))), ra, ra * (0.5f + 0.2f * rnd(k + 5)));
 		}
-		// The ROOT PLATE: a lumpy disc across a lying trunk's base, the trunk entering its upper part (the lower part was
-		// the root ball: it goes into the ground below the ground line).
 		if (plate)
 		{
 			const float plateR = type.rootPlateSize * rBase * (0.85f + 0.3f * rnd(709));
@@ -649,15 +602,8 @@ namespace
 		}
 	}
 
-	// THE CACTUS's random decisions (buildRockShape; before the normalization, in the aspect's units, the ground line at
-	// y = 0). Block 0 is only the stem's box (the bounds, the erosion cap, the ground line). Every part is a CHAIN of limbs
-	// (cactusSdf) sharing one `side` (its ribs line up across the joints) and continuing its along coordinate:
-	//   THE STEM - two segments from below the ground to its domed top, bent a little at mid height, narrower toward the
-	//              top (limbs 0 and 1);
-	//   THE ARMS - armCount.x..y at even angles around the stem, jittered, each leaving it at armHeight: a NECK out of the
-	//              stem's axis, rising 15..40 degrees and thinner where it joins, an ARC of 3 chords turning it upright
-	//              (radius 1.2..2 x its own), then the UPRIGHT part, leaning a little, to its domed top below the stem's.
-	//              ArmSize's reach = how far the upright part stands out from the stem's side.
+	// The cactus's random decisions, drawn before the normalization (ground line at y = 0). Block 0 is only the stem's box.
+	// Every part is a chain of limbs sharing one `side`, so the ribs line up across the joints.
 	void buildCactus(const RockTypeDesc& type, RockShape& s, auto&& rnd)
 	{
 		constexpr float TWO_PI = 2.0f * PI;
@@ -678,13 +624,12 @@ namespace
 			along += glm::length(b - a) / (TWO_PI * glm::max(ra, 1e-4f));
 		};
 
-		// The stem: leaning up to ~3 degrees, its upper half bent a little more.
 		const float leanAxis = rnd(60) * TWO_PI;
 		const glm::vec3 leanDir(std::cos(leanAxis), 0.0f, std::sin(leanAxis));
 		const glm::vec3 stemSide(-leanDir.z, 0.0f, leanDir.x);
 		const glm::vec3 up0 = glm::normalize(Y + 0.05f * rnd(50) * leanDir);
 		const glm::vec3 up1 = glm::normalize(up0 + 0.04f * rnds(54) * leanDir + 0.03f * rnds(55) * stemSide);
-		const glm::vec3 foot(0.0f, -R, 0.0f); // the ground line cuts the stem's lower dome off
+		const glm::vec3 foot(0.0f, -R, 0.0f);
 		const float rMid = R * (0.96f + 0.04f * rnd(56));
 		const float rTop = R * (0.86f + 0.08f * rnd(51));
 		const glm::vec3 mid = foot + up0 * ((0.55f * H + R) / up0.y);
@@ -701,15 +646,14 @@ namespace
 			const uint32 k = 1000u + 16u * (uint32)i;
 			const float azimuth = phase + ((float)i + 0.35f * rnds(k)) * TWO_PI / (float)count;
 			const glm::vec3 out(std::cos(azimuth), 0.0f, std::sin(azimuth));
-			const glm::vec3 side(-out.z, 0.0f, out.x); // across the arm's plane (out, up)
+			const glm::vec3 side(-out.z, 0.0f, out.x);
 			const float height = H * glm::mix(type.armHeight.x, type.armHeight.y, rnd(k + 1));
 			const float ra = R * type.armThickness * (0.85f + 0.3f * rnd(k + 2));
 			const float rise = glm::radians(15.0f + 25.0f * rnd(k + 3));
-			const float bend = ra * (1.2f + 0.8f * rnd(k + 4)); // the arc's radius
-			// The upright part's distance from the stem's axis = the neck's run + the arc's.
+			const float bend = ra * (1.2f + 0.8f * rnd(k + 4));
 			const float reach = R + type.armReach * R * (0.7f + 0.6f * rnd(k + 5));
 			const float neck = glm::max((reach - bend * (1.0f - std::sin(rise))) / std::cos(rise), 1.1f * R);
-			float armAlong = 0.37f * (float)(i + 1); // each arm its own stretch of areoles
+			float armAlong = 0.37f * (float)(i + 1);
 			glm::vec3 p = stemAt(height);
 			glm::vec3 q = p + (out * std::cos(rise) + Y * std::sin(rise)) * neck;
 			addLimb(p, q, 0.8f * ra, ra, side, armAlong);
@@ -738,7 +682,6 @@ namespace Procedural
 
 	glm::vec3 rockSdfNormal(const RockShape& shape, const glm::vec3& p, float eps)
 	{
-		// Tetrahedron differences: 4 evaluations.
 		const glm::vec3 k0(1.0f, -1.0f, -1.0f), k1(-1.0f, -1.0f, 1.0f), k2(-1.0f, 1.0f, -1.0f), k3(1.0f, 1.0f, 1.0f);
 		const glm::vec3 g = k0 * rockSdf(shape, p + k0 * eps) + k1 * rockSdf(shape, p + k1 * eps)
 			+ k2 * rockSdf(shape, p + k2 * eps) + k3 * rockSdf(shape, p + k3 * eps);
@@ -768,21 +711,16 @@ namespace Procedural
 		s.warpFrequency = type.warpFrequency;
 		s.noiseSeed = treeHash(h, 400u); // before the pits: their bisection reads the warped body
 
-		// Blocks: the first one carries the variant's aspect, upright at the origin. A PILE adds smaller blocks, each with
-		// its own aspect jitter, yaw and tilt, from a random direction (sideways to upward) pushed in until it LEANS into
-		// the blocks before it - sunk ~35 % of its own height into them. A heap, not a column.
+		// Block 0 carries the variant's aspect at the origin. A pile's blocks lean into the ones before them.
 		glm::vec3 aspect = type.aspect * (1.0f + type.aspectVar * glm::vec3(rnds(1), rnds(2), rnds(3)));
 		const bool pillar = type.shape == ERockShape::Pillar;
 		const bool trunk = type.shape == ERockShape::Trunk;
 		const bool cactus = type.shape == ERockShape::Cactus;
-		aspect = glm::max(aspect, glm::vec3(trunk || cactus ? 0.005f : 0.05f)); // a log, a cactus stem are thin
+		aspect = glm::max(aspect, glm::vec3(trunk || cactus ? 0.005f : 0.05f));
 		glm::vec3 half = aspect * 0.5f;
 		s.blockHalf[0] = half;
 		s.blockCentre[0] = glm::vec3(0.0f);
 		s.blockRot[0] = glm::mat3(1.0f);
-		// PILLARS: 1..Group of them (the variant's draw), each with its own profile (the type's, jittered, its widest
-		// point 1) and a lean of up to ~9 degrees; a later one is smaller and stands beside an earlier one, their bases
-		// overlapping, on the same floor.
 		s.blockCount = pillar ? 1u + glm::min((uint32)(rnd(5) * (float)type.group), (uint32)type.group - 1u) : trunk || cactus ? 1u : (uint32)type.pile;
 		if (trunk)
 			buildTrunk(type, s, rnd);
@@ -814,7 +752,7 @@ namespace Procedural
 				const float reach = (glm::min(s.blockHalf[parent].x, s.blockHalf[parent].z) + glm::min(s.blockHalf[b].x, s.blockHalf[b].z))
 					* (0.55f + 0.4f * rnd(90 + b));
 				s.blockCentre[b] = s.blockCentre[parent] + glm::vec3(std::cos(azimuth), 0.0f, std::sin(azimuth)) * reach;
-				s.blockCentre[b].y = s.blockHalf[b].y - s.blockHalf[0].y; // its base on block 0's
+				s.blockCentre[b].y = s.blockHalf[b].y - s.blockHalf[0].y;
 			}
 		}
 		for (uint32 b = 1; !pillar && !trunk && b < s.blockCount; ++b)
@@ -827,11 +765,9 @@ namespace Procedural
 			const float tiltAxis = rnd(60 + b) * 6.28318531f;
 			const glm::quat tilt = glm::angleAxis(tiltAngle, glm::vec3(std::cos(tiltAxis), 0.0f, std::sin(tiltAxis)));
 			s.blockRot[b] = glm::transpose(glm::mat3_cast(tilt * yaw)); // block -> shape is tilt * yaw; the field needs the inverse
-			// The direction: any azimuth, 5..60 degrees up from horizontal.
 			const float azimuth = rnd(70 + b) * 6.28318531f;
 			const float elevation = glm::radians(5.0f + 55.0f * rnd(80 + b));
 			const glm::vec3 dir(std::cos(elevation) * std::cos(azimuth), std::sin(elevation), std::cos(elevation) * std::sin(azimuth));
-			// Bisection along it for the centre where the earlier blocks' surface lies `lean` below it.
 			const float lean = s.blockHalf[b].y * 0.65f;
 			float t0 = 0.0f, t1 = 4.0f;
 			for (int k = 0; k < 24; ++k)
@@ -842,7 +778,6 @@ namespace Procedural
 			s.blockCentre[b] = dir * t1;
 		}
 
-		// The union's box (a rotated block: the box of its rotated box), then normalize so the longest axis is 1.
 		glm::vec3 lo(1e9f), hi(-1e9f);
 		for (uint32 b = 0; b < s.blockCount; ++b)
 		{
@@ -853,7 +788,6 @@ namespace Procedural
 			lo = glm::min(lo, s.blockCentre[b] - e);
 			hi = glm::max(hi, s.blockCentre[b] + e);
 		}
-		// A trunk's limbs and root plate, a cactus's arms reach past its block.
 		for (uint32 i = 0; i < s.limbCount; ++i)
 		{
 			const RockShape::Limb& l = s.limbs[i];
@@ -886,15 +820,10 @@ namespace Procedural
 		s.plateThickness *= norm;
 		const glm::vec3 boxHalf = size * 0.5f * norm;
 		s.floorY = s.blockCentre[0].y - s.blockHalf[0].y;
-		// A trunk's ground line: a log lies on its underside (the trunk's vertical half: block x), a stump / snag / cactus
-		// stands on its flat-cut base.
 		s.groundY = s.standing ? s.blockCentre[0].y - s.blockHalf[0].y : s.blockCentre[0].y - s.blockHalf[0].x;
-		// EROSION shrinks every block by its radius before the field grows back: past the thinnest half-axis the block
-		// turns inside out, its field negative out to the bounds - an OPEN mesh (the clutter's thin pebbles at Erosion
-		// 0.2, 2026-10-07). Capped at 80 % of block 0's thinnest half-axis.
+		// Past the block's thinnest half-axis the erosion turns the block inside out and the mesh opens; hence the cap.
 		s.erosion = glm::min(s.erosion, 0.8f * glm::min(s.blockHalf[0].x, glm::min(s.blockHalf[0].y, s.blockHalf[0].z)));
 
-		// Fracture: planes cut into the body from random directions, each to a random fraction of its support distance.
 		s.planeCount = (uint32)type.fractureCount;
 		for (uint32 i = 0; i < s.planeCount; ++i)
 		{
@@ -904,7 +833,6 @@ namespace Procedural
 			s.planes[i] = glm::vec4(n, glm::length(boxHalf * n) * (1.0f - type.fractureDepth * (0.3f + 0.7f * rnd(102 + i * 3))));
 		}
 
-		// The split: one crack, mostly vertical, near the centre.
 		if (rnd(200) < type.splitChance)
 		{
 			const float a = rnd(201) * 6.28318531f;
@@ -921,15 +849,11 @@ namespace Procedural
 		s.noiseAmplitude = type.noiseAmplitude;
 		s.noiseFrequency = type.noiseFrequency;
 		s.noiseOctaves = (uint32)type.noiseOctaves;
-		// The stretch runs along a lying trunk (its X), else along Y.
 		s.noiseScale = trunk && type.lying ? glm::vec3(1.0f / type.noiseStretch, 1.0f, 1.0f) : glm::vec3(1.0f, 1.0f / type.noiseStretch, 1.0f);
 		s.ridged = type.ridged;
 		s.wood = type.surface == ERockSurface::Wood || type.surface == ERockSurface::Cactus;
 		s.cactusSkin = type.surface == ERockSurface::Cactus;
 
-		// Pits: a sphere sunk into the body's surface from a random, mostly upward direction (the bisection finds the
-		// surface along it on the body alone).
-		// A trunk's rays start on its axis (the shape's origin may lie outside a log); a knot hole sits along it.
 		const float reachMax = glm::length(boxHalf) * 1.5f;
 		for (uint32 i = 0; i < (uint32)type.pitCount && s.pitCount < ROCK_MAX_PITS; ++i)
 		{
@@ -959,14 +883,10 @@ namespace Procedural
 		out = RockVariant{};
 		buildRockShape(type, seed, out.shape);
 
-		// The FULL surface-nets mesh ("Grid resolution" x the type's `Resolution` cells along the longest axis) is CPU
-		// working data only: every LOD
-		// level is simplified from it.
+		// The full surface-nets mesh is CPU working data only: every LOD is simplified from it.
 		RockMesh full;
 		float cell = 0.0f;
-		// The bounds are a conservative guess, but not always: the superellipsoid field is no exact distance, so the
-		// erosion's grow-back can carry a thin body past them (the clutter's pebbles, 2026-10-07) - the mesh was then
-		// open at the grid's border. Grown by 15 % of the extent each side and meshed again, up to 4 times.
+		// Grow the bounds by 15 % per side and mesh again (up to 4 attempts) when the body reaches the grid's border.
 		for (int attempt = 0; ; ++attempt)
 		{
 			full = {};
@@ -980,9 +900,7 @@ namespace Procedural
 			return;
 		projectAndShade(out.shape, full, cell, 2);
 
-		// Rock-local origin: the lowest point at y = 0 - a trunk's ground line (its roots and root plate below it).
-		// Shifting the BLOCKS, planes, pits and bounds would also move the strata and the noise (world-fixed in the
-		// shape's frame), so the shape keeps its frame and every mesh shifts.
+		// Rock-local origin at the lowest point (a trunk's ground line). The shape keeps its frame: strata and noise are fixed in it.
 		float minY = 1e9f, maxY = -1e9f;
 		for (const glm::vec3& p : full.positions)
 		{
@@ -994,13 +912,11 @@ namespace Procedural
 		for (glm::vec3& p : full.positions)
 			p.y -= originY;
 		out.shape.originY = originY;
-		// A lying trunk's height is its thickness (the sink buries a share of the log, not of its root plate).
 		const bool lyingTrunk = out.shape.kind == ERockShape::Trunk && !out.shape.standing;
 		out.height = lyingTrunk ? 2.0f * out.shape.blockHalf[0].x : maxY - originY;
 		orientOutward(full);
 
-		// THE FAR VOLUME's occupancy: the field at each voxel centre, soft over one voxel (a surface through the
-		// voxel's middle = 0.5), over the full mesh's rock-local box.
+		// Far-volume occupancy: the field at each voxel centre, soft over one voxel (0.5 at the surface).
 		glm::vec3 lo(FLT_MAX), hi(-FLT_MAX);
 		for (const glm::vec3& p : full.positions)
 		{
@@ -1017,13 +933,11 @@ namespace Procedural
 				for (uint32 x = 0; x < ROCK_DENSITY_RES; ++x)
 				{
 					const glm::vec3 local = lo + (glm::vec3((float)x, (float)y, (float)z) + 0.5f) * voxel;
-					const float d = rockSdf(out.shape, local + glm::vec3(0.0f, originY, 0.0f)); // rock-local -> the shape frame
+					const float d = rockSdf(out.shape, local + glm::vec3(0.0f, originY, 0.0f));
 					out.density[x + ROCK_DENSITY_RES * (y + ROCK_DENSITY_RES * z)] = glm::clamp(0.5f - d / voxelSize, 0.0f, 1.0f);
 				}
 
-		// THE LOD CHAIN: level 0 at the type's `Lod` triangles, each further level a quarter of the one before, every
-		// level simplified from the FULL mesh (its error is then against the true surface, not accumulated). A level
-		// that no longer gets clearly smaller ends the chain.
+		// LOD chain: each level simplified from the full mesh, a quarter of the triangles of the one before.
 		uint32 target = glm::min((uint32)type.lodTriangles, (uint32)(full.indices.size() / 3));
 		size_t previousIndices = SIZE_MAX;
 		for (uint32 level = 0; level < ROCK_MAX_LODS && target >= ROCK_LOD_MIN_TRIANGLES; ++level, target /= 4)

@@ -8,7 +8,7 @@ import :ClutterGenerator;
 import :ClutterType;
 import :RockType;
 import :RockGenerator;
-import :TreeGenerator; // treeHash
+import :TreeGenerator;
 
 namespace
 {
@@ -18,7 +18,6 @@ namespace
 
 	constexpr float PI = 3.14159265f;
 
-	// A seeded stream of [0, 1) values.
 	struct Random
 	{
 		uint32 seed;
@@ -81,9 +80,8 @@ namespace
 		return t.start + t.dir * (t.length * s) + t.side * (t.bend * std::sin(PI * s) * 0.5f + t.bend * s * 0.5f) + glm::vec3(0.0f, t.rise * s, 0.0f);
 	}
 
-	// Rings of `sides` + 1 vertices along the tube (bark, part 0: the last column repeats the first with the full
-	// circumference, so the bark's "around" coordinate never wraps inside a segment), the ends capped with end grain
-	// (part 1) when asked. The bark coordinates: x along the tube (m from its start, + `along0`), y around it (m).
+	// Rings of `sides` + 1 vertices (the last repeats the first, so the bark's around-coordinate never wraps). Part 0.
+	// Bark uv: x along the tube (m from its start, + `along0`), y around it (m).
 	void addTube(Builder& b, const Tube& t, int rings, int sides, bool capStart, bool capEnd, float along0 = 0.0f)
 	{
 		const uint32 first = (uint32)b.vertices.size();
@@ -102,7 +100,6 @@ namespace
 			{
 				const float a = 2.0f * PI * (float)k / (float)sides;
 				const glm::vec3 n = up * std::cos(a) + across * std::sin(a);
-				// The underside, against the ground, is darker.
 				b.vertex(p + n * radius, n, glm::mix(0.45f, 1.0f, n.y * 0.5f + 0.5f), 0.0f,
 					glm::vec4(along0 + s * t.length, a * meanRadius, 0.0f, 0.0f));
 			}
@@ -144,7 +141,6 @@ namespace
 		for (int v = 0; v < type.variantCount; ++v)
 		{
 			Random rng{ treeHash(type.seed + 8000u, (uint32)v) };
-			// The main stick: along X, thick at its start, bent sideways (in the ground's plane) and a little up.
 			Tube main;
 			main.length = 1.0f;
 			main.radius0 = type.thickness * rng.range(0.8f, 1.2f);
@@ -169,7 +165,7 @@ namespace
 				twig.radius0 = parentRadius * rng.range(0.45f, 0.65f);
 				twig.radius1 = twig.radius0 * 0.3f;
 				twig.bend = rng.range(-0.05f, 0.05f);
-				twig.rise = -twig.start.y * 0.5f; // it droops to the ground
+				twig.rise = -twig.start.y * 0.5f;
 				twigs.push_back(twig);
 			}
 			Renderer::ClutterMesh& mesh = out.emplace_back();
@@ -178,7 +174,7 @@ namespace
 				Builder b{ mesh.vertices[lod], mesh.indices[lod] };
 				addTube(b, main, RINGS[lod], SIDES[lod], true, lod < 2);
 				if (lod < 2)
-					for (size_t k = 0; k < twigs.size(); ++k) // each twig its own stretch of the bark pattern
+					for (size_t k = 0; k < twigs.size(); ++k)
 						addTube(b, twigs[k], glm::max(RINGS[lod] / 3, 1), glm::max(SIDES[lod] - 2, 3), false, false, 3.0f + 2.0f * (float)k);
 			}
 		}
@@ -189,8 +185,7 @@ namespace
 	// One profile point: radius, height, and the outward normal in the (r, y) plane.
 	struct ProfilePoint { float r; float y; glm::vec2 n; };
 
-	// The normals of a profile walked in order: perpendicular to the walk, (dy, -dr) - outward and up for a walk from the
-	// rim to the centre over the top, outward for the stem walked up, down for the gills walked from the rim inward.
+	// Normals are (dy, -dr) of the profile walk: outward for the cap and the stem, down for the gills.
 	void profileNormals(oc::vector<ProfilePoint>& points)
 	{
 		for (size_t i = 0; i < points.size(); ++i)
@@ -203,7 +198,7 @@ namespace
 		}
 	}
 
-	// The lathe has a wrap-around index (k + 1) % segments: its uv is (cos, sin), so the wrap needs no seam column.
+	// The lathe wraps (k + 1) % segments; its uv is (cos, sin), so there is no seam column.
 	void addLathe(Builder& b, const oc::vector<ProfilePoint>& profile, int segments, const glm::vec3& origin, const glm::mat3& turn,
 		float aoBottom, float aoTop, float part)
 	{
@@ -236,17 +231,15 @@ namespace
 		const float stemTop = height - (type.cap == EMushroomCap::Funnel ? 0.6f * H : 0.75f * H);
 		const float rs = type.stemRadius * height;
 
-		// The stem: a little wider at its foot.
 		oc::vector<ProfilePoint> stem = { { rs * 1.2f, -0.02f * height, {} }, { rs * 1.05f, 0.5f * stemTop, {} }, { rs * 0.9f, stemTop, {} } };
 		profileNormals(stem);
 		addLathe(b, stem, segments, origin, turn, 0.55f, 0.85f, 0.0f);
 
-		// The cap's top, from the rim to the centre.
 		oc::vector<ProfilePoint> top;
-		const float y0 = stemTop - 0.1f * H; // the rim's height
+		const float y0 = stemTop - 0.1f * H;
 		for (int i = 0; i <= capPoints; ++i)
 		{
-			const float s = (float)i / (float)capPoints; // 0 at the rim, 1 at the centre
+			const float s = (float)i / (float)capPoints;
 			float r = 0.0f, y = 0.0f;
 			switch (type.cap)
 			{
@@ -264,17 +257,15 @@ namespace
 				break;
 			case EMushroomCap::Funnel:
 				r = R * (1.0f - s);
-				y = y0 + H * (1.0f - 0.7f * s * s); // the rim high, the centre sunk into a funnel
+				y = y0 + H * (1.0f - 0.7f * s * s);
 				break;
 			}
 			top.push_back({ r, y, {} });
 		}
-		// The rim curls down a little.
 		top.insert(top.begin(), ProfilePoint{ R * 0.97f, y0 - 0.12f * H, {} });
 		profileNormals(top);
 		addLathe(b, top, segments, origin, turn, 0.8f, 1.0f, 1.0f);
 
-		// The gills: from the rim in to the stem, facing down (a funnel's run down the stem).
 		const float gillY = type.cap == EMushroomCap::Funnel ? stemTop - 0.5f * H : stemTop;
 		oc::vector<ProfilePoint> gills = { { R * 0.97f, y0 - 0.12f * H, {} }, { glm::mix(R, rs, 0.5f), glm::mix(y0 - 0.1f * H, gillY, 0.6f), {} }, { rs * 0.95f, gillY, {} } };
 		profileNormals(gills);
@@ -298,7 +289,6 @@ namespace
 				const float a = rng.range(0.0f, 2.0f * PI);
 				const float d = i == 0 ? 0.0f : rng.range(0.9f, 1.6f) * type.capSize.x;
 				m.origin = glm::vec3(std::cos(a) * d, 0.0f, std::sin(a) * d);
-				// A little lean, away from the group's centre.
 				const float lean = glm::radians(i == 0 ? rng.range(0.0f, 6.0f) : rng.range(5.0f, 18.0f));
 				const glm::vec3 axis = glm::normalize(glm::vec3(std::sin(a), 0.0f, -std::cos(a)));
 				m.turn = glm::mat3(glm::angleAxis(lean, axis));
@@ -316,11 +306,8 @@ namespace
 
 	// ---- CACTUS: ribbed lathes (a barrel, a cluster of columns) or flat pads (a prickly pear) ----
 
-	// A RIBBED BODY around `turn`'s Y axis: the `profile` (radius, height) from the foot up to the crown (radius 0 there),
-	// each ring pushed in between the rib crests as a .rock cactus's (RockGenerator ribIndent: crests where
-	// cos(ribs (angle + pi)) = 1, ((1 - cos) / 2)^2 valleys). `perRib` columns per rib, the first on a crest. Normals from
-	// the surface's own tangents. uv: (cos, sin) of the angle, the length up the profile in base circumferences, the rib
-	// count (cactus.inc.glsl). Part 0.
+	// A ribbed body around `turn`'s Y axis, its profile from the foot to the crown. Rib crests as RockGenerator's ribIndent.
+	// uv: (cos, sin) of the angle, the length up the profile in base circumferences, the rib count (cactus.inc.glsl). Part 0.
 	void addRibbedLathe(Builder& b, const oc::vector<glm::vec2>& profile, int ribs, float depth, int perRib, const glm::vec3& origin, const glm::mat3& turn)
 	{
 		const int columns = glm::max(glm::max(ribs, 1) * perRib, 6);
@@ -348,7 +335,7 @@ namespace
 				const float angle = 2.0f * PI * (float)k / (float)columns - PI;
 				const float da = PI / (float)columns;
 				glm::vec3 n = glm::cross(point(i + 1, angle) - point(i - 1, angle), point(i, angle + da) - point(i, angle - da));
-				n = glm::dot(n, n) > 1e-12f ? glm::normalize(n) : glm::vec3(0.0f, 1.0f, 0.0f); // the crown's apex
+				n = glm::dot(n, n) > 1e-12f ? glm::normalize(n) : glm::vec3(0.0f, 1.0f, 0.0f);
 				const float valley = valleyAt(angle);
 				const float ao = glm::mix(0.55f, 1.0f, glm::smoothstep(0.0f, 0.3f, (profile[(size_t)i].y - profile.front().y) / height)) * (1.0f - 0.35f * valley * valley);
 				b.vertex(origin + turn * point(i, angle), turn * n, ao, 0.0f,
@@ -363,16 +350,14 @@ namespace
 			}
 	}
 
-	// A prickly pear's PAD: an ellipsoid - half width a along x, half length b along y (its axis), half thickness c along
-	// z (its face's normal).
+	// A prickly pear's pad: an ellipsoid with half widths a (x), b (y, its axis) and c (z, its face's normal).
 	struct CactusPad
 	{
 		glm::vec3 centre, x, y, z;
 		float a, b, c;
 	};
 
-	// A pad as a latitude / longitude ellipsoid (the poles at its two ends). uv: the areole lattice over its faces (an
-	// areole per whole number, ~5 down a half length). Part 1.
+	// The pad as a latitude / longitude ellipsoid. uv: the areole lattice (an areole per whole number). Part 1.
 	void addPad(Builder& b, const CactusPad& pad, int lat, int lon, const glm::vec3& offset, float scale)
 	{
 		const uint32 first = (uint32)b.vertices.size();
@@ -398,9 +383,7 @@ namespace
 			}
 	}
 
-	// A PRICKLY PEAR: the base pad standing on its end (turned, tilted a little), then pads growing out of the upper rims of
-	// the pads before them - fanning out from the parent's tip, lifted toward the sky, their faces turned against it -
-	// each a little smaller, none into the ground; `pads` in all.
+	// A prickly pear: pads growing from the upper rims of the pads before them, each a little smaller, none into the ground.
 	oc::vector<CactusPad> growPads(const ClutterTypeDesc& type, Random& rng)
 	{
 		oc::vector<CactusPad> pads;
@@ -436,7 +419,7 @@ namespace
 					c.c = 0.12f * c.b;
 					c.centre = rim + c.y * (0.82f * c.b);
 					if (c.centre.y - 0.3f * c.b < 0.05f)
-						continue; // into the ground: another angle
+						continue;
 					pads.push_back(c);
 					break;
 				}
@@ -461,7 +444,6 @@ namespace
 			Renderer::ClutterMesh& mesh = out.emplace_back();
 			if (type.cactusForm == ECactusForm::Pad)
 			{
-				// Height 1, the lowest point at 0: the pads' ellipsoid extents along y.
 				const oc::vector<CactusPad> pads = growPads(type, rng);
 				float lo = FLT_MAX, hi = -FLT_MAX;
 				for (const CactusPad& pad : pads)
@@ -480,8 +462,6 @@ namespace
 			}
 			if (type.cactusForm == ECactusForm::Barrel)
 			{
-				// An ellipse's arc from where the ground cuts it (the foot ~0.75 of the widest) over the top to the crown;
-				// the widest a little below the middle.
 				const float radius = 0.5f * type.girth * rng.range(0.9f, 1.1f);
 				const float centre = 0.4f, half = 0.6f;
 				const float alpha0 = std::asin(-centre / half);
@@ -498,7 +478,6 @@ namespace
 				}
 				continue;
 			}
-			// COLUMNS: the first the tallest, near upright; the others shorter, around it, leaning out.
 			struct Member { float height; float radius; glm::vec3 origin; glm::mat3 turn; };
 			oc::vector<Member> members;
 			const int count = glm::min(1 + (int)(rng() * (float)type.group), type.group);
@@ -520,7 +499,6 @@ namespace
 				Builder b{ mesh.vertices[lod], mesh.indices[lod] };
 				for (const Member& m : members)
 				{
-					// A cylinder, a little narrower at the foot, under a quarter-circle dome.
 					oc::vector<glm::vec2> profile;
 					const float side = glm::max(m.height - m.radius, 0.0f);
 					for (int i = 0; i < SIDE_RINGS[lod]; ++i)

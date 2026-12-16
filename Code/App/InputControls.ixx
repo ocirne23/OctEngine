@@ -55,9 +55,7 @@ private:
     bool playerControl = false;      // key C: WASD/Space drive the player entity, camera flight paused
     bool playerJumpWasDown = false;  // Space edge detection
 
-    // Local player capsule (single player / server): key C spawns + possesses an upright capsule body
-    // (playerCapsule.pre, LockRotation), key V switches first/third person. On a network client key C
-    // keeps its meaning of driving the locally-owned entity instead (see updatePlayerControl).
+    // Local player capsule (single player / server); see App CONTEXT.md, Player control.
     EntityPtr playerEntity;
     PlayerLocomotion playerLocomotion; // its facing + strafe animation (camera-locked)
     bool playerThirdPerson = true;   // start visible; V toggles
@@ -73,10 +71,7 @@ private:
 
     oc::shared_ptr<EntitySpawnTemplate> lightTmpl; // built once, see lightTemplate()
 
-    // ONE template for every test light: they all share an archetype (a lone Light component), and the
-    // per-light values live on the component, which owns a mutable copy of the SpawnInfo. Built lazily
-    // and handed to World, which keeps it alive because Entity::create only stores a raw pointer to it
-    // (the same contract the Entity Editor's respawns use).
+    // One template for every test light. World keeps it alive: Entity::create stores only a raw pointer to it.
     const EntitySpawnTemplate& lightTemplate()
     {
         if (!lightTmpl)
@@ -92,10 +87,7 @@ private:
         return *lightTmpl;
     }
 
-    // Spawns a bare entity whose only component is one light, and tracks it for the clear key. The
-    // component draws its own debug wireframes, so there are no proxy meshes to place any more. The
-    // light's values are written onto the live component, NOT into the shared template - so these
-    // entities deliberately don't serialize their light; they are debug spawns, not authoring.
+    // Debug spawn: the light's values go on the live component, not the shared template, so they are not serialized.
     EntityPtr spawnLight(const char* name, const glm::vec3& pos, const LightComponent::LightDesc& light)
     {
         // Spawned unrotated, so the light's entity-space Direction is already the world one.
@@ -129,9 +121,8 @@ public:
         };
     }
 
-    // Per-frame maintenance of the test force-balls: the emitter follows the simulated body and the
-    // GPU-read-back applied force (opposing bubbles pressing on it) feeds back as a physics impulse.
-    // Call after world.update (body poses synced), before forceSystem.update pushes emitter state.
+    // Per frame: the test force-balls' emitters follow their bodies, and the GPU-read-back force feeds back as an impulse.
+    // Call after world.update, before forceSystem.update.
     void setGameMode(bool enabled) { gameMode = enabled; }
     void setProfileDump(const oc::string& path, const ProfileReportOptions& options, double seconds) // what F7 writes
     {
@@ -225,13 +216,8 @@ public:
         return r * getPhysicsShapeScale(entity);
     }
 
-    // THE POSSESSED PLAYER'S TRACK IN THE SNOW (Renderer::addSnowTrack), the units' rule (GameUnitComponent::tickSnow): the
-    // shape's bottom swept from the last stamp to here once it moved 5 cm, a fresh dent after a jump of over 6 m (a
-    // respawn, a correction), and a re-press once a second while it stands (falling snow would bury the dent). The
-    // renderer drops it where no snow lies, far away, or with the feet in the air (a jump). Visual only: on a client the
-    // locally-owned player, so the other peers' players press no snow here.
-    // main calls it AFTER joinBeginFrameJob: the begin-frame job resets the frame's stamp list (FrameSubmission::
-    // beginFrame), so a stamp added in update() - before the kick - was lost. After physics.update too: this frame's feet.
+    // The possessed player's snow track (Renderer::addSnowTrack), with the units' rule (see App CONTEXT.md, Player control).
+    // main calls it AFTER joinBeginFrameJob (that job resets the stamp list) and after physics.update.
     void stampPlayerSnow(float deltaSec)
     {
         if (gameMode || !playerControl)
@@ -273,9 +259,7 @@ public:
         playerSnowIdle = 0.0f;
     }
 
-    // THE POSSESSED PLAYER MOVES THE SMOKE (Renderer::addDisturber): its body's box with the body's velocity - the air in the
-    // sphere around it goes with the player. The AIR only: in the water its PhysicsComponent adds the body itself
-    // (PhysicsComponent::disturbWater). The same player as stampPlayerSnow, and main calls it at the same place.
+    // The possessed player moves the air (Renderer::addDisturber). Water is PhysicsComponent's job. Called where stampPlayerSnow is.
     void disturbPlayerSmoke()
     {
         if (gameMode || !playerControl)
@@ -302,12 +286,8 @@ public:
         return nullptr;
     }
 
-    // Drives every locally-owned dynamic-body entity with WASD/Space while player control (key C)
-    // is on. The owning client simulates its own body - full responsiveness at any RTT: horizontal
-    // velocity steering (frame-rate independent, snappy), Space jumps off a ground raycast. The
-    // sampled intent lands in comp->input (streamed with the claims, mirrored server-side for
-    // gameplay), and the claim stream carries the resulting body state to the server. Main thread,
-    // before physics.update, so the direct body setters are the sanctioned path.
+    // WASD/Space steer every locally-owned dynamic body while key C is on. The intent goes to comp->input and the claim
+    // stream. Main thread, before physics.update.
     void updatePlayerControl(float deltaSec)
     {
         if (Globals::networkManager.role() != ENetRole::Client)
@@ -344,10 +324,7 @@ public:
             net->state->input.move = move;
             net->state->input.look = cameraController.getDirection();
 
-            // Server reasserting itself (claims rejected): YIELD - steering against the forced
-            // correction keeps the error large, breeds fresh rejections, and turns the resync into a
-            // tug-of-war that only ends when the player releases the keys. Yielding lets it resolve
-            // in one quick snap; records stop carrying Forced the moment claims are accepted again.
+            // Server correction in force: YIELD. Steering against it turns the resync into a tug-of-war.
             if (net->state->client.targetFlags & NetRecFlag_Forced)
                 continue;
 
@@ -364,8 +341,7 @@ public:
             vel.z += dv.z;
             if (jumpPressed)
             {
-                // grounded = something under the shape's bottom within a small margin; the ray
-                // ignores the body's own shapes so it can start inside them
+                // grounded: something under the shape's bottom within a margin (the ray skips the body's own shapes)
                 const glm::vec3 pos = pc->body.getPosition();
                 const float bottom = shapeBottomDistance(root.get());
                 if (Globals::physics.castRayClosest(pos, glm::vec3(0.0f, -(bottom + 0.3f), 0.0f), PhysicsLayers::All, &pc->body).hit)
@@ -375,9 +351,7 @@ public:
         }
     }
 
-    // Drives the local player capsule (single player / server): camera-relative WASD velocity
-    // steering on the upright capsule body, Space jumps off a ground raycast, LShift sprints.
-    // Main thread, before physics.update, so the direct body setters are the sanctioned path.
+    // Local player capsule steering (single player / server). Main thread, before physics.update.
     void updateLocalPlayer(float deltaSec)
     {
         Input& input = Globals::input;
@@ -414,8 +388,7 @@ public:
         const bool jumpDown = input.isKeyDown(SDL_SCANCODE_SPACE);
         if (jumpDown && !playerJumpWasDown)
         {
-            // grounded = something under the capsule bottom within a small margin; the ray ignores
-            // the capsule's own shapes so it can start inside them
+            // grounded: something under the capsule bottom within a margin (the ray skips its own shapes)
             const float bottom = shapeBottomDistance(playerEntity.get());
             const glm::vec3 pos = pc->body.getPosition();
             if (Globals::physics.castRayClosest(pos, glm::vec3(0.0f, -(bottom + 0.3f), 0.0f), PhysicsLayers::All, &pc->body).hit)
@@ -449,11 +422,8 @@ public:
         }
     }
 
-    // Replaces the frame camera with the possessed capsule's view: first person at eye height, or a
-    // third-person follow pulled in by a wall raycast. Called from main right after the fly camera
-    // produced the frame camera, so everything downstream (UI picking, audio listener, renderer)
-    // sees the player view. This runs before the entity pass, so getShownPosition() is the pose the
-    // render mesh showed LAST frame - behind this frame's mesh by a smooth constant offset.
+    // Replaces the frame camera with the possessed capsule's view. Runs before the entity pass, so the camera trails
+    // the mesh by last frame's pose.
     void applyPlayerCamera(Camera& camera)
     {
         if (!playerControl)
@@ -482,8 +452,7 @@ public:
         ScriptEventManager& scriptEvents = Globals::scriptEvents;
         Renderer& renderer = Globals::rendererVK;
 
-        // Escape: recorded in every mode (game mode included - main gives the game's own cancel
-        // chain first claim before opening the escape menu; see main.cpp)
+        // Escape is recorded in every mode; main gives the game's cancel chain the first claim.
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_ESCAPE && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN && !evt.repeat)
             escapePressed = true;
 
@@ -494,12 +463,8 @@ public:
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_LSHIFT) scriptEvents.fireEvent(evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN ? "LShift Down" : "LShift Up");
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_SPACE)  scriptEvents.fireEvent(evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN ? "Space Down" : "Space Up");
 
-        // Hotbar slot selection: while the game HUD's hotbar is ACTIVE (visible + any slot assigned by a
-        // script), keys 1..9,0 select slots 0..9 and fire the global "Hotbar Select" script event; the
-        // testbed spawn keys on those scancodes are skipped via the return. With no hotbar the testbed
-        // keys keep their meaning. SDL scancodes 1..9,0 are contiguous (SDL_SCANCODE_1 .. SDL_SCANCODE_0).
-        // In --game mode the Game library drives the hotbar itself (grid hotkeys QWER/ASDF/ZXCV +
-        // slot clicks), so the number keys stay out of it.
+        // While the hotbar is active, keys 1..9,0 select its slots (the testbed spawn keys on them are skipped).
+        // In --game mode the Game library owns the hotbar keys.
         if (evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN && !evt.repeat && !gameMode
             && evt.scancode >= SDL_Scancode::SDL_SCANCODE_1 && evt.scancode <= SDL_Scancode::SDL_SCANCODE_0
             && (evt.mod & SDL_KMOD_CTRL) == 0 && Globals::gameHud.isHotbarActive())
@@ -518,26 +483,23 @@ public:
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_F5 && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
             renderer.reloadShaders();
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_F6 && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
-			Globals::scriptHost.reloadCurrentScript(); // F6: recompile + hot-reload the script the Script panel is editing
+			Globals::scriptHost.reloadCurrentScript();
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_F7 && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
-            // F7: the text report (as --profile-after), the mean over the NEXT profileDumpSeconds: update() writes it.
             Globals::profiler.beginCapture(profileDumpOptions.perWorkerTrees);
             profileDumpAtSec = Globals::time.getElapsedSec() + profileDumpSeconds;
             Log::info(oc::format("Profiler: capturing {:.1f} s for {}", profileDumpSeconds, profileDumpPath));
         }
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_PAUSE && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN && !evt.repeat)
-            Globals::time.setPaused(!Globals::time.isPaused()); // Pause/Break: freeze all simulation (also the "Time/Paused" tweak; see Time::setPaused)
+            Globals::time.setPaused(!Globals::time.isPaused());
         if (gameMode)
-            return; // game mode: everything below is testbed spawns/possession - the Game library owns those keys
+            return; // game mode: everything below is testbed spawns and possession
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_K && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
-            Globals::networkManager.fireNetworkEvent("NetPing"); // K: network-event smoke test (fires on every connected instance)
+            Globals::networkManager.fireNetworkEvent("NetPing");
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_C && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN
             && !evt.repeat && (evt.mod & SDL_KMOD_CTRL) == 0) // plain C only - Ctrl+C stays copy
         {
-            // C: toggle player control - WASD/Space drive the player instead of flying the camera
-            // (mouse-look stays). On a client that is the locally-owned networked entity (see
-            // updatePlayerControl); otherwise a local upright capsule is spawned and possessed.
+            // C: toggle player control (App CONTEXT.md, Player control).
             playerControl = !playerControl;
             cameraController.setMovementEnabled(!playerControl);
             if (Globals::networkManager.role() == ENetRole::Client)
@@ -559,9 +521,7 @@ public:
         }
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_U && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
-            // U: runtime-spawn a networked physics cube thrown from the camera - on a server the spawn
-            // replicates to every client (Spawn message + physics sync + Despawn). Clients can't author
-            // server state, so it's refused there rather than spawning a local unsynced ghost.
+            // U: on a server the spawn replicates to every client. Refused on a client (no unsynced ghosts).
             if (Globals::networkManager.role() == ENetRole::Client)
                 Log::info("Network: U ignored on a client (spawns are server-authoritative)");
             else
@@ -575,15 +535,14 @@ public:
         }
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_L && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
-            renderer.setSunLight(-cameraController.getDirection(), glm::vec3(1.0f), 5.0f); // aim the sun along the camera forward
+            renderer.setSunLight(-cameraController.getDirection(), glm::vec3(1.0f), 5.0f);
         }
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_X && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN
             && !evt.repeat && (evt.mod & SDL_KMOD_CTRL) == 0) // plain X only - Ctrl+X stays cut
         {
-            // X: a blast in the smoke (Renderer::addSmokeBlast) where the view meets the world within 200 m, 1 m above it;
-            // nothing in reach: 12 m ahead. Its size and time are the "Smoke/Debug/Debug blast" rows.
+            // X: smoke blast where the view meets the world (App CONTEXT.md, Rendering debug).
             constexpr float c_reach = 200.0f;
-            // The possessed player aims from its own eye (the fly camera stands still then), past its own body.
+            // A possessed player aims from its own eye, past its own body.
             Entity* player = !playerControl ? nullptr : Globals::networkManager.role() == ENetRole::Client ? findLocalNetPlayer() : playerEntity.get();
             PhysicsComponent* pc = player ? getComponent<PhysicsComponent>(player) : nullptr;
             const bool fromPlayer = pc && pc->body.isValid();
@@ -626,7 +585,7 @@ public:
         {
             LightComponent::LightDesc light;
             light.type = ELightType::Area;
-            light.direction = cameraController.getDirection(); // the quad emits along its Direction
+            light.direction = cameraController.getDirection();
             light.range = 10.0f;
             light.intensity = 10.0f;
             light.width = 1.0f;
@@ -645,7 +604,6 @@ public:
             light.length = 1.0f;
             spawnLight("TestBeamLight", cameraController.getPosition(), light);
         }
-        // 8/9: throw a dynamic physics cube/sphere from the camera
         if ((evt.scancode == SDL_Scancode::SDL_SCANCODE_8 || evt.scancode == SDL_Scancode::SDL_SCANCODE_9) && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
             const bool cube = evt.scancode == SDL_Scancode::SDL_SCANCODE_8;
@@ -686,8 +644,6 @@ public:
             spawnedForceQueries.clear();
             forceBalls.clear();
         }
-        // H: forcefield stress burst - 500 random emitters (random team/reach/focus) in a 150 m disc
-        // around the camera. Press repeatedly to stack toward the 5000-emitter target; B clears.
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_H && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
             const glm::vec3 center = cameraController.getPosition();
@@ -701,8 +657,6 @@ public:
                     glm::sphericalRand(1.0f), glm::linearRand(0.5f, 1.5f), glm::linearRand(1.5f, 5.0f), focus2));
             }
         }
-        // F: throw a physics sphere carrying a small team-1 forcefield - enemy bubbles knock it back
-        // via the GPU force readback (see update()).
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_F && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
             const glm::vec3 dir = cameraController.getDirection();
@@ -719,8 +673,6 @@ public:
                 world.addRootEntity(oc::move(e));
             }
         }
-        // J: drop an 11x11 territory-query grid at the camera's height in front of it ("Force/Debug/
-        // Draw queries" colors each point by the team whose bubble contains it, grey = uncontrolled).
         if (evt.scancode == SDL_Scancode::SDL_SCANCODE_J && evt.type == SDL_EventType::SDL_EVENT_KEY_DOWN)
         {
             const glm::vec3 center = cameraController.getPosition() + cameraController.getDirection() * 10.0f;

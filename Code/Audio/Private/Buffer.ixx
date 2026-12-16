@@ -2,8 +2,7 @@ export module Audio:Buffer;
 
 import Core;
 
-// A loaded PCM sound. Sources reference it, so it must outlive every source playing it (destroying
-// a buffer stops those sources). Movable RAII, like PhysicsMesh.
+// Loaded PCM sound. Must outlive every source playing it (destroying it stops and detaches those sources).
 export class AudioBuffer final
 {
 public:

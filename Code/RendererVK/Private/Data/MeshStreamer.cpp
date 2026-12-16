@@ -10,8 +10,6 @@ import :Renderer;
 import :Layout;
 import Settings;
 
-// StreamInRequest carries an owned, null-terminated copy of the cache path (unique_ptr<const char[]>)
-// instead of referencing m_files' oc::string across the worker thread.
 static oc::unique_ptr<const char[]> copyPathString(const oc::string& path)
 {
     oc::unique_ptr<char[]> buffer = oc::make_unique<char[]>(path.size() + 1);
@@ -45,7 +43,7 @@ void MeshStreamer::shutdown()
     }
     m_requests.clear();
     m_completions.clear();
-    m_deferredFrees.clear(); // Renderer teardown: buffers are about to go away wholesale
+    m_deferredFrees.clear();
 }
 
 void MeshStreamer::onGpuIdle()
@@ -67,7 +65,7 @@ void MeshStreamer::registerMeshSet(const MeshSetDesc& desc)
     assert(desc.numLevels >= 1 && desc.numLevels <= RendererVKLayout::MAX_MESH_LODS);
 
     uint32 setIdx;
-    if (!m_freeSetSlots.empty()) // slot of a set unregistered by a destroyed container
+    if (!m_freeSetSlots.empty())
     {
         setIdx = m_freeSetSlots.back();
         m_freeSetSlots.pop_back();
@@ -109,12 +107,11 @@ void MeshStreamer::unregisterSets(uint32 firstMeshInfoIdx, uint32 count)
             continue;
         MeshSet& set = m_sets[setIdx];
         if (set.removed)
-            continue; // another level of the same set already processed it
+            continue;
         set.removed = true;
         if (set.state == EState::Resident)
         {
-            // Free the CURRENT allocation like an eviction, minus the MeshInfo rewrites - the renderer
-            // neutralizes the whole freed range itself (freeMeshInfoRange).
+            // No MeshInfo rewrites: the renderer neutralizes the freed range itself (freeMeshInfoRange).
             for (uint32 k = 0; k < set.numLevels; ++k)
                 m_deferredFrees.push_back(DeferredFree{
                     .offset = set.levels[k].indexByteOffset,
@@ -133,14 +130,11 @@ void MeshStreamer::unregisterSets(uint32 firstMeshInfoIdx, uint32 count)
     }
 }
 
-// Disk worker: reads a set's attribute + index arrays from the cooked cache and interleaves the vertex
-// attributes into the renderer's MeshVertex layout (same math as ObjectContainer's load path), so the
-// main thread only has to allocate ranges and hand the buffers to the staging manager.
 void MeshStreamer::workerRun(std::stop_token stopToken)
 {
     Globals::profiler.registerThread("MeshStreamer", Profiler::SORT_KEY_BACKGROUND + 1);
 
-    ProfileScope dumb("MeshStreamer::workerRun", EProfileCategory::Renderer); // just for attributes[5] debug iterator allocator..
+    ProfileScope dumb("MeshStreamer::workerRun", EProfileCategory::Renderer);
     oc::vector<glm::vec3> attributes[5];
     for (;;)
     {
@@ -152,12 +146,12 @@ void MeshStreamer::workerRun(std::stop_token stopToken)
             request = oc::move(m_requests.front());
             m_requests.pop_front();
         }
-        ProfileScope profileScope("Mesh re-stream", EProfileCategory::Renderer); // after the cv wait: measure the work, not the idle
+        ProfileScope profileScope("Mesh re-stream", EProfileCategory::Renderer);
 
         StreamInCompletion completion;
         completion.setIdx = request.setIdx;
 
-        FileReader file; // the cooked cache on disk or in a mounted .dat pack
+        FileReader file;
         if (file.open(request.filePath.get()))
         {
             bool ok = true;
@@ -202,7 +196,7 @@ void MeshStreamer::workerRun(std::stop_token stopToken)
 
 void MeshStreamer::drainCompletions()
 {
-    oc::deque<StreamInCompletion>& completed = m_completionScratch; // kept twin: swap, not a fresh deque per frame
+    oc::deque<StreamInCompletion>& completed = m_completionScratch;
     {
         std::scoped_lock lock(m_completionMutex);
         completed.swap(m_completions);
@@ -213,15 +207,13 @@ void MeshStreamer::drainCompletions()
         MeshSet& set = m_sets[completion.setIdx];
         if (set.removed)
         {
-            // Unregistered mid-stream (container destroyed): discard the data, recycle the slot now
-            // that the worker can no longer reference it.
+            // Unregistered mid-stream: drop the data and recycle the slot (the worker is done with it).
             m_freeSetSlots.push_back(completion.setIdx);
             continue;
         }
         if (!completion.ok)
         {
-            // Cache file gone/changed mid-run: the set stays evicted (and invisible). It re-cooks on
-            // the next app start; don't retry-spam the worker.
+            // Cache file gone or changed: the set stays evicted, with no retry.
             Log::warning(oc::format("MeshStreamer: re-stream from '{}' failed; mesh stays evicted", m_files[set.fileId]));
             set.state = EState::Evicted;
             set.failed = true;
@@ -274,7 +266,7 @@ void MeshStreamer::issueStreamIns()
         if (m_opsInFlight >= (uint32)m_settings.maxOpsInFlight || issuedBytes >= maxBytes)
             break;
         MeshSet& set = m_sets[setIdx];
-        // "Seen this frame while evicted" = an instance wants it back on screen (or in shadows/GI).
+        // Evicted, and referenced this frame.
         if (set.state != EState::Evicted || set.failed || set.removed || set.lastSeenFrame != m_frameCounter)
             continue;
 
@@ -323,9 +315,8 @@ void MeshStreamer::solveEvictions()
     if (!m_settings.enabled || m_stats.residentBytes <= m_stats.budgetBytes)
         return;
 
-    // Evict least-recently-seen first, cold sets only - an over-budget scene where everything is
-    // actively referenced stays over budget rather than flickering meshes in and out.
-    oc::vector<uint32>& candidates = m_evictCandidates; // kept scratch
+    // Cold sets only, least-recently-seen first: referenced meshes never flicker in and out.
+    oc::vector<uint32>& candidates = m_evictCandidates;
     candidates.clear();
     for (uint32 i = 0; i < (uint32)m_sets.size(); ++i)
         if (m_sets[i].state == EState::Resident && m_frameCounter - m_sets[i].lastSeenFrame >= (uint32)m_settings.coldFrames)

@@ -3,11 +3,8 @@ module Procedural;
 import Core;
 import :Diffusion.Scheduler;
 
-// Precision note: this file is compiled /fp:precise (see Procedural/CMakeLists.txt) and the double/float
-// mixing below is REPRODUCED FROM THE REFERENCE, not incidental. Java evaluates Math.log/atan/pow/sqrt in
-// double and narrows on assignment; the explicit casts here pin the same widths. Do not "clean up" by
-// switching to the float overloads or by making everything double - the sigma schedule feeds every
-// downstream value, so a last-bit difference changes the terrain.
+// Precision: the double/float mix reproduces the reference exactly (this TU is /fp:precise). Do not switch to float
+// overloads or all-double: the sigma schedule feeds every downstream value, so a last-bit difference changes the terrain.
 namespace Procedural::Diffusion
 {
 	namespace
@@ -17,18 +14,18 @@ namespace Procedural::Diffusion
 
 	oc::vector<float> EDMScheduler::computeKarrasSigmas(int32 n)
 	{
-		assert(n > 1); // n == 1 divides by zero below; the reference is unguarded
+		assert(n > 1);
 		const float minInvRho = (float)std::pow((double)SIGMA_MIN, 1.0 / (double)RHO);
 		const float maxInvRho = (float)std::pow((double)SIGMA_MAX, 1.0 / (double)RHO);
 
 		oc::vector<float> sigmas((size_t)n + 1);
 		for (int32 i = 0; i < n; i++)
 		{
-			const float t = (float)i / (float)(n - 1); // float division: the cast binds to i first in Java
+			const float t = (float)i / (float)(n - 1);
 			const float invRho = maxInvRho + t * (minInvRho - maxInvRho);
 			sigmas[(size_t)i] = (float)std::pow((double)invRho, (double)RHO);
 		}
-		sigmas[(size_t)n] = 0.0f; // final_sigmas_type == "zero"
+		sigmas[(size_t)n] = 0.0f;
 		return sigmas;
 	}
 
@@ -70,8 +67,7 @@ namespace Procedural::Diffusion
 			x0Out[i] = cSkip * sample[i] + cOut * modelOut[i];
 	}
 
-	// alpha == 1 and lambda == -log(sigma) (no VP conversion), so exp(-h) collapses to sigma_t/sigma_s.
-	// At the last step sigma_t == 0 => ratio == 0 => xt == x0Pred exactly.
+	// alpha == 1: exp(-h) collapses to sigma_t/sigma_s. At the last step (sigma_t == 0) xt == x0Pred.
 	void EDMScheduler::firstOrderUpdate(oc::span<const float> x0Pred, oc::span<float> sample,
 	                                    float sigmaS, float sigmaT)
 	{
@@ -83,8 +79,7 @@ namespace Procedural::Diffusion
 	void EDMScheduler::secondOrderUpdate(oc::span<const float> m1, oc::span<const float> m0,
 	                                     oc::span<float> sample, float sigmaS0, float sigmaT, float sigmaS1)
 	{
-		// Logs in double, but exp(-h) is deliberately recovered as the FLOAT ratio sigma_t/sigma_s0 rather
-		// than std::exp(-h) - that is what the reference does ("in float32 like Python"). The mix is intentional.
+		// exp(-h) is the FLOAT ratio sigma_t/sigma_s0, not std::exp, as in the reference.
 		const double lT = -std::log((double)sigmaT);
 		const double lS0 = -std::log((double)sigmaS0);
 		const double lS1 = -std::log((double)sigmaS1);
@@ -126,7 +121,7 @@ namespace Procedural::Diffusion
 			secondOrderUpdate(m_prevModelOutput, m_x0Pred, sample, sigmaS, sigmaT, m_sigmas[(size_t)m_stepIndex - 1]);
 		}
 
-		// prevModelOutput = x0Pred. Swap rather than copy; m_x0Pred is scratch and is refilled next step.
+		// Swap, not copy: m_x0Pred is scratch.
 		m_prevModelOutput.swap(m_x0Pred);
 		if (m_lowerOrderNums < 2)
 			m_lowerOrderNums++;

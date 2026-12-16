@@ -11,17 +11,8 @@ import :Sampler;
 import :Layout;
 import :PushBlock;
 
-// THE SNOW DEFORMATION (Snow.md "The deformation"): two R32UI TOROIDAL windows around the scene focus - FINE
-// (SNOW_DEFORM_FINE_TEXEL, footprints) and COARSE (SNOW_DEFORM_COARSE_TEXEL, trails and craters) - each texel the offset
-// from the UNDISTURBED snow surface (hi16) and the snowfall when it was stamped (lo16: the readers refill a track by the
-// snow that fell since). The images are MUTABLE: the stamp writes them as R32UI (CAS), every reader samples an R16G16
-// view through the bindless array (hardware bilinear; the TextureManager owns the image and that view, adoptImage). They
-// rest in SHADER_READ_ONLY_OPTIMAL, GENERAL only for the passes. 8 MB.
-// Per frame, inline in the primary BEFORE the grass / clutter culls and the scene (snow_deform.cs.glsl):
-//   the MAINTENANCE pass (a window that stepped: the scrolled-in texels go back to undisturbed), then
-//   the STAMPS: one workgroup per deformer (Renderer::addSnowDeformer: the frame's lock-free list, by device address)
-//   over its footprint in both windows.
-// The windows move in steps (SNOW_DEFORM_*_STEP texels), so the maintenance runs on a step frame only.
+// Snow deformation: two toroidal R32UI windows (fine and coarse) of track offsets and snowfall stamps around the focus.
+// Rules: SnowTracks.md. The maps rest in SHADER_READ_ONLY_OPTIMAL and go GENERAL only for the passes.
 export class SnowDeformPipeline final
 {
 public:
@@ -64,8 +55,7 @@ public:
         uint64 deformers = 0;           // this slot's stamp list (device address) ...
         uint32 deformerCount = 0;       // ... and its settled count
     };
-    // Into the primary (both), on an active tick: to GENERAL, the maintenance (when due), the stamps, back to read-only.
-    // Commits the tick's windows.
+    // Into the primary, on an active tick. Commits the tick's windows.
     void record(vk::CommandBuffer cmd, uint32 frameIdx, const Tick& tick, const RecordParams& params);
 
 private:

@@ -3,16 +3,11 @@ export module RendererVK:GridClaim;
 import Core;
 import Core.glm;
 
-// The lock-free CPU side of a world-space hash grid, shared by the light grid and the force grid:
-// world cells keyed by integer position are CLAIMED from any thread (bump-allocated slots, one CAS
-// per table entry), and (slot, item) TOUCHES are appended in per-item blocks. Both pipelines then
-// counting-sort the touches into per-slot lists. The claim table IS the GPU table (the hash is
-// getPositionHash in hash_grid.inc.glsl, bit for bit, and the sizes are equal): the upload writes
-// table() with each slot replaced by its data offset, so the shader readers are unchanged.
+// Lock-free CPU side of a world-space hash grid (the light and force grids): cells are claimed from any thread, touches
+// are appended per item, then counting-sorted per slot. The claim table IS the GPU table (LightGrid.md).
 //
-// Capacity is fixed within a frame: a claim past it returns INVALID_SLOT and a block past the touch
-// capacity INVALID_BEGIN, while the cursors keep counting so the frame's DEMAND is exact and the
-// owner grows everything between frames. The overflow list collects the items to re-walk serially.
+// Capacity is fixed within a frame: past it a claim gets INVALID_SLOT, but the cursors keep counting (the exact demand).
+// The owner grows between frames.
 export class GridClaim final
 {
 public:

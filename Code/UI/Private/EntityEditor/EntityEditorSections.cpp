@@ -1,7 +1,5 @@
 module;
-// OcScriptField: ScriptModule carries the exposed-field table as void* (it doesn't depend on the script ABI), so
-// the Script Data section needs the real struct to read it. In the GLOBAL module fragment -- a plain #include
-// after `module UI;` lands in the module purview and collides with the std header units Core re-exports.
+// OcScriptField must come from the global module fragment: after `module UI;` it collides with Core's std header units.
 #include "ScriptAPI.h"
 #include "ImguiGmf.h"
 module UI;
@@ -294,7 +292,7 @@ bool EntityEditor::rotationField(const char* label, glm::quat& quat, EulerEdit& 
 	return changed;
 }
 
-// The header of one component section: its fold, a close button, and a right-click menu. Returns the fold's state. The caller applies `remove` / `reset`.
+// Component section header: fold, close button, right-click menu. The caller applies `remove` / `reset`.
 static bool componentHeader(const char* name, bool& remove, bool& reset, const char* removeBlockedReason = nullptr)
 {
 	bool visible = true;
@@ -504,7 +502,7 @@ void EntityEditor::renderRenderSection(EntityDocNode& node)
 		if (remove)
 		{
 			node.hasRender = false;
-			node.hasAnimator = false; // it would have nothing to drive
+			node.hasAnimator = false;
 		}
 		else
 			node.render = RenderComponent::SpawnInfo{};
@@ -521,16 +519,16 @@ void EntityEditor::renderRenderSection(EntityDocNode& node)
 		[](auto&& item) { for (const auto& kv : Globals::assetRegistry.getObjectContainers()) item(kv.first); }, "The ObjectContainer (.oc) by name");
 	if (containerChanged)
 	{
-		render.nodePath.clear(); // a node of the previous container no longer applies
+		render.nodePath.clear();
 		edited = true;
 	}
 
-	// Lookup only: this is the worker. A container not loaded yet is imported on main, and the node list fills in a frame later.
+	// Lookup only (worker): a container not loaded yet is imported on main.
 	ObjectContainer* container = Globals::world.findLoadedContainer(render.containerName);
 	if (!container)
 		needContainer(render.containerName);
 	if (containerChanged && container)
-		render.skinned = container->isSkinned(); // the type follows the container, like a .pre that names none
+		render.skinned = container->isSkinned();
 	oc::vector<oc::string> nodePaths;
 	if (container)
 	{
@@ -886,7 +884,7 @@ void EntityEditor::renderLightSection(EntityDocNode& node)
 	ImGui::PushID("light");
 	bool edited = fieldCheck("Debug geometry", node.light.debugDraw, "Wireframe overlay of each light's reach in the game (the Lights/Debug geometry tweak forces this on for every entity)");
 
-	// One collapsible block per light - the whole point of the component is holding several.
+	// One collapsible block per light.
 	int removeIdx = -1;
 	for (size_t i = 0; i < node.light.lights.size(); ++i)
 	{
@@ -909,7 +907,7 @@ void EntityEditor::renderLightSection(EntityDocNode& node)
 			if (desc.type != ELightType::Point)
 				if (fieldVec3("Direction", desc.direction, 0.01f, "Aim axis in entity space (kept unit length)"))
 				{
-					// Re-normalized per drag frame like the Sun Direction tweak, so pulling one axis swings the aim instead of just lengthening the vector.
+					// Re-normalized per drag frame, so pulling one axis swings the aim rather than lengthening the vector.
 					const float len2 = glm::dot(desc.direction, desc.direction);
 					desc.direction = len2 > 1e-12f ? desc.direction * glm::inversesqrt(len2) : glm::vec3(0.0f, 0.0f, -1.0f);
 					edited = true;
@@ -1123,12 +1121,7 @@ void EntityEditor::renderScriptSection(EntityDocNode& node)
 	ImGui::PopID();
 }
 
-// The INITIAL values of the picked script's exposed ScriptData fields -- what gets written into the .pre and
-// applied on every spawn. Distinct from the Properties panel, which edits the same fields on a LIVE entity and
-// saves nothing.
-//
-// The field list comes from the module, so the script has to have compiled at least once: getOrLoad returns the
-// cached build when there is one, which is the normal case for a script already on the entity.
+// Initial values of the script's exposed fields, written into the .pre. The field list comes from the compiled module.
 void EntityEditor::renderScriptDataSection(EntityDocNode& node)
 {
 	if (node.script.scriptPath.empty())
@@ -1143,8 +1136,7 @@ void EntityEditor::renderScriptDataSection(EntityDocNode& node)
 	{
 		const OcScriptField& field = fields[i];
 
-		// The authored entry for this field, or a fresh one -- a field the .pre says nothing about shows its
-		// type's zero, and only starts being serialized once actually edited.
+		// A field the .pre does not mention shows its type's zero and is only serialized once edited.
 		oc::string* authored = nullptr;
 		for (ScriptComponent::InitialFieldValue& value : node.script.initialValues)
 			if (value.name == field.name)
@@ -1153,8 +1145,7 @@ void EntityEditor::renderScriptDataSection(EntityDocNode& node)
 		ImGui::PushID(i);
 		fieldLabel(field.name);
 
-		// Edited through the TEXT form the .pre stores, parsed into a widget-shaped value and printed back --
-		// one representation, so what is shown is exactly what will be written and later applied.
+		// Edited through the .pre text form, so what is shown is exactly what gets written.
 		const oc::string current = (authored != nullptr) ? *authored : oc::string();
 		oc::string edited;
 		bool changed = false;

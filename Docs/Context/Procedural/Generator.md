@@ -6,15 +6,16 @@ Where the terrain's heights and climate come from: the ONNX diffusion models, th
 state, the seed's world origin, the playable area's bounds and pre-generation, the lobby preview, the world scale, the crag detail noise and the
 regional fog.
 
-**Code:** `Code/Procedural/Private/Diffusion/` (`GeneratorV3.ixx` / `.cpp`, `WorldPipeline`, `InfiniteTensor`, `Onnx`), `Noise.ixx` / `.cpp`,
-`TerrainPreview.ixx` (`TerrainPreview`, `TerrainSeeder`). Tweaks: "Terrain" and "Terrain/V3" (`Settings.Terrain`).
+**Code:** `Code/Procedural/Private/Diffusion/` (`GeneratorV3`, `WorldPipeline`, `InfiniteTensor`, `Onnx`, `Laplacian`, `Scheduler`, `SyntheticMap`,
+`ModelAssets`, `Rng`, `Tensor`, `Json`), `Code/Procedural/Private/Noise.ixx` / `Code/Procedural/Private/Noise.cpp`,
+`Code/Procedural/Private/TerrainPreview.ixx` (`TerrainPreview`, `TerrainSeeder`). Tweaks: "Terrain" and "Terrain/V3" (`Settings.Terrain`).
 
 **See also:** [CONTEXT.md](CONTEXT.md) (`ITerrainSampler`, `ESampleDetail`, climate encoding), [TerrainStreamer.md](TerrainStreamer.md) (the mesh
 made from it), [RiverSampler.md](RiverSampler.md) (the wrapper that carves the rivers in).
 
 ## The generator: tiles, the inference lock, model loading
 
-`:GeneratorV3`, `Private/Diffusion/`. An ONNX Runtime + DirectML pipeline behind `ITerrainSampler`. On Linux it runs
+`:GeneratorV3`, `Code/Procedural/Private/Diffusion/`. An ONNX Runtime + DirectML pipeline behind `ITerrainSampler`. On Linux it runs
 on CUDA with smaller batches and its own runtime lifetime: "Diffusion terrain on CUDA" and "Global teardown" in
 [`Docs/Context/Linux/CONTEXT.md`](../Linux/CONTEXT.md).
 
@@ -26,7 +27,7 @@ but this one generates **256×256-pixel TILES through three ONNX models.**
 * **All inference is serialized onto one lock.** *Required, not a convenience*: the tile store is not
   thread-safe, and the sampler is called from the terrain streamer's pumps, the tree record pumps, the collider AND
   the height-map baker. The lock is a fiber-parking `JobMutex` (`m_pipelineMutex`,
-  [GeneratorV3.cpp:769](../../../Code/Procedural/Private/Diffusion/GeneratorV3.cpp#L769)) so a ~1.5 s cold-tile wait
+  `Code/Procedural/Private/Diffusion/GeneratorV3.cpp:769`) so a ~1.5 s cold-tile wait
   parks a FIBER rather than a pooled worker, and concurrent requesters of one tile park on its `JobEvent`.
   **The lock covers ONLY the pipeline call** (`get` / `getCoarseSlice`, plus reading the seed and
   precision it ran with): the plane assembly, the sea-level baseline recovery, the coarse lapse
@@ -40,6 +41,33 @@ but this one generates **256×256-pixel TILES through three ONNX models.**
 * **`isReady()` is a real state.** Until the models are loaded it is false and the generator must not build
   geometry — **it would bake a flat world into the chunk cache.** TerrainStreamer polls it and rebuilds once it flips.
 
+## The three stages and their tuning
+
+`WorldPipeline.cpp`: **coarse** (64x64 tiles, stride 48, 20-step DPM-Solver++ via `EDMScheduler`, `Scheduler.ixx`), **latent** (64x64 tiles,
+stride 32, 2 flow-matching steps) and **decoder** (256x256 tiles, stride 224, 1 step). The coarse map conditions the latent stage, the latent
+stage conditions the decoder. The conditioning sketch is `SyntheticMapFactory` (`SyntheticMap.ixx`).
+
+* Elevation is a Laplacian pair: the low band from latent channel 4 plus the decoder's high-frequency residual. `laplacianDenoise` (`Laplacian.ixx`)
+  re-derives the low band from the decoded surface.
+* **The latent tile stride must be `LATENT_TILE_SIZE / 2`.** Any other value silently inverts the terrain. Measured on a 3017..5708 m all-land region:
+  stride 16 gives -128..1661 m (93 % land), stride 32 gives 3017..5708 m, stride 48 gives -4494..-4263 m (0 % land), stride 64 gives -4483..-3892 m.
+  The overlapping windows still agree to 7 cm, so a tile-to-tile check passes. Only an absolute check against the coarse stage catches it.
+* **The decoder stride (224) is a real cost dial.** 192 -> 224 cut the decoder from 401 to 347 ms and total inference from ~1300 to ~1156 ms (the
+  latent stage gives back part, since wider tiles need more edge tiles). 240 and 256 gave nothing more; 224 matches the reference within ~0.1 %.
+  The redundancy is 1.14x: the decoder draws the visible detail, and a too-thin blend shows as a seam that no range check detects.
+* **Batch sizes (DirectML):** base 43.7 / 32.9 / 21.9 ms per item at batch 1 / 4 / 8; coarse 6.1 / 4.9 / 3.3 ms. The decoder is compute-bound and
+  gets worse batched (48.8 / 59.7 / 51.9 ms), so it stays unbatched. Batch 16 and 32 cut dispatches 4x and left base time flat: the pipeline is not
+  dispatch-bound. CUDA (Linux) uses batch 2 because the renderer shares the VRAM.
+* The RNG (`Rng.ixx`), the window math (`Tensor.ixx`, `InfiniteTensor.ixx`) and the sampler reproduce the reference Python pipeline's arithmetic,
+  float/double widths included (`/fp:precise` in the `.cpp` files). Changing any of it changes the world for every seed.
+
+### The macro surface (`computeCoarseSurface`)
+
+`outMacro` is the COARSE stage's surface, not the latent low band. The far terrain-data cascade (`ESampleDetail::Coarse`) runs the coarse stage
+alone (~249x cheaper) and has no low band, so both cascades must measure relief against the same surface. When the near cascade used the low band,
+the same mountain was measured against two surfaces: mean crag 19.5 m near vs 427.7 m far at 30 m/px, and peaks went bare on approach.
+The cost: the macro is a 7.68 km surface, so high ground flatter than one coarse pixel reads as craggy.
+
 ## The tile caches (RAM and disk)
 
 Tiles cache to disk under `Assets/Local/Diffusion/<seed>/` (zstd), and in an LRU in RAM: "Terrain/V3/Resident tiles"
@@ -48,7 +76,9 @@ chunks follow the terrain nodes (see "World records" in [TreeWorld.md](TreeWorld
 RAM cache's hits, disk loads and generations (`TerrainGenV3::tileStats`): far more misses than distinct tiles = the
 budget is under the working set.
 
-Each plane is quantized, delta-coded and zstd'd (the format notes are at `TILE_CACHE_VERSION`). **`decodePlane` is the ONE dequantization** (AVX2: the running sum and
+Each plane is quantized over its own [min, max], delta-coded (16-bit planes byte-split: all low bytes, then all high bytes) and
+zstd'd at level 9; a stored plane wins when zstd cannot beat it. `elev` and `macro` are 16-bit (geometry); `tempSea` and `precip` are
+8-bit (the rest of the engine already encodes them at 8 bits). The header holds magic, version, seed, ti, tj and width. **`decodePlane` is the ONE dequantization** (AVX2: the running sum and
 an explicit FMA, 16 values per step): the loader decodes through it, and the writer's in-place roundtrip decodes its own
 bytes through it, so RAM and disk hold bit-identical tiles (the crack-free chunk borders rest on that).
 
@@ -72,7 +102,7 @@ through overrides.
 
 ## `TerrainPreview` — the lobby's world overview
 
-`:TerrainPreview`, owned by the App's `Session` (a stack local in main), not a global. `request(seed,
+`:TerrainPreview`, owned by the App's `Session` (a stack local in main), not a global; its dtor cancels and joins the bake before the job system goes. `request(seed,
 mpp)` constructs a `TerrainGenV3` for the seed (which kicks the model load and RESEEDS the shared
 runtime — **so the session disables a live world of another seed first**) and, once ready, runs
 ONE Low job that `sampleGrid`s a **256² grid at `ESampleDetail::Coarse`, one texel per coarse pixel**
@@ -163,6 +193,23 @@ fbm), and `fill` evaluates the climate wander (an fbm) once per point for both t
 > terrain actually has anything in it** — that is the dial for "detailed at full world scale".
 
 This is the `sampleAltitude` (macro) vs `sampleHeight` (macro + detail) split.
+
+## The lapse rate and microclimate (`TerrainConfigV3`)
+
+### The lapse rate
+
+`TerrainConfigV3::lapseRate` is ONE fixed number, C per model metre: the snow-line dial. Default -0.008, the mean of what the model regresses (its
+own values run -0.012..-0.004 above 1000 m). It is not per region: the model's own per-pixel rate used to be baked into the terrain-data map (8 bits)
+and bought nothing measurable, since both cascades regress the same data and their disagreement was 0.15 C with or without it. The regressed rate
+is still read at tile build, to recover the sea-level baseline (`FieldTile::tempSea`); the tiles carry only the baseline.
+
+### Microclimate
+
+The model's temperature is a function of elevation, so its climate boundaries are isotherms: grass gives way to rock at one height across a whole
+range, and the snow line is a perfect ring. `climateNoise*` adds a slow wander in degrees that moves treelines and snow lines hundreds of metres
+with soil, drainage and wind. It works in degrees, on the same axis as the lapse rate, so it reaches the scatter system and fog too. Keep its
+wavelength LONG: it is baked into the terrain-data map (the far cascade is ~16 m per texel), and a wavelength near that aliases into near/far
+disagreement.
 
 ## Regional fog (`fogThicknessOf`)
 

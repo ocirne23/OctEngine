@@ -2,9 +2,7 @@ export module File:TextureConvert;
 
 import Core;
 
-// Standalone image -> BC-compressed .dds conversion (same compressor the scene cooker uses for cooked
-// scene textures), for loose textures that no ISceneData references - e.g. the procedural terrain's
-// biome texture sets. Output mip chains stream through the TextureStreamer like any cooked .dds.
+// Image -> BC .dds conversion for loose textures that no ISceneData references.
 export namespace TextureConvert
 {
 	enum class EUsage : uint8
@@ -17,11 +15,8 @@ export namespace TextureConvert
 		TwoChannel, // two linear data channels (R, G) -> BC5
 	};
 
-	// One output channel for convertChannelsToDds: channel srcChannel (0..3 = RGBA) of the image at path, or
-	// the constant fill when path is nullptr. scale reduces / raises the source's contrast about mid grey
-	// (128 + (v - 128) * scale): a height map's relief, with 0.5 = flat unchanged. minValue is a floor on the
-	// channel, held at level 0 AND after every mip resize (the Mitchell filter undershoots): a guarantee the
-	// shader may rely on (the terrain diffr roughness alpha >= 3/255).
+	// One output channel for convertChannelsToDds: channel srcChannel (0..3 = RGBA) of path, or the constant fill when
+	// path is null. scale: contrast about 128. minValue: a floor held at level 0 and after every mip (shaders rely on it).
 	struct PackChannel
 	{
 		const char* path = nullptr;
@@ -40,19 +35,14 @@ export namespace TextureConvert
 	// separate AO / roughness / metalness maps into one ARM-style texture.
 	bool convertPackedToDds(const char* srcPathR, const char* srcPathG, const char* srcPathB, const char* outPath);
 
-	// General channel packing: output RGBA channel i = channels[i]. Each distinct source is decoded once; all
-	// must share dimensions (else false, with a warning). usage picks the format (e.g. ColorAlpha: albedo +
-	// roughness in one BC3; TwoChannel: height + AO in one BC5). At least one channel needs a path. maxSize > 0: the mips
-	// larger than it on either axis are left out (the output starts at the first mip that fits, made from the full source).
+	// General channel packing: output RGBA channel i = channels[i]. Sources must share dimensions. maxSize > 0 drops mips
+	// larger than it on either axis.
 	bool convertChannelsToDds(const PackChannel (&channels)[4], EUsage usage, const char* outPath, uint32 maxSize = 0);
 
-	// In-memory BC compression of RGBA8 images generated at runtime (the procedural trees). Pure, any thread; the
-	// same stb_dxt compressor as above. BC1 = RGB, BC3 = RGBA, BC4 = R, BC5 = RG. Any size: edge texels repeat
-	// into the partial blocks.
+	// In-memory BC compression of RGBA8 (any thread, any size). BC1 = RGB, BC3 = RGBA, BC4 = R, BC5 = RG.
 	enum class EBlockFormat : uint8 { BC1, BC3, BC4, BC5 };
 	uint32 blockBytes(EBlockFormat format); // 8 (BC1, BC4) or 16
 	size_t compressedSize(uint32 width, uint32 height, EBlockFormat format);
-	// Block rows [rowBegin, rowEnd) of the image (each 4 texel rows) into `dst`, the start of the WHOLE image's output
-	// (block row r at r x blocksX x blockBytes) - callers split the rows over jobs.
+	// Block rows [rowBegin, rowEnd) into dst, the start of the whole image's output. Callers split the rows over jobs.
 	void compressBlockRows(const uint8* rgba, uint32 width, uint32 height, EBlockFormat format, uint32 rowBegin, uint32 rowEnd, uint8* dst);
 }

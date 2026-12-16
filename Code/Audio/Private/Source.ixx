@@ -5,8 +5,7 @@ import Core.glm;
 
 import :Buffer;
 
-// RAII handle to a playable sound instance. Mono sounds are spatialized through the Steam Audio
-// HRTF (position set via setPosition); call setRelative(true) for 2D/UI playback instead.
+// RAII handle to a playable sound. Mono sounds are HRTF-spatialized by position; setRelative(true) for 2D/UI.
 export class AudioSource final
 {
 public:
@@ -44,14 +43,10 @@ public:
     void setVelocity(const glm::vec3& velocity); // for doppler only, position is not integrated
     void setRelative(bool relative);             // listener-relative: no HRTF/attenuation (2D/UI sounds)
 
-    // Inverse-clamped distance attenuation: full volume inside referenceDistance, no further
-    // attenuation beyond maxDistance, rolloff scales how fast gain drops in between.
+    // Inverse-clamped: full volume inside referenceDistance, none further attenuated past maxDistance.
     void setAttenuation(float referenceDistance, float maxDistance, float rolloff = 1.0f);
 
-    // THE DISTANCE, beyond the gain (mono sources only: they are the ones with a place).
-    // setReverbSend: how much of the sound goes to the shared reverb ("Audio/Reverb"), on top of its direct sound; 0 =
-    // none (the default). A far sound gets more: it is mostly its reverb.
-    // setLowpass: the highs the air took on the way; 20000 or more = open (the default).
+    // Mono sources only. setReverbSend: amount sent to the shared reverb (0 = none). setLowpass: air cutoff in Hz (20000 = open).
     void setReverbSend(float send);
     void setLowpass(float hz);
 

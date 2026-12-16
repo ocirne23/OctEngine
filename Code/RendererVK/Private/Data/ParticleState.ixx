@@ -7,19 +7,11 @@ import :RenderParams;
 import Settings.fwd;
 import :SlotTable;
 
-// The CPU side of the GPU particle system and the weather volume it shelters: the emitter slot table,
-// this frame's spawn requests, the "Particles" settings (sim + wind + rain occlusion; Globals::settings.particles)
-// and the two one-shot flags the frame loop carries.
-//
-// Two contracts worth knowing:
-//  * a DESTROYED emitter is not freed - its KILL flag has to drain through the sim (its particles are
-//    gone a couple of simulated frames later), which is what RecycledSlotTable's retirement gives it;
-//  * the POOL RESET is spent only on a frame that will actually execute the sim. A reset consumed by a
-//    frame that never runs (acquire failure, no mesh instances) would leave the dead stack empty
-//    forever and silently drop every spawn afterwards, so the flag clears only after a submit.
-//
-// The rain occlusion volume is double-buffered by hand: the request the main thread writes after the
-// begin-frame join is latched by present, so the NEXT frame's begin-frame job reads it without a race.
+// CPU side of the GPU particle system and its weather volume: the emitter slot table, this frame's spawn requests,
+// and the frame loop's one-shot flags.
+// A destroyed emitter is retired, not freed: its KILL flag must drain through the sim first.
+// The pool reset clears only after a SUBMITTED frame; a frame that never runs would leave the pool empty forever.
+// The rain volume is latched by present(), so the next begin-frame job reads it without a race.
 export class ParticleState final
 {
 public:
@@ -67,13 +59,13 @@ public:
 
     // ---- The weather volume's rain occlusion box ----
     void requestRainVolume(const glm::vec3& center, const glm::vec3& halfExtents) { m_rainRequest = { center, halfExtents, true }; }
-    void latchRainVolume() { m_rainActive = m_rainRequest; m_rainRequest.active = false; } // present()
+    void latchRainVolume() { m_rainActive = m_rainRequest; m_rainRequest.active = false; }
     const RainVolume& getRainVolume() const { return m_rainActive; }
 
     // ---- The one-shot pool reset ----
     bool isResetPending() const { return m_resetPending; }
     void requestReset() { m_resetPending = true; }
-    void clearResetPending() { m_resetPending = false; } // only after a frame that carried it was SUBMITTED
+    void clearResetPending() { m_resetPending = false; }
 
     // ---- The always-on pool-exhaustion warning, rate limited to one line per 300 frames ----
     bool shouldLogDrop(uint32 frameCounter) const { return m_dropLogFrame == 0 || frameCounter - m_dropLogFrame >= 300; }
@@ -88,5 +80,5 @@ private:
     RainVolume m_rainRequest;
     RainVolume m_rainActive;
     bool m_resetPending = true; // the first simulating frame initializes the pool
-    uint32 m_dropLogFrame = 0;  // 0 = not warning
+    uint32 m_dropLogFrame = 0;
 };

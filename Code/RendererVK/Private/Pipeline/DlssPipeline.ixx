@@ -11,16 +11,9 @@ import :DescriptorSet;
 import :Layout;
 import :Streamline;
 
-// DLSS Super Resolution's own images and passes around Streamline::evaluateDlss (Renderer::recordDlssEvaluate):
-//  * the full motion vectors (dlss_mvec.cs.glsl - the scene's motion target carries object motion only);
-//    render-size RG16F;
-//  * the bias-current-colour mask, from the same pass: the ocean's waves have no motion vectors, so DLSS
-//    trusts the current frame there ("Ocean current bias" - TAA's ocean feedback cap); render-size R16F;
-//  * the OUTPUT image, used when the viewport does not start at (0, 0): SL never enables NGX's output subrects,
-//    so DLSS may only write at the origin - it writes here, and recordOutputCopy moves the result to the
-//    viewport's place in TAA's resolved image. Swapchain-size RGBA16F. A viewport at (0, 0) needs neither.
-// Both are used within the frame only: one of each for every frame slot, GENERAL for life. Their writers order
-// themselves after last frame's reads (the opening barriers of record / evaluate).
+// ---- DLSS images and passes around Streamline::evaluateDlss ----
+// The output image exists because SL never enables NGX's output subrects: DLSS writes at the origin only, and
+// recordOutputCopy moves the result to the viewport. A viewport at (0, 0) needs no output image copy.
 export class DlssPipeline final
 {
 public:
@@ -41,14 +34,12 @@ public:
         vk::ImageView sceneColorView;   // this frame's scene colour (SHADER_READ_ONLY): .a = 0 = ocean
         glm::ivec2 renderOrigin;        // the render rect
         glm::ivec2 renderSize;
-        // The fused motion blur (DLAA only; MotionBlurPipeline): this pass writes its velocity + sub-tiles, as TAA
-        // does. Always bound. The ocean mask value and the blur's tweaks ride the frame UBO (u_post).
+        // Fused motion blur (DLAA only): this pass writes its velocity + sub-tiles, as TAA does. Always bound.
         vk::ImageView mbVelocityView;
         vk::ImageView mbSubTileView;
         bool  mbEnabled = false;
     };
-    // The motion vectors + the bias mask [+ the motion blur velocity]; ends with a barrier to the compute reads
-    // of the upscale and the motion blur's neighbour pass. Cached.
+    // Motion vectors + bias mask [+ motion blur velocity]. Ends with a barrier to the upscale's and the blur's compute reads.
     void record(CommandBuffer& commandBuffer, uint32 frameIdx, const RecordParams& params);
 
     Streamline::Image getMotionImage() const;

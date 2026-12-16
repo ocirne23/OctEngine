@@ -45,14 +45,12 @@ bool HumanoidRig::configure(const Desc& desc, const oc::string& ownerName)
         const Transform& renderLocal = bone.render->localTransform;
         if (bone.bind.quat != identity)
             return refuse("bone '" + bone.name + "' needs an identity bind rotation");
-        // Rotation only: with the mesh origin at the pivot the node position never changes. A mesh that
-        // hangs off its bone by a render offset (Pillar3) would have to swing on an arc.
+        // Rotation only: the pivot is the mesh origin, so the node position never changes.
         if (renderLocal.pos != glm::vec3(0.0f) || renderLocal.quat != identity || renderLocal.scale != 1.0f)
             return refuse("bone '" + bone.name + "' Component Render must have no Position / Rotation / Scale - use a mesh whose origin is the pivot (Limb3)");
     }
 
-    // The four limbs become bones 0..3, in Limb order, so the tick stores lane i into bone i with no index
-    // table. A flat rig has no parent indices to fix, and the rest keep their authored order behind the limbs.
+    // The limbs become bones 0..3 in Limb order; the rest keep their authored order behind them.
     oc::vector<Bone> ordered;
     ordered.reserve(bones.size());
     for (const size_t b : limbBone)
@@ -70,7 +68,6 @@ bool HumanoidRig::configure(const Desc& desc, const oc::string& ownerName)
     constexpr float c_maxHalfAngle = 0.785398f; // 45 degrees: the un-normalized polynomial is within 3e-7 there
     const float halfLeg = glm::clamp(0.5f * desc.legAngle, -c_maxHalfAngle, c_maxHalfAngle);
     const float halfArm = glm::clamp(0.5f * desc.armAngle, -c_maxHalfAngle, c_maxHalfAngle);
-    // Legs in opposite phase, each arm opposite to the leg on its side.
     halfAngle[LeftLeg] = halfLeg;
     halfAngle[RightLeg] = -halfLeg;
     halfAngle[LeftArm] = -halfArm;
@@ -101,13 +98,13 @@ bool HumanoidAnimatorComponent::beginTick(const Entity& entity, float& deltaSeco
         if (drivenDelta <= 0.0f)
             return false; // driven, and the parent did not tick this frame (SIM LOD)
         distance = drivenDistance;
-        deltaSeconds = drivenDelta; // the parent's tick, catch-up included
+        deltaSeconds = drivenDelta;
         drivenDistance = 0.0f;
         drivenDelta = 0.0f;
     }
     else
     {
-        // Planar distance in the parent's space: the world, for a root entity.
+        // planar distance in the parent's space
         const glm::vec3 pos = entity.pos;
         distance = hasLastPos ? glm::length(glm::vec2(pos.x - lastPos.x, pos.z - lastPos.z)) : 0.0f;
         lastPos = pos;
@@ -117,12 +114,7 @@ bool HumanoidAnimatorComponent::beginTick(const Entity& entity, float& deltaSeco
     return true;
 }
 
-// Everything a general animator decides per tick was decided once in HumanoidRig::configure, so this is
-// straight-line: one weight, one phase, one sine, then the four limbs as ONE SSE pass over the rig's SoA
-// lane. A rotation about Z is the quaternion (0, 0, sin h, cos h) and needs no product; the limbs differ
-// only in the SIGN of their half angle, which the odd / even polynomial carries through. ROTATION ONLY:
-// the limb mesh's origin is its pivot, so no position moves - the tick writes the four nodeLocal
-// quaternions DIRECTLY (there is no separate pose; the placement reads nothing else) and that is all.
+// One weight, one phase, one sine, then the four limbs as one SSE pass. Writes the four nodeLocal quaternions and nothing else.
 void HumanoidAnimatorComponent::update(Entity& entity, float deltaSeconds)
 {
     if (!enabled) // `rig` is never null: World makes no component for a setup that does not fit
@@ -130,8 +122,7 @@ void HumanoidAnimatorComponent::update(Entity& entity, float deltaSeconds)
     float distance;
     if (!beginTick(entity, deltaSeconds, distance))
         return;
-    // AT REST and not moving (a self-driven one; the parent of a driven one does not even feed it): out
-    // before the division and the fade.
+    // At rest: out before the division and the fade.
     if (distance <= 0.0f && walkWeight <= 0.0f)
         return;
     const HumanoidRig& h = *rig;
@@ -142,16 +133,13 @@ void HumanoidAnimatorComponent::update(Entity& entity, float deltaSeconds)
     walkWeight = weight;
     atRest = weight <= 0.0f; // reached only while moving or fading, so the pose always changes below
 
-    // The phase stays in 0..1: the integer part by truncation (it is never negative).
     const float phase = walkPhase + distance * h.cyclesPerUnit;
     walkPhase = phase - float(int(phase));
 
-    // ONE pass, one lane per limb, on the signed half angles. The sine has no branch (phaseSin).
     __m128 hs, hc;
     BoneMath::polyTrig4(_mm_mul_ps(_mm_loadu_ps(h.halfAngle), _mm_set1_ps(weight * BoneMath::phaseSin(walkPhase))), hs, hc);
 
-    // The quaternions (0, 0, hs, hc): interleave, then put two zeros in front. configure() put the limbs at
-    // bones 0..3 in lane order, and their position + scale never change (spawn set them from the bind).
+    // Quaternions (0, 0, hs, hc) into bones 0..3; their position and scale stay as spawn set them.
     const __m128 zero = _mm_setzero_ps();
     const __m128 lo = _mm_unpacklo_ps(hs, hc); // hs0 hc0 hs1 hc1
     const __m128 hi = _mm_unpackhi_ps(hs, hc); // hs2 hc2 hs3 hc3
@@ -164,7 +152,6 @@ void HumanoidAnimatorComponent::update(Entity& entity, float deltaSeconds)
 
 void HumanoidAnimatorComponent::place(RenderBatch& renderBatch, const Transform& world, uint32 passMask)
 {
-    // Compose again only when a pose changed or the entity's world transform did.
     if (placeDirty || world.pos != placedWorld.pos || world.quat != placedWorld.quat || world.scale != placedWorld.scale)
     {
         placedWorld = world;

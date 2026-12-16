@@ -18,9 +18,9 @@ void RenderComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfo
         node = info.container->spawnSkinnedNode(world);
     else
         node = info.container->spawnNodeForIdx(info.nodeIdx, world);
-    if (node.isValid() && info.color.x >= 0.0f) // authored tint: flat solid-color material override
+    if (node.isValid() && info.color.x >= 0.0f)
         node.setMaterialOverride(RenderMaterial::getOrCreateSolidColor(info.color, info.emissive));
-    // The spatial registration is the ENTITY's (Entity::create, after every component spawned).
+    // Spatial registration happens in Entity::create, after every component spawns.
 }
 
 void RenderComponent::destroy(Entity& entity, const SpawnInfo& info)

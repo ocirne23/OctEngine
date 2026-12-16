@@ -16,8 +16,7 @@ export import <Aftermath/GFSDK_Aftermath.h>;
 export import <Aftermath/GFSDK_Aftermath_GpuCrashDump.h>;
 export import <Aftermath/GFSDK_Aftermath_GpuCrashDumpDecoding.h>;
 #else
-// Linux: the same SDK headers. load() asks for the Windows DLL name, which dlopen does not find, so there are no GPU
-// crash dumps - the Windows behaviour without the DLL.
+// Linux: load() finds no Windows DLL, so there are no GPU crash dumps.
 export extern "C++"
 {
 #include "Aftermath/GFSDK_Aftermath_Defines.h" // quoted: no "angled include in the module purview" warning
@@ -36,8 +35,7 @@ export constexpr bool GFSDK_Aftermath_SUCCEED(int value)
 #undef MB_OK
 export long MB_OK = 0x00000000L;
 
-// GFSDK_Aftermath_Lib.x64.dll is resolved at runtime, never linked: App.exe starts without it and
-// simply has no GPU crash dumps. Every entry point the engine uses is a pointer here, filled by load().
+// Resolved at runtime, never linked: App.exe runs without the DLL. Every entry point is a pointer, filled by load().
 export namespace Aftermath
 {
     inline PFN_GFSDK_Aftermath_EnableGpuCrashDumps             EnableGpuCrashDumps = nullptr;

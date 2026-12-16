@@ -6,10 +6,9 @@ import Core.LPMultiMap;
 import :Entity;
 import Script;
 
-export struct ScriptComponent; // declared before its friend line
+export struct ScriptComponent;
 export OC_FWD_ATTACH class ScriptEventManager; // global module: ScriptHost (module Script) befriends it
 
-// Everything of ScriptEventManager but its public API (ScriptEventManager.ixx): the event-name keys, the listener registry and the deferred change queue.
 export class ScriptEventManagerState
 {
 protected:
@@ -24,19 +23,16 @@ protected:
 
     void registerListener(const ScriptModule* script, Entity* entity, void* scriptData)
     {
-        const std::lock_guard lock(m_listenerMutex); // parallel entity spawning
+        const std::lock_guard lock(m_listenerMutex);
         m_listenersByScript.insert(script, { entity, scriptData });
     }
 
-    // waitForDispatches: the ENTITY DESTROY path (Entity::destroy calls this before any component is torn down). fireEvent invokes its snapshot outside the
-    // lock, so a dispatch that already captured this entity may still be running on another worker (parallel destruction): wait until every in-flight
-    // dispatch has drained before the teardown proceeds - the entity is then either invoked while still fully alive, or never. Never set from inside a
-    // dispatch (a script's re-registration through syncScriptDataLive passes false); destroys are deferred requests, so no dispatch ever reaches a destroy
-    // on its own thread.
+    // waitForDispatches: the entity destroy path. Waits for in-flight dispatches (they run outside the lock) to drain.
+    // Never set from inside a dispatch.
     void unregisterListener(const ScriptModule* script, Entity* entity, bool waitForDispatches = false)
     {
         {
-            const std::lock_guard lock(m_listenerMutex); // parallel entity spawning
+            const std::lock_guard lock(m_listenerMutex);
             auto range = m_listenersByScript.equalRange(script);
             for (auto it = range.begin(); it != range.end();)
             {
@@ -67,9 +63,7 @@ protected:
     EventKey m_nextEventKey = 1;
     mutable std::shared_mutex m_eventKeyMutex; // both guarded by this; only script load ever writes
 
-    // Parallel entity spawning: a spawn job's OnSpawn can fire an event while another job's ScriptComponent::spawn registers a listener - both structures
-    // serialize here. Held only for map reads/writes: fireEvent SNAPSHOTS the dispatch list and invokes the scripts after releasing, so nested fires /
-    // re-registration from inside OnEvent re-lock freshly.
+    // Held only for map reads and writes: fireEvent snapshots under it and invokes the scripts after release.
     std::mutex m_listenerMutex;
     oc::atomic<int> m_dispatching = 0; // fireEvent invocations in flight (see unregisterListener)
     oc::unordered_map<EventKey, oc::vector<const ScriptModule*>> m_listenersByEvent;

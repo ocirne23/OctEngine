@@ -9,8 +9,7 @@ import Core.imgui;
 import File;
 import :TextEditor;
 
-// ImGui's InputTextMultiline needs a fixed buffer; grow it into m_text via the resize callback (the
-// imgui_stdlib.cpp pattern - that helper isn't vendored here, so it's inlined).
+// InputTextMultiline needs a fixed buffer: grow m_text through the resize callback (the imgui_stdlib pattern, inlined).
 static int textResizeCallback(ImGuiInputTextCallbackData* data)
 {
 	if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
@@ -26,7 +25,7 @@ static int textResizeCallback(ImGuiInputTextCallbackData* data)
 void TextEditor::requestOpen(const oc::string& path)
 {
 	if (path.empty() || (m_hasDoc && path == m_path))
-		return; // already the active document
+		return;
 
 	if (isDirty())
 	{
@@ -175,9 +174,7 @@ void TextEditor::renderUnsavedPopup()
 	ImGui::EndPopup();
 }
 
-// Any file dragged out of the asset browser carries one of these path payloads depending on its type
-// (ASSET_FILE = spawnable .pre, SCRIPT_FILE = .scr, TEXT_FILE = everything else) - accept all three here
-// so dropping ANY asset onto the panel opens it for viewing/editing as plain text.
+// Accepts all three asset payloads (ASSET_FILE, SCRIPT_FILE, TEXT_FILE): any asset opens as plain text.
 static void acceptFileDropTarget(TextEditor& editor, const ImVec2& min, const ImVec2& max)
 {
 	if (!ImGui::BeginDragDropTargetCustom(ImRect(min, max), ImGui::GetID("##ted_drop")))
@@ -204,8 +201,7 @@ void TextEditor::render()
 		return;
 	}
 
-	// Ctrl+scroll zoom: while the text area is hovered, steal the wheel to change font scale instead of
-	// letting the input widget below scroll with it.
+	// Ctrl+scroll zoom: the wheel changes the font scale instead of scrolling the input.
 	ImGuiIO&     io          = ImGui::GetIO();
 	const ImVec2 textAreaMin = ImGui::GetCursorScreenPos();
 	const ImVec2 avail       = ImGui::GetContentRegionAvail();
@@ -216,12 +212,8 @@ void TextEditor::render()
 		io.MouseWheel = 0.0f;
 	}
 
-	// buf_size = capacity()+1 (not size()+1): matches ImGui's own imgui_stdlib.cpp reference so the
-	// resize callback only fires on real capacity growth, not on every keystroke.
-	//
-	// PushFont(NULL, size), not SetWindowFontScale: InputTextMultiline draws into its own internal child
-	// window, and this ImGui version's docs call SetWindowFontScale out as the legacy/unreliable path -
-	// PushFont's size is a stack value that applies through nested child windows unconditionally.
+	// buf_size = capacity()+1, so the resize callback fires only on real growth.
+	// PushFont(NULL, size), not SetWindowFontScale: the input draws in a child window.
 	const ImGuiInputTextFlags flags = ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackResize;
 	ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * m_fontScale);
 	ImGui::InputTextMultiline("##ted_text", m_text.data(), m_text.capacity() + 1, avail,

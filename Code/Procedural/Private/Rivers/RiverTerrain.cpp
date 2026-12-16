@@ -28,8 +28,7 @@ namespace
 		return t * t * (3.0f - 2.0f * t);
 	}
 
-	// A segment's first (or, atEnd, last) `lenPx` GROWS IN (fades out): its width and depth from x `start` at that end to
-	// x 1 (smoothstep), the surface kept (water - depth - the valley sink).
+	// Grows a segment's first (or, atEnd, last) `lenPx` in: width and depth from `start` to 1, the surface kept.
 	void growSegmentEnd(RiverUnit& u, const RiverSegment& s, bool atEnd, float start, float lenPx)
 	{
 		float along = 0.0f;
@@ -95,8 +94,7 @@ namespace Procedural
 		m_reachPx = (c_maxFloodplainM + oc::max(m_carve.reach, 0.0f)) / TerrainGenV3::nativeResolution();
 	}
 
-	// The valley wall's reach at discharge q: "Carve reach" scaled by sqrt(Q / "Carve reach Q") below that, and by the
-	// channel's growth ("Fade Q", as its width and depth) - a stream's head cuts no valley.
+	// The valley wall's reach at discharge q, scaled by the channel's growth: a stream's head cuts no valley.
 	float RiverTerrain::wallReach(float q) const
 	{
 		const float growth = smoothstep01((q - m_unitCfg.channelMinQ) / oc::max(m_unitCfg.fadeQ, 1e-4f));
@@ -108,9 +106,6 @@ namespace Procedural
 		return oc::min(m_carve.floodplainEdge(halfWidth), c_maxFloodplainM) + wallReach(q);
 	}
 
-	// The cross-section: the channel (its sides at the wall slope down to a flat bed: channelCut), then ONE curve over the bank and the floodplain
-	// up to "Bank height" x the hydraulic depth at the floodplain's edge, then the valley wall. The floodplain is carved whole; the wall fades
-	// out over the last 30 % of its reach past the edge.
 	float RiverTerrain::pieceSteep(const RiverPoint& a, const RiverPoint& c) const
 	{
 		const float nr = TerrainGenV3::nativeResolution();
@@ -127,21 +122,14 @@ namespace Procedural
 		const float q = a.q + (c.q - a.q) * t;
 		// The water at the original ground, sunk by the valley depth; the channel cut below it.
 		const float W = m_carve.surface(a.water + (c.water - a.water) * t, unitD, q);
-		// THE WHITEWATER CHANNEL (the user, 2026-10-10: the terrain makes room, the water stays): on rapids and falls the
-		// channel is "Whitewater channel depth" x deeper and "Whitewater channel widen" x wider - the falling sheet and the
-		// rapids' waves dipped into the bed, and the banks' tips poked through the sheet's edges (the ribbon is 1.2 x the
-		// channel). The steepness is the piece's own drop, eased from half "Rapids slope" to "Fall slope" (the whitewater's
-		// measure: pieceSteep); a plunge gorge counts in full (the room at the foot).
+		// The whitewater channel: on rapids and falls the channel is deeper and wider by the piece's steepness (a plunge gorge in full).
 		const float gorge = ((a.flags & RiverPoint_Gorge) ? 1.0f - t : 0.0f) + ((c.flags & RiverPoint_Gorge) ? t : 0.0f);
 		const float steep = oc::max(gorge, steepDrop);
-		// The widened part is a SHELF just under the waterline, not channel: cut at the channel's slope it lay BELOW the
-		// water and the ribbon's edge (1.2 x the river's own half-width) hung over it - the surface stood above the banks
-		// on every slope (2026-10-10). The deep cut keeps the river's own half-width; the bank starts past the shelf.
+		// The widened part is a shelf just under the waterline, not channel. The deep cut keeps the river's own half-width.
 		const float hwRiver = oc::max(a.halfWidth + (c.halfWidth - a.halfWidth) * t, 0.05f);
 		const float hw = hwRiver * (1.0f + (oc::max(m_carve.whitewaterWiden, 1.0f) - 1.0f) * steep);
 		const float D = oc::max(m_carve.channelDepth(unitD), 0.02f) * (1.0f + (oc::max(m_carve.whitewaterDepth, 1.0f) - 1.0f) * steep);
-		// The bank's rise is the HYDRAULIC depth's, not the channel's: "Channel depth scale" deepens the channel under the
-		// water only - scaling the bank too, over its fixed width, steepened it with every step.
+		// The bank rises with the hydraulic depth, not the channel's depth.
 		const float floodH = m_carve.bankHeight * unitD;
 		const float edge = oc::min(m_carve.floodplainEdge(hw), c_maxFloodplainM);
 		const float floodW = oc::max(edge - hw, 1e-3f);
@@ -161,9 +149,7 @@ namespace Procedural
 			}
 			else
 				target = W + floodH + m_carve.valleySlope * (d - edge);
-			// A WATERFALL'S PLUNGE GORGE (RiverPoint_Gorge, interpolated along the piece): past the channel's edge the
-			// walls rise at "Gorge wall slope" with no floodplain - the valley carve cut a trench far wider than the river
-			// down to the lowered water (2026-10-10). Fades back to the valley profile at the gorge's end.
+			// A plunge gorge (RiverPoint_Gorge): past the channel the walls rise at "Gorge wall slope", no floodplain.
 			if (gorge > 0.0f)
 				target += (W + oc::max(m_carve.gorgeWallSlope, 0.01f) * (d - hw) - target) * gorge;
 		}
@@ -202,9 +188,7 @@ namespace Procedural
 		};
 
 		p->pointSegment.assign(u.points.size(), 0);
-		// THE SECTIONS: a waterfall's lip (RiverPoint_Lip, set by RiverUnits shapeFalls - a guess from a short, steep piece
-		// took ordinary rapids for lips) starts a new one - apply blends a point's carve from the pieces of its nearest
-		// piece's section near the channel.
+		// Sections: a waterfall's lip (RiverPoint_Lip) starts a new one; apply blends a point's carve only from its section's pieces.
 		p->pointSection.assign(u.points.size(), 0);
 		for (const RiverSegment& seg : u.segments)
 		{
@@ -291,21 +275,16 @@ namespace Procedural
 			return p;
 		}
 		sinkUnderCarves(*p, *matched);
-		// After the sinking: in a lake the other rivers' carves leave the lake BED, and held under it the outlet's head
-		// stood 6 model m under the lake's surface again (2026-10-11).
+		// After the sinking: in a lake the other rivers' carves leave the lake bed, so the lake levels must come last.
 		meetLakeLevels(*matched);
 		buildPieces(*matched);
 		p->unit = oc::move(matched);
 		return p;
 	}
 
-	// THE OPEN ENDS: a river that ends neither in water nor in another river - through a unit's soft wall (Edge: the
-	// neighbour does not continue it), in a sink (its coarse tile drains nowhere), or where its water runs dry - kept
-	// its full width and depth to the end and stopped as a cut (seen 2026-10-09). It FADES OUT instead: its width and
-	// depth to 0 over its last c_fadePx (at most half the segment), the surface kept.
-	// An OUTLET the downstream unit cannot carry on counts too: the river reaches its crossing more than 2 x "Unit breach
-	// depth" under the crossing's level (the edge reroute's gorge from water already under its exit's ground: 164 model m,
-	// 2026-10-09), past what the inlet match lowers - the neighbour's inlet grows in from nothing instead (matchInlets).
+	// Open ends: a river ending in neither water nor another river (an Edge, a Sink, or dry) fades out over its last c_fadePx.
+	// An outlet the downstream unit cannot carry on counts too: it reaches its crossing more than 2 x "Unit breach depth" under
+	// the crossing's level. The neighbour's inlet then grows in from nothing (matchInlets).
 	void RiverTerrain::fadeOpenEnds(RiverUnit& u) const
 	{
 		constexpr float c_fadePx = 200.0f; // native px (1 km at mpp 5)
@@ -339,12 +318,8 @@ namespace Procedural
 		}
 	}
 
-	// THE LAKE LEVELS: a lake's surface is drawn at its level, a river's at `surface()` - its water less the hydraulic
-	// depth and the valley sink. A river leaving a lake started AT the level (RiverUnits' outlet channel), so its drawn
-	// surface stood that much under the lake's: a step between the two waters (2026-10-11). So a segment starting in a
-	// lake keeps its surface at the level to its last point in the lake, then eases down by that shift over
-	// c_exitBlendPx; one ending in a lake is floored at the level (RiverUnits floors the water, this the surface). Only
-	// ever raises, never makes the water rise downstream.
+	// The lake levels: a segment starting in a lake keeps the lake's surface to its last point there, then eases down to its own
+	// surface over c_exitBlendPx. A segment ending in a lake is floored at the level. Only ever raises.
 	void RiverTerrain::meetLakeLevels(RiverUnit& u) const
 	{
 		constexpr float c_exitBlendPx = 16.0f; // native px
@@ -393,11 +368,8 @@ namespace Procedural
 			if (!lakeLevelAt(u.points[s0.first], level))
 				continue;
 			// The ease is by the distance FROM THE LAKE, not along the river: a river leaving along the shore stood
-			// metres under the lake beside it, behind a thin bank (2026-10-11). A running minimum keeps it non-rising.
-			// The target blends from the level to the point's OWN surface, so past the ease it adds nothing (eased toward
-			// the level less the exit's shift, a river whose water left at about the level stood at it in the air down the
-			// whole hillside to its first fall). It carries on through a junction into the next segment until done (the
-			// next one started at its own, lower surface: a step).
+			// metres under the lake beside it, behind a thin bank. A running minimum keeps it non-rising.
+			// It carries on through a junction into the next segment until done.
 			const float lakeLevel = level;
 			level -= c_underLake;
 			int64 exit = 0;
@@ -441,7 +413,7 @@ namespace Procedural
 			}
 		}
 		// One ending in a lake: its surface floored at the level - and so the segments flowing into it, floored at its
-		// start (only the new one was raised: a step at the junction, 2026-10-11).
+		// start (only the new one was raised).
 		oc::vector<oc::pair<uint32, float>> floors; // segment -> its surface's floor
 		for (uint32 si = 0; si < numSegs; si++)
 		{
@@ -479,13 +451,8 @@ namespace Procedural
 		}
 	}
 
-	// THE INLET MATCH: a crossing's level is the shared tile edge's ground + depth, and a segment starting at an inlet
-	// starts there - but the upstream unit's water can reach that point LOWER: the edge reroute (RiverUnits) breaches a
-	// rim on the way and keeps the exit's level through its gorge, tens of metres under the crossing's ground - a step at
-	// the unit edge. So a segment starting on the unit's border looks up the upstream unit's segment ending at the same
-	// boundary point (its EDGE SUMMARY, `unitEdges`: from its raw unit; units build independently, so this never chains) and carries that lower level on: its
-	// water is held at or below it - the gorge continues and the carve cuts it out of the rim until the ground falls under
-	// it - and so are the segments it flows on into (a junction's next one). Only ever lowers.
+	// The inlet match: a segment starting on the unit's border is held at or below the upstream unit's level at that boundary point
+	// (its edge summary), so a breach gorge continues across the edge. The segments it flows on into are held too. Only ever lowers.
 	void RiverTerrain::matchInlets(RiverUnit& u) const
 	{
 		const int32 W = u.tiles * TerrainGenV3::fullTilePixels();
@@ -529,13 +496,8 @@ namespace Procedural
 					upDepth = oc::max(upDepth, pe.depth);
 					upQ = oc::max(upQ, pe.q);
 				}
-			// UNBACKED or UNDERSIZED: no river of the upstream unit reaches this inlet - its water drained elsewhere (a pond,
-			// another edge) where the coarse network did not see it - or one far smaller than the coarse Q the inlet injects
-			// (the outlet's Q blend only matches sizes that are close: RiverUnits). Rather than start a full-size river
-			// there, it GROWS IN: its width and depth from the arriving river's (0 when none) to its own over c_growInPx.
-			// At most 2 x "Unit breach depth": no breach is deeper (a deeper basin is a pond, RiverRouting), so a bigger
-			// mismatch is no gorge to continue but a disagreement - carried on for kilometres it carved a canyon. Such an
-			// inlet is UNBACKED too (the upstream river fades out before the edge: fadeOpenEnds).
+			// Unbacked or undersized: the inlet grows in from the arriving river's size. A mismatch past 2 x breach depth is no gorge
+			// to continue, so it counts as unbacked too.
 			const float maxDrop = 2.0f * m_unitCfg.breachDepth;
 			constexpr float c_growInPx = 200.0f; // native px (1 km at mpp 5)
 			// A `needsUpstream` segment (RiverUnits: its coarse Q alone makes no channel) lives only on the arriving river.
@@ -553,7 +515,7 @@ namespace Procedural
 				growSegmentEnd(u, s, /*atEnd*/ false, upHalf / p0.halfWidth, c_growInPx);
 			// OVERSIZED: the upstream river is bigger than the inlet's coarse Q made this one (its fine routing gathered
 			// water the coarse network sent elsewhere) - it carries on at the arriving size, on into the segments it
-			// flows into, so the river does not shrink or stop at the unit edge (2026-10-10).
+			// flows into, so the river does not shrink or stop at the unit edge.
 			if (upHalf > p0.halfWidth + 1e-3f)
 				widened.push_back({ si, upQ, upHalf, upDepth });
 			if (level < p0.water - 0.01f && level > p0.water - maxDrop)
@@ -615,13 +577,8 @@ namespace Procedural
 		}
 	}
 
-	// THE OTHER RIVERS' CARVES: a river's profile was walked over the UNCARVED ground, but every other river's valley wall
-	// cuts the ground down to its slope - a steep stream on the side of a big river's valley was left standing on the old
-	// hillside, tens of metres above the carved one (seen 2026-10-09). So each point's surface is held at or below the
-	// ground the OTHER segments' carves leave there (never below such a river's own surface: a tributary meets the main
-	// river at its level), then made non-rising downstream again; the river's own channel is then cut below that. Two
-	// passes, as a sunk river's carve moves too. Only this unit's rivers: a neighbour unit's wall reaching across the
-	// boundary is not seen.
+	// Sinks each point under the ground the other segments' carves leave there (never below its own river's surface), then
+	// non-rising downstream. Two passes. Only this unit's rivers are seen.
 	void RiverTerrain::sinkUnderCarves(PreparedRiverUnit& p, RiverUnit& u) const
 	{
 		const TerrainConfigV3& gc = m_base->config();
@@ -719,8 +676,7 @@ namespace Procedural
 			}
 	}
 
-	// The unit AS BUILT (buildRiverUnit - from its disk cache when it has one - or an empty unit): taken from the hand-off
-	// when its edge summary was just built from it, else built. Units build independently, so nothing here chains.
+	// The unit as built: from the hand-off when its edge summary was just built from it, else built (or empty).
 	oc::shared_ptr<const RiverUnit> RiverTerrain::buildRaw(int32 ui, int32 uj) const
 	{
 		const uint64 key = unitKey(ui, uj);
@@ -894,10 +850,7 @@ namespace Procedural
 		const float hModel = (p.height - gc.seaLevel) / vs;
 		float carved = hModel;
 		float influence = 0.0f, speed = 0.0f;
-		// THE WATER HUMIDITY (V4's riparian boost; the user, 2026-10-10): the air is wetter near water - "Water humidity" at
-		// a perennial river's channel edge (x its size, up to "Water humidity full Q") or a lake's shore, fading out over
-		// "Water humidity spread" (engine m). Applied to the sampled climate only, after the rivers are built from the raw
-		// tiles: no cycle into their generation.
+		// The water humidity: a riparian boost near perennial rivers and lake shores. Applied to the sampled climate only.
 		const float humiditySpreadM = oc::max(m_carve.waterHumiditySpread, 1.0f) * nr / gc.metersPerPixel; // model m
 		float waterHumidity = 0.0f;
 		float bestRatio = 2.0f; // inside a channel when < 1
@@ -924,17 +877,8 @@ namespace Procedural
 				if (cx < 0 || cz < 0 || cx >= pu->cells || cz >= pu->cells)
 					continue;
 				const size_t cell = (size_t)cz * pu->cells + cx;
-				// EACH SEGMENT CARVES WITH A DISTANCE BLEND OF ITS PIECES (segmentWeight); the segments compose by min. A
-				// min over every piece let a reach steeper than "Valley slope" cut under its own upstream water: the
-				// downstream pieces' lower walls reached back up the river line (a fall stood on the old hillside,
-				// 2026-10-09); the nearest piece alone left cliffs where it switched. A cell lists its pieces segment by
-				// segment.
-				// A WATERFALL'S LIP splits a segment into sections (prepare): the blend takes only the section of the point's
-				// NEAREST piece - across a lip the pieces above and below stood at about the same distance beside the channel
-				// and blended the drop into a rounded ramp several metres long (2026-10-10); now the ground breaks at the lip.
-				// ONLY NEAR THE CHANNEL: within the nearest piece's floodplain edge fully, fading to the blend of every piece
-				// at twice it - across the whole gorge the break drew long straight cliffs far wider than the river
-				// (2026-10-10). Where the section has no carve the blend of every piece stands (never the raw ground).
+				// Each segment carves with a distance blend of its pieces (segmentWeight); the segments compose by min.
+				// A lip splits a segment into sections: near the channel the blend takes only the nearest piece's section.
 				constexpr int32 c_maxSections = 4;
 				uint32 curSeg = UINT32_MAX;
 				uint16 secId[c_maxSections];
@@ -966,17 +910,7 @@ namespace Procedural
 				const auto flushSegment = [&]()
 				{
 					float sec = secCarve(nearSec);
-					// THE DROP'S FACE: a hard switch between the sections stood the whole drop up as a cliff across the near
-					// zone (out to twice the floodplain edge), and the terrain mesh drew a cliff oblique to its grid as a comb
-					// of spikes (2026-10-10). Below the lip the ground ramps from the section above to its own along the river
-					// (x from the lip's line: sqrt(dOther^2 - dNear^2), negative above it). Within "Fall clearance" x the
-					// half-width of the channel the face under the sheet runs LINEARLY to the lip piece's foot, starting
-					// before the lip (under the upper water) as far as "Fall face slope" needs - the sheet itself falls
-					// near-vertically, and a face that steep (or a sharp break) drew as a comb under the water
-					// (2026-10-11); the ground there also stays a channel depth under the sheet (the upper section's banks
-					// stood in its sides). From there out to the floodplain edge the face grows from the lip to the length
-					// that keeps it at about "Gorge wall slope" (smoothstep): beside the fall it leans like the plunge
-					// gorge's walls.
+					// The drop's face: below the lip the ground ramps from the section above to its own (RiverSampler.md, waterfall sections).
 					constexpr float c_dropRampPx = 0.05f; // without a lip piece in reach
 					if (sec != FLT_MAX)
 					{
@@ -1033,10 +967,7 @@ namespace Procedural
 					if (allW > 0.0f)
 					{
 						float c = allC / allW;
-						// The fade to the wide blend runs over at least the floodplain edge, and longer where the two stand far
-						// apart: over the edge alone a plunge gorge's section carve (its walls not yet up to the ground) met the
-						// wide blend (which leaves the gorges out: the high ground) in a near-vertical step along the river -
-						// drawn as a comb of spikes by the terrain mesh (2026-10-10). Its slope stays about "Gorge wall slope".
+						// The fade to the wide blend spans the floodplain edge or more: a shorter one leaves a comb of steps on a plunge gorge.
 						if (sec != FLT_MAX)
 						{
 							const float span = oc::max(nearEdge, 1.5f * std::abs(sec - c) / oc::max(m_carve.gorgeWallSlope, 0.1f));
@@ -1070,12 +1001,7 @@ namespace Procedural
 					{
 						flushSegment();
 						curSeg = ks;
-						// THE FAR-PIECE CUT: a piece's blend weight falls as 1 / d^6, so past ~3x the distance of the segment's
-						// NEAREST piece it adds well under 0.1 % of the blend - of a carve about equal to its neighbours' (the
-						// same river) - and its pieceCarve is skipped (most pieces of a cell's list: it covers the whole wall
-						// reach). Its weight fades out over 2.5x .. 3.5x that distance, so no piece leaves in a step (the carve
-						// stays continuous, and a pure function of position); never inside twice the nearest piece's floodplain
-						// edge, where the sections and the drop ramp stay exact. A cell lists its pieces segment by segment.
+						// The far-piece cut (a speed rule): pieces past ~2.5x .. 3.5x the nearest piece's distance fade out of the blend, continuously.
 						float minD = FLT_MAX, minHw = 0.05f;
 						for (uint32 m = n; m < pu->cellStart[cell + 1] && pu->pointSegment[pu->cellPieces[m]] == ks; m++)
 						{
@@ -1122,11 +1048,9 @@ namespace Procedural
 					{
 						// The weight fades out with the wall (its last 30 %), so a piece leaves the blend smoothly: cut off
 						// at full weight, the blend jumped where it left - beside a plunge gorge (out of the wide blend
-						// below) the far pieces alone remained, and the gorge walls showed a comb of steps (2026-10-10).
+						// below) the far pieces alone remained, and the gorge walls showed a comb of steps.
 						const float fadeLen = oc::max(0.3f * wr, 0.5f);
-						// A LIP'S OWN PIECE keeps only a trace: its water falls the whole drop over its 0.6 px run, and its
-						// carve stood that drop up sideways as a near-vertical face out to its full reach (2026-10-10). The
-						// drop ramp (flushSegment) shapes the face between the sections instead.
+						// A lip's own piece keeps only a trace: the drop ramp (flushSegment) shapes the face instead.
 						const bool lipOwn = (u.points[k].flags & RiverPoint_Lip) != 0;
 						if (lipOwn)
 						{
@@ -1160,7 +1084,7 @@ namespace Procedural
 						secW[s] += w;
 						secC[s] += w * carve;
 						// The wide blend leaves the plunge gorges out: their water stands the whole drop lower, and beside
-						// the reach ABOVE a lip they dug the bank away under the water's edge (2026-10-10). A trace of weight
+						// the reach ABOVE a lip they dug the bank away under the water's edge. A trace of weight
 						// stays, so where the other pieces fade out the blend hands over to them continuously, never in a step.
 						const float gorge = 0.999f * (((a.flags & RiverPoint_Gorge) ? 1.0f - t : 0.0f) + ((c.flags & RiverPoint_Gorge) ? t : 0.0f));
 						allW += w * (1.0f - gorge);
@@ -1184,12 +1108,7 @@ namespace Procedural
 							nearD = d;
 							nearHw = hw;
 							nearEdge =oc::max(oc::min(m_carve.floodplainEdge(hw), c_maxFloodplainM), 1.0f);
-							// UNDER THE DROP: the ground under a lip's piece takes the section BELOW it, so the step stands
-							// at the lip's top. The terrain mesh (vertices ~2 m apart) draws it as one face from there,
-							// steeper than the sheet (the lip runs 0.6 px - RiverUnits shapeFalls), so the face lies behind
-							// the falling water. (Carving from the lip's piece, the face leaned through the sheet and cut it
-							// in a V; moved 3 m upstream of the lip, the water ran through the air before it fell -
-							// 2026-10-10.)
+							// Under the drop: a lip's piece takes the section below it, so the step stands at the lip's top and the face lies behind the sheet.
 							const bool underDrop = (u.points[k].flags & RiverPoint_Lip) != 0;
 							nearSec = underDrop && pu->pointSection[k] < UINT16_MAX ? (uint16)(pu->pointSection[k] + 1) : pu->pointSection[k];
 						}
@@ -1263,9 +1182,7 @@ namespace Procedural
 						constexpr float c_carvedLakeBedM = 3.0f; // model m
 						if (lake.carved)
 							p.height = oc::min(p.height, level - c_carvedLakeBedM * vs);
-						// THE BED DEEPENING: "Lake bed deepen" lower, growing in from the shore over "Lake bed deepen reach" px
-						// as a smoothstep - flat at the waterline, so the shore keeps its own slope. The shore = the nearest
-						// pixel centre no lake (a pan counts as shore) covers, half a pixel in; past the unit is not one.
+						// The bed deepening grows in from the shore over "Lake bed deepen reach" px (a smoothstep, flat at the waterline).
 						if (m_carve.lakeBedDeepen > 0.0f)
 						{
 							const float reachPx = oc::max(m_carve.lakeBedDeepenReach, 1.0f);
@@ -1322,10 +1239,7 @@ namespace Procedural
 					break;
 				}
 
-			// The LAKE'S INFLUENCE (`river`): 1 over its wet pixels, fading to 0 within "Lake shore (px)" of them - the
-			// bed's beach texture and the shoreline's, no grass or clutter under the water (they read `river` like a river's).
-			// The same search finds the nearest lake for THE RIM GUARD (below).
-			// The same search finds the shore for THE WATER HUMIDITY (out to "Water humidity spread").
+			// The lake's influence (`river`): 1 over its wet pixels, fading within "Lake shore (px)". The same search serves the rim guard and humidity.
 			constexpr int32 c_rimPx = 3;
 			const float shorePx = oc::max(m_carve.lakeShore, 0.1f);
 			const float humiditySpreadPx = m_carve.waterHumidity > 0.0f ? humiditySpreadM / nr : 0.0f;
@@ -1358,11 +1272,8 @@ namespace Procedural
 					waterHumidity = oc::max(waterHumidity, 1.0f - smoothstep01(oc::max(std::sqrt(best2) - 0.5f, 0.0f) / humiditySpreadPx));
 			}
 
-			// THE RIM GUARD: the river carve knows nothing of lakes - an outlet's floodplain and valley wall cut the
-			// rim away, and the lake's sheet stood in the air past the ground (2026-10-09). Beside a lake (not on its
-			// wet pixels, not in a river's channel, which must cut through: the outlet) the carve keeps the ground at
-			// the lake's level + c_rimClearM at the shore pixel, that floor falling at "Valley slope" farther out -
-			// never above the uncarved ground.
+			// The rim guard: beside a lake (not in a river's channel, which must cut through) the ground is kept at the lake's level,
+			// falling at "Valley slope" farther out.
 			constexpr float c_rimClearM = 0.1f; // model m
 			if (!inLake && bestRatio >= 1.0f && best2 <= (float)(c_rimPx * c_rimPx))
 			{
@@ -1470,8 +1381,7 @@ namespace Procedural
 			const double wz = originZ + step * (double)j;
 			for (uint32 i = 0; i < resX; i++)
 			{
-				// THE KIND in the height's lowest mantissa bit (1 = a river channel, 0 = a lake; one float step - the
-				// fog's "River underwater scale" reads it, vol_scatter.cs.glsl).
+				// The kind in the height's lowest mantissa bit (1 = river channel), read by the fog's underwater scale.
 				bool river = false;
 				float h = inlandWater(b, originX + step * (double)i, wz, none, &river);
 				if (h != none)
@@ -1494,14 +1404,8 @@ namespace Procedural
 			return;
 		Block b;
 		resolve(originX, originZ, originX + step * (double)(resX - 1), originZ + step * (double)(resZ - 1), b);
-		// PER PIECE, not per point (2026-10-11): a point used to search every piece listed in its 16 px cell - TreeWorld's 1 m
-		// grid over a chunk is ~80k points, almost all of them far from any river. Now each piece writes only the points
-		// within its reach, with apply's falloff (1 in the channel, 0 at the floodplain's edge; the same unit-local
-		// coordinates and arithmetic as the point search), and a point keeps the max: the cost follows the river length in
-		// the rect, not its area. The reach: the falloff's end, the floodplain edge (past it the influence is 0, so the valley
-		// wall's far larger reach would only visit points it leaves at 0), within the grid pad. The one difference: past the
-		// pad (a floodplain wider than c_maxFloodplainM) the point search kept a piece up to its 16 px cell's edge; this cuts
-		// it at the pad.
+		// Per piece, not per point: each piece writes only the points within its reach (apply's falloff), so the cost follows the
+		// river length in the rect, not its area. Reach past the floodplain edge is 0 anyway, so it is clipped there.
 		const TerrainConfigV3& gc = m_base->config();
 		const double inv = 1.0 / (double)gc.metersPerPixel;
 		const float nr = TerrainGenV3::nativeResolution();
@@ -1561,9 +1465,7 @@ namespace Procedural
 					}
 					Globals::jobSystem.preemptionPoint();
 				}
-				// THE LAKES too (apply's lake influence; trees stood in the lakes' edges, 2026-10-11 - only the rivers wrote
-				// here): 1 out to c_lakeClearPx from a wet pixel (the drawn sheet reaches a pixel past its runs, RiverSystem),
-				// fading to 0 over "Lake shore (px)".
+				// Lakes too (apply's lake influence): 1 out to c_lakeClearPx from a wet pixel, fading over "Lake shore (px)".
 				constexpr float c_lakeClearPx = 1.0f;
 				const float shorePx = oc::max(m_carve.lakeShore, 0.1f);
 				const float lakeReach = c_lakeClearPx + shorePx;

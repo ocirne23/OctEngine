@@ -28,8 +28,7 @@ namespace
         return glm::ivec3(glm::floor(pos / FORCE_GRID_CELL_SIZE));
     }
 
-    // World-space AABB of the oriented reach box (forceEmitterBounds + forceEmitterBasis in
-    // force_field.inc.glsl: |basis| * halfExtents around the box centre).
+    // World AABB of the oriented reach box (matches forceEmitterBasis in force_field.inc.glsl).
     void forceEmitterWorldBox(const ForceEmitterGpu& e, glm::vec3& boxMin, glm::vec3& boxMax)
     {
         const float R = e.posReach.w;
@@ -48,12 +47,10 @@ namespace
     }
 }
 
-// The LIVE team count as the NUM_FORCE_TEAMS define every force shader loops/sizes by (the
-// injected MAX_FORCE_TEAMS stays the cap/sentinel + the UBO color array size).
+// NUM_FORCE_TEAMS: the live team count. MAX_FORCE_TEAMS stays the cap and the UBO size.
 static ShaderDefine numTeamsDefine(uint32 numTeams)
 {
-    // PLAIN integer literal: the macro is also compared in preprocessor #if lines, where a "u"
-    // suffix is shaky ground for glslang's preprocessor.
+    // Plain integer literal: the macro is also compared in preprocessor #if lines.
     return ShaderDefine{ "NUM_FORCE_TEAMS", oc::to_string(numTeams) };
 }
 
@@ -63,7 +60,6 @@ void ForceFieldPipeline::setNumTeams(uint32 numTeams)
     if (numTeams == m_numTeams)
         return;
     m_numTeams = numTeams;
-    // Team-sized resources follow (caller is GPU-idle and reloads the shaders right after).
     destroyShellVolume();
     createShellVolume();
     createBakeReadbackBuffers();
@@ -89,8 +85,7 @@ ForceFieldPipeline::~ForceFieldPipeline()
 
 void ForceFieldPipeline::createIntervalRenderPass()
 {
-    // RG16F (fp16 range holds any gameplay march distance; ~6 cm quantization at 100 m only seeds
-    // the march): cleared to fp16-max, MIN-blend accumulated, handed to the union FS SHADER_READ.
+    // RG16F: fp16 holds any gameplay march distance. Cleared to fp16-max, MIN-blended, read by the union FS.
     const vk::AttachmentDescription2 attachment{
         .format = vk::Format::eR16G16Sfloat,
         .samples = vk::SampleCountFlagBits::e1,
@@ -105,7 +100,7 @@ void ForceFieldPipeline::createIntervalRenderPass()
         .colorAttachmentCount = 1,
         .pColorAttachments = &colorRef,
     };
-    const vk::SubpassDependency2 dependency{ // interval writes -> the union FS's sampled read
+    const vk::SubpassDependency2 dependency{
         .srcSubpass = 0,
         .dstSubpass = vk::SubpassExternal,
         .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
@@ -127,9 +122,7 @@ void ForceFieldPipeline::createIntervalRenderPass()
     Globals::device.setDebugName(m_intervalRenderPass, "Force.interval");
 }
 
-// The half-res march target's pass: RGBA16F premultiplied output, cleared to 0 (uncovered pixels
-// blend nothing at the upsample), ends SHADER_READ_ONLY for the scene-color blend stage. Same
-// structure as the interval pass.
+// RGBA16F premultiplied, cleared to 0 (uncovered pixels blend nothing), read by the upsample.
 void ForceFieldPipeline::createMarchRenderPass()
 {
     const vk::AttachmentDescription2 attachment{
@@ -146,7 +139,7 @@ void ForceFieldPipeline::createMarchRenderPass()
         .colorAttachmentCount = 1,
         .pColorAttachments = &colorRef,
     };
-    const vk::SubpassDependency2 dependency{ // march writes -> the upsample FS's sampled read
+    const vk::SubpassDependency2 dependency{
         .srcSubpass = 0,
         .dstSubpass = vk::SubpassExternal,
         .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
@@ -195,11 +188,7 @@ void ForceFieldPipeline::resizeIntervalTarget(uint32 width, uint32 height)
 {
     vk::Device vkDevice = Globals::device.getDevice();
     destroyIntervalTarget();
-    // HALF RESOLUTION (m_unionHalfRes): the union march (and the interval bounds that feed it)
-    // run at half the swapchain extent - 4x fewer marched pixels; the upsample blend restores
-    // full res depth-aware. Both FS map their gl_FragCoord back to full-res uv with the injected
-    // FORCE_UNION_UV_SCALE. Full-res mode keeps the old direct scene-color draw and creates NO
-    // march target at all.
+    // Half resolution (m_unionHalfRes): both targets are half the swapchain extent. Both FS scale gl_FragCoord by FORCE_UNION_UV_SCALE.
     if (m_unionHalfRes)
     {
         width = glm::max(width / 2u, 1u);
@@ -263,9 +252,8 @@ void ForceFieldPipeline::resizeIntervalTarget(uint32 width, uint32 height)
     }
 
     if (!m_unionHalfRes)
-        return; // full-res mode: the march draws into scene color directly - no separate target
+        return;
 
-    // The half-res march target (same extent as the interval target).
     const vk::ImageCreateInfo marchInfo{
         .imageType = vk::ImageType::e2D,
         .format = vk::Format::eR16G16B16A16Sfloat,
@@ -307,19 +295,12 @@ void ForceFieldPipeline::resizeIntervalTarget(uint32 width, uint32 height)
     Globals::device.setDebugName(m_marchFramebuffer, "ForceUnionMarch");
 }
 
-// The sampled shell tier's two field volumes (phi[0..3]/phi[4..7], RGBA16F) + the sampler the
-// shell FS reads them with. One set for all frames in flight: the bake's acquire barrier
-// serializes prev-frame fragment reads against this frame's compute writes on the queue.
+// Sampled-tier field volumes (phi[0..3] / phi[4..7]) and their sampler. One set for all frames in flight.
 void ForceFieldPipeline::createShellVolume()
 {
     vk::Device vkDevice = Globals::device.getDevice();
-    // TEAM-SIZED: <= 2 teams fit ONE RG16F volume (3 MiB), 3-4 teams ONE RGBA16F (6 MiB), only 5+ need
-    // the second RGBA16F texture. One fetch in the shell FS reads every team's phi up to 4 teams. The
-    // format MUST match force_shellbake.cs.glsl's layout qualifier, which follows the same NUM_FORCE_TEAMS
-    // (a team change recreates this volume and reloads the shaders together). RG16F image stores need
-    // shaderStorageImageExtendedFormats, which Device enables with every other supported core feature.
-    // The unused second view slot stays null - bindings fall back to view A, which those shader variants
-    // never statically use.
+    // TEAM-SIZED: <= 2 teams RG16F, 3-4 RGBA16F, 5+ a second RGBA16F. The format must match force_shellbake.cs.glsl's
+    // layout qualifier; a team change recreates this volume and reloads the shaders.
     const int numVolumes = m_numTeams > 4 ? 2 : 1;
     const vk::Format format = m_numTeams <= 2 ? vk::Format::eR16G16Sfloat : vk::Format::eR16G16B16A16Sfloat;
     assert((Globals::device.getPhysicalDevice().getFormatProperties(format).optimalTilingFeatures
@@ -336,7 +317,6 @@ void ForceFieldPipeline::createShellVolume()
             .arrayLayers = 1,
             .samples = vk::SampleCountFlagBits::e1,
             .tiling = vk::ImageTiling::eOptimal,
-            // TRANSFER_DST: the one-time zero-clear below goes through vkCmdClearColorImage.
             .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled
                 | vk::ImageUsageFlagBits::eTransferDst,
             .sharingMode = vk::SharingMode::eExclusive,
@@ -363,8 +343,7 @@ void ForceFieldPipeline::createShellVolume()
         .magFilter = vk::Filter::eLinear,
         .minFilter = vk::Filter::eLinear,
         .mipmapMode = vk::SamplerMipmapMode::eNearest,
-        // Outside the fitted volume = ZERO field (transparent black border) - correct by
-        // construction: the volume covers every sampled-tier emitter's support.
+        // Outside the volume = zero field (transparent black border).
         .addressModeU = vk::SamplerAddressMode::eClampToBorder,
         .addressModeV = vk::SamplerAddressMode::eClampToBorder,
         .addressModeW = vk::SamplerAddressMode::eClampToBorder,
@@ -375,9 +354,7 @@ void ForceFieldPipeline::createShellVolume()
     m_shellVolumeSampler = samplerResult.value;
     Globals::device.setDebugName(m_shellVolumeSampler, "ForceShellVolume");
 
-    // One-time GENERAL transition + zero-clear (the images stay GENERAL for life: compute writes
-    // and fragment samples both use it, so the per-frame reuse needs no layout traffic) - a
-    // never-yet-baked read decodes as zero field.
+    // Images stay GENERAL for life. A never-baked read decodes as zero field.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "ForceShellVolume.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -434,9 +411,7 @@ void ForceFieldPipeline::buildDrawLayout(GraphicsPipelineLayout& layout)
         layout.fragmentShader.defines.push_back({ "FORCE_DENSITY_VIEW", "" });
     layout.vertexShader.defines.push_back(numTeamsDefine(m_numTeams));
     layout.fragmentShader.defines.push_back(numTeamsDefine(m_numTeams));
-    // Cull FRONT faces and skip the fixed-function depth test: the box's far/inside faces rasterize
-    // exactly once per covered pixel even with the camera inside the volume; the fragment shader
-    // marches within the box and depth-tests against the scene depth itself.
+    // Front faces culled, no depth test: the fragment shader marches within the box and depth-tests itself.
     layout.cullMode = vk::CullModeFlagBits::eFront;
     layout.blendEnable = true; // premultiplied: out = src.rgb + dst * (1 - src.a)
     layout.srcColorBlendFactor = vk::BlendFactor::eOne;
@@ -463,7 +438,7 @@ void ForceFieldPipeline::buildComputeLayout(ComputePipelineLayout& layout, const
 {
     layout.computeShaderDebugFilePath = shaderPath;
     layout.computeShaderText = FileSystem::readFileStr(shaderPath);
-    // The grid toggle: hash-grid gathering vs the brute-force scan (the grid itself is CPU-built).
+    // Hash-grid gathering vs brute-force scan.
     if (m_useGrid)
         layout.defines.push_back({ "FORCE_GRID", "" });
     layout.defines.push_back(numTeamsDefine(m_numTeams));
@@ -473,8 +448,7 @@ void ForceFieldPipeline::buildComputeLayout(ComputePipelineLayout& layout, const
         b.push_back(vk::DescriptorSetLayoutBinding{ .binding = binding, .descriptorType = vk::DescriptorType::eStorageBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute });
 }
 
-// The interval pass: the shell VS's proxy boxes with a rasterization-only FS MIN-blending each
-// box's ray interval into the RG16F target (see beginIntervalPass / recordIntervalDraw).
+// Interval pass: the shell VS's proxy boxes, MIN-blending each box's ray interval into the RG16F target.
 void ForceFieldPipeline::buildIntervalLayout(GraphicsPipelineLayout& layout)
 {
     layout.vertexShader.debugFilePath = "Shaders/Force/force_shell.vs.glsl"; // the same proxy boxes
@@ -502,9 +476,7 @@ void ForceFieldPipeline::buildIntervalLayout(GraphicsPipelineLayout& layout)
         .stageFlags = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, .offset = 0, .size = sizeof(uint32) });
 }
 
-// The union march: a fullscreen triangle whose FS marches each covered pixel's interval once
-// (force_union.fs.glsl) - the analytic tier's one-march-per-pixel path, at HALF RES into the
-// march target (no blending: single draw over a zero clear).
+// Union march: a fullscreen triangle; each covered pixel marches once (force_union.fs.glsl).
 void ForceFieldPipeline::buildUnionLayout(GraphicsPipelineLayout& layout)
 {
     layout.vertexShader.debugFilePath = "Shaders/PostProcess/composite.vs.glsl"; // the engine's fullscreen triangle
@@ -542,10 +514,7 @@ void ForceFieldPipeline::buildUnionLayout(GraphicsPipelineLayout& layout)
         .stageFlags = vk::ShaderStageFlagBits::eFragment, .offset = 0, .size = sizeof(uint32) });
 }
 
-// The upsample blend: a fullscreen triangle in scene color that composites the half-res march
-// target depth-aware (force_union_upsample.fs.glsl) - bilinear weights x depth similarity so
-// shells never bleed across geometry silhouettes. Premultiplied over the lit scene, exactly the
-// blend the full-res union draw used.
+// Upsample: composites the half-res march target depth-aware (force_union_upsample.fs.glsl), premultiplied over the lit scene.
 void ForceFieldPipeline::buildUpsampleLayout(GraphicsPipelineLayout& layout)
 {
     layout.vertexShader.debugFilePath = "Shaders/PostProcess/composite.vs.glsl";
@@ -567,8 +536,7 @@ void ForceFieldPipeline::buildUpsampleLayout(GraphicsPipelineLayout& layout)
         .stageFlags = vk::ShaderStageFlagBits::eFragment, .offset = 0, .size = sizeof(uint32) });
 }
 
-// The shell-volume bake's set shape: the common compute layout with STORAGE IMAGES at 5/6 (the
-// two field volumes) instead of buffers.
+// Shell-volume bake: storage images at 5/6 (the two field volumes).
 void ForceFieldPipeline::buildShellBakeLayout(ComputePipelineLayout& layout)
 {
     layout.computeShaderDebugFilePath = "Shaders/Force/force_shellbake.cs.glsl";
@@ -588,8 +556,7 @@ void ForceFieldPipeline::createGridBuffers()
 {
     for (uint32 i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i)
     {
-        // Both CPU-written every frame (uploadGrid) and GPU-read by every force shader:
-        // DeviceLocal|HostVisible (ReBAR), the light table's contract.
+        // CPU-written every frame, GPU-read: DeviceLocal|HostVisible (ReBAR).
         m_gridTableBuffers[i].initialize(FORCE_TABLE_HEADER_UINTS * sizeof(uint32) + (size_t)m_tableEntries * sizeof(uint32),
             vk::BufferUsageFlagBits2::eStorageBuffer,
             vk::MemoryPropertyFlagBits::eDeviceLocal | vk::MemoryPropertyFlagBits::eHostVisible, false, "ForceGridTable");
@@ -676,23 +643,21 @@ void ForceFieldPipeline::initialize(vk::RenderPass sceneRenderPass, uint32 viewC
             vk::MemoryPropertyFlagBits::eHostVisible, false, "ForceIndirect", BufferHostAccess::eSequentialWrite);
         m_mappedIndirect[i] = m_indirectBuffers[i].mapMemory<uint32>();
         memset(m_mappedIndirect[i].data(), 0, INDIRECT_UINTS * sizeof(uint32));
-        m_mappedIndirect[i][DRAW_CMD_OFFSET] = 36; // vertexCount: one cube per emitter
+        m_mappedIndirect[i][DRAW_CMD_OFFSET] = 36; // one cube per emitter
         m_mappedIndirect[i][EMITTER_DISPATCH_OFFSET + 1] = 1;
         m_mappedIndirect[i][EMITTER_DISPATCH_OFFSET + 2] = 1;
         m_mappedIndirect[i][QUERY_DISPATCH_OFFSET + 1] = 1;
         m_mappedIndirect[i][QUERY_DISPATCH_OFFSET + 2] = 1;
         m_mappedIndirect[i][BAKE_DISPATCH_OFFSET + 1] = 1;
         m_mappedIndirect[i][BAKE_DISPATCH_OFFSET + 2] = 1;
-        // Shell-volume bake: y/z group counts are the fixed volume dims; x toggles per frame in
-        // upload (0 = tier inactive - the cached CB's dispatch becomes a no-op).
+        // Shell-volume bake: y/z are fixed; x is set per frame in upload (0 = inactive).
         m_mappedIndirect[i][SHELLBAKE_DISPATCH_OFFSET + 1] = FORCE_SHELL_VOLUME_Y / FORCE_SHELL_VOLUME_GROUP;
         m_mappedIndirect[i][SHELLBAKE_DISPATCH_OFFSET + 2] = FORCE_SHELL_VOLUME_Z / FORCE_SHELL_VOLUME_GROUP;
-        m_mappedIndirect[i][INTERVAL_DRAW_OFFSET] = 36;  // instanceCount + firstInstance per frame
+        m_mappedIndirect[i][INTERVAL_DRAW_OFFSET] = 36;  // instanceCount and firstInstance: set per frame in upload
         m_mappedIndirect[i][UNION_DRAW_OFFSET + 1] = 1;  // one fullscreen instance; vertexCount 3/0
         m_indirectBuffers[i].flushMappedMemory(vk::WholeSize);
 
-        // GPU-written, CPU-read ~2 frames later; zeroed so pre-first-frame reads decode as "no force
-        // / never evaluated" instead of garbage (ocean readback pattern).
+        // Zeroed: pre-first-frame reads decode as "no force".
         m_forceReadbackBuffers[i].initialize(MAX_FORCE_EMITTERS * sizeof(glm::vec4),
             vk::BufferUsageFlagBits2::eStorageBuffer,
             vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent, false, "ForceReadback");
@@ -718,9 +683,7 @@ void ForceFieldPipeline::initialize(vk::RenderPass sceneRenderPass, uint32 viewC
     createBakeReadbackBuffers();
 }
 
-// The CPU-readback bake's buffers - TEAM-SIZED stride ((numTeams + 3) / 4 vec4s per sample: 2
-// teams halve the readback and the CPU copy). Re-run by setNumTeams (Buffer::initialize
-// self-destroys the previous allocation).
+// Bake readback: team-sized stride. Re-run by setNumTeams (Buffer::initialize frees the previous allocation).
 void ForceFieldPipeline::createBakeReadbackBuffers()
 {
     for (uint32 i = 0; i < NUM_FRAMES_IN_FLIGHT; ++i)
@@ -769,9 +732,7 @@ void ForceFieldPipeline::upload(uint32 frameIdx, oc::span<const ForceEmitterGpu>
     oc::span<const ForceQueryGpu> querySlots, oc::span<const glm::ivec4> bakeChunks,
     float bakeSampleY, const ShellCull& shellCull)
 {
-    // Would this shell's ray-march draw be visible? Mirrors forceEmitterBounds (the proxy's
-    // bounding sphere): frustum test + projected-size floor. A culled shell still contributes
-    // its FIELD - it only moves into the non-drawn partition below.
+    // Frustum test and projected-size floor on the proxy's bounding sphere.
     const auto shellVisible = [&](const ForceEmitterGpu& e)
     {
         if (!shellCull.enabled)
@@ -792,13 +753,9 @@ void ForceFieldPipeline::upload(uint32 frameIdx, oc::span<const ForceEmitterGpu>
         return radius * shellCull.pixelScale >= shellCull.minPixels * dist;
     };
     ForceEmittersGpu* dst = m_mappedEmitters[frameIdx].data();
-    // ONE classification sweep: each ACTIVE slot is tested once (shellVisible once) and its index
-    // lands in a bucket; the compact buffer is then written bucket by bucket in partition order
-    // [SAMPLED-tier drawable | ANALYTIC drawable | non-drawn field | PASSIVE tail] - the union
-    // pass's interval draw covers exactly the analytic range via firstInstance (with the union
-    // OFF the proxy draw simply spans both drawable buckets), a culled/invisible shell still
-    // contributes field (`count`), and the PASSIVE tail (merge-group members that only want their
-    // own slot-indexed force/pressure readback) is seen by force_emitter.cs alone (`evalCount`).
+    // One classification sweep, then the compact buffer is written bucket by bucket in partition order
+    // [sampled drawable | analytic drawable | non-drawn field | passive tail]. Culled shells still count as field;
+    // the passive tail is seen by force_emitter.cs alone (evalCount).
     for (oc::vector<uint32>& bucket : m_uploadBuckets)
         bucket.clear();
     for (uint32 slot = 0; slot < (uint32)slots.size(); ++slot)
@@ -858,8 +815,7 @@ void ForceFieldPipeline::upload(uint32 frameIdx, oc::span<const ForceEmitterGpu>
     q->count = numQueries;
     m_queryBuffers[frameIdx].flushMappedMemory(FORCE_QUERY_HEADER_SIZE + numQueries * sizeof(ForceQueryGpu));
 
-    // Bake chunks + the per-slot CPU pairing copy: this slot's readback (~2 frames from now) is
-    // indexed by exactly this list (see getBakeReadback).
+    // The per-slot copy pairs this slot's bake readback with its chunk list.
     ForceBakeChunksGpu* bk = m_mappedBakeChunks[frameIdx].data();
     const uint32 numChunks = (uint32)glm::min(bakeChunks.size(), (size_t)MAX_FORCE_BAKE_CHUNKS);
     if (numChunks > 0)
@@ -870,8 +826,7 @@ void ForceFieldPipeline::upload(uint32 frameIdx, oc::span<const ForceEmitterGpu>
     m_bakeChunkLists[frameIdx].assign(bakeChunks.begin(), bakeChunks.begin() + numChunks);
 
     uint32* ind = m_mappedIndirect[frameIdx].data();
-    // UNION MARCH routing: with the pass on, the proxy draw keeps only the sampled tier - the
-    // analytic drawables rasterize their intervals instead and the fullscreen march shades them.
+    // Union march on: the proxy draw keeps only the sampled tier; analytic drawables go to the interval draw.
     const uint32 analyticDrawCount = drawCount - sampledDrawCount;
     const bool unionActive = shellCull.unionPass && analyticDrawCount > 0;
     ind[DRAW_CMD_OFFSET + 1] = unionActive ? sampledDrawCount : drawCount;
@@ -904,8 +859,7 @@ void ForceFieldPipeline::recordCompute(CommandBuffer& commandBuffer, uint32 fram
         };
     };
 
-    // The grid (table + cell data) is CPU-written before the submit (uploadGrid): no clear, no
-    // insert dispatch, nothing to barrier - the gathers read it like any other host-written buffer.
+    // The grid is CPU-written before the submit (uploadGrid): nothing to clear or barrier.
     {
         vk::DescriptorSet forceSet = m_emitterForceSets[frameIdx].getDescriptorSet();
         auto forceUpdates = makeUpdates(m_forceReadbackBuffers[frameIdx], m_queryReadbackBuffers[frameIdx]);
@@ -922,7 +876,7 @@ void ForceFieldPipeline::recordCompute(CommandBuffer& commandBuffer, uint32 fram
         vkCb.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_queryPipeline.getPipelineLayout(), 0, 1, &querySet, 0, nullptr);
         vkCb.dispatchIndirect(m_indirectBuffers[frameIdx].getBuffer(), QUERY_DISPATCH_OFFSET * sizeof(uint32));
     }
-    { // the baked pressure field: one workgroup per chunk (reads grid + emitters, own output)
+    { // bake: one workgroup per chunk
         vk::DescriptorSet bakeSet = m_bakeSets[frameIdx].getDescriptorSet();
         auto bakeUpdates = makeUpdates(m_bakeChunkBuffers[frameIdx], m_bakeReadbackBuffers[frameIdx]);
         vkCb.bindPipeline(vk::PipelineBindPoint::eCompute, m_bakePipeline.getPipeline());
@@ -930,9 +884,8 @@ void ForceFieldPipeline::recordCompute(CommandBuffer& commandBuffer, uint32 fram
         vkCb.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_bakePipeline.getPipelineLayout(), 0, 1, &bakeSet, 0, nullptr);
         vkCb.dispatchIndirect(m_indirectBuffers[frameIdx].getBuffer(), BAKE_DISPATCH_OFFSET * sizeof(uint32));
     }
-    { // the SAMPLED SHELL TIER's volume bake: one thread per voxel into the two field volumes.
-      // Acquire: the PREVIOUS frame's shell-fragment reads of the (single-set) volumes must finish
-      // before this frame's writes - an execution+layout-preserving image barrier on the queue.
+    { // sampled shell tier volume bake: one thread per voxel
+      // Acquire: last frame's shell-fragment reads of the volumes must finish before this frame's writes.
         oc::array<vk::ImageMemoryBarrier2, 2> acquire;
         const uint32 numVolumes = m_shellVolumeImage[1] ? 2u : 1u; // team-sized (see createShellVolume)
         for (uint32 i = 0; i < numVolumes; ++i)
@@ -963,7 +916,7 @@ void ForceFieldPipeline::recordCompute(CommandBuffer& commandBuffer, uint32 fram
         vkCb.dispatchIndirect(m_indirectBuffers[frameIdx].getBuffer(), SHELLBAKE_DISPATCH_OFFSET * sizeof(uint32));
     }
 
-    { // grid reads for the shell FS in the scene pass + readback visibility for the CPU
+    { // grid reads for the shell FS, and readback visibility for the CPU
         oc::array<vk::MemoryBarrier2, 2> barriers{
             vk::MemoryBarrier2{
                 .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
@@ -982,8 +935,7 @@ void ForceFieldPipeline::recordCompute(CommandBuffer& commandBuffer, uint32 fram
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The CPU grid build (the renderer's grid job, after upload's compaction).
+// ---- The CPU grid build (the renderer's grid job, after upload's compaction) ----
 
 ForceFieldPipeline::EmitterWalk ForceFieldPipeline::walkOf(uint32 emitterIdx) const
 {
@@ -1024,9 +976,7 @@ ForceFieldPipeline::GridDemand ForceFieldPipeline::buildGrid()
     m_gridClaim.beginFrame();
     m_gridTouches.beginFrame();
 
-    // Per emitter, in parallel: its cells claimed, counted and touched (the light grid does this
-    // inline at add time; emitters only get their compact index at the compaction, so it is a
-    // parallelFor over the compacted field range instead - still off the main thread).
+    // Per emitter, in parallel: claims, counts and touches its cells.
     Globals::jobSystem.parallelFor(0u, m_compactFieldCount, 64u, JobProfile{ "Force grid claims", EProfileCategory::Force },
         [this](uint32 begin, uint32 end)
     {
@@ -1053,8 +1003,7 @@ ForceFieldPipeline::GridDemand ForceFieldPipeline::buildGrid()
         }
     });
 
-    // The overflow emitters, serially (a capacity miss now drops the emitter from the grid for
-    // this frame - the demand grows everything for the next one).
+    // Overflow emitters, serially. A capacity miss drops the emitter for this frame; the demand grows the buffers for the next.
     m_extraTouches.clear();
     for (const uint32 emitterIdx : m_gridTouches.overflow())
     {
@@ -1069,10 +1018,7 @@ ForceFieldPipeline::GridDemand ForceFieldPipeline::buildGrid()
     }
     m_gridTouches.growToDemand();
 
-    // The cell records, one per SLOT at slot * FORCE_CELL_UINTS {pos, count, packed ids}: a dead
-    // slot (a lost claim race, rare) keeps an empty record no table entry points at, which is what
-    // makes the offset a multiply instead of a per-slot array. The record's count field is the
-    // scatter cursor: it ends at the true count (forceCellCount clamps).
+    // Cell records at slot * FORCE_CELL_UINTS {pos, count, packed ids}. A dead slot stays empty; the count field is the scatter cursor.
     const uint32 numSlots = m_gridClaim.numSlots();
     m_cellData.assign((size_t)numSlots * FORCE_CELL_UINTS, 0u);
     for (uint32 slot = 0; slot < numSlots; ++slot)
@@ -1119,7 +1065,7 @@ void ForceFieldPipeline::growGridBuffers(const GridDemand& demand)
     while (m_gridDataSize < neededDataBytes)
         m_gridDataSize *= 2;
     createGridBuffers(); // per-frame scratch, rewritten every frame: nothing to preserve
-    createClaimTables(); // consumed: the frame's build is done
+    createClaimTables();
     printf("ForceFieldPipeline: grew grid buffers to %zu bytes / %u table entries (%u cells)\n", m_gridDataSize, m_tableEntries, demand.numCells);
 }
 
@@ -1132,8 +1078,7 @@ void ForceFieldPipeline::uploadGrid(uint32 frameIdx)
         memcpy(m_mappedGridData[frameIdx].data(), m_cellData.data(), m_cellData.size() * sizeof(uint32));
         m_gridDataBuffers[frameIdx].flushMappedMemory(m_cellData.size() * sizeof(uint32));
     }
-    // The hash table the readers probe IS the claim table, byte for byte: slot indices, and
-    // forceFindCell turns a slot into its record offset (slot * FORCE_CELL_UINTS).
+    // The hash table IS the claim table, byte for byte: forceFindCell turns a slot into its record offset.
     const oc::span<const uint32> claimTable = m_gridClaim.table();
     assert(m_tableEntries == (uint32)claimTable.size());
     uint32* table = m_mappedGridTable[frameIdx].data();
@@ -1180,10 +1125,7 @@ void ForceFieldPipeline::recordDraw(CommandBuffer& commandBuffer, uint32 frameId
         recordUnionDraw(commandBuffer, frameIdx, viewIndex, params);
 }
 
-// The UNION MARCH at half res (analytic tier, one march per covered pixel), in its own render
-// pass: vertexCount is 0 whenever the pass is off (VR, tweak, density view), so recording it is
-// always safe - a clear + no draw. The scene depth is in SCENE_DEPTH_SAMPLED_LAYOUT here (after
-// the opaque scene stages).
+// Union march pass at half res. Safe to record when the union pass is off (indirect vertexCount 0).
 void ForceFieldPipeline::beginUnionMarchPass(vk::CommandBuffer primary)
 {
     assert(m_unionHalfRes && "no march target in full-res mode");
@@ -1227,9 +1169,7 @@ void ForceFieldPipeline::recordUnionMarchDraw(CommandBuffer& commandBuffer, uint
     cmd.drawIndirect(m_indirectBuffers[frameIdx].getBuffer(), UNION_DRAW_OFFSET * sizeof(uint32), 1, sizeof(vk::DrawIndirectCommand));
 }
 
-// The scene-color half of the union path (the "Force union blend" scene stage): half-res mode =
-// the depth-aware upsample blend of the march target; full-res mode = the direct march draw over
-// the lit scene (the pre-half-res path). Same indirect command either way - 0 vertices = no-op.
+// Scene-colour half of the union path: half-res upsamples the march target; full-res draws the march directly. 0 vertices = no-op.
 void ForceFieldPipeline::recordUnionDraw(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 viewIndex, const DrawParams& params)
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
@@ -1270,8 +1210,7 @@ void ForceFieldPipeline::recordUnionDraw(CommandBuffer& commandBuffer, uint32 fr
     cmd.drawIndirect(m_indirectBuffers[frameIdx].getBuffer(), UNION_DRAW_OFFSET * sizeof(uint32), 1, sizeof(vk::DrawIndirectCommand));
 }
 
-// The interval pass: see the header comment. Recorded in the PRIMARY right before the scene
-// stages; unconditional (clear + indirect draws that are 0 instances when the union pass is off).
+// Recorded in the primary before the scene stages. The clear and the indirect draw are no-ops when the union pass is off.
 void ForceFieldPipeline::beginIntervalPass(vk::CommandBuffer primary)
 {
     const vk::ClearValue clear{ vk::ClearColorValue{ std::array<float, 4>{ 65504.0f, 65504.0f, 0.0f, 0.0f } } };

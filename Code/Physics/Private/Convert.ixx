@@ -20,18 +20,12 @@ export glm::quat toGlm(const b3Quat& q) { return glm::quat(q.s, q.v.x, q.v.y, q.
 
 export b3BodyId toBodyId(uint64 handle) { return oc::bitCast<b3BodyId>(handle); }
 
-// Parallel entity spawning: box3d's body create/destroy mutate shared world arrays (body pools,
-// broadphase), so concurrent spawn/despawn jobs serialize on this ONE module-wide mutex -
-// PhysicsWorld::createBody and PhysicsBody::destroy both take it. Everything else that writes
-// box3d stays main-thread-only (or rides the body-command queue) per the standing contract, so
-// no other box3d call needs it. Namespace scope per the /Zc:threadSafeInit- rule; a std::mutex
-// is constant-initialized, so static init is safe.
-std::mutex g_bodyLifecycleMutex; // module linkage: visible to Physics units importing :Convert, never exported
+// box3d body create/destroy mutate shared world arrays, so spawn and despawn jobs serialize on this one mutex
+// (PhysicsWorld::createBody, PhysicsBody::destroy). Namespace scope: /Zc:threadSafeInit- (see CLAUDE.md).
+std::mutex g_bodyLifecycleMutex;
 
-// b3ContactId is 3 fields (index1/world0/generation) and doesn't fit a single bit_cast-able integer; world0
-// is always this process's one physics world, so it's dropped here and re-supplied from the world handle when
-// unpacking (see PhysicsWorld::getContactPoint). Packing is lossless for index1/generation, so this is valid
-// for as long as box3d itself guarantees the id (until the next world step recycles it).
+// world0 is dropped: it is always this process's one physics world, re-supplied in getContactPoint.
+// Valid until the next world step recycles the contact.
 export int64 packContactId(b3ContactId id)
 {
     return (int64)(((uint64)(uint32)id.index1 << 32) | (uint64)id.generation);

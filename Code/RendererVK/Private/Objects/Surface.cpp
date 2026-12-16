@@ -23,7 +23,7 @@ bool Surface::initialize(Window& window)
     {
         Globals::instance.getInstance().destroySurfaceKHR(m_surface);
     }
-    // Window-affine SDL call: runs ON the window thread (init-time blocking marshal - see Core.Window).
+    // Runs on the window thread (a blocking init-time marshal, see Core.Window).
     VkSurfaceKHR vkSurface = nullptr;
     bool created = false;
     window.runOnWindowThread([&]

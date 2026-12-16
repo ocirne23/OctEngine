@@ -91,20 +91,16 @@ static float unitRand01(uint32& state) // per-unit stream, independent of schedu
     return float(state >> 8) * (1.0f / 16777216.0f);
 }
 
-// Every render node of the subtree. unitColor (the prefab's GameUnit Color) wins over a node's own
-// authored colour; the friendly tint pulls toward green, not to a flat colour, so the unit types stay
-// told apart.
+// Every render node of the subtree. unitColor wins over a node's own colour; the friendly tint pulls toward green.
 static void tintSubtree(Entity* node, const glm::vec3* unitColor, bool friendly, bool shadow = false)
 {
     const auto tint = [&](RenderNode& renderNode, const RenderComponent::SpawnInfo* info)
     {
         if (!renderNode.isValid())
             return;
-        // AN EYE (a piece of the unlit `eyes` container, see Debug/CubeGuy.pre): never the body's colour. An enemy's
-        // keeps its authored glow, the shadow form included; a friendly unit's is pale.
+        // An eye (the `eyes` container) never takes the body's colour.
         if (info && info->containerName == "eyes")
         {
-            // An enemy's eyes GLOW at their authored strength; a friendly unit's are pale and do not glow.
             renderNode.setMaterialOverride(friendly ? RenderMaterial::getOrCreateSolidColor(glm::vec3(0.85f, 0.95f, 1.0f))
                 : RenderMaterial::getOrCreateSolidColor(info->color.x >= 0.0f ? info->color : glm::vec3(1.0f, 0.12f, 0.08f), info->emissive));
             return;
@@ -118,7 +114,7 @@ static void tintSubtree(Entity* node, const glm::vec3* unitColor, bool friendly,
         constexpr float c_tintStrength = 0.55f;
         if (friendly)
             color = glm::mix(color, c_friendlyGreen, c_tintStrength);
-        if (shadow) // the shadow form: near-black smoke with a trace of the type's colour, so the types stay told apart
+        if (shadow) // near-black, with a trace of the type's colour
             color = color * 0.06f + glm::vec3(0.012f, 0.008f, 0.02f);
         renderNode.setMaterialOverride(RenderMaterial::getOrCreateSolidColor(color));
     };
@@ -162,11 +158,11 @@ void GameUnitComponent::spawn(Entity& entity, const SpawnInfo& info, const Trans
         h = shieldOutput;
     m_rng = uint32(uintptr_t(this) >> 4) * 2654435761u + 1u;
     m_retargetTimer = 0.0f;
-    // Random phase on the periodic timers: a batch spawned in one frame must not act in lockstep.
+    // Random phase: a batch spawned in one frame must not act in lockstep.
     m_seedDue = (float)Globals::time.getSimElapsedSec() + params.seedRequestInterval * unitRand01(m_rng);
     m_stuckCheckTimer = 0.75f * unitRand01(m_rng);
     m_attackTimer = attackInterval * unitRand01(m_rng);
-    m_snowIdle = unitRand01(m_rng); // the standing re-stamp's phase (tickSnow)
+    m_snowIdle = unitRand01(m_rng);
     if (const PhysicsComponent::SpawnInfo* si = getPhysicsSpawnInfo(&entity))
     {
         float r = 0.5f, top = 1.0f;
@@ -182,10 +178,10 @@ void GameUnitComponent::spawn(Entity& entity, const SpawnInfo& info, const Trans
     }
     m_lastHealth = health;
     if (info.color.x >= 0.0f && Globals::rendererVK.isInitialized())
-        tintSubtree(&entity, &info.color, false); // Scene (bit 0) spawned the model before this component
+        tintSubtree(&entity, &info.color, false); // Scene (bit 0) has spawned the model by now
 }
 
-// The death's sound cue, on every role (a replicated drop to 0 counts too). A hit that does not kill makes no cue.
+// Every role: a replicated drop to 0 counts too.
 void GameUnitComponent::tickDeathCue(const Entity& entity)
 {
     if (m_lastHealth > 0.0f && health <= 0.0f)
@@ -193,12 +189,8 @@ void GameUnitComponent::tickDeathCue(const Entity& entity)
     m_lastHealth = health;
 }
 
-// The MODEL is the child with a HumanoidAnimatorComponent (CubeGuy) - a shared body prefab. The body
-// has LockRotation and the root's rot is the physics pose, so the facing goes on the model: a yaw about Y
-// that turns the model's +X to the heading. The walk is fed with the same distance, because a child does
-// not move in its parent's space. Off the POSITION delta, so a replicated unit on a client does it too.
-// A unit that stands still with its model at rest touches nothing (m_modelResting). Parent -> child
-// writes: safe in the pass.
+// The model (the child with a HumanoidAnimatorComponent) takes the facing and the walk feed, from the position delta.
+// Parent -> child writes: safe in the pass.
 void GameUnitComponent::tickModel(Entity& entity, float deltaSec)
 {
     const SceneComponent* sc = getComponent<SceneComponent>(&entity);
@@ -208,16 +200,13 @@ void GameUnitComponent::tickModel(Entity& entity, float deltaSec)
     const glm::vec2 moved = m_hasModelPos ? here - m_modelLastPos : glm::vec2(0.0f);
     m_modelLastPos = here;
     m_hasModelPos = true;
-    // A standing unit whose model is already at rest: nothing to feed and nothing to turn - out before the
-    // child is even touched (no sqrt either: the test is on the squared length).
+    // Standing with the model at rest: out before the child is touched.
     const float distSq = glm::dot(moved, moved);
     if (distSq <= 0.0f && m_modelResting)
         return;
     const float dist = std::sqrt(distSq);
 
-    // The model ticks ONLY on this feed, with this tick's (SIM LOD) delta - also at 0 m, while its swing
-    // still has to fade out. Once the animator reports the rest pose (it sets atRest in its own visit,
-    // after this one), a standing unit feeds nothing and returns at the top from the next tick on.
+    // The model ticks only on this feed, with this tick's delta (also at 0 m, while its swing fades).
     Entity* model = nullptr;
     HumanoidAnimatorComponent* walk = nullptr;
     for (const EntityPtr& child : sc->children)
@@ -237,16 +226,15 @@ void GameUnitComponent::tickModel(Entity& entity, float deltaSec)
     walk->feed(dist, deltaSec);
 
     constexpr float c_minFacingSpeed = 0.25f; // m/s: below it the move is a shove, not a heading
-    constexpr float c_turnRate = 12.0f;       // rad/s
+    constexpr float c_turnRate = 12.0f;
     if (dist < c_minFacingSpeed * deltaSec)
         return;
-    // A unit that marches straight already faces its heading: one dot, no atan2, no write.
     constexpr float c_alignedCos = 0.9998f; // ~1.1 degrees
     if (glm::dot(moved, m_modelForward) >= c_alignedCos * dist)
         return;
     constexpr float c_pi = 3.14159265f;
     float turn = std::atan2(-moved.y, moved.x) - m_modelYaw;
-    turn -= 2.0f * c_pi * std::floor(turn / (2.0f * c_pi) + 0.5f); // shortest way round
+    turn -= 2.0f * c_pi * std::floor(turn / (2.0f * c_pi) + 0.5f);
     const float step = c_turnRate * deltaSec;
     turn = glm::clamp(turn, -step, step);
     if (turn == 0.0f)
@@ -257,11 +245,8 @@ void GameUnitComponent::tickModel(Entity& entity, float deltaSec)
     m_modelForward = glm::vec2(ch * ch - sh * sh, -2.0f * sh * ch); // the model's +X in world XZ: (cos yaw, -sin yaw)
 }
 
-// THE TRACK IN THE SNOW (Renderer::addSnowTrack): the collider's bottom swept from the last stamp to here, once it has
-// moved a few cm (a standing unit stamps nothing). A jump of metres (a teleport, a respawn, a correction) starts a new track
-// instead of a trench across the gap. The renderer drops it where no snow lies, far away, or with the feet in the air.
-// A unit that STANDS presses its feet again once a second (falling snow would bury its dent otherwise; an unchanged dent
-// costs the stamp nothing), on a per-unit phase so a crowd does not stamp in one frame.
+// Snow track: the collider's bottom swept since the last stamp, once it moved a few cm. A jump of metres starts a new track.
+// A standing unit re-presses its feet once a second, on a per-unit phase.
 void GameUnitComponent::tickSnow(const Entity& entity, float deltaSec)
 {
     const glm::vec3 feet(entity.pos.x, entity.pos.y - m_bodyTop, entity.pos.z);
@@ -309,8 +294,7 @@ void GameUnitComponent::update(Entity& entity, float deltaSec)
 
     if (t.fields && params.presencePressure > 0.0f)
         Globals::navSystem.pressure(team).inject(t.here, params.presencePressure * deltaSec * 60.0f);
-    // Before the puppet gate on purpose: the server's twins of client capsules are held under the
-    // same ceiling their owners clamp to in GamePlayer, so the owner's next claim does not fight it.
+    // Before the puppet gate: the server's twins of client capsules are held under the ceiling their owners clamp to.
     applyHeightLimit(t);
     if (puppet)
         return;
@@ -339,8 +323,7 @@ void GameUnitComponent::applyHeightLimit(Tick& t)
 
 bool GameUnitComponent::applyDamageAndHeal(Tick& t)
 {
-    // The battery eats direct damage first (the player's applyDamage rule); shield-less bodies take it all.
-    // The shadow form drops what hit it, but for the part that hurts a shadow too.
+    // The battery takes direct damage first; the shadow form drops direct damage but not the shadow part.
     const float plain = oc::atomic_ref<float>(pendingDamage).exchange(0.0f);
     const float throughShadow = oc::atomic_ref<float>(pendingShadowDamage).exchange(0.0f);
     if (const float dmg = (solid ? plain : 0.0f) + throughShadow; dmg > 0.0f)
@@ -357,10 +340,9 @@ bool GameUnitComponent::applyDamageAndHeal(Tick& t)
         if (remaining > 0.0f)
             health = glm::max(health - remaining, 0.0f);
     }
-    if (const float burn = params.sunBurn(healthMax); burn > 0.0f && (int)team == params.sunBurnTeam) // daylight burns this team (no shield absorbs it)
+    if (const float burn = params.sunBurn(healthMax); burn > 0.0f && (int)team == params.sunBurnTeam)
         health = glm::max(health - burn * t.deltaSec, 0.0f);
-    // Death before the heal: a heal landing the same tick must not revive the unit (a medic
-    // station's radius was making units immortal).
+    // Death before the heal: a heal in the same tick must not revive the unit.
     if (health <= 0.0f || (params.flatGround && t.pos.y < params.voidY))
     {
         kill(t.entity);
@@ -422,8 +404,7 @@ void GameUnitComponent::resolveNavTarget(Tick& t)
             bestField = field;
         }
     }
-    // The range gate keeps distant units holding their patch instead of marching across the map. A RANGED unit looks as
-    // far as it shoots (its standoff range): it takes the target it can reach from where it stands.
+    // The range gate keeps distant units on their patch. A ranged unit looks as far as it shoots.
     if (best.valid && best.dist <= (ranged ? glm::max(params.targetSearchRadius, standoffRange) : params.targetSearchRadius))
     {
         targetPos = bestField->sourceAt(best.srcIndex).pos;
@@ -437,7 +418,7 @@ void GameUnitComponent::resolveNavTarget(Tick& t)
         t.navSteer = glm::dot(t.navDir, t.navDir) > 0.5f;
         return;
     }
-    hasTarget = false; // an earlier tick's target is stale out here: kept, the unit marched to it
+    hasTarget = false;
     if (!best.valid || best.dist > params.navFollowRadius)
         return;
     // Follow band: no target, but walk the crowd lane if one holds here (the pack keeps chasing).
@@ -485,7 +466,7 @@ void GameUnitComponent::searchLocalTarget(Tick& t)
                 return;
             }
             const GameStructureComponent* sc = getComponent<GameStructureComponent>(other);
-            if (!sc || sc->invulnerable || sc->rubble || sc->team == team || !sc->alive()) // (rubble being built up has health: no target)
+            if (!sc || sc->invulnerable || sc->rubble || sc->team == team || !sc->alive())
                 return;
             const glm::vec2 d = glm::vec2(other->pos.x, other->pos.z) - t.here;
             const Candidate c{ glm::dot(d, d), other->pos };
@@ -517,7 +498,7 @@ void GameUnitComponent::searchLocalTarget(Tick& t)
     t.walkTarget = targetPos;
     t.haveWalkTarget = hasTarget;
     t.walkIsOrder = hasTarget && targetLocked && moveOrder && !wanderOrder;
-    // A hunted enemy, or a wave's march order (its spot is the building it marches at) - not a wander's random spot.
+    // A hunted enemy or a march order's spot, not a wander's random spot.
     t.walkIsTarget = hasTarget && !(targetLocked && moveOrder && wanderOrder);
 }
 
@@ -539,9 +520,8 @@ void GameUnitComponent::tickCombat(Tick& t)
     GameStructureComponent* bite = nullptr;
     GameStructureComponent* strain = nullptr;
     float biteDist = FLT_MAX, strainDist = c_strainRange;
-    // A BARRACKS unit (the players' own army) drains the battery of the nearest enemy unit whose live bubble covers it
-    // (planar, its equilibrium radius) - the demons' emitter strain, turned around.
-    constexpr float c_bubbleSearch = 16.0f; // m: past the largest demon bubble (the Titan's ~13 m)
+    // A barracks unit drains the battery of the nearest enemy unit whose live bubble covers it.
+    constexpr float c_bubbleSearch = 16.0f; // m: past the largest demon bubble
     const float shieldDrain = sourceId != 0 ? glm::max(Globals::settings.game.structures.barracksUnitShieldDrain, 0.0f) : 0.0f;
     GameUnitComponent* shieldVictim = nullptr;
     float shieldVictimDistSq = FLT_MAX;
@@ -616,7 +596,7 @@ void GameUnitComponent::tickCombat(Tick& t)
         if (meleeVictim)
             meleeVictim->damage(swing);
         else if (const float back = bite->damage(structureDamage * params.structureBiteMult); back > 0.0f)
-            damage(back, /*throughShadow*/ true); // a Retaliate ward's spikes: the biter is at the wall, solid or not
+            damage(back, /*throughShadow*/ true);
         m_attackTimer = attackInterval;
         const std::lock_guard<std::mutex> lock(g_unitEventMutex);
         g_hits.push_back(HitRecord{ t.pos, meleeVictim ? meleeVictimPos : bitePos });
@@ -647,17 +627,13 @@ void GameUnitComponent::tickCombat(Tick& t)
         t.stopRange = standoffRange;
         m_fireTimer -= t.deltaSec;
         const bool inRange = t.haveWalkTarget && glm::distance(t.here, glm::vec2(t.walkTarget.x, t.walkTarget.z)) <= standoffRange;
-        // A MARCH ORDER's spot is no target (a wave's is the ground 6 m short of a building): a ranged unit that has
-        // come into its range of it is THERE - the order is done and the AI hunts from here (a melee unit's order ends
-        // at a structure in its break radius, which a unit that holds at its standoff never reaches). It fired at the
-        // empty spot for as long as it stood there.
+        // A march order's spot is no target: in range of it, the order is done.
         if (inRange && t.walkIsOrder)
         {
             targetLocked = moveOrder = false;
             hasTarget = false;
         }
-        // Only at a REAL target (walkIsTarget: an enemy the Nav field or the search found, or one it engages) - never
-        // at a route waypoint, an order's spot, or the follow band's lane point 8 m ahead: it shot at empty ground.
+        // Fire only at a real target (walkIsTarget), never at a waypoint or an order's spot.
         else if (inRange && t.walkIsTarget && m_fireTimer <= 0.0f)
         {
             const std::lock_guard<std::mutex> lock(g_unitEventMutex);
@@ -675,8 +651,7 @@ void GameUnitComponent::tickCombat(Tick& t)
 
 void GameUnitComponent::tickSteering(Tick& t)
 {
-    // The capsules run friction 0 (the SIM LOD ticks them at up to 1 s intervals), so stopping is
-    // an explicit command; a coasting unit would keep splatting its velocity into the crowd lane.
+    // Capsules run friction 0, so stopping is an explicit command.
     const auto brake = [&]
     {
         const glm::vec3 planar(t.vel.x, 0.0f, t.vel.z);
@@ -697,8 +672,7 @@ void GameUnitComponent::tickSteering(Tick& t)
         const glm::vec2 goalDir = t.navSteer ? t.navDir : toTarget / glm::max(dist, 1e-3f);
         const Nav::TeamField* raster = t.fields ? Globals::navSystem.raster() : nullptr;
         const float simNow = (float)Globals::time.getSimElapsedSec();
-        // Only routes and move orders seed; a hunted target seeds only for huntSeedTeam, and a
-        // wander never (its strolls were carving lanes to random points).
+        // Routes and orders seed; a hunted target only for huntSeedTeam; a wander never.
         const bool wandering = targetLocked && moveOrder && wanderOrder;
         if (simNow >= m_seedDue && !wandering && (t.walkIsOrder || (int)team == params.huntSeedTeam))
         {
@@ -709,11 +683,7 @@ void GameUnitComponent::tickSteering(Tick& t)
         }
         const float walkSpeed = (wandering
             ? glm::min(moveSpeed * params.wanderSpeedMult, params.wanderSpeedMax) : moveSpeed) * speedScale();
-        // Stuck detection by displacement checkpoints: per-tick progress never accumulates on a
-        // jittering heading. STUCK = under 40 % of the progress its walk speed makes over a checkpoint, never more than
-        // 0.6 m: a fixed 0.6 m read a slow demon in a player field (a Giant: 2 x "Demon speed" 0.7 x "Demon field speed"
-        // 0.5 = 0.7 m/s, 0.53 m a checkpoint) as stuck at every check, and the unstick steering turned it away from the
-        // field - it looked pushed out.
+        // Stuck: under 40 % of the walk speed's progress per checkpoint, at most 0.6 m (a fixed 0.6 m misread slow units in a field).
         constexpr float c_stuckCheckSec = 0.75f;
         m_stuckCheckTimer -= t.deltaSec;
         if (m_stuckCheckTimer <= 0.0f)
@@ -726,7 +696,7 @@ void GameUnitComponent::tickSteering(Tick& t)
             m_stuckCheckTimer = c_stuckCheckSec;
         }
         const glm::vec2 dir = raster ? steerHeading(t, goalDir, *raster) : goalDir;
-        const glm::vec2 measured(t.vel.x, t.vel.z); // the body's REAL planar velocity (pre-command)
+        const glm::vec2 measured(t.vel.x, t.vel.z); // the real planar velocity (pre-command)
         glm::vec3 dv(dir.x * walkSpeed - t.vel.x, 0.0f, dir.y * walkSpeed - t.vel.z);
         const float maxDv = accel * t.deltaSec;
         const float dvLen = glm::length(dv);
@@ -737,8 +707,7 @@ void GameUnitComponent::tickSteering(Tick& t)
         t.vel += glm::vec3(dv.x, 0.0f, dv.z);
         if (t.fields)
         {
-            // Splat the MEASURED velocity (a pinned unit must not write "into the wall"), one cell
-            // BEHIND (splatting the own cell fed the heading back to itself).
+            // Splat the measured velocity one cell behind (a pinned unit must not write into the wall).
             const float measuredLen = glm::length(measured);
             if (measuredLen > 0.1f && params.flowSplatGain > 0.0f)
                 Globals::navSystem.flow(team).splat(t.here - measured / measuredLen * Nav::CellSize, measured * params.flowSplatGain);
@@ -750,8 +719,7 @@ void GameUnitComponent::tickSteering(Tick& t)
         }
     }
 
-    // Hard cap on whatever launched the body (a box3d push-out, a wall clip); `vel` stays the
-    // frame's truth that applyPush scales the field impulse against.
+    // Hard cap on whatever launched the body; `vel` is what applyPush scales against.
     if (const float speed = glm::length(t.vel); speed > params.maxSpeed)
     {
         t.vel *= params.maxSpeed / speed;
@@ -769,7 +737,6 @@ glm::vec2 GameUnitComponent::steerHeading(Tick& t, glm::vec2 goalDir, const Nav:
     Nav::TeamField::CostWindow window;
     raster.snapshotCosts(t.here, int(std::ceil((look + bodyRadius + params.wallKeep)
         / Nav::CellSize)) + 1, window);
-    // In a gap both walls cancel (the unit centres itself); at a corner the single push swings it wide.
     const glm::vec2 wallAway = window.wallPush(t.here, bodyRadius + params.wallKeep);
     const float wallLen = glm::length(wallAway);
     const glm::vec2 wallDir = wallLen > 1e-4f ? wallAway / wallLen : glm::vec2(0.0f);
@@ -803,8 +770,7 @@ glm::vec2 GameUnitComponent::steerHeading(Tick& t, glm::vec2 goalDir, const Nav:
         wGoal = 1.5f;
     }
     m_ignoreFlowTimer = glm::max(0.0f, m_ignoreFlowTimer - t.deltaSec);
-    // Tracking a live target: the field descent is ~0.25 s fresh, the seeded lane's re-plans lag
-    // a moving player badly - floor the goal weight and near-mute the lane.
+    // Tracking a live target: floor the goal weight and mute the seeded lane (its re-plans lag a moving target).
     const bool tracking = t.navTracking && !unstick;
     if (tracking)
         wGoal = glm::max(wGoal, params.steerTrackGoal * (stalled ? 0.3f : 1.0f));
@@ -814,7 +780,7 @@ glm::vec2 GameUnitComponent::steerHeading(Tick& t, glm::vec2 goalDir, const Nav:
     const float wPersist = unstick ? 0.0f : params.steerPersist * (stalled ? 0.2f : 1.0f);
     const float wPressure = params.steerPressure * (unstick ? 3.0f : 1.0f);
     const float bodyProbe = bodyRadius + 0.1f;
-    const auto knee = [](float x, float k) { return x / (x + glm::max(k, 1e-4f)); }; // never saturates
+    const auto knee = [](float x, float k) { return x / (x + glm::max(k, 1e-4f)); };
     glm::vec2 lane = Globals::navSystem.flow(team).sample(t.here, &raster);
     const float laneLen = glm::length(lane);
     const float laneW = knee(laneLen, params.flowKnee * glm::max(moveSpeed, 0.1f));
@@ -836,7 +802,7 @@ glm::vec2 GameUnitComponent::steerHeading(Tick& t, glm::vec2 goalDir, const Nav:
             + (m_hasLastDir ? wPersist * glm::dot(d, m_lastDir) : 0.0f));
         score -= wPressure * gpW * glm::dot(d, gp);
         score += wallW * glm::dot(d, wallDir);
-        // Two lateral body samples PENALIZE (not forbid) brushing a corner the centre-line run cannot see.
+        // Lateral body samples penalize (not forbid) brushing a corner.
         const glm::vec2 probeSide(-d.y * bodyRadius, d.x * bodyRadius);
         const int clipped = int(window.isBlocked(Nav::cellOf(probe + probeSide)))
             + int(window.isBlocked(Nav::cellOf(probe - probeSide)));
@@ -847,8 +813,7 @@ glm::vec2 GameUnitComponent::steerHeading(Tick& t, glm::vec2 goalDir, const Nav:
             best = d;
         }
     };
-    // Fan anchored ON the goal (a free-floating fan often had no candidate through a one-cell
-    // gap); the per-unit offset keeps a crowd from walking in columns.
+    // Fan anchored on the goal; the per-unit offset keeps a crowd from walking in columns.
     constexpr int c_candidates = 16;
     constexpr float c_step = glm::two_pi<float>() / c_candidates;
     const float refAngle = std::atan2(goalDir.y, goalDir.x);
@@ -873,9 +838,7 @@ glm::vec2 GameUnitComponent::steerHeading(Tick& t, glm::vec2 goalDir, const Nav:
     return dir;
 }
 
-// A unit with a LIVE bubble reads the field off its own emitter (tickShieldBubble): the battery, the collapse and the
-// field PUSH. Every other unit - a shield-less body, or one whose bubble is GONE - reads the baked field (tickBakedField):
-// the reveal and the burn, never a push.
+// A live bubble reads its own emitter (tickShieldBubble); otherwise the baked field (tickBakedField), which never pushes.
 void GameUnitComponent::tickField(Tick& t)
 {
     if (t.fc && t.fc->emitter.isValid())
@@ -885,8 +848,7 @@ void GameUnitComponent::tickField(Tick& t)
             tickShieldBubble(t);
             return;
         }
-        // A GONE bubble (collapsed to nothing) has no field at all: its emitter is off (here at once, and World's bubble
-        // gate keeps it off). A heal that refills the battery brings the bubble back.
+        // A gone bubble has no field: its emitter goes off.
         t.fc->emitter.setActive(false);
     }
     tickBakedField(t);
@@ -898,19 +860,14 @@ void GameUnitComponent::tickShieldBubble(Tick& t)
     const float iso = glm::max(Globals::forceSystem.getParams().isoThreshold, 1e-3f);
     const float pressure = emitter.getPressure();
     const float tension = 1.0f + params.tension * pressure;
-    // THE DRAIN: "energy/s per unit of pressure" (the player rule) - but a pressure is a field value near the iso value
-    // (0.01), so that alone barely touches a battery of hundreds. Plus a SHARE OF THE BATTERY per second at the iso
-    // pressure ("Shield drain (battery share/s at iso)"; deeper pushes faster, up to 4x): a demon pushing into a player
-    // field empties in about the same time whatever its battery's size.
+    // Drain: energy/s per unit of pressure, plus a share of the battery per second at iso (up to 4x deeper).
     const float shareDrain = glm::min(pressure / iso, 4.0f) * glm::max(params.shieldDrainShare, 0.0f) * energyMax;
     const float deflected = oc::atomic_ref<float>(pendingShieldDrain).exchange(0.0f); // the shots it bent (drainShield)
     const float before = energy;
     energy = glm::max(0.0f, energy - (pressure * tension * params.energyDrainRate + shareDrain) * t.deltaSec - deflected);
     if (before > 0.0f && energy <= 0.0f)
         collapsed = true;
-    // THE COLLAPSE: an emptied battery SHRINKS the bubble to NOTHING over c_shieldCollapseSec (the output follows
-    // m_shieldFade down to 0), not at once. No floor: a 0.01 field per collapsed demon added up over a crowd to a real,
-    // invisible field - it bent the cannon shells and drained buildings. A client follows the synced output (NetworkManager).
+    // An emptied battery shrinks the bubble to nothing over c_shieldCollapseSec. No floor: a crowd's 0.01 fields would sum into a real field.
     constexpr float c_shieldCollapseSec = 0.8f;
     m_shieldFade = energy > 0.0f ? 1.0f : glm::max(m_shieldFade - t.deltaSec / c_shieldCollapseSec, 0.0f);
     const float output = shieldOutput * m_shieldFade * m_shieldFade; // eased: it falls away faster at the end
@@ -921,9 +878,7 @@ void GameUnitComponent::tickShieldBubble(Tick& t)
     if (collapsed && emitter.getEquilibriumRadius() < params.damageRadius && pressure > iso)
         health = glm::max(0.0f, health - params.fieldDps * params.fieldDpsMult * t.deltaSec);
 
-    // THE PUSH, only where the fields push (params.fieldPush, or the prefab's FieldBlocked). The readback is normalized
-    // by the output that PRODUCED it (~2 frames latent), so a collapsing shield is shoved like a live one. A unit whose
-    // battery holds stands its ground: "Push on shielded units (x)" of the push.
+    // Push only where the fields push. The readback is normalized by the output that produced it (~2 frames latent).
     if (params.fieldPush || fieldBlocked)
     {
         const glm::vec3 force = emitter.getAppliedForce() / glm::max(m_outputHistory[0], 1e-3f);
@@ -937,8 +892,7 @@ void GameUnitComponent::tickShieldBubble(Tick& t)
     m_outputHistory[2] = output;
 }
 
-// The burn is GRADED by the depth in the field (smoothstep up to the iso value), so it grows over the shell's fringe instead
-// of switching on at it.
+// The burn grows with the depth in the field (smoothstep to iso), not a switch at the shell's fringe.
 void GameUnitComponent::tickBakedField(Tick& t)
 {
     const ForceSystem::FieldSample fs = Globals::forceSystem.sampleBakedField(t.pos, team);
@@ -951,11 +905,7 @@ void GameUnitComponent::tickBakedField(Tick& t)
     }
     const float iso = glm::max(Globals::forceSystem.getParams().isoThreshold, 1e-3f);
     t.sheltered = fs.inside && fs.owningTeam == team ? 1 : 0; // (isSheltered's answer: this is the same sample)
-    // ON TERRAIN (not flatGround) the bake is ONE horizontal slice of the field, at one world height: a unit higher or
-    // lower than that slice reads a weaker field than the one it stands in, or none. The combat probe's planar test
-    // against the emitters' bubble radii (inEnemyBubble) does not depend on the height, and the published field zones
-    // cover a large bubble's outer part, which the probe does not reach: inside a bubble by either, the unit is in the
-    // field whatever the slice says. A SHELTERED unit (its own team's bubble owns the point) is in no enemy bubble.
+    // On terrain the bake is one horizontal slice: inside an enemy bubble by the probe or the field zones, the unit is in the field.
     bool inBubble = !params.flatGround && !t.sheltered && t.inEnemyBubble;
     if (!params.flatGround && !t.sheltered && !inBubble && (int)team != params.fieldZoneTeam)
         for (int i = 0; i < glm::min(params.fieldZoneCount, 64) && !inBubble; ++i)
@@ -982,11 +932,10 @@ bool GameUnitComponent::isSheltered(Tick& t)
     return t.sheltered != 0;
 }
 
-// Solid from half the iso field on: a little outside the drawn shell, so a turret reaches a demon at the edge. Not
-// where a bubble of its own team is the stronger one (isSheltered): an enemy field that reaches into it does not own it.
+// Solid from half the iso field, a little outside the drawn shell. Not where its own team's bubble owns the point (isSheltered).
 void GameUnitComponent::setSolid(Tick& t, float opposing, float iso)
 {
-    inField = opposing >= iso * 0.5f && !isSheltered(t); // for speedScale: a field slows the slow team (next tick's steering reads it)
+    inField = opposing >= iso * 0.5f && !isSheltered(t); // read by speedScale
     bool now = (int)team != params.shadowTeam || params.sunBurn(healthMax) > 0.0f || inField;
     for (int i = 0; !now && i < glm::min(params.lightPointCount, 8); ++i) // a player's staff light
     {
@@ -994,9 +943,7 @@ void GameUnitComponent::setSolid(Tick& t, float opposing, float iso)
         const glm::vec3 d = t.pos - glm::vec3(light[0], light[1], light[2]);
         now = glm::dot(d, d) < light[3] * light[3];
     }
-    // THE LIGHT CONES of another team (flat wedges, see GameUnitParams::lightCones): in one, the unit is solid as in a
-    // field, and it burns at each cone's own rate - so two crossed cones burn twice as fast. Every tickField path ends in
-    // one setSolid call, so this is once a tick.
+    // Light cones of another team: solid as in a field, and burning at each cone's rate.
     {
         int cones = 0;
         float coneDps = 0.0f;
@@ -1012,8 +959,7 @@ void GameUnitComponent::setSolid(Tick& t, float opposing, float iso)
                 const float distSq = glm::dot(d, d);
                 if (distSq > cone[2] * cone[2])
                     continue;
-                // In the cone, or with its BODY on the axis (a beam aimed at a unit's middle: its origin may be under the
-                // axis by more than the narrow cone is wide there).
+                // In the cone, or with the body on the axis.
                 const float along = d.x * cone[3] + d.y * cone[9] + d.z * cone[4];
                 inside = along > 0.0f && (along >= cone[5] * std::sqrt(distSq) || distSq - along * along <= bodyRadius * bodyRadius * 4.0f);
             }
@@ -1023,8 +969,7 @@ void GameUnitComponent::setSolid(Tick& t, float opposing, float iso)
                 const float distSq = glm::dot(d, d);
                 if (distSq > cone[2] * cone[2])
                     continue;
-                // Inside the wedge: the angle to the axis is under the half angle (dot >= cos x distance); the lamp's
-                // own foot (under 1.5 m) always counts.
+                // Inside the wedge; the lamp's own foot (under 1.5 m) always counts.
                 inside = distSq < 2.25f || d.x * cone[3] + d.y * cone[4] >= cone[5] * std::sqrt(distSq);
             }
             if (inside)
@@ -1033,7 +978,7 @@ void GameUnitComponent::setSolid(Tick& t, float opposing, float iso)
                 coneDps += cone[7];
             }
         }
-        // SHELTERED (isSheltered): inside a bubble of its OWN team the cones do nothing to it - no reveal, no burn.
+        // Sheltered: a bubble of its own team cancels the cones.
         if (cones > 0 && isSheltered(t))
             cones = 0;
         if (cones > 0)
@@ -1044,9 +989,7 @@ void GameUnitComponent::setSolid(Tick& t, float opposing, float iso)
     }
     if (now == solid)
         return;
-    // THE REVEAL: a puff of black smoke at the moment the light makes a shadow solid. One request a unit; the particle
-    // system draws at most a dozen puffs a frame, near the camera (ParticleSystem::emitPuff), so a crowd of
-    // thousands that walks into a field costs no more than a few units do.
+    // Reveal: one smoke puff per unit (the particle system caps puffs per frame).
     if (now && params.revealPuff != UINT32_MAX)
     {
         Globals::particleSystem.emitPuff(params.revealPuff, t.pos);
@@ -1064,8 +1007,7 @@ void GameUnitComponent::applyPush(Tick& t)
     const float mass = t.pc.body.getMass();
     if (mass <= 0.0f)
         return;
-    // The impulse lands on top of the steering's queued velocity (queue order), so the post-step
-    // speed is |vel + s a|; s = the positive root of |vel + s a|^2 = cap^2, clamped to [0, 1].
+    // The impulse lands on top of the queued steering velocity; s scales it so the post-step speed stays at the cap.
     const float cap = params.maxSpeed;
     const glm::vec3 a = t.impulse / mass;
     const float aa = glm::dot(a, a);
@@ -1085,7 +1027,7 @@ void GameUnitComponent::damage(float amount, bool throughShadow)
 {
     if (amount <= 0.0f)
         return;
-    atomicAdd(throughShadow ? pendingShadowDamage : pendingDamage, amount); // every victim banks into the inbox: the owner tick absorbs shield-first
+    atomicAdd(throughShadow ? pendingShadowDamage : pendingDamage, amount);
 }
 
 void GameUnitComponent::heal(float amount)
@@ -1126,13 +1068,12 @@ void GameUnitComponent::kill(Entity& entity)
     if (deathReported) // the queued destroy may take a tick to drain
         return;
     deathReported = true;
-    if (m_lastHealth > 0.0f) // the death cue, once: tickDeathCue compares against m_lastHealth too
+    if (m_lastHealth > 0.0f)
     {
         reportSound(ESoundCue::UnitDeath, entity.pos, bodyRadius);
         m_lastHealth = 0.0f;
     }
-    // THE DEATH BURST of an enemy of the viewer (never a player capsule): one request; the particle system draws at
-    // most a dozen a frame, near the camera (ParticleSystem::emitPuff), so hundreds of deaths a second stay cheap.
+    // Death burst for an enemy of the viewer (never a player capsule).
     if (!puppet && (int)team != params.localTeam && params.deathPuff != UINT32_MAX)
         Globals::particleSystem.emitPuff(params.deathPuff, entity.pos);
     Globals::scriptEvents.addDestroyRequest(EntityPtr(&entity));
@@ -1177,12 +1118,12 @@ bool GameUnitComponent::farHeading(const Entity& entity, glm::vec2& dir, float& 
         if (best.valid && glm::dot(best.descentDir, best.descentDir) > 0.5f)
             dir = best.descentDir;
     }
-    speed = (targetLocked && moveOrder && wanderOrder // wanderOrder stays set after the order, so gate on it
+    speed = (targetLocked && moveOrder && wanderOrder // wanderOrder stays set after the order, so gate on it too
         ? glm::min(moveSpeed * params.wanderSpeedMult, params.wanderSpeedMax)
         : moveSpeed) * speedScale();
     if (spread)
     {
-        // Persistent per-unit bias: unbiased, every unit walks the same descent cells in one file.
+        // Persistent per-unit bias: without it, every unit walks the same descent cells in one file.
         const float hashFrac = float(uint32((uintptr_t(this) >> 4) * 2654435761u) >> 8) * (1.0f / 16777216.0f);
         const float angle = glm::radians(params.farSpreadDeg) * (hashFrac - 0.5f);
         const float c = std::cos(angle), s = std::sin(angle);
@@ -1204,9 +1145,8 @@ bool GameUnitComponent::updateFar(Entity& entity, float deltaSec)
 {
     if (Globals::networkManager.role() == ENetRole::Client || puppet || !alive() || deltaSec <= 0.0f)
         return false;
-    if (const float burn = params.sunBurn(healthMax); burn > 0.0f && (int)team == params.sunBurnTeam) // the full sim's daylight burn, at the far cadence
+    if (const float burn = params.sunBurn(healthMax); burn > 0.0f && (int)team == params.sunBurnTeam)
         health = glm::max(health - burn * deltaSec, 0.0f);
-    // The full sim never visits an unselected unit: kill it here.
     if (health <= 0.0f || (params.flatGround && entity.pos.y < params.voidY))
     {
         kill(entity);
@@ -1250,8 +1190,7 @@ bool GameUnitComponent::updateFar(Entity& entity, float deltaSec)
             return false;
     }
 
-    // The height: a little over the terrain where the game knows it (the sandbox world's coarse ground) - the collider
-    // exists only around the players, and a unit that kept its spawn height came in over or under the ground.
+    // Height: a little over the terrain where the game knows its ground.
     float y = pos.y;
     if (params.farGround)
     {

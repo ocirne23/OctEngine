@@ -1,15 +1,9 @@
 #pragma once
 
 // ---- parameter-pair expansion ----
-// Each SCRIPT_CTX_FUNCS row below lists its parameters ONCE, as (type, name) pairs, instead of a typed
-// declaration list and a same-named bare-argument list side by side. SCRIPT_CTX_PARAMS/SCRIPT_CTX_ARGS expand
-// that one list into "type name, type name, ..." (the declaration -- SCRIPT_CTX_PTR/DECL/METHOD all need this)
-// and "name, name, ..." (the cooked build's inline forwarder call -- SCRIPT_CTX_METHOD only, see below)
-// respectively. Capped at 8 parameters (audioTrigger, the widest entry today, uses 7) -- a 9th parameter needs
-// one more _PARAMS_9/_ARGS_9 pair below plus widening SCRIPT_CTX_PICK. No zero-parameter entries are supported
-// here, matching log/logf, which already sit outside SCRIPT_CTX_FUNCS for their own irregular signatures --
-// declare a hypothetical zero-arg function by hand alongside them instead.
-#define SCRIPT_CTX_EXPAND(x) x // forces one extra rescan pass -- cheap insurance against preprocessor quirks
+// SCRIPT_CTX_FUNCS rows list (type, name) pairs once; SCRIPT_CTX_PARAMS expands them to "type name, ..." and SCRIPT_CTX_ARGS to "name, ...".
+// Capped at 8 parameters: a 9th needs a _PARAMS_9/_ARGS_9 pair and a wider SCRIPT_CTX_PICK. No zero-parameter entries (declare those by hand).
+#define SCRIPT_CTX_EXPAND(x) x // forces one extra rescan pass
 #define SCRIPT_CTX_PAIR_DECL(type, name) type name
 #define SCRIPT_CTX_PAIR_ARG(type, name)  name
 #define SCRIPT_CTX_APPLY(macro, pair) SCRIPT_CTX_EXPAND(macro pair) // "macro (type, name)" -> macro(type, name)
@@ -32,9 +26,7 @@
 #define SCRIPT_CTX_ARGS_7(p0,p1,p2,p3,p4,p5,p6)      SCRIPT_CTX_ARGS_6(p0,p1,p2,p3,p4,p5), SCRIPT_CTX_APPLY(SCRIPT_CTX_PAIR_ARG, p6)
 #define SCRIPT_CTX_ARGS_8(p0,p1,p2,p3,p4,p5,p6,p7)   SCRIPT_CTX_ARGS_7(p0,p1,p2,p3,p4,p5,p6), SCRIPT_CTX_APPLY(SCRIPT_CTX_PAIR_ARG, p7)
 
-// Picks the Nth trailing macro name by (ab)using argument-count-dependent positional alignment against a
-// descending sentinel list -- the standard "overload a variadic macro by argument count" trick. N = number of
-// (type, name) pairs passed to SCRIPT_CTX_PARAMS/SCRIPT_CTX_ARGS, 1..8.
+// Picks the macro by argument count (N = 1..8 pairs).
 #define SCRIPT_CTX_PICK(_1,_2,_3,_4,_5,_6,_7,_8,NAME,...) NAME
 #define SCRIPT_CTX_PARAMS_(NAME, ...) NAME(__VA_ARGS__)
 #define SCRIPT_CTX_PARAMS(...) SCRIPT_CTX_EXPAND(SCRIPT_CTX_PARAMS_(SCRIPT_CTX_PICK(__VA_ARGS__, \

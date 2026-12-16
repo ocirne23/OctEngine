@@ -5,8 +5,7 @@ import Core.glm;
 
 namespace
 {
-    // Decomposes a TRS-composed local matrix (translate * rotate * scale) into its components. Bind-pose
-    // node transforms are well-formed TRS, so this avoids glm's experimental matrix_decompose.
+    // Decomposes a TRS matrix. Avoids glm's experimental matrix_decompose.
     void decomposeTRS(const glm::mat4& m, glm::vec3& pos, glm::quat& rot, glm::vec3& scale)
     {
         pos = glm::vec3(m[3]);
@@ -228,8 +227,7 @@ void AnimationPlayer::evaluate()
     if (m_fade < 1.0f)
         blendPose(m_poseA, m_snapshot, 1.0f - m_fade); // = lerp(snapshot, foreground, m_fade)
 
-    // Build local matrices from the (blended) TRS, applying any programmatic per-bone modifiers.
-    // Into the kept scratch: a fresh vector here was one 4 KB allocation per animator per tick.
+    // Local matrices from the blended TRS, with the per-bone modifiers applied. Reuses m_localTransforms (no per-tick allocation).
     oc::vector<glm::mat4>& local = m_localTransforms;
     for (uint32 i = 0; i < numBones; ++i)
     {
@@ -244,9 +242,7 @@ void AnimationPlayer::evaluate()
         }
     }
 
-    // Compose global transforms (parent-before-child order guarantees the parent is already done), then
-    // build the skinning palette. A model rotation turns the composed axes and keeps the origin, so the bone
-    // pivots about itself and its children follow.
+    // Parent-before-child composition, then the skinning palette. A model rotation turns the axes and keeps the origin.
     for (uint32 i = 0; i < numBones; ++i)
     {
         const int32 parent = skel.parentIndices[i];

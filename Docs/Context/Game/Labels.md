@@ -4,7 +4,7 @@ What the game draws over the world and on the screen edge: health and store bars
 gets a bar, the selected cable's readout, the problem badges ("No road", "No food", ...), the label job, and the HUD bars and counters.
 Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Code/Game/Private/MatchLabels.cpp` (`buildWorldLabels`, `structureWarning`), `Match.cpp` (the HUD),
+**Code:** `Code/Game/Private/MatchLabels.cpp` (`buildWorldLabels`, `structureWarning`), `Code/Game/Private/Match.cpp` (the HUD),
 `Code/Core/Public/GameHud.ixx`, `Code/UI/Private/GameHud/GameHudOverlay.ixx`; tweaks "HUD" (`Code/Settings/Public/Hud.ixx`).
 
 **See also:** [Hotbar.md](Hotbar.md) (the hotbar, the hover cards, the shorthand tags), [Structures.md](Structures.md) (the barracks and

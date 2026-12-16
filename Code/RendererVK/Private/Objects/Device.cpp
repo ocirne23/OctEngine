@@ -23,12 +23,12 @@ bool Device::initialize()
     const bool vrEnabled = Globals::openXR.isEnabled();
     if (vrEnabled)
     {
-        // OpenXR dictates which physical device drives the HMD; honour it over the heuristic below.
+        // OpenXR picks the HMD's GPU; honour it.
         m_physicalDevice = Globals::openXR.getVulkanGraphicsDevice(instance);
     }
     else
     {
-        // try to find the discrete GPU with the most memory
+        // Otherwise the discrete GPU with the most memory.
         auto enumResult = instance.enumeratePhysicalDevices();
         if (enumResult.result != vk::Result::eSuccess || enumResult.value.size() == 0)
         {
@@ -55,8 +55,7 @@ bool Device::initialize()
         vk::KHRAccelerationStructureExtensionName, vk::KHRRayQueryExtensionName, vk::KHRDeferredHostOperationsExtensionName, vk::KHRShaderNonSemanticInfoExtensionName,
         vk::EXTShaderViewportIndexLayerExtensionName };
 
-    // Device extensions the OpenXR runtime requires (none when VR is disabled). Kept alive for the
-    // duration of this call; skip duplicates already in the list above.
+    // Device extensions the OpenXR runtime requires (none without VR). Skips duplicates.
     oc::vector<oc::string> xrExtensions;
     if (vrEnabled)
         xrExtensions = Globals::openXR.getRequiredVulkanDeviceExtensions();
@@ -75,15 +74,13 @@ bool Device::initialize()
         return false;
     }
 
-    // Optional: calibrated timestamps let the GpuProfiler place GPU pass timings on the CPU timeline
-    // exactly (it falls back to submit-time anchoring without them).
+    // Optional: calibrated timestamps place GPU pass timings on the CPU timeline.
     if (supportsExtensions({ vk::KHRCalibratedTimestampsExtensionName }))
     {
         deviceExtensions.push_back(vk::KHRCalibratedTimestampsExtensionName);
         m_supportsCalibratedTimestamps = true;
     }
-    // Optional: VARIABLE RATE SHADING per pipeline - the trees' voxel march shades one fragment per 2 x 2 pixels ("Trees/Voxel
-    // march coarse shading"). It writes its depth, so the device must keep the rate with shader depth writes too.
+    // Optional: VRS per pipeline (the voxel march shades 2 x 2 pixels). Depth writes need the rate too.
     if (supportsExtensions({ vk::KHRFragmentShadingRateExtensionName }))
     {
         vk::PhysicalDeviceFragmentShadingRateFeaturesKHR rateFeatures;
@@ -98,27 +95,23 @@ bool Device::initialize()
             m_supportsFragmentShadingRate = true;
         }
     }
-    // Optional: per-pipeline driver statistics (register counts) for "Renderer/Log pipeline stats".
+    // Optional: driver statistics for "Renderer/Log pipeline stats".
     const bool pipelineExecutableProperties = supportsExtensions({ vk::KHRPipelineExecutablePropertiesExtensionName });
     if (pipelineExecutableProperties)
         deviceExtensions.push_back(vk::KHRPipelineExecutablePropertiesExtensionName);
-    // Optional: the shaders carry full NonSemantic debug info (Shader::GLSLtoSPV), and glslang writes
-    // OpExtInstWithForwardRefsKHR where a debug type refers to one declared later (a struct passed to a
-    // function, e.g.). That instruction needs this feature; without it validation rejects the module.
+    // Optional: NonSemantic debug info makes glslang emit OpExtInstWithForwardRefsKHR; validation rejects the module without this.
     const bool relaxedExtendedInstruction = supportsExtensions({ vk::KHRShaderRelaxedExtendedInstructionExtensionName });
     if (relaxedExtendedInstruction)
         deviceExtensions.push_back(vk::KHRShaderRelaxedExtendedInstructionExtensionName);
-    // Optional, "Renderer/GPU crash diagnostics (restart)": Aftermath's shader debug info + resource tracking (the dump then
-    // names the GLSL line and a freed resource). Needs the extension; Aftermath itself is enabled before this device.
+    // Optional, "Renderer/GPU crash diagnostics (restart)": Aftermath's shader debug info and resource tracking.
     const bool crashDiagnostics = Globals::settings.renderer.gpuCrashDiagnostics && supportsExtensions({ vk::NVDeviceDiagnosticsConfigExtensionName });
     if (crashDiagnostics)
     {
         deviceExtensions.push_back(vk::NVDeviceDiagnosticsConfigExtensionName);
         printf("Device: GPU crash diagnostics on (shader debug info, resource tracking)\n");
     }
-    // What DLSS asks for (none when Streamline is not loaded); an unsupported one only costs DLSS. Streamline lists
-    // VK_EXT_buffer_device_address next to the KHR one, and a device must not enable both (VUID-VkDeviceCreateInfo-
-    // ppEnabledExtensionNames-03328): the EXT one is dropped - the feature is core (vk12Features.bufferDeviceAddress).
+    // DLSS's extensions (none without Streamline). Its EXT buffer-device-address is dropped: the device must not enable both
+    // (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328); the feature is core.
     oc::vector<const char*> slExtensions;
     Streamline::appendDeviceExtensions(slExtensions);
     for (const char* ext : slExtensions)
@@ -151,8 +144,7 @@ bool Device::initialize()
         return false;
     }
 
-    // Queue 0 is the engine's; Streamline's extra graphics then compute queues follow it in the same family
-    // (it has compute, checked above).
+    // Queue 0 is the engine's; Streamline's extra queues follow in the same family.
     const uint32 slGraphicsQueues = Streamline::extraGraphicsQueues();
     const uint32 slComputeQueues = Streamline::extraComputeQueues();
     const uint32 queueCount = oc::min(1u + slGraphicsQueues + slComputeQueues, queueFamilyProperties[m_graphicsQueueIndex].queueCount);
@@ -160,7 +152,6 @@ bool Device::initialize()
     oc::array<vk::DeviceQueueCreateInfo, 1> deviceQueueCreateInfos{
         vk::DeviceQueueCreateInfo {.queueFamilyIndex = m_graphicsQueueIndex, .queueCount = oc::min(queueCount, 8u), .pQueuePriorities = queuePriorities }
     };
-    //const oc::vector<const char*>& enabledLayers = Globals::instance.getEnabledLayers();
 
     vk::PhysicalDeviceFeatures2 deviceFeatures;
     m_physicalDevice.getFeatures2(&deviceFeatures);
@@ -175,7 +166,6 @@ bool Device::initialize()
         .pNext = &deviceFeatures,
         .storageBuffer16BitAccess = vk::True,
         .uniformAndStorageBuffer16BitAccess = vk::True,
-        //.storageInputOutput16 = vk::True, // Not supported on NVIDIA!
         .multiview = vk::True, // sun shadow cascades render in a single multiview pass
     };
     vk::PhysicalDeviceVulkan12Features vk12Features
@@ -186,15 +176,14 @@ bool Device::initialize()
         .shaderFloat16 = vk::True,
 		.shaderInt8 = vk::True,
         .shaderSampledImageArrayNonUniformIndexing = vk::True,
-        // Lets the forward pass's cached draw CB keep its denoised-AO image descriptor refreshed each frame
-        // (the AO image is ping-ponged per frame and recreated on resize) without re-recording the CB.
+        // The forward pass's cached draw CB keeps its AO image descriptor current without re-recording.
         .descriptorBindingSampledImageUpdateAfterBind = vk::True,
         .descriptorBindingPartiallyBound = vk::True, // texture arrays are written up to the live texture count only
         .descriptorBindingVariableDescriptorCount = vk::True,
         .runtimeDescriptorArray = vk::True,
         .scalarBlockLayout = vk::True,
         .timelineSemaphore = vk::True,
-        .bufferDeviceAddress = vk::True, // required by VK_EXT_device_generated_commands (indirect/preprocess buffers are referenced by device address)
+        .bufferDeviceAddress = vk::True, // required by VK_EXT_device_generated_commands
         .vulkanMemoryModel = vk::True,
         .vulkanMemoryModelDeviceScope = vk::True,
         .shaderOutputViewportIndex = vk::True,
@@ -210,13 +199,11 @@ bool Device::initialize()
     vk::PhysicalDeviceMaintenance5Features maintenance5Features{
         .pNext = &vk13Features,
         .maintenance5 = vk::True };
-    // Hardware ray tracing via ray queries in compute (for GI probe tracing). rayQuery pulls in
-    // acceleration structures; deferred_host_operations is a build-time dependency of both.
+    // Ray queries in compute (GI probe tracing). rayQuery pulls in acceleration structures.
     vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelStructFeatures{
         .pNext = &maintenance5Features,
         .accelerationStructure = vk::True,
-        // Lets the forward pass's cached draw CB keep its TLAS descriptor refreshed each frame (the TLAS
-        // handle is recreated on capacity growth) without re-recording or invalidating the CB.
+        // The forward pass's cached draw CB keeps its TLAS descriptor current without re-recording.
         .descriptorBindingAccelerationStructureUpdateAfterBind = vk::True
     };
     vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{
@@ -300,8 +287,7 @@ bool Device::initialize()
     vk::DescriptorPoolSize poolSizes[] =
     {
         { vk::DescriptorType::eSampler, poolSize * 4 },
-        // Several sets bind a texture array whose capacity can grow at runtime up to TextureManager's
-        // 16K soft cap (per frame in flight + re-allocations on growth), so provision generously.
+        // Texture arrays grow to TextureManager's 16K soft cap: provision generously.
         { vk::DescriptorType::eCombinedImageSampler, 256 * 1024 },
         { vk::DescriptorType::eSampledImage, poolSize },
         { vk::DescriptorType::eStorageImage, poolSize },
@@ -586,7 +572,7 @@ void Device::destroy()
         {
             assert(false && "Failed to wait for device idle");
         }
-        Streamline::shutdown(); // slShutdown BEFORE the device goes (the swapchain is gone already: ~Renderer)
+        Streamline::shutdown(); // slShutdown before the device goes
         Globals::gpuAllocator.destroy();
         m_device.destroyCommandPool(m_commandPool);
         m_device.destroyDescriptorPool(m_descriptorPool);
@@ -600,7 +586,7 @@ void Device::setDebugName(vk::ObjectType type, uint64 handle, const char* name) 
 {
     if (!m_pfnSetDebugName || !handle || !name)
         return;
-    // Short names read better in tool UIs. Over the cap, keep the TAIL - for a path that is the file name.
+    // Over the cap, keep the TAIL (a path keeps its file name).
     constexpr size_t MAX_DEBUG_NAME_LENGTH = 63;
     const size_t length = strlen(name);
     if (length > MAX_DEBUG_NAME_LENGTH)
@@ -663,8 +649,7 @@ void Device::logPipelineStatistics(vk::Pipeline pipeline, const char* name, cons
         oc::string line = oc::format("{}\t{}", name, executables[i].name);
         for (const VkPipelineExecutableStatisticKHR& statistic : statistics)
         {
-            // Integers print their LOW 32 bits: the NVIDIA driver reports "Local Memory Size" as 2^36 + bytes
-            // on every stage (0, 32, 80, ... in the low word); every other statistic is far below 2^32.
+            // Integers print their low 32 bits: NVIDIA reports "Local Memory Size" as 2^36 + bytes.
             switch (statistic.format)
             {
             case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: line += oc::format("\t{}={}", statistic.name, statistic.value.b32 != 0); break;
@@ -678,8 +663,7 @@ void Device::logPipelineStatistics(vk::Pipeline pipeline, const char* name, cons
         text += line + "\n";
     }
 
-    // Pipelines are created on main (startup, F5, tweak reloads); the mutex only keeps the text whole if
-    // one is ever created elsewhere.
+    // Pipelines are created on main; the mutex only keeps the text whole.
     std::lock_guard<std::mutex> lock(m_pipelineStatsMutex);
     m_pipelineStatsText += text;
     (void)FileSystem::writeFileStr("Local/pipeline_stats.txt", m_pipelineStatsText, /*allowMainThread*/ true);

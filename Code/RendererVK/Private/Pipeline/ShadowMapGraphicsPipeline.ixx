@@ -13,11 +13,8 @@ import :ShadowMap;
 
 class CommandBuffer;
 
-// Depth-only pipeline that renders the shadow caster list into one cascade of the sun ShadowMap.
-// Mirrors StaticMeshGraphicsPipeline: it consumes the cull's IndirectDrawSequence buffer through
-// vkCmdExecuteGeneratedCommandsEXT so the draw path matches the main pass. All cascades render in one
-// multiview render pass (gl_ViewIndex picks the cascade matrix); because multiview disallows an Indirect
-// Execution Set, DGC here uses no execution set and binds the single depth-only pipeline directly.
+// Depth-only shadow pipeline. All cascades render in one multiview pass (gl_ViewIndex picks the cascade matrix).
+// Multiview forbids an Indirect Execution Set, so DGC binds the single pipeline directly.
 export class ShadowMapGraphicsPipeline final
 {
 public:
@@ -37,8 +34,7 @@ public:
         Buffer& drawCountBuffer;       // the cull's compacted counts: [0] the DGC list (sequenceCountAddress), [1] the voxel casters
         Buffer& preprocessBuffer;      // the DGC scratch: the static mesh pass's opaque one, borrowed (sized for both)
         Buffer& voxelCommandBuffer;    // the trees' VOXEL casters (plain indexed indirect draws: they write FragDepth)
-        // THE FAR SHADOW CASTERS (TreeVoxelFarPipeline::getShadowDraw): the far ring's trees as billboards, the records
-        // instance-rate, one indexed indirect draw per billboard mesh. Null: none.
+        // Far ring's tree billboards (TreeVoxelFarPipeline::getShadowDraw). Null: none.
         Buffer* farInstances = nullptr;
         Buffer* farCommands = nullptr;
         uint32 farMaxDraws = 0;
@@ -59,10 +55,9 @@ public:
 private:
 
     void buildPipelineLayout(GraphicsPipelineLayout& layout, uint32 maxTextures);
-    // The tree casters that WRITE THEIR DEPTH (the near shadow billboards, the voxel casters): the same layout,
-    // Trees/tree_shadow_depth.vs/.fs, the faces toward the sun.
+    // Tree casters that write their depth (shadow billboards, voxel casters): tree_shadow_depth.vs/.fs.
     void buildDepthCasterLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& caster);
-    // The far trees' shadow billboards: Trees/tree_shadow_far.vs.glsl with the main FS, the instance from vertex binding 1.
+    // Far trees' shadow billboards: tree_shadow_far.vs with the main FS.
     void buildFarLayout(const GraphicsPipelineLayout& main, GraphicsPipelineLayout& far);
     void buildIndirectState(uint32 maxUniqueMeshes);
     void queryPreprocessSize(uint32 maxUniqueMeshes);
@@ -77,5 +72,5 @@ private:
     vk::RenderPass m_renderPass;
 
     vk::DeviceSize m_preprocessSize = 0;
-    uint32 m_maxUniqueMeshes = 0; // what the requirement was last asked for (a shader reload asks again)
+    uint32 m_maxUniqueMeshes = 0;
 };

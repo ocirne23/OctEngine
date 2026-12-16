@@ -34,9 +34,7 @@ import Particle;
 import Force;
 import Network;
 
-// --vram-dump <path> (an unattended run's measure of the GPU memory): every live GpuAllocator allocation, largest first,
-// with the totals and a sum per top-level name (the first part of the debug name, as the Memory panel's VRAM view splits
-// it). Main thread, at the quit timer.
+// --vram-dump <path>: every live GPU allocation, largest first, with totals. Main thread, at the quit timer.
 static void writeVramDump(const oc::string& path)
 {
     struct Entry { oc::string name; uint64 bytes; bool image; bool deviceLocal; oc::string detail; };
@@ -92,8 +90,7 @@ int main(int argc, char* argv[])
     startupIo.emplace();
     mountCommandLinePacks(argc, argv);
     installFileHooks();
-    // Every tweak, before any system initializes (their Tweak::onChange listeners need the rows); the saved values
-    // apply as each row registers.
+    // Every tweak is registered before any system initializes (their onChange listeners need the rows).
     Settings::registerAll();
     Globals::time.bindSettings(Globals::settings.time);
 
@@ -106,7 +103,7 @@ int main(int argc, char* argv[])
     if (unattendedRun)
         installUnattendedFailureHandling();
 
-    // --fullscreen: a borderless desktop-size window with the editor panels hidden (full-resolution profiling).
+    // --fullscreen: borderless desktop-size window, editor panels hidden.
     bool fullscreen = false;
     for (int i = 1; i < argc; ++i)
         fullscreen |= oc::string_view(argv[i]) == "--fullscreen";
@@ -125,7 +122,7 @@ int main(int argc, char* argv[])
         window.setIdleWork([] { return Globals::jobSystem.tryRunOneHighJob(); },
                            [](bool (*wakeNow)(const void*), const void* user) { Globals::jobSystem.externalHelperWait(wakeNow, user); },
                            [] { Globals::jobSystem.wakeExternalHelper(); });
-        Globals::rendererVK.initialize(window, EValidation::DISABLED, EVr::DISABLED); // DISABLED ENABLED
+        Globals::rendererVK.initialize(window, EValidation::DISABLED, EVr::DISABLED);
         Globals::ui.initialize();
         if (fullscreen)
             Globals::ui.setEditorPanels(false);
@@ -169,9 +166,7 @@ int main(int argc, char* argv[])
             Globals::vrInput.initialize(Globals::rendererVK.getVrSession());
     }
 
-    // RESIZE HOLD: while the left mouse button is down - dragging the window border or an ImGui panel splitter - the
-    // renderer keeps its sizes (the last viewport rect, no swapchain / window-surface rebuild) and takes the final size
-    // when the button is released. A rebuild per frame of the drag recreated the DLSS feature every frame and broke it.
+    // Resize hold: the renderer keeps its sizes while the left button is down (App CONTEXT.md, The resize hold).
     bool windowResizePending = false;
     Rect heldViewportRect;
     SystemEventListenerHandle systemEventListener;
@@ -268,8 +263,7 @@ int main(int argc, char* argv[])
                     Log::warning("--scenario needs --game");
                 return Timer::DONE;
             });
-    // --profile-after: the report is the mean over the last --profile-seconds before it (the profiler's capture, fed by
-    // updateCapture below every frame). A dump earlier than that into the run covers the run so far.
+    // --profile-after: the mean over the last --profile-seconds before it (updateCapture runs every frame).
     oc::optional<Timer> profileCaptureTimer;
     oc::optional<Timer> profileDumpTimer;
     if (options.profileAfterSec > 0.0)
@@ -358,8 +352,7 @@ int main(int argc, char* argv[])
         {
             Globals::terrain.joinUploads(); // the begin-frame job and the entity pass read the mesh tables it grows
             ProfileScope kickScope("Frame kicks", EProfileCategory::App);
-            // The resize hold (see windowResizePending). The global button state is an OS query: it also sees a drag on
-            // the window border, which runs in Windows' modal sizing loop on the window thread.
+            // Resize hold (see windowResizePending). The global button state also sees a border drag in the modal loop.
             constexpr uint32 LEFT_BUTTON_MASK = 1u << 0; // SDL_BUTTON_LMASK (a macro: not through the module import)
             const bool resizeHold = ((uint32)SDL_GetGlobalMouseState(nullptr, nullptr) & LEFT_BUTTON_MASK) != 0;
             Globals::rendererVK.setResizeHold(resizeHold);
@@ -371,8 +364,7 @@ int main(int argc, char* argv[])
             const Rect viewportRect = Globals::ui.getViewportRect();
             if (!resizeHold || heldViewportRect.getSize().x <= 0 || heldViewportRect.getSize().y <= 0)
                 heldViewportRect = viewportRect;
-            // The scene focus without a set one: the camera's x / z on the SURFACE below it (ground or water, the terrain-data
-            // bake's CPU copy) - from high up the shadow cascades, GI, RTAO and TLAS range stay on the terrain.
+            // Scene focus fallback: the camera's x / z on the surface below it, so distant shadows stay on the terrain.
             float focusGround = 0.0f;
             if (Globals::terrain.surfaceHeightAt(camera.position.x, camera.position.z, focusGround))
                 Globals::rendererVK.setFocusGround(focusGround);
@@ -406,10 +398,7 @@ int main(int argc, char* argv[])
         {
             Globals::terrain.setFlowWindAngle(Globals::ocean.swellTravelAngle()); // follows "Sky/Wind" (the next bake takes it)
             Globals::terrain.update(Globals::rendererVK, camera);
-            // The colliders' focus: the game's players and Base (they stay on the ground while the camera is detached and
-            // flies away), else the camera.
-            // In the game the terrain tiles reach as far as the SIM LOD keeps a body LIVE around a focus (its outer radius
-            // + the query margin): a unit that walks in from far away goes live there, and it needs ground under it.
+            // Collider focus: the game's players and Base, else the camera. Tiles reach as far as the SIM LOD keeps bodies live.
             glm::vec3 physicsFocus[8];
             int physicsFocusCount = game ? game->physicsFocus(physicsFocus, 8) : 0;
             const SimLodConfig& simLod = Globals::settings.world.simLod;
@@ -462,9 +451,7 @@ int main(int argc, char* argv[])
     Globals::world.joinSelection();
     Globals::forceSystem.joinMerge();
 #ifndef _MSC_VER
-    // The one explicit teardown call. glibc runs exit handlers newest first, and cuDNN registers its statics lazily
-    // during the first inferences - after every App global - so they die before the terrain could stop an inference
-    // in flight. Unload the models (waits that inference out) and release ORT while cuDNN is whole.
+    // The one explicit teardown: unloads the models and releases ORT while cuDNN's statics are still alive.
     Procedural::TerrainGenV3::shutdownInference();
     Globals::rendererVK.releaseDriverLibraries(); // NGX (DLSS) registers its statics late too
 #endif

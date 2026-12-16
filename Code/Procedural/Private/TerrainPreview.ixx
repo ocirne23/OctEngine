@@ -13,26 +13,12 @@ import :RiverNetwork;
 
 export namespace Procedural
 {
-	// The lobby's WORLD PREVIEW: one overview image of a seed, sampled from the diffusion generator's
-	// COARSE stage alone (ESampleDetail::Coarse - one texel per coarse pixel, 256 native pixels), so a
-	// map spanning the whole seed's continents costs a handful of coarse tiles and seconds, not the
-	// thousands of full-detail tiles the mesh would need for the same area. The player picks a spot on
-	// it; TerrainConfigV3::originX/Z then put the engine's origin there (see TerrainStreamer's "Origin"
-	// tweaks), so the full-detail world the streamer builds is the spot the preview showed.
+	// The lobby's world preview: one overview image of a seed, sampled from the generator's coarse stage only.
+	// Owned by the session (a stack local in main): its dtor cancels and joins the bake before the job system goes.
+	// Main thread: request() / update() / the accessors.
 	//
-	// Owned by the App's session (a stack local in main), not a global: it holds a job and a generator,
-	// nothing an entity destructor reaches, and its dtor cancels + joins before the job system goes.
-	// Main thread: request() / update() / the accessors. The bake itself is ONE Low job that fills the
-	// grid in row bands (a cancel lands within one band's tile fetches) and colours it.
-	//
-	// RIVERS (Docs/Context/Procedural/Rivers.md): the bake also routes the coarse river network over the tiles the map covers
-	// ("Terrain/Rivers") and draws it on top - rivers by discharge, lakes, terminal lakes, salt pans, dry beds. A
-	// river tweak changed while the map is up re-colours it from the stored samples (no re-sampling).
-	//
-	// SHARED RUNTIME: the diffusion runtime holds ONE seed for the process, and constructing a
-	// TerrainGenV3 reseeds it. So a preview of a different seed than the streamer's live world would
-	// pull the world's tiles out from under it - the session disables the terrain before previewing a
-	// new seed, and only seeds the world with the seed the preview showed.
+	// SHARED RUNTIME: constructing a TerrainGenV3 reseeds the diffusion runtime, so a preview of another seed would pull
+	// the live world's tiles out from under it. The session disables the terrain before previewing a new seed.
 	class TerrainPreview
 	{
 	public:
@@ -51,9 +37,6 @@ export namespace Procedural
 			uint32 seed = 0;
 		};
 
-		// Texels per side = coarse pixels per side: 256 is 4 coarse tiles across (5 with the halo), ~33 km
-		// at the clamped 0.5 m/px - room for the largest playable area many times over, at a quarter
-		// of the coarse inference a 512 map cost. The page scales it up to its 512 px slot.
 		static constexpr uint32 c_resolution = 256;
 
 		TerrainPreview() = default;
@@ -61,15 +44,14 @@ export namespace Procedural
 		TerrainPreview(const TerrainPreview&) = delete;
 		TerrainPreview& operator=(const TerrainPreview&) = delete;
 
-		// Start (or restart) a preview of `seed` at the given world scale. A bake in flight is cancelled
-		// and the new one starts once it has drained (its generator must not be reseeded underneath it).
+		// Start (or restart) a preview of `seed`. A bake in flight is cancelled; the new one starts once it has drained.
 		void request(uint32 seed, float metersPerPixel)
 		{
 			m_seed = seed;
 			m_metersPerPixel = metersPerPixel;
 			m_requestPending = true;
 			cancel();
-			m_generator = nullptr; // rebuilt for the new seed once the old bake has drained (see update)
+			m_generator = nullptr;
 			m_state = EState::LoadingModels;
 			m_image = nullptr;
 			m_points = nullptr;
@@ -112,7 +94,6 @@ export namespace Procedural
 
 			if (!m_generator)
 			{
-				// Constructing the generator kicks the model load (and probes the assets on this thread).
 				FileSystem::AllowMainThreadIO probeIo;
 				TerrainConfigV3 cfg;
 				cfg.seed = m_seed;
@@ -126,7 +107,7 @@ export namespace Procedural
 				m_statusText = TerrainGenV3::statusText();
 				return;
 			}
-			if (!TerrainGenV3::canGenerate()) // the weights, or the caches when loading is switched off
+			if (!TerrainGenV3::canGenerate())
 			{
 				m_statusText = TerrainGenV3::statusText();
 				return;
@@ -205,7 +186,7 @@ export namespace Procedural
 		void kick(bool sample)
 		{
 			const int32 npc = TerrainGenV3::nativePerCoarsePixel();
-			const float mpp = m_generator->config().metersPerPixel; // the generator's clamped value
+			const float mpp = m_generator->config().metersPerPixel;
 			auto bake = oc::make_shared<Bake>();
 			bake->generator = m_generator;
 			bake->seed = m_seed;
@@ -256,16 +237,14 @@ export namespace Procedural
 				image->seed = bake->seed;
 				colourise(gen, points, res, image->rgba);
 				if (bake->rivers.show && !drawRivers(*bake, res, image->rgba))
-					return; // cancelled
+					return;
 				bake->result = oc::move(image);
 			}, { "TerrainPreview::bake", EProfileCategory::Procedural }, EJobPriority::Low, &m_counter);
 		}
 
 		static int32 floorDivI(int32 a, int32 b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
-		// The coarse river network over the map's coarse tiles, drawn on top. Texel (x, y) IS coarse pixel
-		// (y - res/2, x - res/2): the texel centres sit at (i - res/2 + 0.5) coarse pixels, which the pixel-centred
-		// coarse lattice reads as pixel i - res/2 (+ 0.5/npc). False when cancelled.
+		// The coarse river network over the map's coarse tiles, drawn on top. False when cancelled.
 		static bool drawRivers(const Bake& bake, uint32 res, oc::vector<uint32>& out)
 		{
 			const CoarseRiverNetwork net(bake.generator, bake.rivers.cfg);
@@ -323,15 +302,12 @@ export namespace Procedural
 			return true;
 		}
 
-		// Height tints by climate, sea by depth, a hillshade from the coarse elevation gradient, and a
-		// one-texel coastline. Heights are converted back to MODEL metres (the real-world scale the model
-		// was trained at) so the same elevation reads the same colour at every world compression.
+		// Heights are converted back to model metres, so one elevation reads the same colour at every world scale.
 		static void colourise(const TerrainGenV3& gen, const oc::vector<TerrainPoint>& points, uint32 res, oc::vector<uint32>& out)
 		{
 			const TerrainConfigV3& cfg = gen.config();
 			const float vs = glm::max(TerrainGenV3::worldScale(cfg.metersPerPixel) * cfg.heightScale, 1e-6f);
 			const float invVs = 1.0f / vs;
-			// The coarse texel in real metres: native resolution x native pixels per coarse pixel.
 			const float texelRealM = glm::max(cfg.metersPerPixel / TerrainGenV3::worldScale(cfg.metersPerPixel), 1.0f)
 				* (float)TerrainGenV3::nativePerCoarsePixel();
 			const glm::vec3 light = glm::normalize(glm::vec3(-0.5f, 0.75f, -0.5f));
@@ -356,7 +332,6 @@ export namespace Procedural
 					{
 						const float t = glm::clamp(-e / 3000.0f, 0.0f, 1.0f);
 						c = glm::mix(glm::vec3(0.22f, 0.48f, 0.72f), glm::vec3(0.02f, 0.08f, 0.26f), std::sqrt(t));
-						// coastline: a water texel with land beside it
 						if (elevAt((int)x - 1, (int)y) > 0.0f || elevAt((int)x + 1, (int)y) > 0.0f
 							|| elevAt((int)x, (int)y - 1) > 0.0f || elevAt((int)x, (int)y + 1) > 0.0f)
 							c *= 0.55f;
@@ -372,7 +347,6 @@ export namespace Procedural
 						c = glm::mix(c, glm::vec3(0.52f, 0.47f, 0.44f), rock);
 						const float snow = glm::clamp(-p.temperature / 10.0f, 0.0f, 1.0f);
 						c = glm::mix(c, glm::vec3(0.92f, 0.94f, 0.97f), snow);
-						// hillshade, relief exaggerated: a 3 km peak over a 7.68 km texel is a gentle slope
 						const float dx = (elevAt((int)x + 1, (int)y) - elevAt((int)x - 1, (int)y)) * 4.0f / (2.0f * texelRealM);
 						const float dz = (elevAt((int)x, (int)y + 1) - elevAt((int)x, (int)y - 1)) * 4.0f / (2.0f * texelRealM);
 						const glm::vec3 n = glm::normalize(glm::vec3(-dx, 1.0f, -dz));
@@ -399,13 +373,8 @@ export namespace Procedural
 		RiverParams m_riverParams;                          // what the last kick drew the rivers with
 	};
 
-	// The lobby's "Seed world": PRE-GENERATES the full-detail diffusion tiles of the playable area
-	// around the pick, nearest-first, on ONE Low job - the ~1.5 s per cold tile is the whole cost of a
-	// new world; the streamer's mesh builds are cheap and run live against the tiles as they land (its
-	// pumps park on the same per-tile events, so it streams in while this runs). A tile already in the
-	// disk cache (Local/Diffusion/<seed>/) is loaded, not regenerated - a previously seeded area comes
-	// back in seconds. Same ownership and threading contract as TerrainPreview; the same one-seed
-	// runtime rule applies (the seed must be the preview's).
+	// The lobby's "Seed world": pre-generates the full-detail tiles of the playable area around the pick, nearest first,
+	// on one Low job. Same ownership and threading contract as TerrainPreview, and the same one-seed rule.
 	class TerrainSeeder
 	{
 	public:
@@ -416,9 +385,7 @@ export namespace Procedural
 		TerrainSeeder(const TerrainSeeder&) = delete;
 		TerrainSeeder& operator=(const TerrainSeeder&) = delete;
 
-		// origin = the engine origin's model-space offset (TerrainConfigV3::originX/Z, what the
-		// streamer runs with); halfSizeM = half the playable area's side, engine metres. The tiles
-		// covering [-half, half]^2 around the origin are generated.
+		// origin: the engine origin's model-space offset. halfSizeM: half the playable area's side, engine metres.
 		void start(uint32 seed, float metersPerPixel, glm::vec2 origin, float halfSizeM)
 		{
 			m_seed = seed;
@@ -430,9 +397,7 @@ export namespace Procedural
 			m_state = EState::LoadingModels;
 			m_statusText.clear();
 
-			// Built HERE, not when the job kicks: the covered rect is lattice arithmetic on the config
-			// (no models needed) and the session wants it at once - it is the streamer's generated
-			// bounds. Constructing also (re)kicks the model load, which the job below needs anyway.
+			// Built here, not in the job: the session needs the covered rect at once (it is the streamer's generated bounds).
 			FileSystem::AllowMainThreadIO probeIo;
 			TerrainConfigV3 cfg;
 			cfg.seed = m_seed;
@@ -483,7 +448,7 @@ export namespace Procedural
 				m_statusText = TerrainGenV3::statusText();
 				return;
 			}
-			if (!TerrainGenV3::canGenerate()) // the weights, or the caches when loading is switched off
+			if (!TerrainGenV3::canGenerate())
 			{
 				m_statusText = TerrainGenV3::statusText();
 				return;
@@ -546,8 +511,7 @@ export namespace Procedural
 			for (int32 ti = m_ti0; ti <= m_ti1; ++ti)
 				for (int32 tj = m_tj0; tj <= m_tj1; ++tj)
 					job->tiles.push_back(glm::ivec2(ti, tj));
-			// Nearest the origin first: the streamer's own nearest-first mesh order lands on tiles
-			// that exist, and a cancelled seeding leaves the useful ones.
+			// Nearest the origin first, so a cancelled seeding leaves the useful tiles.
 			const glm::vec2 centre(((float)m_ti0 + (float)m_ti1) * 0.5f, ((float)m_tj0 + (float)m_tj1) * 0.5f);
 			oc::sort(job->tiles.begin(), job->tiles.end(), [centre](glm::ivec2 a, glm::ivec2 b)
 			{

@@ -10,14 +10,14 @@ void Settings::registerForce(ForceFieldParams& params, ForceSystemSettings& s)
     Tweak::boolean("Force", "Enabled", &params.enabled);
     Tweak::floatVar("Force", "Iso threshold", &params.isoThreshold, 0.01f, 2.0f);
     Tweak::intVar("Force", "March steps", &params.marchSteps, 8, 128);
-    Tweak::boolean("Force", "Use grid", &params.useGrid); // off = brute force (A-B correctness check)
+    Tweak::boolean("Force", "Use grid", &params.useGrid); // off = brute force
     Tweak::boolean("Force/Bake", "Enabled", &s.bakeEnabled);
     Tweak::floatVar("Force/Bake", "Sample height", &s.bakeSampleHeight, 0.0f, 10.0f, 0.1f);
     Tweak::intVar("Force/Bake", "Chunks (stat)", &s.statBakeChunks, 0, 100000);
     Tweak::floatVar("Force", "Force gain", &params.forceGain, 0.0f, 10.0f);
     Tweak::floatVar("Force", "Activate ramp (s)", &s.activateRamp, 0.0f, 5.0f, 0.05f);
     Tweak::floatVar("Force/Shell", "Alpha", &params.shellAlpha, 0.0f, 1.0f);
-    // Draw culling/LOD (the field/readbacks of a culled shell stay live; desktop only):
+    // Draw culling and LOD; desktop only.
     Tweak::floatVar("Force/Shell", "Min screen radius (px)", &params.minShellPixels, 0.0f, 50.0f, 0.5f);
     Tweak::floatVar("Force/Shell", "Full-detail radius (px)", &params.shellFullResPixels, 8.0f, 1024.0f, 4.0f);
     Tweak::floatVar("Force/Shell", "Sampled tier radius (m)", &params.sampledShellRadius, 1.0f, 100.0f, 1.0f);
@@ -26,10 +26,7 @@ void Settings::registerForce(ForceFieldParams& params, ForceSystemSettings& s)
     Tweak::boolean("Force/Shell", "Union jitter", &params.unionJitter);    // rebuild-class (shader define)
     Tweak::floatVar("Force/Shell", "Union step (m)", &params.unionStepSize, 0.05f, 4.0f, 0.05f);
     Tweak::intVar("Force/Shell", "Union max steps", &params.unionMaxSteps, 8, 512, 8);
-    // The sampled-tier volume's fit is clipped to the camera's view footprint + this (0 = the
-    // unbounded union of every large bubble's support box).
     Tweak::floatVar("Force/Shell", "Volume view margin (m)", &params.shellVolumeViewMargin, 0.0f, 200.0f, 1.0f);
-    // The draw-box shrink's iso reduction (see packVisibleBounds): 0 = full support boxes.
     Tweak::floatVar("Force/Shell", "Visible bounds iso frac", &s.visibleBoundsIsoFrac, 0.0f, 1.0f, 0.05f);
     Tweak::floatVar("Force/Shell", "Interior alpha", &params.interiorAlpha, 0.0f, 1.0f);
     Tweak::floatVar("Force/Shell", "Backface alpha", &params.backfaceAlpha, 0.0f, 1.0f);

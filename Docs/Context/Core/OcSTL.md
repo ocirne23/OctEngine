@@ -3,9 +3,9 @@
 The `oc::` vocabulary (containers, strings, views, smart pointers, atomics, `oc::format`), its EASTL backing and the
 allocator rules that come with it, what stays `std::`, the small / fixed vectors, and the bit functions that replace `<bit>`.
 
-**Code:** [OcSTL.ixx](../../../Code/Core/Public/OcSTL.ixx), [SmallVector.ixx](../../../Code/Core/Public/SmallVector.ixx),
-[OcBit.ixx](../../../Code/Core/Public/OcBit.ixx), [Allocator.ixx](../../../Code/Core/Public/Allocator.ixx),
-[OcSTL.natvis](../../../Code/Core/OcSTL.natvis).
+**Code:** `Code/Core/Public/OcSTL.ixx`, `Code/Core/Public/SmallVector.ixx`,
+`Code/Core/Public/OcBit.ixx`, `Code/Core/Public/Allocator.ixx`,
+`Code/Core/OcSTL.natvis`.
 
 **See also:** [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) (Style: "Containers are `oc::`, never `std::`"; Dependencies: the
 local EASTL patch and how to update it), [Linux](../Linux/CONTEXT.md) (EASTL without header units on clang),
@@ -108,7 +108,7 @@ APPLICATION to define:
 * Its two named and aligned `operator new[]` forms live in `Core.Allocator`, next to the engine's
   other global `operator new` definitions — **so EASTL allocations land in `Globals::allocator` and
   the MemoryTracker.**
-* `EA::StdC::Vsnprintf` — the one that is not an allocation — sits in `Core/Private/Core.cpp`.
+* `EA::StdC::Vsnprintf` — the one that is not an allocation — sits in `Code/Core/Private/Core.cpp`.
 
 **Blocks have NO header: every free names the alignment it was allocated with.** `Globals::allocator`
 is `malloc` / `free` for plain blocks and `_aligned_malloc` / `_aligned_free` for over-aligned ones
@@ -128,7 +128,7 @@ adds a tail check value too); only then does `getUsedSize()` count anything.
 
 ### Debugger visualizers
 
-[OcSTL.natvis](../../../Code/Core/OcSTL.natvis), globbed into the Core project (`*.natvis` next to CMakeLists, same as
+`Code/Core/OcSTL.natvis`, globbed into the Core project (`*.natvis` next to CMakeLists, same as
 Entity). An `oc::` name is an alias, so the debugger sees the backing type: **every entry is keyed on
 `eastl::`** (`oc::unordered_map` = `eastl::hash_map`, and so on), plus `oc::small_vector`. The
 expressions name EASTL's private members (`mpBegin`, `mPair.mFirst`, `mpBucketArray`, the string

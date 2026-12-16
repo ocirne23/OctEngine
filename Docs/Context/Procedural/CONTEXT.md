@@ -1,13 +1,13 @@
 # Procedural
 
-> Library documentation for `Code/Procedural`.
+> Library documentation for `Code/Procedural/`.
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
 
 The procedural world layer: diffusion terrain, rivers, FFT ocean, trees, rocks, ground clutter, terrain physics, and the camera-centered bakes they
 share. Links RendererVK, File, Spatial and Physics (+ onnxruntime, zstd PRIVATE). This file holds the index, the globals, parking, the sampler
 interface with the climate encoding, and the generated-mesh cache.
 
-**Code:** `Code/Procedural/Private/` (`TerrainSampler.ixx`, `MeshCache.ixx` for this file), `Public/Procedural.ixx`. Tweaks: `Settings.Terrain`,
+**Code:** `Code/Procedural/Private/` (`Code/Procedural/Private/TerrainSampler.ixx`, `Code/Procedural/Private/MeshCache.ixx` for this file), `Code/Procedural/Public/Procedural.ixx`. Tweaks: `Settings.Terrain`,
 `Settings.Ocean`, `Settings.Trees`, `Settings.Rocks`, `Settings.Clutter`.
 
 ## Index: to change X, read Y
@@ -60,7 +60,7 @@ interface with the climate encoding, and the generated-mesh cache.
 | `Globals::rocks` | `RockSystem` | `update(renderer, camera, terrain.activeClimateMaps())` — see [Rocks.md](Rocks.md) |
 | `Globals::clutter` | `ClutterSystem` | `update(renderer, camera, terrain.activeClimateMaps())` — see [Clutter.md](Clutter.md) (after the trees: it reads their records) |
 
-main.cpp updates them **in that order**, after the world update and before present ([main.cpp:408](../../../Code/App/main.cpp#L408)), with
+main.cpp updates them **in that order**, after the world update and before present (`Code/App/main.cpp:408`), with
 `terrain.render(renderer, ocean)` between the ocean and the trees and `trees.kickWorldUpdate()` after the clutter.
 
 All six sit in init_seg `OC_SEG_PROCEDURAL`, **the first globals to destruct** — their dtors free renderer residency and collider bodies and may wait on
@@ -94,7 +94,7 @@ restores them on re-enable.
 
 ## `ITerrainSampler` — the terrain field interface
 
-[TerrainSampler.ixx:123](../../../Code/Procedural/Private/TerrainSampler.ixx#L123).
+`Code/Procedural/Private/TerrainSampler.ixx:123`.
 
 **A PURE interface: nothing here has a default.** A default that composes the single-field samplers point by point is only free if the field is a cheap
 function of (x, z) — **a tile-based generator would silently inherit a cache lock per texel of every bake.**

@@ -13,7 +13,6 @@ export struct FiberWaitNode
     FiberWaitNode* next = nullptr;
 };
 
-// Everything of JobCounter but its public API (JobTypes.ixx). The scheduler reads and writes it directly.
 export class JobCounterState
 {
 protected:
@@ -35,7 +34,6 @@ protected:
     const char* m_label = nullptr; // the last submitted job's profile name: wait() names its stall scope after it
 };
 
-// Everything of JobCost but its public API (JobTypes.ixx).
 export class JobCostState
 {
 protected:

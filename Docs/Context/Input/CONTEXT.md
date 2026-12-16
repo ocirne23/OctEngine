@@ -3,12 +3,12 @@
 The window thread and its event pump (`Core.Window`), how keyboard and mouse events reach the engine (the ImGui capture gate, the
 listeners), the translate / rotate / scale gizmo, VR controller input, and the fly cameras.
 
-**Code:** [Input.ixx](../../../Code/Input/Public/Input.ixx), [Input.cpp](../../../Code/Input/Private/Input.cpp),
-[GizmoController.cpp](../../../Code/Input/Private/GizmoController.cpp), `VrInput`, `FreeFlyCameraController`,
-`VRFreeFlyCameraController` in `Code/Input/Private/`; [Window.ixx](../../../Code/Core/Public/Window.ixx) and
+**Code:** `Code/Input/Public/Input.ixx`, `Code/Input/Private/Input.cpp`,
+`Code/Input/Private/GizmoController.cpp`, `VrInput`, `FreeFlyCameraController`,
+`VRFreeFlyCameraController` in `Code/Input/Private/`; `Code/Core/Public/Window.ixx` and
 `Code/Core/Private/Window.cpp`. Tweaks: `Editor`, `Editor/Gizmo`.
 
-**See also:** [App's CONTEXT.md](../App/CONTEXT.md) (the testbed key bindings: `InputControls`, which lives in `Code/App`),
+**See also:** [App's CONTEXT.md](../App/CONTEXT.md) (the testbed key bindings: `InputControls`, which lives in `Code/App/`),
 [RendererVK's Frame.md](../RendererVK/Frame.md) (frame pacing), [UI's CONTEXT.md](../UI/CONTEXT.md) (viewport focus, the gizmo split).
 
 > Read [`.claude/CLAUDE.md`](../../../.claude/CLAUDE.md) first — rules, building, style, dependency direction.
@@ -21,7 +21,7 @@ on it.
 
 ## The window thread (`Core.Window`)
 
-[Window.ixx](../../../Code/Core/Public/Window.ixx).
+`Code/Core/Public/Window.ixx`.
 
 ### Why it exists
 
@@ -48,7 +48,7 @@ unlocking.
 The window thread is NOT spinning on the OS queue. It runs queued window ops, then calls the
 **idle-work hook** (`setIdleWork(work, wait, wake)`), which App wires to
 `jobSystem.tryRunOneHighJob` / `externalHelperWait` / `wakeExternalHelper`
-([main.cpp](../../../Code/App/main.cpp)).
+(`Code/App/main.cpp`).
 
 > **High priority ONLY.** Normal and Low carry multi-second jobs — V3 terrain tiles, nav builds, the
 > UI widget pass — and one of those would stall the next frame's pump behind it.
@@ -106,7 +106,7 @@ milliseconds.
 
 ## `Input::update` — the gate and the dispatch
 
-[Input.cpp](../../../Code/Input/Private/Input.cpp). Runs on MAIN.
+`Code/Input/Private/Input.cpp`. Runs on MAIN.
 
 1. `waitPumpDone()` under a `"Input wait pump"` Wait scope — this waits out the rare case where the
    window thread is still mid-pump.
@@ -147,7 +147,7 @@ What Esc does is the App session's escape-menu logic — see "The escape menu" i
 ## Listeners
 
 `addMouseListener()` / `addKeyboardListener()` / `addSystemEventListener()` return **move-only RAII
-handles** (`InputListenerHandle<T>`, [InputDef.ixx](../../../Code/Input/Private/InputDef.ixx)) that unregister in
+handles** (`InputListenerHandle<T>`, `Code/Input/Private/InputDef.ixx`) that unregister in
 their destructor. There is no manual remove API.
 
 * Assign the callback slots through `->`. The listener object itself is owned by `Input` and is
@@ -166,7 +166,7 @@ such as the gizmo owns the left-drag).
 
 ## `GizmoController` — the translate / rotate / scale gizmo
 
-[GizmoController.ixx](../../../Code/Input/Private/GizmoController.ixx). Implements `IGizmo`, declared by
+`Code/Input/Private/GizmoController.ixx`. Implements `IGizmo`, declared by
 `UI.Gizmo`.
 
 **It lives in Input, not UI, because it needs mouse listeners and viewport focus** — main owns the
@@ -218,6 +218,7 @@ Input and RendererVK stay unlinked.
   head-relative locomotion.
 * The reference space and session are owned by the RENDERER and not destroyed here; the VIEW space
   for the head pose is owned and destroyed here.
+* Bindings are suggested per controller profile. An unsupported path is skipped, so it does not fail the whole profile.
 
 ## Camera controllers
 
@@ -235,6 +236,8 @@ defaults speed 50, sensitivity 0.005, near 0.1 / far 60000); the mouse wheel ste
   camera's view. `initialize` stays once-per-run.
 * `m_maxLookDelta` (150 px) rejects a mouse delta that large between two events as "we missed some".
 * `setLockToWorldUp` ("Editor/Lock To World Up") keeps the horizon level.
+* A drag ends from the frame state when the viewport loses focus: Input drops mouse events while unfocused, so the
+  button release can be missed.
 
 **`VRFreeFlyCameraController`** — the VR variant. The App session picks between them by
 `renderer.isVrEnabled()`.

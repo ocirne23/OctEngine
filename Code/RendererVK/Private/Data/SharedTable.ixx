@@ -5,22 +5,14 @@ import :Buffer;
 import :MeshLodRegistry; // IndexRangeFreeList
 import :StagingManager;
 
-// An APPEND-ONLY device-local scene table with slot recycling: the mesh infos, the materials and the
-// mesh instance offsets are all this shape. The Buffer keeps a CPU backing store (the mirror every
-// grow re-uploads), the free list hands back ranges destroyed containers released, and holes are never
-// compacted - a freed range is reused by a later container or stays neutralized.
-//
-// Growth doubles the capacity and re-uploads the whole mirror, so it must also re-record: that, and
-// whatever else the capacity change means for the pipelines, is the `onGrown` callback - the only way
-// out of this class.
-//
-// NOT internally locked: every mutator runs under the Renderer's spawn mutex (parallel entity spawning).
+// Append-only device-local table with slot recycling (mesh infos, materials, instance offsets). Holes are not compacted.
+// Growth doubles the capacity and re-uploads the mirror, so onGrown must re-record.
+// NOT internally locked: every mutator runs under the Renderer's spawn mutex.
 export template<typename T>
 class SharedTable final
 {
 public:
-    // onGpuIdle runs BEFORE the buffer is re-created (the old one may still be in flight); onGrown
-    // afterwards, to resize whatever else the capacity feeds and to re-record.
+    // onGpuIdle runs BEFORE the buffer is re-created; onGrown after it.
     void initialize(const char* debugName, uint32 capacity, uint32 limit, vk::BufferUsageFlags2 usage,
         oc::function<void()> onGpuIdle, oc::function<void(uint32)> onGrown)
     {
@@ -32,9 +24,7 @@ public:
             vk::MemoryPropertyFlagBits::eDeviceLocal, true, debugName);
     }
 
-    // Claims `items.size()` slots - a recycled range when one fits, appended otherwise - writes the CPU
-    // mirror, runs onAssigned(base, reused) so the caller can fill its own parallel side tables, then
-    // uploads. An append past the capacity grows first (which re-uploads the whole mirror instead).
+    // Claims items.size() slots (recycled or appended), writes the mirror, runs onAssigned(base, reused), then uploads.
     template<typename Fn>
     uint32 add(oc::span<const T> items, Fn&& onAssigned)
     {
@@ -52,7 +42,7 @@ public:
         m_buffer.template appendToBackingStore<T>(items);
         onAssigned(base, false);
         if (m_counter > m_capacity)
-            grow(m_counter);   // re-uploads the full mirror; re-records
+            grow(m_counter);
         else
             upload(base, count);
         return base;
@@ -66,7 +56,7 @@ public:
     {
         if (count == 0)
             return;
-        // Device-local (initialize), so always staged: see StagingManager::uploadShared.
+        // Device-local, so always staged (uploadShared).
         Globals::stagingManager.uploadShared(m_buffer.getBuffer(), (vk::DeviceSize)count * sizeof(T),
             m_buffer.template getBackingStoreAs<T>().data() + base, (vk::DeviceSize)base * sizeof(T));
     }

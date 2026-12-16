@@ -1,11 +1,7 @@
 module;
 
-// The scene cooker: imports a model via Assimp once, then writes a .vsc binary snapshot (see
-// CookedSceneData.ixx) plus BC-compressed .dds conversions of any non-DDS textures into
-// Assets/Local/Cooked, so subsequent loads are a single fread and every texture can mip-stream.
-//
-// The stb implementations are compiled STATIC (internal linkage): RendererVK already owns the
-// external-linkage stb_image implementation, and both libraries link into the same executable.
+// The scene cooker: writes the .vsc snapshot and BC .dds conversions into Assets/Local/Cooked.
+// The stb implementations are STATIC: RendererVK owns the external-linkage stb_image.
 #pragma warning(push, 0)
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -27,8 +23,6 @@ module;
 
 module File;
 
-// File IS the filesystem library: its readers stream binary ranges directly (Core no longer
-// exports these). Entry points call FileSystem::assertIoThread so the main-thread policy still holds.
 #ifdef _MSC_VER // Linux: Core's `import std.compat` carries both
 import <filesystem>;
 import <fstream>;
@@ -63,16 +57,13 @@ namespace
             hash = (hash ^ pBytes[i]) * FNV_PRIME;
         return hash;
     }
-    // No pointers: for a const char* argument this template outranks the buffer overload above (exact
-    // match vs pointer conversion) and would hash the 8 POINTER bytes - a different, ASLR-randomized
-    // cache name every launch, so nothing was ever reused and stale files piled up.
+    // Must not take pointers: a const char* would hash the ASLR-randomized pointer bytes, not the string.
     template <typename T> requires (!std::is_pointer_v<T>)
     uint64 fnv1a(const T& value, uint64 hash) { return fnv1a(&value, sizeof(T), hash); }
 
-    // oc::string is not a std::filesystem::path source under either backing (and is a distinct
-    // type entirely under EASTL), so the cooker crosses into <filesystem> through this one seam.
+    // The one seam into <filesystem>: oc::string is not a path source under EASTL.
     std::filesystem::path toPath(oc::string_view path) { return std::filesystem::path(oc::toStd(path)); }
-    // toPath for a disk call: an Assets-relative path made absolute. The stamps store the path as given.
+    // Disk path for an Assets-relative path. The stamps store the path as given.
     std::filesystem::path diskPath(oc::string_view path) { return toPath(FileSystem::resolve(path)); }
 
     uint64 fileMTimeTicks(const std::filesystem::path& path, std::error_code& ec)
@@ -80,8 +71,7 @@ namespace
         return (uint64)std::filesystem::last_write_time(path, ec).time_since_epoch().count();
     }
 
-    // Mirror of ObjectContainer's LodN_ chain parsing: the cooker must not meshopt-generate chains for
-    // meshes an artist already authored levels for.
+    // Mirror of ObjectContainer's LodN_ parsing.
     bool parseLodName(oc::string_view name, uint32& outLevel, oc::string_view& outLogicalName)
     {
         if (name.size() < 5 || (name[0] != 'L' && name[0] != 'l') || (name[1] != 'O' && name[1] != 'o') || (name[2] != 'D' && name[2] != 'd'))
@@ -208,11 +198,7 @@ namespace
         return (float)covered / (float)numPixels;
     }
 
-    // Rescales a mip's alpha so the fraction of texels passing the alpha-test cutoff ("coverage")
-    // matches the full-res image's: plain downsampling averages alpha toward the middle, which makes
-    // alpha-tested foliage thin out and vanish in coarse mips - exactly the mips LOD selection and mip
-    // streaming push distant vegetation onto. Coverage is monotonic in the scale, so a binary search
-    // finds the factor that restores it.
+    // Binary-searches an alpha scale that keeps the alpha-test coverage of the full-res image (see SceneCache.md).
     void preserveAlphaCoverage(uint8* pRgba, size_t numPixels, uint8 cutoff, float refCoverage)
     {
         float lo = 0.25f, hi = 8.0f;
@@ -233,12 +219,7 @@ namespace
     }
 
     // ---------------------------------------------------------------- roughness floor
-    //
-    // The lit / tree / foliage FS read the metal-roughness G as the GGX alpha with NO floor of their own: alpha
-    // >= 0.01 is guaranteed here, in every block of every mip of a texture in a roughness slot. A BC1-style colour
-    // block's G comes only from its two 565 endpoints (the palette interpolates them), so G6 >= 1 on both endpoints
-    // (4/255 decoded) puts every texel of the block at >= 4/255 (~3.5/255 = 0.0137 after the hardware's palette
-    // rounding). Filtering and mips only take convex combinations of those texels, so any sample holds the floor.
+    // Every colour block of every mip in a roughness slot gets G6 >= 1 on both endpoints (see SceneCache.md).
 
     constexpr uint16 BC_G_MASK = 0x07E0; // the 6 G bits of a 565 endpoint
     constexpr uint16 BC_G_ONE = 0x0020;
@@ -257,9 +238,7 @@ namespace
         }
     }
 
-    // A BC1 3-colour block that USES index 3 (black, or transparent black: G = 0) has no endpoint fix: its 16 texels
-    // are decoded, G-floored and re-encoded as a 4-colour block (stb_dxt never writes 3-colour mode). Lossy, but only
-    // authored files can hold such a block.
+    // A BC1 3-colour block that uses index 3 (black, G = 0) has no endpoint fix: re-encoded as 4-colour (lossy; authored files only).
     void reencodeColourBlock(uint8* pBlock)
     {
         uint16 c[2];
@@ -291,10 +270,8 @@ namespace
         stb_compress_dxt_block(pBlock, texels, 0, STB_DXT_HIGHQUAL);
     }
 
-    // Raises the G of both endpoints of one BC1-style colour block to G6 >= 1; every texel keeps its decoded colour
-    // except for the raised G floor. fourColourAlways: the BC2 / BC3 colour block, interpolated in 4-colour mode
-    // whatever the endpoint order. A BC1 block's MODE is its endpoint order (c0 > c1: 4 colours; c0 <= c1: 3 colours
-    // + black), so when the raise flips the order the endpoints swap and the indices remap to the same entries.
+    // Raises the G of both endpoints to G6 >= 1. A BC1 block's mode is its endpoint order, so a flip swaps the endpoints and remaps the indices.
+    // fourColourAlways: BC2 / BC3 colour blocks, always 4-colour.
     void raiseColourBlockGreen(uint8* pBlock, bool fourColourAlways)
     {
         uint16 c0, c1;
@@ -320,7 +297,6 @@ namespace
             }
         }
 
-        // A BC2 / BC3 block keeps its c0 > c1 order too: correct under either reading of its mode.
         const bool ordered = c0 > c1;
         uint16 r0 = (c0 & BC_G_MASK) ? c0 : (uint16)(c0 | BC_G_ONE);
         uint16 r1 = (c1 & BC_G_MASK) ? c1 : (uint16)(c1 | BC_G_ONE);
@@ -352,9 +328,7 @@ namespace
             raiseColourBlockGreen(pColour, !bc1);
     }
 
-    // An authored .dds in a roughness slot: copied to outPath with the roughness floor in every colour block of every
-    // mip / slice (all of them sit back to back after the header). False, with the reason, for a format this cannot
-    // patch: BC7 and the rest would need a decoder, and an _SRGB format decodes the G through the sRGB curve.
+    // Copies an authored .dds in a roughness slot with the floor applied. False (with the reason) for formats it cannot patch (BC7, _SRGB).
     bool copyDdsWithRoughnessFloor(const oc::string& srcPath, const oc::string& outPath, oc::string& outReason)
     {
         std::error_code ec;
@@ -427,8 +401,7 @@ namespace
         return ok;
     }
 
-    // coverageCutoff: alpha-test cutoff of the masked material(s) using this texture, or < 0 when the
-    // texture is never alpha-tested (no coverage preservation).
+    // coverageCutoff: the alpha-test cutoff of a masked material using this texture, or < 0 (no coverage preservation).
     bool convertTextureToDds(const ITextureData& texData, const oc::string& resolvedFile, ETexUsage usage, float coverageCutoff, const oc::string& outPath)
     {
         const DecodedImage img = decodeTexture(texData, resolvedFile);
@@ -446,8 +419,7 @@ namespace
                 if (*pA < 250) { format = dds::DXGI_FORMAT::DXGI_FORMAT_BC3_UNORM; break; }
         }
 
-        // Alpha-tested textures preserve their level-0 coverage per mip; only meaningful when the alpha
-        // channel survives compression (BC3) and the full-res coverage isn't already all-or-nothing.
+        // Coverage is kept only where alpha survives compression (BC3).
         float refCoverage = -1.0f;
         uint8 cutoff255 = 0;
         if (usage == ETexUsage::Color && coverageCutoff > 0.0f && coverageCutoff < 1.0f
@@ -471,7 +443,6 @@ namespace
             const uint8* pSrc = img.pixels.get();
             if (mip > 0)
             {
-                // Each level filters down from the full-res source (arbitrary ratios are fine for stbir).
                 mipPixels.resize((size_t)mipW * mipH * 4);
                 if (usage == ETexUsage::Color)
                     stbir_resize_uint8_srgb(img.pixels.get(), (int)img.width, (int)img.height, 0, mipPixels.data(), (int)mipW, (int)mipH, 0, STBIR_RGBA);
@@ -496,10 +467,8 @@ namespace
         return ok;
     }
 
-    // Mips + BC compression + .dds write for an already-decoded RGBA8 image (the shared tail of the
-    // TextureConvert entry points; alpha-coverage preservation is a cooked-scene concern, not needed here).
-    // pChannelMin (4 entries, or null): a per-channel floor re-applied after every mip resize - the caller
-    // has already applied it to level 0. maxSize > 0: the mips larger than it are left out (convertChannelsToDds).
+    // Mips, BC compression and .dds write for a decoded RGBA8 image (the tail of the TextureConvert entry points).
+    // pChannelMin: per-channel floor re-applied after every mip. maxSize > 0 drops the larger mips.
     bool compressRgbaToDds(const uint8* pRgba, uint32 width, uint32 height, TextureConvert::EUsage usage, const char* outPath,
         const uint8* pChannelMin = nullptr, uint32 maxSize = 0)
     {
@@ -580,8 +549,7 @@ namespace
     {
         const uint32 numMeshes = scene.getNumMeshes();
 
-        // Meshes that belong to an authored LodN_ chain (any level, or a plain "X" acting as level 0 of
-        // an existing "LodN_X" chain) never get generated chains - mirror of ObjectContainer's pre-scan.
+        // Meshes of an authored LodN_ chain (and their base mesh) get no generated chains.
         oc::vector<bool> inAuthoredChain(numMeshes, false);
         {
             oc::unordered_map<oc::string_view, uint32> meshIdxByName;
@@ -623,10 +591,7 @@ namespace
                 meshData.getTangents(), meshData.getBitangents(), meshData.getTexCoords() };
             const bool isColMesh = oc::string_view(meshData.getName()).starts_with("Col_");
 
-            // Decimation simplifies the base geometry itself (error-unbounded, target count wins) and
-            // drops the vertices that fall out of use - everything downstream (LOD chains, collision
-            // snapshots, mesh streaming) sees only the decimated mesh. Col_ proxies are authored
-            // collision shapes and keep their exact geometry.
+            // Decimation drops unused vertices; everything downstream sees the decimated mesh. Col_ proxies keep their geometry.
             if (decimation < 1.0f && !meshData.isSkinned() && !isColMesh && numIndices >= 12)
             {
                 const size_t targetIndexCount = oc::max<size_t>(12, ((size_t)((float)numIndices * decimation)) / 3 * 3);
@@ -683,9 +648,7 @@ namespace
                 || numIndices < (uint32)options.lodMinIndices)
                 continue;
 
-            // Same policy as the runtime path in ObjectContainer::initializeMeshes, plus a vertex-cache
-            // pass on each level (free at cook time). The simplify error is kept per level (scaled to
-            // mesh-local units) - the renderer's screen-space-error selection projects it into pixels.
+            // ObjectContainer's runtime LOD policy, plus a vertex-cache pass. The error is kept per level, in mesh-local units.
             const glm::vec3* pPositions = attributes[0];
             const float meshScale = meshopt_simplifyScale(&pPositions[0].x, numVertices, sizeof(glm::vec3));
             lodIndices.resize(numIndices);
@@ -719,9 +682,7 @@ namespace
         const uint32 numTextures = scene.getNumTextures();
         ctx.textures.resize(numTextures);
 
-        // Usage per texture from the material slots the renderer actually samples (first mark wins).
-        // Diffuse textures of alpha-MASKED materials also record the cutoff, so their mips can keep the
-        // full-res alpha coverage (Blend materials want the true averaged alpha, so they don't).
+        // Usage per texture: the first material slot that samples it. Alpha-masked diffuse textures also record the cutoff.
         oc::vector<uint8> usage(numTextures, 0xFF);
         oc::vector<float> coverageCutoff(numTextures, -1.0f);
         oc::vector<uint8> feedsRoughness(numTextures, 0);
@@ -744,17 +705,14 @@ namespace
                     coverageCutoff[texIdx] = material.getAlphaCutoff();
             }
         }
-        // A texture shared by a roughness slot and a diffuse / normal slot cooks for the OTHER slot (sRGB BC1/BC3 or
-        // BC5): its G cannot carry the floor (a sRGB 4/255 decodes to 0.0012), so the shaders' roughness guarantee
-        // does not hold for it.
+        // Such a texture cooks for the other slot and gets no roughness floor (see SceneCache.md).
         for (uint32 texIdx = 0; texIdx < numTextures; ++texIdx)
             if (feedsRoughness[texIdx] && usage[texIdx] != (uint8)ETexUsage::Data)
                 Log::warning(oc::format("SceneCache: texture '{}' of '{}' is in a roughness slot AND a {} slot: no roughness floor for it",
                     scene.getTexture(texIdx)->getFileName(), sourcePath, usage[texIdx] == (uint8)ETexUsage::Color ? "diffuse" : "normal"));
 
         const oc::string modelFolder = oc::fromStd(toPath(sourcePath).parent_path().string());
-        // A recook regenerates every conversion, so clear out the previous set first - otherwise .dds
-        // files of textures the scene no longer references would pile up.
+        // Clear the previous set first, so .dds files of unreferenced textures do not pile up.
         std::error_code ecPurge;
         std::filesystem::remove_all(diskPath(texFolder), ecPurge);
         bool texFolderCreated = false;
@@ -861,9 +819,9 @@ namespace
 
     void cookNodes(const ISceneData& scene, CookContext& ctx)
     {
-        // BFS so each node's children are contiguous; parent indices tracked to fill the recursive counts.
+        // BFS: each node's children are contiguous.
         oc::vector<uint32> parentIdx;
-        oc::deque<oc::pair<oc::unique_ptr<INodeData>, uint32>> queue; // node -> its cooked index
+        oc::deque<oc::pair<oc::unique_ptr<INodeData>, uint32>> queue;
 
         auto appendNode = [&](const INodeData& node, uint32 parent) {
             const uint32 idx = (uint32)ctx.nodes.size();
@@ -900,17 +858,13 @@ namespace
             }
         }
 
-        // BFS order guarantees children have higher indices, so a reverse sweep accumulates subtree sizes.
+        // Children have higher indices, so a reverse sweep accumulates subtree sizes.
         for (uint32 i = (uint32)ctx.nodes.size(); i-- > 1;)
             if (parentIdx[i] != UINT32_MAX)
                 ctx.nodes[parentIdx[i]].numChildrenRecursive += 1 + ctx.nodes[i].numChildrenRecursive;
     }
 
-    // Garbage-collects Assets/Local/Cooked whenever something cooks: a cache file is deleted (along with
-    // its _tex folder) when its format version is outdated, its source model no longer exists, or the
-    // source's mtime/size no longer match the cooked stamp. Caches whose source is intact but whose .oc
-    // import options changed are indistinguishable from a second .oc variant of the same model, so those
-    // are overwritten in place by their own recook instead.
+    // Runs whenever something cooks: removes caches (and their _tex folders) that are outdated or whose source changed.
     void gcStaleCaches()
     {
         std::error_code ec;
@@ -927,7 +881,7 @@ namespace
                 oc::unique_ptr<FILE, void(*)(FILE*)> file(pFile, [](FILE* p) { fclose(p); });
                 CookedHeader header{};
                 if (fread(&header, 1, sizeof(header), pFile) != sizeof(header) || header.magic != SCENE_CACHE_MAGIC)
-                    continue; // not one of ours (or unreadable): leave it alone
+                    continue;
                 char sourcePath[1024] = {};
                 if (header.version != SCENE_CACHE_VERSION || header.sourcePathOffset >= header.stringsSize)
                     stale = true;
@@ -1142,9 +1096,7 @@ oc::unique_ptr<ISceneData> ISceneData::loadCached(const char* filePath, bool mer
 {
     // Scene import/cook: main thread at spawn (cached afterwards) and on the terrain jobs.
     FileSystem::assertIoThread(/*allowMainThread*/ true);
-    // Import options that shape the cooked data feed the header hash; the file NAME only hashes the
-    // source path + Assimp options, so LOD/texture option changes re-cook in place instead of piling
-    // up stale files (and two .oc's importing one model with different Assimp options don't thrash).
+    // Cook options go in the header hash, not the file name: a changed option re-cooks in place.
     uint64 optionsHash = fnv1a((const void*)filePath, strlen(filePath));
     optionsHash = fnv1a(mergeNodes, optionsHash);
     optionsHash = fnv1a(preTransformVertices, optionsHash);
@@ -1188,11 +1140,10 @@ oc::unique_ptr<ISceneData> ISceneData::loadCached(const char* filePath, bool mer
     if (!imported->initialize(filePath, mergeNodes, preTransformVertices) || !imported->isValid())
         return nullptr;
 
-    // Every scene cooks once (skinned / animated ones with their skeleton, skin weights and clips) and is re-read to
-    // validate the writer immediately.
+    // Every cook is re-read at once to validate the writer.
     if (cacheUsable)
     {
-        gcStaleCaches(); // a cook happening means content changed: good moment to sweep dead caches
+        gcStaleCaches();
         const auto cookStart = std::chrono::steady_clock::now();
         if (cookScene(*imported, filePath, cachePath, texFolder, options, sourceMTime, sourceSize, optionsHash))
         {
@@ -1209,9 +1160,7 @@ oc::unique_ptr<ISceneData> ISceneData::loadCached(const char* filePath, bool mer
     return imported;
 }
 
-// THE ANIMATION IMPORTER, CACHED like loadCached: every track of the file cooks once into a CLIP-ONLY cache
-// (Local/Cooked/<stem>_clips_<hash>.vsc, validated by the source's mtime + size), and the filters run on what it holds - so
-// one cache serves every .anm entry of a file. Assimp runs only to cook. Source gone: any clip cache of that stem serves.
+// The animation importer: a clip-only cache per file, cooked once (see SceneCache.md).
 bool ISceneData::importClipAssets(const char* filePath, oc::vector<ImportedClip>& out, const char* skipName, const char* trackName, oc::string* error)
 {
     FileSystem::assertIoThread(/*allowMainThread*/ true); // like loadCached: at spawn, and the Animation Editor's import
@@ -1244,8 +1193,7 @@ bool ISceneData::importClipAssets(const char* filePath, oc::vector<ImportedClip>
         }
     }
 
-    // A track is kept if it isn't skipped (name contains skipName, e.g. a "TPose") and, when trackName is
-    // given, its name contains trackName (selecting one track from a multi-track file).
+    // A track is kept unless its name contains skipName. trackName, when given, keeps only tracks whose name contains it.
     const bool hasSkip = skipName && *skipName;
     const bool hasTrack = trackName && *trackName;
     const size_t before = out.size();

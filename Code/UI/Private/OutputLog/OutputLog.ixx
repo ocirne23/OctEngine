@@ -6,9 +6,7 @@ import Core.Log;
 export class OutputLog
 {
 public:
-	// prepare() = the log SNAPSHOT (copy on revision change) + the level/text FILTER pass, no
-	// ImGui: UI::prepare runs it on a job. render() draws the filtered list (prepares inline if
-	// nothing ran ahead). The filter settings it reads are what render's widgets set last frame.
+	// prepare(): the log snapshot and the level/text filter pass. No ImGui: UI::prepare runs it on a job. render() draws the list.
 	void prepare();
 	void render();
 

@@ -9,19 +9,15 @@ import :ComputePipeline;
 import :DescriptorSet;
 import :Layout;
 
-// THE FAR VOXEL TREES ("Trees/Voxel far trees"; Docs/Context/RendererVK/Scene.md): the world tree records of the chunks
-// outside the near set, expanded on the GPU into their variants' VOXEL boxes (tree_voxel_far.cs.glsl: cull, prefix,
-// scatter), and drawn by StaticMeshGraphicsPipeline's far voxel pipeline - one indexed indirect draw per voxel mesh.
-// Per frame slot: the CPU's chunk list and type tables (host-visible), the GPU's counts and draws. One copy for all slots: the
-// appended + sorted records.
+// Far voxel trees: the world tree records outside the near set, expanded on the GPU into voxel boxes and drawn by
+// StaticMeshGraphicsPipeline's far voxel pipeline. Rules: TreeVoxels.md. One copy of the records serves all frame slots.
 export class TreeVoxelFarPipeline final
 {
 public:
     static constexpr uint32 MAX_BUCKETS = 64;        // distinct voxel meshes (tree_voxel_far.cs.glsl FAR_MAX_BUCKETS)
     static constexpr uint32 MAX_CHUNKS = 32768;      // listed record chunks per frame (a 20 km ring of 256 m chunks: ~19600)
     static constexpr uint32 MAX_TYPES = 4096;        // the world set's types
-    // Drawn trees per frame: ~200 per 256 m chunk, a quarter of the ring in view - ~1M at 20 km (262144 overflowed at ~9 km).
-    // Past it the rest are dropped: the chunks are listed nearest first, so it is the farthest that go.
+    // Drawn trees per frame. Past this many the rest are dropped; chunks are listed nearest first, so the farthest go.
     static constexpr uint32 MAX_INSTANCES = 1u << 20;
 
     // MIRRORED in tree_voxel_far.cs.glsl.
@@ -38,9 +34,7 @@ public:
         float pad0 = 0.0f;
     };
     struct BucketGpu { uint32 indexCount = 0; uint32 firstIndex = 0; int32 vertexOffset = 0; uint32 pad = 0; };
-    // 32 B: the yaw only (a tree turns about up), the bucket and the index in it in one word (bucket << 26 | index).
-    // wind: the view's list = the tree's trunk vector this frame, two halves (the cull works it out once per tree); the
-    // shadow casters' list = the trunk-bend scale, a float's bits.
+    // 32 B. The wind field is the trunk vector in the view's list and the trunk-bend scale in the shadow list.
     struct InstanceGpu { glm::vec4 posScale; float yaw; uint32 materialMesh; uint32 wind; uint32 bucketLocal; };
     static_assert(sizeof(InstanceGpu) == 32);
 
@@ -62,14 +56,12 @@ public:
         Buffer* commands = nullptr;  // VkDrawIndexedIndirectCommand per bucket (MAX_BUCKETS)
     };
 
-    // THE FAR SHADOW CASTERS: the same chunks' trees as BILLBOARDS in the sun cascades (FAR_SHADOW: the cascade test of the
-    // shadow cull instead of the view's), drawn by ShadowMapGraphicsPipeline's far billboard pipeline. Their own buffers.
+    // Far shadow casters: the same trees as billboards in the sun cascades, drawn by ShadowMapGraphicsPipeline. Own buffers.
     static constexpr uint32 MAX_SHADOW_INSTANCES = 1u << 19;
 
     void initialize();
     void reloadShaders();
-    // Main thread, before this slot records: its chunk list and tables (the types and buckets change only with the set,
-    // but are written per slot so no frame in flight sees a rewrite). shadowChunks / shadowBuckets: the far shadow casters'.
+    // Main thread, before this slot records: its chunk list and tables (written per slot, so no frame in flight sees a rewrite).
     void setFrame(uint32 frameIdx, oc::span<const ChunkGpu> chunks, oc::span<const FarTypeGpu> types, oc::span<const BucketGpu> buckets,
         oc::span<const ChunkGpu> shadowChunks, oc::span<const BucketGpu> shadowBuckets);
     // The three passes, then the barrier to the draws. In the primary (the counts change per frame).
@@ -91,8 +83,7 @@ private:
         oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> chunks;  // host-visible
         oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> buckets; // host-visible
         oc::array<oc::span<uint8>, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> chunksMapped, bucketsMapped;
-        // The records, appended then sorted: ONE copy each for all frame slots (the GPU writes and reads them inside one frame;
-        // RendererState::recordPrimaryPreScene's barrier holds the next frame's culls back until the last reads are done).
+        // The records (appended, then sorted): one copy for all slots. The pre-scene barrier holds the next frame's culls back.
         Buffer appended;
         oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> state;
         oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> commands;

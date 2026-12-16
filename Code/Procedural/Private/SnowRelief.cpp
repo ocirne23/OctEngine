@@ -30,7 +30,7 @@ namespace
 		return (float)(hashU(seed * 0x9E3779B9u ^ hashU(a * 0x85EBCA6Bu ^ hashU(b + 0x632BE5ABu))) >> 8) * (1.0f / 16777216.0f);
 	}
 
-	// In place, N points, inverse (tw = exp(+2 pi i k / N), k < N / 2). Unscaled: every field is normalized after.
+	// In place, inverse FFT, unscaled (fields are normalized after).
 	void fft(Cpx* a, const Cpx* tw)
 	{
 		for (uint32 i = 1, j = 0; i < N; ++i)
@@ -62,7 +62,6 @@ namespace
 		}
 	}
 
-	// The rows, then the columns (each chunk gathers its columns into its own buffer).
 	void ifft2d(oc::vector<Cpx>& s, const oc::vector<Cpx>& tw)
 	{
 		Globals::jobSystem.parallelFor(0, N, 32, { "Snow relief FFT rows", EProfileCategory::Procedural }, [&](uint32 begin, uint32 end)
@@ -84,8 +83,7 @@ namespace
 		}, EJobPriority::Low);
 	}
 
-	// One band-limited field on the torus: amplitude amp(kx, ky) per integer frequency (cycles per tile, in [-N/2, N/2)),
-	// random phases, the real part - zero mean, unit RMS.
+	// One band-limited field on the torus with random phases: zero mean, unit RMS.
 	template<class Amp>
 	oc::vector<float> bandField(uint32 seed, const oc::vector<Cpx>& tw, Amp amp)
 	{
@@ -121,7 +119,7 @@ namespace
 	}
 
 	float band(float k, float lo, float hi) { return k >= lo && k <= hi ? 1.0f : 0.0f; }
-	float uniformOf(float x) { return 0.5f * (1.0f + std::erf(x * 0.70710678f)); } // a unit-RMS field's value -> its quantile
+	float uniformOf(float x) { return 0.5f * (1.0f + std::erf(x * 0.70710678f)); }
 	float smooth(float a, float b, float x) { return glm::smoothstep(a, b, x); }
 	size_t at(int x, int y) { return (size_t)(y & (int)(N - 1)) * N + (size_t)(x & (int)(N - 1)); }
 
@@ -149,9 +147,7 @@ namespace Procedural::SnowRelief
 		for (uint32 k = 0; k < N / 2; ++k)
 			tw[k] = { std::cos(2.0f * PI * (float)k / (float)N), std::sin(2.0f * PI * (float)k / (float)N) };
 
-		// The wind: ripples cross it, sastrugi run along it.
 		const glm::vec2 wind = glm::vec2(std::cos(glm::radians(30.0f)), std::sin(glm::radians(30.0f)));
-		// THE LUMPS (2.5 .. 0.8 m, a falling spectrum): the base.
 		oc::vector<float> h = bandField(21u, tw, [](float kx, float ky)
 		{
 			const float k = std::sqrt(kx * kx + ky * ky);
@@ -159,8 +155,7 @@ namespace Procedural::SnowRelief
 		});
 		if (stopRequested.load(oc::memory_order_relaxed))
 			return true;
-		// The patches: wind-packed CRUST (smooth, sastrugi, no ripples) and the RIPPLE fields between (their mask fields
-		// freed at once: the peak memory is a few fields).
+		// Wind-packed crust patches and ripple fields between them.
 		oc::vector<float> crust((size_t)N * N), rippleMask((size_t)N * N);
 		{
 			const oc::vector<float> m2 = bandField(12u, tw, [](float kx, float ky) { return band(std::sqrt(kx * kx + ky * ky), 3.0f, 8.0f); });
@@ -172,7 +167,6 @@ namespace Procedural::SnowRelief
 			for (size_t i = 0; i < h.size(); ++i)
 				rippleMask[i] = smooth(0.35f, 0.65f, uniformOf(m1[i])) * (1.0f - crust[i]);
 		}
-		// THE RIPPLES (14 .. 10 cm) across the wind: sharp crests, broad troughs.
 		{
 			const oc::vector<float> r = bandField(22u, tw, [wind](float kx, float ky)
 			{
@@ -186,7 +180,6 @@ namespace Procedural::SnowRelief
 		}
 		if (stopRequested.load(oc::memory_order_relaxed))
 			return true;
-		// THE SASTRUGI: long ridges along the wind (ridged noise of an anisotropic band), softened over 3 texels.
 		{
 			const oc::vector<float> sa = bandField(23u, tw, [wind](float kx, float ky)
 			{
@@ -213,13 +206,11 @@ namespace Procedural::SnowRelief
 				}
 			crust = oc::vector<float>();
 		}
-		// THE GRAIN (3 .. 1 cm), flat.
 		{
 			const oc::vector<float> g = bandField(24u, tw, [](float kx, float ky) { return band(std::sqrt(kx * kx + ky * ky), 330.0f, 1000.0f); });
 			for (size_t i = 0; i < h.size(); ++i)
 				h[i] += 0.04f * g[i];
 		}
-		// THE PITS: 600 small wrapped dents (0.6 .. 1.2 cm), a smooth profile.
 		{
 			const float texelM = SnowRelief::TILE_METRES / (float)N;
 			for (uint32 p = 0; p < 600; ++p)
@@ -240,9 +231,7 @@ namespace Procedural::SnowRelief
 		if (stopRequested.load(oc::memory_order_relaxed))
 			return true;
 
-		// The height in [0, 1] (6 sigma over the range), and the normals from the FLOAT height (not the 8-bit one) at the
-		// slope the bake's displacement gives it: (h01 - 0.5) x heightScale x the ground depth. R = world +X, G = world +Z
-		// (the image's rows follow v = z x "Snow uv scale"): snowNormalOn's decode.
+		// Height in [0, 1]. Normals come from the float height. R = world +X, G = world +Z (snowNormalOn's decode).
 		double sum = 0.0, sum2 = 0.0;
 		for (float v : h)
 		{
@@ -275,14 +264,14 @@ namespace Procedural::SnowRelief
 				}
 		}, EJobPriority::Low);
 
-		// The albedo source: flat white (the shaders take the state's albedo; only the slot's machinery reads it).
+		// The albedo source is flat white; the shaders take the state's albedo.
 		constexpr uint32 DIFF_SIZE = 16;
 		oc::vector<uint8> diff((size_t)DIFF_SIZE * DIFF_SIZE * 4, (uint8)250);
 		for (size_t i = 3; i < diff.size(); i += 4)
 			diff[i] = 255;
 
 		if (stopRequested.load(oc::memory_order_relaxed))
-			return true; // nothing written: the next run generates all three
+			return true;
 		const bool ok = writeRgba(DISP_PATH, N, N, disp) && writeRgba(NOR_PATH, N, N, nor) && writeRgba(DIFF_PATH, DIFF_SIZE, DIFF_SIZE, diff);
 		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 		Log::info(oc::format("Snow relief: generated the {} sources in {} ms", SnowRelief::STEM, ms));

@@ -5,11 +5,10 @@ import Core.glm;
 
 import :ScriptContext;
 import :Entity;
-import :ScriptEventManagerState; // the event keys, the listener registry and the change queue
+import :ScriptEventManagerState;
 import Script;
 
-// Global named script events (Globals::scriptEvents) and the deferred, thread-safe queue of script-driven entity changes (destroy, reparent, spawn requests)
-// that the main loop drains through takeEntityChanges(). The state is in ScriptEventManagerState.ixx; the multi-line bodies are below the class.
+// Global named script events (Globals::scriptEvents) and the thread-safe queue of script-driven entity changes that main drains.
 export OC_FWD_ATTACH class ScriptEventManager final : public ScriptEventManagerState
 {
 public:
@@ -20,7 +19,6 @@ public:
 
     // ---- Events ----
 
-    // A name maps to a uint32 key, so a fire is one key lookup plus a dispatch - not a string compare per listener.
     EventKey getEventKeyForName(const oc::string& eventName); // interns
     EventKey findEventKey(const oc::string& eventName) const; // 0 = never interned
     void fireEvent(EventKey key);
@@ -30,7 +28,7 @@ public:
             fireEvent(key);
     }
 
-    // ---- Deferred entity changes (any thread; the script thunks queue, main drains) ----
+    // ---- Deferred entity changes (any thread; main drains) ----
 
     oc::vector<EntityChange> takeEntityChanges();
     void addDestroyRequest(EntityPtr&& entity);
@@ -40,8 +38,7 @@ public:
 
 export namespace Globals
 {
-// The deferred EntityChange queue holds EntityPtrs (requests queued after the last drain) - releasing them needs World's spawn templates, so ~World (XCU8,
-// destructs first) empties the queue; this object itself must outlive ~World, whose dying ScriptComponents unregister here.
+// Must outlive ~World (its dying ScriptComponents unregister here). ~World empties the change queue first.
 OC_INIT_SEG(OC_SEG_SCRIPT_EVENTS)
     ScriptEventManager scriptEvents;
 }

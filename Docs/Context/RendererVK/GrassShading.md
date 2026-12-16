@@ -7,7 +7,7 @@ look out to the horizon: stripes, type colours, blade light) and the near grass 
 
 **Code:** `Assets/Shaders/Terrain/grass.fs.glsl`, `grass.inc.glsl` (`grassFar*`, `grassGroundCanopy`, `grassRayAlbedo`, `grassNearShadow`),
 `instanced_indirect_terrain.fs.glsl`; `StaticMeshGraphicsPipeline` (`m_grassPipeline`, `m_grassSimplePipeline`),
-`GrassPipeline::recordNearShadow`, `Renderer::buildUboGrass` (`RendererUbo.cpp`); tweaks "Grass/Look", "Grass/Shadows", "Grass/Far", "Grass/LOD".
+`GrassPipeline::recordNearShadow`, `Renderer::buildUboGrass` (`Code/RendererVK/Private/RendererUbo.cpp`); tweaks "Grass/Look", "Grass/Shadows", "Grass/Far", "Grass/LOD".
 
 **See also:** [Grass.md](Grass.md) - where the blades stand, their geometry, normals, types and the cull.
 [SunShadows.md](SunShadows.md) - the sun cascades. [WaterSurface.md](WaterSurface.md) - the reflections that read `grassRayAlbedo`.

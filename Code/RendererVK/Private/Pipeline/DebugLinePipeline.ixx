@@ -11,12 +11,8 @@ import :GraphicsPipeline;
 import :DescriptorSet;
 import :Layout;
 
-// World-space debug line overlay (physics collider wireframes, etc.), drawn into the main color pass
-// after the forward pass (depth-tested against the scene, no depth writes). Lines are accumulated on
-// the CPU each frame (Renderer::addDebugLine), copied into a mapped per-frame vertex buffer in
-// present(), and drawn with one indirect call - the count rides in a mapped indirect buffer, so the
-// cached secondary command buffer never re-records for line-count changes. GPU buffers are allocated
-// lazily on first use (a debug feature shouldn't cost VRAM while off).
+// ---- World-space debug lines (Renderer::addDebugLine) ----
+// Depth-tested, no depth writes. GPU buffers are created on first use.
 export class DebugLinePipeline final
 {
 public:
@@ -29,10 +25,8 @@ public:
     void initialize(vk::RenderPass renderPass);
     void reloadShaders(vk::RenderPass renderPass);
 
-    // Drains every worker's staged vertices STRAIGHT into the frame slot's mapped buffer, one memcpy
-    // per worker list and no merged CPU copy, and clears the lists (call after the slot's fence wait,
-    // i.e. from present()). Each list holds whole lines (vertex pairs). Returns true when the lazy GPU
-    // buffers were just created so the caller re-records its command buffers.
+    // Copies every worker's staged vertices into the slot's mapped buffer and clears them. Call after the slot's fence wait
+    // (from present()). Returns true when the GPU buffers were just created (the caller re-records).
     bool upload(uint32 frameIdx, PerWorker<oc::vector<LineVertex>>& workerVerts);
 
     bool hasBuffers() const { return m_buffersReady; }

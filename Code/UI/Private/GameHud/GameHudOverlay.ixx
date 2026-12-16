@@ -11,11 +11,7 @@ import Core.Rect;
 import Core.GameHud;
 import Settings;
 
-// Draws the in-game HUD (Core.GameHud is the model; scripts write it) OVER the viewport: a
-// Minecraft-style hotbar bottom-center (keys 1..9,0 select -- see InputControls) and bars/counters
-// stacked from the top left. Pure ImDrawList painting into the Viewport window's draw list -- no
-// ImGui widgets, so it never takes focus or eats input. UI::update calls render() while the
-// Viewport window is current.
+// The in-game HUD over the viewport (Core.GameHud). Pure ImDrawList painting, no ImGui widgets; see Panels.md.
 export class GameHudOverlay final
 {
 public:
@@ -28,10 +24,10 @@ public:
 		const glm::ivec2 size = viewport.getSize();
 		if (size.x <= 0 || size.y <= 0)
 			return;
-		Globals::gameHud.snapshot(m_hud); // into the kept copy: no per-frame vector/string allocations
+		Globals::gameHud.snapshot(m_hud);
 		const GameHud::Snapshot& hud = m_hud;
 		if (!hud.hotbarActive)
-			Globals::gameHud.setSlotScreenRects({}); // nothing drawn = nothing clickable
+			Globals::gameHud.setSlotScreenRects({});
 		if (!hud.popup.active)
 			Globals::gameHud.setPopupButtonRects({});
 		if (!hud.hotbarActive && hud.bars.empty() && hud.counters.empty() && hud.worldLabels.empty()
@@ -54,22 +50,22 @@ public:
 		{
 			return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, a * alpha));
 		};
-		// Every string draws twice, shadow first -- the HUD sits over arbitrary scene content.
+		// Strings draw twice, shadow first: the HUD sits over arbitrary scene content.
 		const auto text = [&](ImVec2 pos, float fontSize, ImU32 color, const char* str)
 		{
 			dl->AddText(font, fontSize, ImVec2(pos.x + 1.0f, pos.y + 1.0f), col(0.0f, 0.0f, 0.0f, 0.7f), str);
 			dl->AddText(font, fontSize, pos, color, str);
 		};
 		const float fontSize = ImGui::GetFontSize() * s;
-		constexpr float noWrap = 1.0e30f; // CalcTextSizeA max width: never wrap
+		constexpr float noWrap = 1.0e30f;
 		char buf[64];
 
-		// ---- the crosshair: the third-person game aims at the viewport center ----
+		// ---- crosshair ----
 		if (hud.crosshair)
 		{
 			const ImVec2 c((vpMin.x + vpMax.x) * 0.5f, (vpMin.y + vpMax.y) * 0.5f);
 			const float arm = 7.0f * s, gap = 2.5f * s;
-			for (int pass = 0; pass < 2; ++pass) // dark outline, then the light cross
+			for (int pass = 0; pass < 2; ++pass)
 			{
 				const ImU32 color = pass == 0 ? col(0.0f, 0.0f, 0.0f, 0.6f) : col(1.0f, 1.0f, 1.0f, 0.9f);
 				const float width = (pass == 0 ? 3.5f : 1.5f) * s;
@@ -80,10 +76,7 @@ public:
 			}
 		}
 
-		// ---- top left: THE STATUS PANEL. A bar's or a counter's name may be "Group|Label": the entries of one group
-		// ---- stand together under the group's title (its bars, then its counters), the groups in the order of their
-		// ---- first entry; names with no group come first, with no title. The group "Hint" is not in the panel: its
-		// ---- counters are the HINT LINES at the top centre (what the keys do now, why a placement fails).
+		// ---- status panel, top left (Core CONTEXT: Group|Label names) ----
 		{
 			constexpr oc::string_view c_hintGroup = "Hint";
 			const auto groupOf = [](const oc::string& name)
@@ -98,7 +91,7 @@ public:
 			};
 			const auto counterValue = [&](const HudCounter& counter) -> const char*
 			{
-				if (!counter.text.empty()) // a text counter (the match clock) shows its string instead of the number
+				if (!counter.text.empty())
 					return counter.text.c_str();
 				snprintf(buf, sizeof(buf), "%.*f", counter.decimals, counter.value);
 				return buf;
@@ -109,7 +102,7 @@ public:
 				if (group == c_hintGroup || oc::find(groups.begin(), groups.end(), group) != groups.end())
 					return;
 				groups.push_back(group);
-				if (group.empty()) // the entries with no group: first
+				if (group.empty())
 					for (size_t i = groups.size() - 1; i > 0; --i)
 						oc::swap(groups[i], groups[i - 1]);
 			};
@@ -124,7 +117,7 @@ public:
 			const float rowH = fontSize + 4.0f * s;
 			const float titleSize = fontSize * 0.82f, titleH = titleSize + 5.0f * s, groupGap = 9.0f * s;
 			const float x = vpMin.x + margin + pad;
-			// One pass measures (the panel's background goes under everything), one draws.
+			// Measure pass, then draw pass.
 			const auto layout = [&](bool draw)
 			{
 				float y = vpMin.y + margin + pad;
@@ -169,7 +162,6 @@ public:
 					{
 						if (groupOf(counter.name) != group)
 							continue;
-						// The label left, the value right. A value too long for the row goes on a line of its own.
 						const char* label = labelOf(counter.name);
 						const char* value = counterValue(counter);
 						const ImVec2 labelSize = font->CalcTextSizeA(fontSize, noWrap, 0.0f, label);
@@ -193,7 +185,7 @@ public:
 				layout(true);
 			}
 
-			// THE HINT LINES: "Label  value" in a dark pill each, centred at the top, one under the other.
+			// ---- hint lines, top centre ----
 			float hintY = vpMin.y + margin;
 			for (const HudCounter& counter : hud.counters)
 			{
@@ -214,18 +206,17 @@ public:
 			}
 		}
 
-		// ---- world-anchored labels (screenPos pre-projected by gameplay): title above the bar,
-		// ---- the bar centered on the anchor, info lines below. Drawn under the hotbar. ----
+		// ---- world-anchored labels ----
 		for (const HudWorldLabel& label : hud.worldLabels)
 		{
 			const float e = label.emphasized ? 1.3f : 1.0f;
 			if (label.screenPos.x < vpMin.x - 100.0f || label.screenPos.x > vpMax.x + 100.0f
 				|| label.screenPos.y < vpMin.y - 100.0f || label.screenPos.y > vpMax.y + 100.0f)
-				continue; // fully off the viewport (the clip rect would eat it anyway)
+				continue;
 			const float labelFont = fontSize * 0.78f * e;
-			const float titleFont = fontSize * 0.95f * e; // the type tag reads at a glance
+			const float titleFont = fontSize * 0.95f * e;
 			float y = label.screenPos.y;
-			float top = y; // the stack grows UPWARD from here: title, then the warning bubble
+			float top = y; // the stack grows upward
 			if (!label.title.empty())
 			{
 				const ImVec2 ts = font->CalcTextSizeA(titleFont, noWrap, 0.0f, label.title.c_str());
@@ -233,7 +224,6 @@ public:
 					col(1.0f, 1.0f, 1.0f, 1.0f), label.title.c_str());
 				top -= ts.y + 2.0f * s;
 			}
-			// WARNING BUBBLE: a bordered box above everything else, in the problem's own colour.
 			if (!label.warning.empty())
 			{
 				const float padX = 5.0f * s * e;
@@ -266,7 +256,6 @@ public:
 				miniBar(label.bar2Value, label.bar2Max, label.bar2Color);
 			if (label.bar3Max > 0.0f)
 				miniBar(label.bar3Value, label.bar3Max, label.bar3Color);
-			// info: '\n'-separated lines, centered under the bar
 			const char* line = label.info.c_str();
 			while (*line)
 			{
@@ -281,9 +270,7 @@ public:
 			}
 		}
 
-		// ---- world-anchored POPUP (the barracks' unit-type picker): a box centered above the
-		// ---- anchor -- title on top, one button per entry in a row. Button rects are reported
-		// ---- back for click resolution; the selected entry and the hovered one light up. ----
+		// ---- world-anchored popup ----
 		if (hud.popup.active && !hud.popup.buttons.empty())
 		{
 			const HudPopup& popup = hud.popup;
@@ -296,7 +283,6 @@ public:
 			const float titleH = popup.title.empty() ? 0.0f : fontSize + pad;
 			const float boxW = n * btnW + (n + 1) * pad;
 			const float boxH = titleH + btnH + 2.0f * pad;
-			// Clear of the label's title line (the label is drawn under this box's anchor).
 			const float anchorGap = fontSize * 0.95f * 1.3f + 8.0f * s;
 			const ImVec2 bMin(popup.screenPos.x - boxW * 0.5f, popup.screenPos.y - anchorGap - boxH);
 			const ImVec2 bMax(bMin.x + boxW, bMin.y + boxH);
@@ -309,7 +295,7 @@ public:
 					col(1.0f, 1.0f, 1.0f, 1.0f), popup.title.c_str());
 			}
 			const ImVec2 mouse = ImGui::GetIO().MousePos;
-			oc::small_vector<glm::vec4, 16> rects; // stack: this runs on the widget-pass job
+			oc::small_vector<glm::vec4, 16> rects;
 			rects.resize(n);
 			for (int i = 0; i < n; ++i)
 			{
@@ -337,17 +323,12 @@ public:
 			Globals::gameHud.setPopupButtonRects(oc::span<const glm::vec4>(rects.data(), rects.size()));
 		}
 
-		// ---- bottom LEFT: the hotbar (one row, or a columns-wide GRID -- the RTS QWER/ASDF/ZXCV
-		// ---- pattern -- laid out row-major, bottom-anchored). Each slot's rect is reported back so
-		// ---- clicks can be resolved against it, and the slot under the cursor lights up. ----
+		// ---- hotbar, bottom left (Game Hotbar.md) ----
 		if (hud.hotbarActive)
 		{
 			const float slot = hudSettings.hotbarSlotSize * s;
 			const float pad = 5.0f * s;
 			const float margin = 14.0f * s;
-			// ONE ROW (columns <= 0) is a BAR: wide slots (a caption fits at full size), centred at the bottom of the
-			// viewport on a dark plate, the armed slot in gold, ONLY as many slots as are assigned (up to the last
-			// one), and the TAB STRIP (setTabs) over it. A grid stays square, all its slots, bottom left.
 			const bool bar = hud.columns <= 0;
 			int shown = GameHud::NumSlots;
 			if (bar)
@@ -369,11 +350,9 @@ public:
 					col(0.03f, 0.03f, 0.04f, 0.55f), 8.0f * s);
 			const float keyFontSize = fontSize * 0.95f;
 			const ImVec2 mouse = ImGui::GetIO().MousePos;
-			glm::vec4 rects[GameHud::NumSlots] = {}; // a slot not drawn keeps an empty rect: no hit
-			const HudSlot* cardSlot = nullptr; // the hovered slot's hover card, drawn after the grid
+			glm::vec4 rects[GameHud::NumSlots] = {}; // an undrawn slot keeps an empty rect: no hit
+			const HudSlot* cardSlot = nullptr;
 			ImVec2 cardAnchor(0.0f, 0.0f);
-			// THE TAB STRIP (a bar only): the page names in a row over the bar's plate, centred, the open one in gold.
-			// Each tab's rect goes back for the clicks (GameHud::tabAtScreenPos).
 			if (bar && hud.tabCount > 0)
 			{
 				const float tabFont = fontSize * 0.95f;
@@ -416,7 +395,6 @@ public:
 				const bool selected = i == hud.selectedSlot;
 				const ImVec2 sMin(x, y), sMax(x + slotW, y + slot);
 				rects[i] = glm::vec4(sMin.x, sMin.y, sMax.x, sMax.y);
-				// hover: only ASSIGNED slots light up -- an empty cell is not a button
 				const bool hovered = hudSlot.used && mouse.x >= sMin.x && mouse.x <= sMax.x
 					&& mouse.y >= sMin.y && mouse.y <= sMax.y;
 				if (hovered && !hudSlot.tooltip.empty())
@@ -433,13 +411,9 @@ public:
 					dl->AddRect(sMin, sMax, col(1.0f, 1.0f, 1.0f, 0.8f), 5.0f * s, 0, 2.0f * s);
 				else
 					dl->AddRect(sMin, sMax, col(0.5f, 0.5f, 0.55f, 0.6f), 5.0f * s, 0, 1.0f * s);
-				// the key that selects this slot, top left corner
 				text(ImVec2(sMin.x + 3.0f * s, sMin.y + 2.0f * s), keyFontSize, col(0.7f, 0.7f, 0.7f, 0.9f), hud.keyLabels[i].c_str());
 				if (!hudSlot.used)
 					continue;
-				// item label centered, shrunk to fit when long (icons can come later; text always
-				// works). Slot captions are short tags (3-5 chars), so they carry the slot: the
-				// base size is deliberately large and only over-long labels scale back.
 				if (!hudSlot.label.empty())
 				{
 					float labelSize = fontSize * hudSettings.hotbarTextScale;
@@ -452,7 +426,7 @@ public:
 					}
 					text(ImVec2(x + (slotW - ts.x) * 0.5f, y + (slot - ts.y) * 0.5f), labelSize, col(1.0f, 1.0f, 1.0f, 1.0f), hudSlot.label.c_str());
 				}
-				if (hudSlot.count > 0) // stack count, bottom right
+				if (hudSlot.count > 0)
 				{
 					snprintf(buf, sizeof(buf), "%d", hudSlot.count);
 					const ImVec2 cs = font->CalcTextSizeA(keyFontSize, noWrap, 0.0f, buf);
@@ -461,11 +435,7 @@ public:
 			}
 			Globals::gameHud.setSlotScreenRects(rects);
 
-			// ---- HOVER CARD: the hovered slot's '\n'-separated tooltip in a box ABOVE the
-			// ---- hotbar - first line the name, then the description and the metrics.
-			// ---- Drawn after the grid so it sits over the neighbouring slots. The metric lines
-			// ---- share one "<sign> <value> <unit>" column: '+' output (green), '-' input or the
-			// ---- build cost (orange), '=' a capacity it banks (blue), so a card scans at a glance.
+			// ---- hover card (Game Hotbar.md) ----
 			if (cardSlot)
 			{
 				const float titleFont = fontSize;
@@ -508,9 +478,9 @@ public:
 				{
 					const float f = isTitle ? titleFont : bodyFont;
 					const ImU32 c = isTitle ? col(1.0f, 1.0f, 1.0f, 1.0f)
-						: txt[0] == '+' ? col(0.45f, 0.95f, 0.55f, 1.0f)  // output
-						: txt[0] == '-' ? col(1.0f, 0.65f, 0.3f, 1.0f)    // input (the cost too)
-						: txt[0] == '=' ? col(0.45f, 0.72f, 1.0f, 1.0f)   // capacity it banks
+						: txt[0] == '+' ? col(0.45f, 0.95f, 0.55f, 1.0f)
+						: txt[0] == '-' ? col(1.0f, 0.65f, 0.3f, 1.0f)
+						: txt[0] == '=' ? col(0.45f, 0.72f, 1.0f, 1.0f)
 						: col(0.82f, 0.82f, 0.86f, 1.0f);
 					text(ImVec2(bx + padC, ly), f, c, txt);
 					ly += font->CalcTextSizeA(f, noWrap, 0.0f, txt).y + lineGap;
@@ -523,14 +493,12 @@ public:
 
 private:
 
-	// "72 / 100": integers when the values are whole, one decimal otherwise.
 	static void formatBarValue(char* buf, size_t bufSize, float value, float maxValue)
 	{
-		// Whole numbers: values that are whole, and every large one (a store of thousands needs no decimal).
 		const bool whole = maxValue >= 100.0f
 			|| (glm::abs(value - glm::round(value)) < 0.001f && glm::abs(maxValue - glm::round(maxValue)) < 0.001f);
 		snprintf(buf, bufSize, whole ? "%.0f / %.0f" : "%.1f / %.1f", value, maxValue);
 	}
 
-	GameHud::Snapshot m_hud; // the per-frame copy, kept so its vectors and strings keep their capacity
+	GameHud::Snapshot m_hud; // the per-frame copy, kept for its capacity
 };

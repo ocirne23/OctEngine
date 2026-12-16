@@ -50,7 +50,7 @@ bool SwapChain::initialize(const Surface& surface, uint32 swapChainSize, bool vs
         return false;
     }
     vk::SurfaceCapabilitiesKHR capabilities = surfaceCapResult.value;
-    // currentExtent 0xFFFFFFFF = the surface takes the swapchain's size (Wayland): use the window's, within the limits.
+    // currentExtent 0xFFFFFFFF (Wayland): use the window's size, within the limits.
     if (capabilities.currentExtent.width == UINT32_MAX && surface.getWindow())
     {
         glm::ivec2 size(0);
@@ -77,7 +77,7 @@ bool SwapChain::initialize(const Surface& surface, uint32 swapChainSize, bool vs
     vk::SurfaceFormatKHR surfaceFormat = surfaceFormats[0];
     for (const auto& availableFormat : surfaceFormats)
     {
-        if (availableFormat.format == vk::Format::eB8G8R8A8Unorm)// && availableFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
+        if (availableFormat.format == vk::Format::eB8G8R8A8Unorm)
         {
             surfaceFormat = availableFormat;
             break;
@@ -85,7 +85,7 @@ bool SwapChain::initialize(const Surface& surface, uint32 swapChainSize, bool vs
     }
     vk::CompositeAlphaFlagBitsKHR compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque;
 
-    // Immediate (vsync off) is optional in Vulkan and absent on some Wayland drivers: then mailbox, else FIFO (always there).
+    // Immediate is optional: mailbox next, then FIFO (always present).
     vk::PresentModeKHR presentMode = vsync ? vk::PresentModeKHR::eFifo : vk::PresentModeKHR::eImmediate;
     if (oc::find(presentModes.begin(), presentModes.end(), presentMode) == presentModes.end())
         presentMode = oc::find(presentModes.begin(), presentModes.end(), vk::PresentModeKHR::eMailbox) != presentModes.end()
@@ -132,8 +132,8 @@ bool SwapChain::initialize(const Surface& surface, uint32 swapChainSize, bool vs
         .imageFormat = surfaceFormat.format,
         .imageColorSpace = surfaceFormat.colorSpace,
         .imageExtent = capabilities.currentExtent,
-        .imageArrayLayers = 1,// capabilities.maxImageArrayLayers,
-        // eTransferSrc lets the VR path blit the composited frame into the eye swapchains.
+        .imageArrayLayers = 1,
+        // eTransferSrc: the VR path blits the composite into the eye swapchains.
         .imageUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc,
         .imageSharingMode = vk::SharingMode::eExclusive,
         .preTransform = capabilities.currentTransform,
@@ -147,7 +147,7 @@ bool SwapChain::initialize(const Surface& surface, uint32 swapChainSize, bool vs
     m_layout.extent = capabilities.currentExtent;
     m_layout.presentMode = createInfo.presentMode;
 
-    // The swapchain calls go through Streamline's proxies while it is loaded (manual hooking).
+    // Streamline proxies the swapchain calls while it is loaded.
     if (Streamline::createSwapchain(vkDevice, createInfo, m_swapChain) != vk::Result::eSuccess)
     {
         assert(false && "Failed to create swap chain");
@@ -183,9 +183,7 @@ bool SwapChain::acquireNextImage()
     case vk::Result::eSuccess:
         break;
     case vk::Result::eSuboptimalKHR:
-        // The image IS acquired and presentComplete WILL signal: render and present it (the present reports the
-        // suboptimal swapchain and the caller rebuilds then). Dropping it leaked the image and left the semaphore
-        // signaled for its next use.
+        // The image IS acquired and the semaphore WILL signal: render and present it, or both leak.
         break;
     case vk::Result::eErrorOutOfDateKHR:
         return false; // nothing acquired: the fence stays SIGNALED (reset below only on success)
@@ -193,9 +191,7 @@ bool SwapChain::acquireNextImage()
         assert(false && "Failed to acquire next image");
         return false;
     }
-    // Reset only now that this frame WILL submit (and signal it): reset before a failed acquire, the fence stayed
-    // unsignaled with nothing to signal it, and the next frame's wait (UINT64_MAX, above) hung for good whenever the
-    // swapchain was not rebuilt in between (the renderer's resize hold).
+    // Reset only once the frame WILL submit: a reset before a failed acquire hangs the next wait.
     result = vkDevice.resetFences(1, &syncObjects.inFlight);
     if (result != vk::Result::eSuccess)
         assert(false && "Failed to reset fence");
@@ -211,8 +207,7 @@ SwapChain::EFenceWait SwapChain::waitForFrame(uint32 frameIdx, uint64 timeoutNs)
         return EFenceWait::Signaled;
     if (result == vk::Result::eTimeout)
         return EFenceWait::Timeout;
-    // DEVICE LOST (-4) = the GPU crashed or the driver reset it (a TDR): every later Vulkan call fails, DLSS's too. With
-    // GFSDK_Aftermath_Lib.x64.dll next to the exe, the crash leaves a dump.
+    // DEVICE LOST: every later Vulkan call fails. GFSDK_Aftermath_Lib next to the exe writes a dump.
     Log::error(oc::format("SwapChain: waiting for the frame fence failed (VkResult {}{})", (int)result,
         result == vk::Result::eErrorDeviceLost ? ", device lost" : ""));
     assert(false && "Failed to wait for fence");
@@ -241,7 +236,7 @@ bool SwapChain::present()
 
     vk::Result result;
     {
-        // Queue calls need external synchronization; staging overflow submits can come from workers.
+        // Queue calls need external synchronization.
         std::lock_guard<std::mutex> lock(Globals::device.getGraphicsQueueMutex());
         result = Streamline::queuePresent(Globals::device.getGraphicsQueue(), presentInfo);
     }

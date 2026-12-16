@@ -3,9 +3,7 @@ export module Procedural:RiverRouting;
 import Core;
 import :GeneratorV3;
 
-// The drainage router BOTH river levels run (Docs/Context/Procedural/Rivers.md): the sea, a priority-flood
-// from the coast and the caller's seeds (a pit queue for flats), depressions -> lakes with their water balance, and
-// the upstream-first accumulation with the dry-land channel loss. Model frame: model metres, real m3/s.
+// The drainage router both river levels run (Rivers.md). Model frame: model metres, real m3/s.
 export namespace Procedural
 {
 	enum class ERiverWater : uint8 { Land, Sea, Lake, TerminalLake, Pan };
@@ -30,9 +28,7 @@ export namespace Procedural
 		bool  edgeHoldsNoLake = false; // a river unit: a lake stays under every grid-edge pixel it covers or touches
 	};
 
-	// A pixel that drains OFF the grid. `priority` orders it in the flood (its own height for a real outlet; higher for
-	// a SOFT one, which the water only takes when every other way out climbs more than the difference). A basin that
-	// spills through a soft seed is never a lake: its level would be set by the grid's edge, not the ground.
+	// A pixel that drains OFF the grid. `priority` orders it in the flood: its own height for an outlet, higher for a soft one.
 	struct DrainageSeed
 	{
 		int32 idx = 0;

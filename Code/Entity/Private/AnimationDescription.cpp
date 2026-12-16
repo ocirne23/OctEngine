@@ -27,14 +27,14 @@ bool toAnimationClipDesc(const AssetNode& node, AnimationClipDesc& out)
     if (const AssetNode* src = node.find("ObjectContainer"))
     {
         out.source = src->asString();
-        if (const AssetNode* t = src->find("Track")) // Track may sit under ObjectContainer ...
+        if (const AssetNode* t = src->find("Track"))
             out.track = t->asString();
     }
-    if (const AssetNode* t = node.find("Track")) out.track = t->asString(); // ... or directly under Animation
+    if (const AssetNode* t = node.find("Track")) out.track = t->asString();
     if (const AssetNode* l = node.find("Loop")) out.loop = l->asBool(0, true);
     if (const AssetNode* s = node.find("Skip")) out.skip = s->asString();
     for (const AssetNode* e : node.findAll("Event"))
-        out.events.emplace_back(e->asString(0), e->asFloat(1)); // name, normalized time
+        out.events.emplace_back(e->asString(0), e->asFloat(1));
     return true;
 }
 
@@ -133,7 +133,6 @@ bool toAnimatorDesc(const AssetNode& node, AnimatorDesc& out)
         }
         else if (animIEquals(child.key, "Clip"))
         {
-            // `Clip <localName> Anim <anmName>`; the "Anim" keyword is optional.
             AnimatorDesc::ClipRef ref;
             ref.localName = child.asString(0);
             ref.anmName = (child.numValues() >= 3 && animIEquals(child.asString(1), "Anim"))

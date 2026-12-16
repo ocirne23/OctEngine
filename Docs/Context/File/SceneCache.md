@@ -4,8 +4,8 @@ How a model file becomes engine data: the `ISceneData` import interface (Assimp,
 (validity, what cooking bakes, LOD chains, BC textures, the roughness floor, garbage collection), and `TextureConvert` for loose
 textures.
 
-**Code:** `Code/File/Private/ISceneData.ixx` / `.cpp`, `Code/File/Private/SceneCache/` (`CookedSceneData.ixx` / `.cpp` the reader,
-`SceneCooker.cpp` the writer and the BC compressor), `Code/File/Private/TextureConvert.ixx`, `Code/File/Private/Assimp/`,
+**Code:** `Code/File/Private/ISceneData.ixx` / `Code/File/Private/ISceneData.cpp`, `Code/File/Private/SceneCache/` (`Code/File/Private/SceneCache/CookedSceneData.ixx` / `Code/File/Private/SceneCache/CookedSceneData.cpp` the reader,
+`Code/File/Private/SceneCache/SceneCooker.cpp` the writer and the BC compressor), `Code/File/Private/TextureConvert.ixx`, `Code/File/Private/Assimp/`,
 `Code/File/Private/Procedural/`. Output: `Assets/Local/Cooked/`.
 
 **See also:** [CONTEXT.md](CONTEXT.md) (`FileSystem`, `.oc` descriptions), [Packs.md](Packs.md) (serving cooked scenes from a pack),
@@ -13,13 +13,13 @@ textures.
 
 ## `ISceneData` — the import interface
 
-[ISceneData.ixx](../../../Code/File/Private/ISceneData.ixx). Three loaders:
+`Code/File/Private/ISceneData.ixx`. Three loaders:
 
 | Factory | Use |
 |---|---|
 | `createAssimpLoader()` | Model files. |
 | `createProceduralLoader()` | Generated geometry by shape name — terrain, skysphere, debug shapes. |
-| `createMeshScene(MeshGeometryDesc, colorRGBA, w, h)` | Wraps caller-supplied geometry as a single-mesh, single-material scene ready for `ObjectContainer`. Optional RGBA8 image becomes the material's diffuse texture; null leaves the material on the renderer's shared fallback textures. Pointers are borrowed only for the call. **No engine code calls it at present**: terrain chunks and ocean sectors build RendererVK's `RenderMeshData` from the same `MeshGeometryDesc` (no container). |
+| `createMeshScene(MeshGeometryDesc, colorRGBA, w, h)` | Wraps caller-supplied geometry as a single-mesh, single-material scene ready for `ObjectContainer`. Optional RGBA8 image becomes the material's diffuse texture; null leaves the material on the renderer's shared fallback textures. Pointers are borrowed only for the call. Terrain chunks and ocean sectors build RendererVK's `RenderMeshData` from the same `MeshGeometryDesc` (no container). |
 
 Queries: `getRootNode`, `getMesh(name|idx)`, `getMaterial`, `getTexture`, plus the skeletal set
 `getSkeleton` / `getAnimations` / `getAnimation` (null when the scene has no bones).
@@ -29,6 +29,21 @@ from a SEPARATE file — rig in one, animations in others — **resolving each c
 skeleton BY BONE NAME**, which is what makes Mixamo-style exports work. `skipName` strips a track by
 substring (a "TPose" exported into every file); `trackName` selects one track from a multi-track file.
 
+### Assimp import rules
+
+* **Assimp reads through `FileSystem`** (its IO handler), so a model, its `.mtl` / `.bin` files and clips import from a `.dat`
+  pack too. Each file is read whole into memory.
+* **`JoinIdenticalVertices` is load-bearing.** FBX exports arrive as unindexed triangle soup; without the weld,
+  `meshopt_simplify` stalls at LOD 0 and vertex memory grows by the duplication factor (about 3.5x in Bistro).
+* **Animated, unskinned nodes are placed at their first key.** FBX often leaves a node's own transform at the origin and keeps
+  its placement in the animation channels. The first key is baked into the node's local transform, after `buildSkeleton()`
+  (skinned bind poses stay intact). FBX pivot sub-nodes (`$AssimpFbx$_Translation/Rotation/Scaling`) are separate channels, so
+  the graph walk reconstructs the pose.
+* **Key grid:** an FBX tick rate is the scene frame rate; glTF ticks are milliseconds. Otherwise the densest key spacing gives it.
+* **Texture indices:** embedded textures take `[0, mNumTextures)`, so a `"*N"` path maps to N. Loose files get the next index on
+  first use, de-duplicated by path.
+* **Quaternions:** `aiQuaternion` is w,x,y,z and `glm::quat` is x,y,z,w in memory. Build the `glm::quat` by component.
+
 ## The cooked scene cache
 
 `ISceneData::loadCached(path, mergeNodes, preTransformVertices, SceneCookOptions)`. World uses it for
@@ -36,8 +51,8 @@ every non-procedural container.
 
 **Serves a binary snapshot** at `Assets/Local/Cooked/<tag>.vsc` — reader `File:CookedSceneData`,
 writer SceneCooker.cpp — **re-read with a single `fread`**. Raw little-endian structs, no versioning
-compatibility: any layout change bumps `SCENE_CACHE_VERSION` (currently **8**: skeletons, skin weights and clips) and
-stale files silently re-cook. So does a change in what the cooked textures guarantee (v7: the roughness floor).
+compatibility: any layout change bumps `SCENE_CACHE_VERSION` (currently **8**) and stale files silently re-cook. So does
+a change in what the cooked textures guarantee (for example the roughness floor).
 
 Delete `Assets/Local/Cooked/` to force a full recook.
 
@@ -98,8 +113,9 @@ gone: any `<stem>_clips_<8 hex>.vsc` serves, like a scene.
 | ColorAlpha (`TextureConvert` only: sRGB RGB + a LINEAR data alpha, e.g. albedo + roughness) | BC3 always; mips `STBIR_RGBA_NO_AW` (no alpha weighting, alpha linear) |
 | TwoChannel (`TextureConvert` only: two linear data channels, e.g. height + AO) | BC5 |
 
-**Alpha-masked diffuse mips are alpha-coverage-rescaled**: each mip's alpha is binary-searched so
-the fraction of texels passing the material's alpha-test cutoff matches level 0. Only meaningful
+**Alpha-masked diffuse mips are alpha-coverage-rescaled**: plain downsampling pulls alpha toward the middle, so foliage
+vanishes in the coarse mips. Each mip's alpha is binary-searched so the fraction of texels passing the material's
+alpha-test cutoff matches level 0. Only meaningful
 where the alpha channel survives compression (BC3) and the full-res coverage is not already
 all-or-nothing.
 

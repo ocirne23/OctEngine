@@ -7,8 +7,6 @@ module;
 
 module File;
 
-// File IS the filesystem library: its readers stream binary ranges directly (Core no longer
-// exports these). Entry points call FileSystem::assertIoThread so the main-thread policy still holds.
 #ifdef _MSC_VER // Linux: Core's `import std.compat` carries both
 import <filesystem>;
 import <fstream>;
@@ -37,29 +35,6 @@ bool MaterialData::initialize(const aiMaterial* pMaterial)
     aiString name;
     if (pMaterial->Get(AI_MATKEY_NAME, name) == aiReturn_SUCCESS)
         m_name = name.C_Str();
-    /*
-	printf("Material: %s\n", getName());
-	for (uint32 i = aiTextureType_DIFFUSE; i < AI_TEXTURE_TYPE_MAX; i++)
-	{
-		// print texture paths for debugging
-		for (uint32 j = 0; j < m_pMaterial->GetTextureCount(static_cast<aiTextureType>(i)); j++)
-		{
-			aiString path;
-			m_pMaterial->GetTexture(static_cast<aiTextureType>(i), j, &path);
-            const bool isEmbedded = path.C_Str()[0] == '*';
-			if (isEmbedded)
-			{
-				const int embeddedTexIdx = atoi(path.C_Str() + 1);
-				printf("Embedded texture type: %s, index: %d\n", aiTextureTypeToString(static_cast<aiTextureType>(i)), embeddedTexIdx);
-				assert(embeddedTexIdx >= 0 && "Invalid embedded texture index");
-			}
-            else
-            {
-				printf("Texture type: %s, path: %s\n", aiTextureTypeToString(static_cast<aiTextureType>(i)), path.C_Str());
-            }
-		}
-	}
-    */
     return true;
 }
 

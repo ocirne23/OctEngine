@@ -4,30 +4,15 @@ import Core;
 import Core.MemoryTracker;
 import RendererVK;
 
-// The Memory window: a squarified treemap of the MemoryTracker's attribution tree - one nested box
-// per profile-scope path, box AREA proportional to the bytes attributed there, children nested
-// inside their parent scope's box, colored by profile category. Click a box to zoom into it,
-// breadcrumb to zoom back out; metric selects live bytes, cumulative (churn since startup), or
-// CHURN RATE (allocator bandwidth: bytes allocated per second, EMA-smoothed per path - the
-// tracker's cumulative counters are sampled every prepare and the delta over the sample gap is
-// the instantaneous rate, so the treemap shows what code allocates every frame).
-//
-// The VRAM metric swaps the source: every live GPU allocation (the renderer's VMA registry), its
-// debug name split into a path ('/' or '\' in the name, else '.'), under a top level of images /
-// buffers / host-visible memory / VMA block slack. Equal names merge into one box.
-//
-// The panel itself allocates NOTHING per frame once warm (it would otherwise show up in its own
-// treemap): the snapshot is a flat vector of trivially-copyable nodes whose children sit in a
-// CONTIGUOUS index range (no per-node vector), and the treemap layout uses two kept stacks.
-struct FRect { float x, y, w, h; }; // module-internal (the layout helpers in the .cpp use it too)
+// The Memory window: a squarified treemap of the MemoryTracker's attribution tree (see Memory.md). The metric selects
+// live bytes, cumulative, churn rate, or VRAM (every live GPU allocation by debug name).
+struct FRect { float x, y, w, h; }; // module-internal
 
 export class MemoryPanel
 {
 public:
-    // prepare() = the treemap SNAPSHOT (walks the tracker's tree - atomics, reader-safe on any
-    // thread - or the GPU allocation registry under its lock), no ImGui: UI::prepare runs it on a
-    // job. render() draws it (prepares inline if nothing ran ahead). The metric toggle it reads is
-    // what the header set last frame.
+    // prepare(): the treemap snapshot. No ImGui, reader-safe on any thread; UI::prepare runs it on a job.
+    // render() draws it and prepares inline if nothing ran ahead.
     void prepare();
     void render();
 
@@ -55,7 +40,7 @@ private:
     {
         const MemScopeNode* src = nullptr; // null under the VRAM metric
         const char* name = nullptr;
-        uint64 id = 0;            // zoom identity, stable across snapshots: src, or the VRAM path hash
+        uint64 id = 0;            // zoom identity, stable across snapshots
         uint32 parent = UINT32_MAX;
         uint8 category = 0;       // EProfileCategory, or EVramGroup under the VRAM metric
         int64 selfBytes = 0;      // selected metric, at exactly this path
@@ -65,17 +50,13 @@ private:
         uint64 cumCount = 0;      // VRAM: allocations in the whole subtree
         float rateBytes = 0.0f;   // smoothed self churn, bytes/sec
         float rateAllocs = 0.0f;  // smoothed self churn, allocations/sec
-        // The children are m_nodes[firstChild .. firstChild + numChildren): the block is reserved
-        // BEFORE the recursion descends into them, so it stays contiguous, and is sorted desc by
-        // inclusiveBytes in place (sortChildren re-points the grandchildren's parent indices).
+        // Children are m_nodes[firstChild .. firstChild + numChildren), contiguous. Reserved before the recursion.
         uint32 firstChild = 0;
         uint32 numChildren = 0;
         uint32 firstEntry = 0;    // VRAM: its own liveCount allocations are m_vramEntries[firstEntry ..)
     };
 
-    // Per-path rate state, persistent across frames (m_nodes is rebuilt every frame). Keyed by the
-    // tracker node pointer - MemScopeNodes are pool-allocated and never freed, so keys stay valid
-    // and the map is bounded by MemoryTracker::MAX_NODES.
+    // Per-path churn state, kept across frames. Keyed by tracker node pointer (pool nodes never die).
     struct RateState
     {
         uint64 lastBytes = 0;
@@ -85,9 +66,7 @@ private:
         bool seeded = false; // first sample only records the baseline
     };
 
-    // One GPU allocation of the VRAM snapshot. Its name in m_vramNames is the path with a '\0'
-    // after every segment, so a plain byte compare sorts siblings together and every segment is a
-    // C string in place.
+    // One GPU allocation of the VRAM snapshot. Its name in m_vramNames is the path with '\0' after each segment.
     struct VramEntry
     {
         uint32 nameOffset = 0;
@@ -109,9 +88,8 @@ private:
     void drawTreemap();
     void drawNode(uint32 nodeIdx, float x0, float y0, float x1, float y1, uint32 depth);
 
-    oc::vector<ViewNode> m_nodes; // snapshot rebuilt every frame (trivial nodes: capacity kept); index 0 = tree root
-    // drawNode's layout scratch, used as STACKS: a node appends its children's areas/rects, recurses
-    // (the children append above), then pops back - no per-node vector, no per-frame allocation.
+    oc::vector<ViewNode> m_nodes; // snapshot rebuilt every frame; index 0 = tree root
+    // drawNode's layout scratch, used as stacks.
     oc::vector<double> m_areaStack;
     oc::vector<FRect> m_rectStack;
     bool m_prepared = false;       // prepare() ran for this UI frame (render clears it)
@@ -120,11 +98,10 @@ private:
     EMetric m_metric = EMetric::Live;
     EMetric m_snapshotMetric = EMetric::Live; // what m_nodes was built with (the header may switch m_metric mid-render)
 
-    // churn-rate sampling (updated by prepare every frame the panel is open under a CPU metric,
-    // so switching to Churn shows warm data)
+    // churn-rate sampling, every prepare, so switching to Churn shows warm data
     oc::unordered_map<const MemScopeNode*, RateState> m_rates;
     double m_lastRateSampleSec = -1.0;
-    double m_rateDt = 0.0;    // last folded sample interval (kept while frozen for the per-frame readout)
+    double m_rateDt = 0.0;    // last folded sample interval
     float m_rateAlpha = 0.0f; // EMA blend factor for this frame's instantaneous rates
     bool m_rateFold = false;  // fold this frame's deltas (false = reseed/freeze: tracking off or long gap)
 
@@ -135,7 +112,7 @@ private:
     float m_freesPerSec = 0.0f;
     float m_lockSpinsPerSec = 0.0f;
 
-    // VRAM snapshot (kept capacity; the names stay valid until the next prepare)
+    // VRAM snapshot; the names stay valid until the next prepare
     oc::vector<VramEntry> m_vramEntries;
     oc::vector<char> m_vramNames;
     uint64 m_vramUsed = 0;

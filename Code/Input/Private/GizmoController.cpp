@@ -26,12 +26,12 @@ namespace
     const glm::vec3 kHighlightColor = glm::vec3(1.0f, 0.82f, 0.20f);
     const glm::vec3 kViewColor = glm::vec3(0.92f, 0.92f, 0.92f);
 
-    // Handle layout in gizmo arm lengths.
-    constexpr float kArmStart = 0.18f;   // the arms start outside the centre handle
-    constexpr float kArmHeadBase = 0.8f; // translate arrow head from here to the tip
-    constexpr float kPlaneMin = 0.3f;    // translate plane squares span [min, max] on both of their axes
+    // Handle layout, in arm lengths. Translate plane squares span [kPlaneMin, kPlaneMax] on both their axes.
+    constexpr float kArmStart = 0.18f;
+    constexpr float kArmHeadBase = 0.8f;
+    constexpr float kPlaneMin = 0.3f;
     constexpr float kPlaneMax = 0.55f;
-    constexpr float kViewRing = 1.2f;    // rotate view circle radius
+    constexpr float kViewRing = 1.2f;
     constexpr float kTwoPi = 6.28318531f;
 
     float centreSize(float thickness) { return thickness * 2.5f; } // translate dot radius, scale box half size
@@ -56,7 +56,7 @@ namespace
         return glm::length(p - (a + ab * t));
     }
 
-    // Positive area in y-down screen space = clockwise on screen: the winding ImGui's anti-aliased fill expects.
+    // Clockwise on screen (y-down): the winding ImGui's anti-aliased fill expects.
     void orderClockwise(glm::vec2* points, int count)
     {
         float area = 0.0f;
@@ -107,8 +107,7 @@ namespace
         return glm::conjugate(t.quat) * v;
     }
 
-    // Closest points between the ray and the line lo + t * ld (both directions unit length): t along the line, s along
-    // the ray. False when they are near-parallel.
+    // Closest params of the ray and the line lo + t * ld (unit directions). False when near-parallel.
     bool closestParams(const Ray& ray, const glm::vec3& lo, const glm::vec3& ld, float& outT, float& outS)
     {
         const glm::vec3 w = ray.origin - lo;
@@ -140,7 +139,7 @@ namespace
         return p.x >= float(r.min.x) && p.x <= float(r.max.x) && p.y >= float(r.min.y) && p.y <= float(r.max.y);
     }
 
-    // World -> viewport pixels with the same conventions as Camera::screenToRay, plus near-plane clipping for segments.
+    // World -> viewport pixels, same conventions as Camera::screenToRay. Segments are clipped at the near plane.
     struct Projector
     {
         const Camera& camera;
@@ -197,7 +196,6 @@ namespace
         }
     };
 
-    // Handles come in X / Y / Z triples: true when h is one of the triple that starts at `first`.
     bool inTriple(int h, int first) { return h >= first && h < first + 3; }
 }
 
@@ -217,7 +215,7 @@ void GizmoController::initialize()
         };
     m_mouseListener->onMousePressed = [this](const SDL_MouseButtonEvent& evt)
         {
-            if (evt.button == 3 && m_activeHandle != Handle::None) // right click while dragging: put it back
+            if (evt.button == 3 && m_activeHandle != Handle::None)
             {
                 endDrag(true);
                 return;
@@ -234,7 +232,7 @@ void GizmoController::initialize()
             if (handle != Handle::None)
             {
                 beginDrag(handle, mouse, ringAngle);
-                Globals::input.setMouseCaptured(true); // freefly camera yields the left-drag
+                Globals::input.setMouseCaptured(true);
             }
         };
     m_mouseListener->onMouseReleased = [this](const SDL_MouseButtonEvent& evt)
@@ -266,8 +264,6 @@ void GizmoController::update(const Camera& camera, const Rect& viewport, Entity*
         return;
     }
 
-    // Rotate is object-local: the rings tilt with the object, so the ring you grab is the axis you turn about.
-    // Translate / Scale stay world-aligned.
     const Transform world = worldTransform(selected);
     m_origin = world.pos;
     m_frame = (m_mode == EGizmoMode::Rotate) ? glm::normalize(world.quat) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
@@ -276,7 +272,6 @@ void GizmoController::update(const Camera& camera, const Rect& viewport, Entity*
     if (!m_shapes.valid)
         return;
 
-    // Hover shows what a click would grab, so it follows the same gate as the click.
     if (m_activeHandle == Handle::None && Globals::ui.isViewportFocused())
     {
         const ImVec2 mousePos = ImGui::GetIO().MousePos;
@@ -301,7 +296,6 @@ void GizmoController::buildShapes()
     if (depth < proj.nearZ * 4.0f)
         return;
 
-    // Constant screen size: one arm length is sizePx pixels at the origin's depth.
     const float lengthPx = Globals::settings.gizmo.sizePx;
     m_worldLength = lengthPx * 2.0f * depth * proj.tanHalfFov / proj.vpSize.y;
     const float len = m_worldLength;
@@ -310,7 +304,6 @@ void GizmoController::buildShapes()
 
     if (m_mode == EGizmoMode::Translate || m_mode == EGizmoMode::Scale)
     {
-        // While scaling, the arms stretch with the factor.
         const bool scaling = m_mode == EGizmoMode::Scale && m_activeHandle != Handle::None;
         const float armLength = scaling ? len * glm::clamp(m_dragFactor, 0.25f, 4.0f) : len;
         for (int i = 0; i < 3; ++i)
@@ -319,7 +312,6 @@ void GizmoController::buildShapes()
             const bool ok = proj.point(m_origin + a * (len * kArmStart), s.armStart[i])
                 && proj.point(m_origin + a * (armLength * kArmHeadBase), s.armHeadBase[i])
                 && proj.point(m_origin + a * armLength, s.armTip[i]);
-            // An arm that points at the camera shrinks to a dot: fade it out and stop picking it.
             const float screenLength = glm::length(s.armTip[i] - s.origin) / (lengthPx * armLength / len);
             s.armAlpha[i] = ok ? glm::smoothstep(0.12f, 0.3f, screenLength) : 0.0f;
         }
@@ -335,14 +327,12 @@ void GizmoController::buildShapes()
                 && proj.point(m_origin + u * kPlaneMax + v * kPlaneMax, s.plane[i][2])
                 && proj.point(m_origin + u * kPlaneMin + v * kPlaneMax, s.plane[i][3]);
             orderClockwise(s.plane[i], 4);
-            // An edge-on plane is a sliver and its ray hit is unstable: fade it out and stop picking it.
             s.planeAlpha[i] = ok ? glm::smoothstep(0.1f, 0.25f, glm::abs(glm::dot(frameAxis(i), toCamera))) : 0.0f;
         }
 
     if (m_mode == EGizmoMode::Rotate)
     {
-        // A ring point is in front when it lies on the camera's half of the gizmo sphere (a little slack keeps a face-on
-        // ring, which lies exactly on that boundary, in front).
+        // Front = the camera's half of the gizmo sphere. The small slack keeps a face-on ring, which lies on that boundary, in front.
         for (int i = 0; i < 3; ++i)
         {
             const glm::vec3 u = frameAxis((i + 1) % 3) * len;
@@ -385,7 +375,6 @@ GizmoController::Handle GizmoController::pick(glm::vec2 mouse, float* outRingAng
     switch (m_mode)
     {
     case EGizmoMode::Translate:
-        // Filled shapes win over lines: the centre dot, then a plane square the cursor is inside, then the nearest arm.
         if (glm::length(mouse - s.origin) <= centreSize(thickness) + radius * 0.5f)
             return Handle::MoveView;
         for (int i = 0; i < 3; ++i)
@@ -409,7 +398,6 @@ GizmoController::Handle GizmoController::pick(glm::vec2 mouse, float* outRingAng
 
     case EGizmoMode::Rotate:
         consider(Handle::RotateView, glm::abs(glm::length(mouse - s.origin) - s.viewRingRadius));
-        // Only the front half of a ring is grabbable: the back half sits behind the front of the others.
         for (int i = 0; i < 3; ++i)
             for (int k = 0; k < c_ringSegments; ++k)
             {
@@ -475,8 +463,6 @@ void GizmoController::beginDrag(Handle handle, glm::vec2 mouse, float ringAngle)
             grabDir = frameAxis((i + 1) % 3) * glm::cos(ringAngle) + frameAxis((i + 2) % 3) * glm::sin(ringAngle);
         }
 
-        // A face-on ring follows the cursor around it (the ray / ring-plane hit). An edge-on ring has no usable plane hit,
-        // so the drag runs along the ring's tangent at the grab point as it shows on screen.
         m_dragByPlane = handle == Handle::RotateView || glm::abs(glm::dot(m_dragAxis, toCamera)) > 0.3f;
         m_dragStartDir = grabDir;
         m_dragLastRaw = 0.0f;
@@ -491,15 +477,13 @@ void GizmoController::beginDrag(Handle handle, glm::vec2 mouse, float ringAngle)
             const Projector proj(m_camera, m_viewport);
             const float lengthPx = Globals::settings.gizmo.sizePx;
             const glm::vec3 grabPoint = m_dragOrigin + grabDir * m_worldLength;
-            const glm::vec3 tangent = glm::cross(m_dragAxis, grabDir); // d(grab point)/d(angle), per arm length
+            const glm::vec3 tangent = glm::cross(m_dragAxis, grabDir);
             constexpr float eps = 0.01f;
             glm::vec2 a(0.0f), b(0.0f), grabScreen(0.0f);
             m_dragTangentPx = glm::vec2(0.0f);
             if (proj.point(grabPoint, a) && proj.point(grabPoint + tangent * (m_worldLength * eps), b))
                 m_dragTangentPx = (b - a) / eps;
             grabScreen = a;
-            // A tangent that points at the camera has no screen length: keep a minimum speed along its direction (or across
-            // the ring's radius when it has none at all).
             const float minPx = lengthPx * 0.35f;
             if (glm::length(m_dragTangentPx) < minPx)
             {
@@ -515,7 +499,7 @@ void GizmoController::beginDrag(Handle handle, glm::vec2 mouse, float ringAngle)
     }
     else // scale
     {
-        glm::vec2 dir = glm::vec2(1.0f, -1.0f); // the centre box grows toward the top right
+        glm::vec2 dir = glm::vec2(1.0f, -1.0f);
         if (handle != Handle::ScaleUniform)
         {
             const int i = h - int(Handle::ScaleX);
@@ -536,7 +520,7 @@ void GizmoController::continueDrag(glm::vec2 mouse)
     if (inTriple(h, int(Handle::MoveX)))
     {
         float t = 0.0f, s = 0.0f;
-        // No closest point in front of the camera within its range: the cursor is past the axis' vanishing point.
+        // Past the axis' vanishing point: no valid closest point.
         if (!closestParams(ray, m_dragOrigin, m_dragAxis, t, s) || s < 0.0f || s > m_camera.far)
             return;
         m_selected->pos = inverseTransformPoint(m_dragParentWorld, m_dragOrigin + m_dragAxis * (t - m_dragStartParam));
@@ -560,7 +544,7 @@ void GizmoController::continueDrag(glm::vec2 mouse)
                 return;
             const glm::vec3 now = glm::normalize(offset);
             const float raw = glm::atan(glm::dot(glm::cross(m_dragStartDir, now), m_dragAxis), glm::dot(m_dragStartDir, now));
-            float delta = raw - m_dragLastRaw; // unwrapped, so a drag past half a turn keeps counting
+            float delta = raw - m_dragLastRaw; // unwrapped: a drag past half a turn keeps counting
             if (delta > kTwoPi * 0.5f) delta -= kTwoPi;
             if (delta < -kTwoPi * 0.5f) delta += kTwoPi;
             m_dragAngle += delta;
@@ -570,9 +554,9 @@ void GizmoController::continueDrag(glm::vec2 mouse)
             m_dragAngle = glm::dot(mouse - m_dragStartMouse, m_dragTangentPx) / glm::dot(m_dragTangentPx, m_dragTangentPx);
 
         const glm::quat worldRot = glm::angleAxis(m_dragAngle, m_dragAxis) * m_dragStartWorldRot;
-        m_selected->rot = glm::normalize(glm::conjugate(m_dragParentWorld.quat) * worldRot); // back to entity-local space
+        m_selected->rot = glm::normalize(glm::conjugate(m_dragParentWorld.quat) * worldRot);
     }
-    else if (m_activeHandle != Handle::None) // scale: one arm length of cursor travel adds the start scale once more
+    else if (m_activeHandle != Handle::None)
     {
         m_dragFactor = glm::max(1.0f + glm::dot(mouse - m_dragStartMouse, m_dragScreenDir) / Globals::settings.gizmo.sizePx, 0.01f);
         m_selected->scale = glm::max(m_startScale * m_dragFactor, 1e-4f);
@@ -598,7 +582,7 @@ void GizmoController::draw() const
     if (!s.valid)
         return;
 
-    // Under every ImGui window and over the 3D view (the Viewport window has no background), clipped to the viewport.
+    // Background draw list: under every ImGui window, over the 3D view, clipped to the viewport.
     ImDrawList* list = ImGui::GetBackgroundDrawList();
     list->PushClipRect(ImVec2(float(m_viewport.min.x), float(m_viewport.min.y)), ImVec2(float(m_viewport.max.x), float(m_viewport.max.y)), true);
 
@@ -609,7 +593,6 @@ void GizmoController::draw() const
     const glm::vec3 toCamera = glm::normalize(m_camera.position - m_origin);
     const Projector proj(m_camera, m_viewport);
 
-    // The held (or hovered) handle turns yellow; while one is held the others step back.
     auto color = [&](Handle h, const glm::vec3& base, float alpha)
         {
             if (h == lit)
@@ -617,7 +600,6 @@ void GizmoController::draw() const
             return toColor(base, dragging ? alpha * 0.3f : alpha);
         };
 
-    // Back to front: the arm that points away from the camera first.
     int order[3] = { 0, 1, 2 };
     oc::sort(order, order + 3, [&](int a, int b) { return glm::dot(frameAxis(a), toCamera) < glm::dot(frameAxis(b), toCamera); });
 
@@ -625,7 +607,6 @@ void GizmoController::draw() const
     {
         if (inTriple(int(m_activeHandle), int(Handle::MoveX)))
         {
-            // The line the object slides along.
             glm::vec2 a, b;
             const glm::vec3 extent = m_dragAxis * (m_worldLength * 200.0f);
             if (proj.segment(m_dragOrigin - extent, m_dragOrigin + extent, a, b))
@@ -678,7 +659,6 @@ void GizmoController::draw() const
     }
     else
     {
-        // One polyline per run of points in the same state, so the joints stay closed.
         auto drawRuns = [&](int i, uint8 state, ImU32 c, float width)
             {
                 ImVec2 run[c_ringSegments + 1];
@@ -706,7 +686,6 @@ void GizmoController::draw() const
 
         if (dragging)
         {
-            // The swept angle as a fan in the ring's plane.
             const float radius = m_worldLength * (m_activeHandle == Handle::RotateView ? kViewRing : 1.0f);
             const glm::vec3 side = glm::cross(m_dragAxis, m_dragStartDir);
             const float swept = glm::clamp(m_dragAngle, -kTwoPi, kTwoPi);

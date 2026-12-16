@@ -20,7 +20,7 @@ void MeshLodRegistry::uploadShared(Buffer& buffer, vk::DeviceSize dataSize, cons
 {
     if (dataSize == 0)
         return;
-    // Its buffers are device-local, so always staged: see StagingManager::uploadShared.
+    // Device-local, so always staged (uploadShared).
     Globals::stagingManager.uploadShared(buffer.getBuffer(), dataSize, data, dstOffset);
 }
 
@@ -94,8 +94,7 @@ void MeshLodRegistry::growStateCapacity(uint32 needed)
 {
     m_maxStateSlots = growLodCapacity(m_maxStateSlots, needed);
     m_onGpuIdle();
-    // Contents are advisory hysteresis history (clamped into a valid band on read), so the old
-    // buffer's state doesn't need preserving.
+    // Advisory hysteresis history: not preserved.
     m_stateBuffer.initialize(m_maxStateSlots * sizeof(uint32),
         vk::BufferUsageFlagBits2::eStorageBuffer,
         vk::MemoryPropertyFlagBits::eDeviceLocal, false, "LodLevelState");

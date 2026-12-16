@@ -5,7 +5,7 @@
 DLSS Super Resolution + DLAA (upscaling, anti-aliasing), the runtime-loaded Streamline DLLs, the NGX `InvalidParameter` traps, the
 render resolution (render size against output size) and the viewport resize hold.
 
-**Code:** `Util/Streamline.ixx` / `.cpp` (`RendererVK:Streamline`), `Pipeline/DlssPipeline.ixx` / `.cpp`,
+**Code:** `Code/RendererVK/Private/Util/Streamline.ixx` / `Code/RendererVK/Private/Util/Streamline.cpp` (`RendererVK:Streamline`), `Code/RendererVK/Private/Pipeline/DlssPipeline.ixx` / `Code/RendererVK/Private/Pipeline/DlssPipeline.cpp`,
 `Assets/Shaders/PostProcess/dlss_mvec.cs.glsl`, `Renderer::recordDlssEvaluate`, `updateRenderExtent`, `applyRenderResolution`; tweaks
 `DlssParams` ("Post/DLSS").
 

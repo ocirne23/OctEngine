@@ -9,8 +9,7 @@ import Threading;
 import :Layout;
 import :SlotAlloc;
 
-// The render-node transform slots, LOCK-FREE (SlotAlloc): a slot never moves, so a spawn on one worker never reallocates the array under a setTransform /
-// push on another (the old oc::vector did).
+// Render-node transform slots are lock-free and never move: a spawn never reallocates the array under setTransform or a push.
 export class TransformSlots final
 {
 public:
@@ -70,17 +69,13 @@ protected:
         other.m_lodStateBase = UINT32_MAX;
     }
 
-    // One cache line. Everything the push needs beyond these is derived from renderer tables: the per-mesh instance counts from m_meshInstances, an
-    // instance's LOD chain from MeshLodRegistry (the stored instance references the LOD0 mesh; the GPU cull redirects), the skinning palette from the skinned
-    // bundle.
+    // One cache line. The push derives the rest from renderer tables. Do not add per-node side vectors.
     uint32 m_transformIdx = UINT32_MAX;
     uint32 m_skinnedBundleHandle = UINT32_MAX;
-    // First slot of this node's per-instance LOD hysteresis state range on the GPU (one slot per mesh instance, allocated at spawn when the node has any LOD
-    // chain; UINT32_MAX = none). The cull shader addresses it as stateBase + instance ordinal via the per-frame node bias buffer.
+    // First slot of this node's LOD hysteresis state range on the GPU (UINT32_MAX = none).
     uint32 m_lodStateBase = UINT32_MAX;
-    // Sparse transform upload state. Low bits: one pending bit per frame in flight, cleared by Renderer::renderNode when it copies the transform into that
-    // slot's mapped buffer (mutable: the push takes a const node). High bits: the renderer's node-buffer generation at the last push; a mismatch = the GPU
-    // buffers were recreated, so all bits count as set. The capacity doubles per grow, so there are at most 32 generations.
+    // Transform upload state: low bits = one pending bit per frame in flight (mutable: the push takes a const node);
+    // high bits = the node-buffer generation at the last push (a mismatch sets all bits).
     static constexpr uint8 ALL_FRAMES_DIRTY = uint8((1u << RendererVKLayout::NUM_FRAMES_IN_FLIGHT) - 1);
     static_assert(8 - RendererVKLayout::NUM_FRAMES_IN_FLIGHT >= 6, "generation needs 6 bits");
     mutable uint8 m_transformUploadState = ALL_FRAMES_DIRTY;

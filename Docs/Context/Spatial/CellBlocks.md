@@ -3,8 +3,8 @@
 How the spatial index stores its entries and how a query walks them: the Morton hierarchy, the cell maps, the direct cell path,
 the lock-free record pool, and the per-cell 8-lane SoA blocks with their commit (index, move, retire, compact).
 
-**Code:** `Code/Spatial/Private/`: `Morton.ixx`, `CellMap.ixx`, `RecordPool.ixx`, `BlockStore.ixx`, `SpatialIndexState.ixx`,
-`SpatialIndex.cpp` (registration, commit), `Query.cpp` (traversals, testers).
+**Code:** `Code/Spatial/Private/Morton.ixx`, `Code/Spatial/Private/CellMap.ixx`, `Code/Spatial/Private/RecordPool.ixx`, `Code/Spatial/Private/BlockStore.ixx`, `Code/Spatial/Private/SpatialIndexState.ixx`,
+`Code/Spatial/Private/SpatialIndex.cpp` (registration, commit), `Code/Spatial/Private/Query.cpp` (traversals, testers).
 
 **See also:** [CONTEXT.md](CONTEXT.md) (the API, the threading contract, layers), [Visibility.md](Visibility.md) (the stamp
 passes, the parallel traversal).
@@ -24,6 +24,22 @@ An implicit 64-ary hierarchy over per-level hashed grids.
   same, so the finer of the two won.
 * **BMI2 Morton keys** (`Spatial:Morton`): `pdep` / `pext`. A level-L key is the fine key `>> 6*L`, a
   parent is `key >> 6`, and the low 6 bits select one of the parent's 4×4×4 children.
+
+### The level grid
+
+A level is one grid of cubic cells. Level 0 cells are `SPATIAL_FINEST_CELL_SIZE` (8 m). Each level up is 4× larger per axis,
+so one cell holds 4×4×4 = 64 cells of the level below. Eleven levels reach a top cell of about 8389 km. One axis of one
+level-2 cell:
+
+```
+level 2  |                             128 m                             |
+level 1  |     32 m      |     32 m      |     32 m      |     32 m      |
+level 0  |8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|8 m|
+```
+
+An entry lives at exactly one level, the smallest whose cell fits its sphere (`cellSize >= 2 * radius`), in the cell that
+holds its centre. A unit (radius 0.5 m) is level 0, a 20 m house is level 1, a 100 m crag is level 2. A Morton key names a
+cell: the parent's key is `key >> 6`, and the low 6 bits pick which of its 64 children it is.
 
 ### `CellMap` and the occupancy masks
 
@@ -125,6 +141,46 @@ this frame.
 Sphere, AABB and frustum testers test blocks 8-wide; the ray tester goes lane by lane. Stats:
 `Blocks` (entries / blocks = the lane fill) and `Cell moves`.
 
+### The chain of a cell
+
+Per level, a `CellMap` finds a cell and a `BlockStore` holds its entries:
+
+```
+m_levels[L]  CellMap: Morton key -> CellRecord { childMask, head, count }   (the key sits next to its record: one line per hit)
+                                                            |
+                             +------------------------------+
+                             v
+m_blocks[L]  BlockStore:  [CellBlock] --next--> [CellBlock] --next--> UINT32_MAX   (the cell's CHAIN, newest block first)
+```
+
+`childMask` has one bit per occupied child cell one level down, so a descent visits only those. `count` is the number of
+entries with a lane in the chain.
+
+### Owners: `SpatialEntry`
+
+An owner (an Entity, a terrain chunk, an ocean sector) holds its entry through a `SpatialEntry` (`Code/Spatial/Public/SpatialTypes.ixx`), which is
+RAII and move-only:
+
+```
+owner --holds--> SpatialEntry (RAII, move-only)
+                   m_handle: SpatialHandle { idx, gen } --idx--> m_pool row --userData--> the owner again (Entity*, Resident*, ...)
+```
+
+* `registerEntry` returns the handle. The entry is Unindexed until the next commit.
+* `gen`: the row's gen goes up when its slot is freed, so a handle to a freed and reused slot finds nothing (`isValidAlive`).
+* `~SpatialEntry` / `reset()` unregisters: the lane (if any) is tombstoned at once, and the Unindex op frees the slot at commit.
+
+So a LANE is one entry, a CellBlock is 8 entries in a SIMD layout, a CHAIN is all the entries of one cell, a BlockStore is all
+the chains of one level, and the CellMap finds a cell's chain by its key. `m_pool` holds what a handle needs (and the stamps),
+and a `SpatialEntry` is the owner's handle to its `m_pool` row.
+
+### The ways through the storage
+
+* Owner moves: owner -> `SpatialEntry` -> `handle.idx` -> pool row -> `storeIdx` -> lane. `updateEntry` writes the lane.
+* Query: cell -> chain -> block -> lane -> userData -> owner. No pool row is read.
+* Stamp: cell -> chain -> block -> lane -> `poolIdx` -> pool row (`stamps`).
+* A pool row's `gen` goes up when its slot is freed, so a stale handle finds nothing (`isValidAlive`).
+
 ### The lane encoding
 
 `g_laneScales`, BlockStore: fixed point per level.
@@ -141,6 +197,20 @@ Sphere, AABB and frustum testers test blocks 8-wide; the ray tester goes lane by
   lanes) — the price of the geometry of all 8 lanes fitting ONE cache line.
 
 ### The block layout
+
+```
+                  lane:  0   1   2   3   4   5   6   7
+ line 0  posX[8]       | x | x | x | x | x | x | x | x |  -+
+         posY[8]       | y | y | y | y | y | y | y | y |   |  test8: one 16-byte load per row, 8 entries at once; fixed point (the
+         posZ[8]       | z | z | z | z | z | z | z | z |   |  lane encoding, BlockStore): uint16 quanta of cellSize / 65536 from the
+         radius[8]     | r | r | r | - | r | r | - | - |  -+  cell's min corner, the radius int16. - = tombstone (negative)
+ line 1  poolIdx[8]    | the entry's m_pool slot  -----+---->  m_pool row: gen, flags, stamps, userData, cellKey, level, storeIdx
+         layer[8]      | SpatialLayer_* bits per lane, one byte each                                                       |
+         next, count, live, chainBlocks (head block only)                                                                  |
+ line 2  userData[8]   | a copy of the pool row's userData (it never changes): what a query hands out                      |
+                                                                                                                            |
+  storeIdx = block * 8 + lane: the way back from the pool row to the lane (UINT32_MAX while Unindexed) <-------------------+
+```
 
 Three lines: the geometry (`posX`, `posY`, `posZ`, `radius`) | `poolIdx` + `layer` (one byte per lane: every
 layer bit is below 256) + the header | `userData`. So `test8` reads two lines (the geometry, and the layer + `next`), a

@@ -99,9 +99,7 @@ bool OpenXRSession::initInstanceAndSystem()
         return false;
     }
 
-    // The runtime requires the graphics-requirements query before the device is chosen / the session
-    // is created (validation enforces it). The min/max Vulkan API version it reports is informational
-    // here; the engine targets 1.3 which every desktop VR runtime supports.
+    // The graphics-requirements query must run before the device is chosen (validation enforces it).
     XrGraphicsRequirementsVulkanKHR gfxReq{ XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR };
     if (!xrCheck(m_pfnGetVulkanGraphicsRequirements(m_instance, m_systemId, &gfxReq), "xrGetVulkanGraphicsRequirementsKHR"))
     {
@@ -225,9 +223,7 @@ bool OpenXRSession::createSession(vk::Instance vkInstance, vk::PhysicalDevice vk
     if (!xrCheck(xrCreateSession(m_instance, &sessionInfo, &m_session), "xrCreateSession"))
         return false;
 
-    // App/world space: prefer STAGE (the room/standing universe) so runtime-level space adjustments - SteamVR
-    // space drag, recenter - move the rendered view. STAGE origin sits on the floor at the play-area centre.
-    // Fall back to LOCAL (head-seeded, world-locked) where STAGE isn't offered.
+    // App space: prefer STAGE (runtime space drag and recenter move the view), else LOCAL.
     XrReferenceSpaceType appSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     {
         uint32 spaceCount = 0;
@@ -280,8 +276,7 @@ bool OpenXRSession::createSession(vk::Instance vkInstance, vk::PhysicalDevice vk
             return false;
     }
 
-    // Own command pool + a single reusable clear buffer (decoupled from the engine's pool). M1
-    // serializes with vkQueueWaitIdle after each submit, so one buffer is enough.
+    // Own command pool and clear buffer (decoupled from the engine's pool).
     VkCommandPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
     poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     poolInfo.queueFamilyIndex = graphicsQueueFamily;
@@ -412,10 +407,7 @@ void OpenXRSession::getHeadView(const glm::vec3& playSpacePos, const glm::quat& 
         orientation = glm::quat(m_headPose.orientation.w, m_headPose.orientation.x, m_headPose.orientation.y, m_headPose.orientation.z);
         localPos = glm::vec3(m_headPose.position.x, m_headPose.position.y, m_headPose.position.z);
     }
-    // Rigid play-space transform (locomotion + base orientation: camera rotation * play yaw); the headset's
-    // tracked pose rides on top. world = T(pos) * R(base) * headLocal. Keeping headLocal inside R(base) is
-    // deliberate: head tracking AND the STAGE/space-drag offset must rotate with the yawed world. Turning in
-    // place is handled in the controller (it pivots about the head by adjusting the locomotion origin).
+    // world = T(pos) * R(base) * headLocal. headLocal stays inside R(base) so head tracking and the STAGE offset rotate with the yaw.
     const glm::mat4 playSpace = glm::translate(glm::mat4(1.0f), playSpacePos) * glm::mat4_cast(baseOrientation);
     const glm::mat4 headWorld = playSpace * glm::translate(glm::mat4(1.0f), localPos) * glm::mat4_cast(orientation);
     outPosition = glm::vec3(headWorld[3]);
@@ -436,8 +428,7 @@ void OpenXRSession::getEyeView(uint32 eye, const glm::vec3& playSpacePos, const 
 
 glm::mat4 OpenXRSession::getEyeProjection(uint32 eye, float nearZ, float farZ) const
 {
-    // OpenXR gives asymmetric half-angles (angleLeft/Down are negative). Build the off-centre frustum
-    // the same way glm::perspective is built in the mono path so the depth/handedness convention matches.
+    // OpenXR gives asymmetric half-angles (angleLeft/Down are negative). Built like glm::perspective (same depth convention).
     const XrFovf& fov = m_views[eye].fov;
     const float l = std::tan(fov.angleLeft) * nearZ;
     const float r = std::tan(fov.angleRight) * nearZ;
@@ -448,9 +439,7 @@ glm::mat4 OpenXRSession::getEyeProjection(uint32 eye, float nearZ, float farZ) c
 
 glm::mat4 OpenXRSession::getCombinedProjection(float nearZ, float farZ) const
 {
-    // Widest extent each side across both eyes (angleLeft/Down are negative), with a small margin so the
-    // head-centred frustum also covers the eyes' horizontal offset (IPD) for near geometry. This guarantees
-    // any point either eye can see reprojects inside the centre view's [0,1] (no fog-volume edge clamp).
+    // Widest extent per side across both eyes, with a margin for the IPD offset, so any point either eye sees lies inside the centre view.
     XrFovf u = m_views[0].fov;
     for (uint32 i = 1; i < VIEW_COUNT; ++i)
     {
@@ -569,7 +558,7 @@ void OpenXRSession::endFrame(vk::Image leftSource, vk::Image rightSource, vk::Ex
             submit.commandBufferCount = 1;
             submit.pCommandBuffers = &cb;
             vkQueueSubmit(m_vkQueue, 1, &submit, VK_NULL_HANDLE);
-            vkQueueWaitIdle(m_vkQueue); // M2: simple serialization; replaced with proper sync later
+            vkQueueWaitIdle(m_vkQueue); // serializes the submit
 
             for (uint32 eye = 0; eye < VIEW_COUNT; ++eye)
             {

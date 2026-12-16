@@ -5,12 +5,12 @@
 The replication layer: who owns an entity, what the server sends (snapshots, spawns, events), what a client sends (claims),
 how claims are validated and how a client corrects its bodies, ownership transfer, the session and the headless server.
 
-`Entity:NetworkManager` (`Globals::networkManager`) plus `NetworkComponent` (ID 8). The full wire format is the
-comment at the top of `NetworkManagerState.ixx`.
+`Entity:NetworkManager` (`Globals::networkManager`) plus `NetworkComponent` (ID 8). The byte layouts of every message are in
+[WireFormat.md](WireFormat.md).
 
-**Code:** `Code/Entity/Private/NetworkManager.cpp` + `NetworkManagerState.ixx`, `Code/Entity/Public/NetworkManager.ixx`,
+**Code:** `Code/Entity/Private/NetworkManager.cpp` + `Code/Entity/Private/NetworkManagerState.ixx`, `Code/Entity/Public/NetworkManager.ixx`,
 `Code/Entity/Private/Components/NetworkComponent.cpp`. Tweaks: "Network" and its subgroups ("Relevance", "Spawn stream",
-"Validation", "Correction", "Ownership", "Link sim", "Player"), in `Code/Settings/Private/Network.cpp` (Player: `App.cpp`).
+"Validation", "Correction", "Ownership", "Link sim", "Player"), in `Code/Settings/Private/Network.cpp` (Player: `Code/Settings/Private/App.cpp`).
 
 **See also:**
 
@@ -58,7 +58,7 @@ The manager never null-checks `state`; the component's own `update()` and outsid
 
 The "Network" tweaks are `NetworkSettings` = `Globals::settings.network` (`Settings.Network`, with
 `NetSyncParams` as its `correction` member), registered in `Code/Settings` for every role.
-NetworkManager.cpp binds them as file-scope `s_*` references. `initialize()` attaches the link-simulation
+`Code/Entity/Private/NetworkManager.cpp` binds them as file-scope `s_*` references. `initialize()` attaches the link-simulation
 listeners ("Network/Link sim"), which copy `simPacketLoss` / `simLatencyMs` / `simJitterMs` into the NetHost
 config (also after every `open()`, which resets that config). Hard cap `MaxClients` 32.
 
@@ -90,7 +90,7 @@ register.
 
 `GameProtocolId` (`0x4F43534B`) bumps on ANY format change — **the transport handshake denies
 mismatched ids, which IS the version gate.** `GameNetVersion` (16) rides in Hello/Welcome. Both are constants at the top of
-[NetworkManager.cpp](../../../Code/Entity/Private/NetworkManager.cpp). NetFuzz mirrors both by hand.
+`Code/Entity/Private/NetworkManager.cpp`. NetFuzz mirrors both by hand.
 
 | Channel | Messages |
 |---|---|
@@ -318,7 +318,7 @@ pulsing.** A teleport outside the visit also re-places the spatial entry (`Entit
   route it into the remote-player INTERP ring and **skip the interaction grace**: it is an
   actively-steered body, and grace-freeing it for local shoves only fabricates divergence.
 * **Contact STEALING** (`stealOwnershipOnContact`, wired as the primary's `onContact` in the App's
-  `Session.ixx`; needs `ContactEvents true`): **last collider owns**, even inside the previous owner's transfer
+  `Code/App/Session.ixx`; needs `ContactEvents true`): **last collider owns**, even inside the previous owner's transfer
   bubble — but never another client's PRIMARY.
 * **Primary-vs-primary contact ARBITRATES** both for `Arbitrate window` (1 s, refreshed per contact):
   twins go solver-owned, claims apply as bounded NudgeVelocity, records carry `NetRecFlag_Arbitrated`,
@@ -346,7 +346,7 @@ never a hand-over candidate.
 
 ### Join, leave and server-lost callbacks
 
-`setOnClientJoined` / `setOnClientLeft` (App `Session.ixx`; the testbed spawns and tears down
+`setOnClientJoined` / `setOnClientLeft` (App `Code/App/Session.ixx`; the testbed spawns and tears down
 `Entities/Debug/netPlayerCapsule.pre` per client). **`joined` runs AFTER the Welcome and world replay are queued**,
 so anything spawned inside arrives in the same session stream.
 

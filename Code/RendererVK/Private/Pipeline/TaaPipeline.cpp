@@ -100,8 +100,7 @@ void TaaPipeline::recreateImages(uint32 width, uint32 height, uint32 frameSlots)
     m_frameSlots = frameSlots;
     createImageSet(m_resolved);
 
-    // One-time UNDEFINED -> GENERAL so a never-yet-written resolved image (sampled as history on the very
-    // first frame) is in the layout its descriptor was written with.
+    // One-time UNDEFINED -> GENERAL: the history is sampled on the first frame.
     oc::vector<vk::ImageMemoryBarrier2> bars;
     for (uint32 f = 0; f < m_frameSlots; ++f)
     for (uint32 e = 0; e < m_viewCount; ++e)
@@ -187,7 +186,7 @@ void TaaPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 e
     const uint32 viewIndex = RendererVKLayout::eyeToViewIndex(eye, m_viewCount);
     const uint32 prevFrame = (frameIdx + RendererVKLayout::NUM_FRAMES_IN_FLIGHT - 1) % RendererVKLayout::NUM_FRAMES_IN_FLIGHT;
     const uint32 cur = slot(frameIdx, eye);
-    const uint32 prevIdx = slot(prevFrame, eye); // same eye's resolved image last frame (history)
+    const uint32 prevIdx = slot(prevFrame, eye);
     vk::PipelineLayout pipelineLayout = m_pipeline.getPipelineLayout();
     const uint32 gx = (m_width + 7) / 8;
     const uint32 gy = (m_height + 7) / 8;
@@ -212,8 +211,7 @@ void TaaPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 e
     commandBuffer.cmdUpdateDescriptorSets(pipelineLayout, vk::PipelineBindPoint::eCompute, vkSet, updates);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_pipeline.getPipeline());
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, pipelineLayout, 0, 1, &vkSet, 0, nullptr);
-    // The storage transition above also orders last frame's reads of the motion blur images (the composite's
-    // fragment, the neighbour pass) before this dispatch writes them: its source stages are compute + fragment.
+    // Also orders last frame's motion blur reads before this dispatch writes them.
     const TaaPC pc{ .width = m_width, .height = m_height, .viewIndex = viewIndex, .mbEnabled = params.mbEnabled ? 1u : 0u };
     cmd.pushConstants(pipelineLayout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(pc), &pc);
     cmd.dispatch(gx, gy, 1);

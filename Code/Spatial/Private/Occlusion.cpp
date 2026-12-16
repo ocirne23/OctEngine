@@ -65,8 +65,7 @@ SpatialHandle OcclusionBuffer::addOccluder(const oc::shared_ptr<const OccluderDa
 {
     if (!data || data->vertices.empty())
         return {};
-    // Bake the world-space copy OUTSIDE the lock (can be thousands of vertices); the lock only
-    // covers the slot claim + a vector move.
+    // Bake the world-space copy outside the lock.
     oc::vector<glm::vec3> worldVertices(data->vertices.size());
     for (size_t i = 0; i < data->vertices.size(); ++i)
         worldVertices[i] = world.transformPoint(data->vertices[i]);
@@ -91,7 +90,7 @@ SpatialHandle OcclusionBuffer::addOccluder(const oc::shared_ptr<const OccluderDa
 
 void OcclusionBufferState::removeOccluder(SpatialHandle handle)
 {
-    oc::vector<glm::vec3> freeOutsideLock; // the vertex buffer's deallocation runs after the unlock
+    oc::vector<glm::vec3> freeOutsideLock; // freed after the unlock
     const std::lock_guard lock(m_occluderMutex);
     if (handle.idx >= m_occluders.size() || m_occluders[handle.idx].gen != handle.gen || !m_occluders[handle.idx].used)
         return;
@@ -106,7 +105,7 @@ void OcclusionBufferState::removeOccluder(SpatialHandle handle)
 void OcclusionBufferState::render(const glm::mat4& viewProjRelCamera, const glm::dvec3& cameraPos)
 {
     m_rendered = false;
-    m_settings.statHiddenCells = m_statHiddenCells.exchange(0, oc::memory_order_relaxed); // last frame's count
+    m_settings.statHiddenCells = m_statHiddenCells.exchange(0, oc::memory_order_relaxed);
     if (!m_settings.enabled)
         return;
     const auto start = Clock::now();
@@ -150,8 +149,7 @@ void OcclusionBufferState::render(const glm::mat4& viewProjRelCamera, const glm:
 
 void OcclusionBufferState::clipAndRasterize(const glm::vec4 (&clip)[3])
 {
-    // Sutherland-Hodgman against w > NearEpsilon; a triangle crossing the near plane yields up to
-    // four vertices, fanned back into triangles.
+    // Sutherland-Hodgman against w > NearEpsilon; the clipped polygon is fanned back into triangles.
     glm::vec4 out[4];
     uint32 numOut = 0;
     for (uint32 k = 0; k < 3; ++k)
@@ -185,7 +183,7 @@ void OcclusionBufferState::rasterizeTriangle(const glm::vec4& c0, const glm::vec
     glm::vec3 s0 = toScreen(c0), s1 = toScreen(c1), s2 = toScreen(c2);
 
     float area = (s1.x - s0.x) * (s2.y - s0.y) - (s1.y - s0.y) * (s2.x - s0.x);
-    if (area < 0.0f) // rasterize both windings: occluders are solid, min-depth keeps the near face
+    if (area < 0.0f) // both windings: occluders are solid
     {
         oc::swap(s1, s2);
         area = -area;
@@ -201,7 +199,7 @@ void OcclusionBufferState::rasterizeTriangle(const glm::vec4& c0, const glm::vec
     if (minX > maxX || minY > maxY)
         return;
 
-    // Edge functions at pixel centers, stepped incrementally across the row/column.
+    // Edge functions at pixel centres, stepped incrementally.
     const auto edge = [](const glm::vec3& a, const glm::vec3& b, float px, float py)
     {
         return (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
@@ -224,7 +222,7 @@ void OcclusionBufferState::rasterizeTriangle(const glm::vec4& c0, const glm::vec
         {
             if (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f)
             {
-                const float z = (e0 * s0.z + e1 * s1.z + e2 * s2.z) * invArea; // z/w is affine in screen space
+                const float z = (e0 * s0.z + e1 * s1.z + e2 * s2.z) * invArea;
                 depthRow[x] = glm::min(depthRow[x], z);
             }
             e0 += dx0; e1 += dx1; e2 += dx2;
@@ -248,7 +246,7 @@ bool OcclusionBufferState::isVisible(const glm::vec3& centerRelCamera, const glm
             (corner & 4) ? halfExtent.z : -halfExtent.z);
         const glm::vec4 clip = m_viewProjRel * glm::vec4(p, 1.0f);
         if (clip.w < NearEpsilon)
-            return true; // crosses the near plane: never occluded
+            return true; // crosses the near plane: visible
         const float invW = 1.0f / clip.w;
         const float sx = (clip.x * invW * 0.5f + 0.5f) * float(Width);
         const float sy = (clip.y * invW * 0.5f + 0.5f) * float(Height);
@@ -257,7 +255,7 @@ bool OcclusionBufferState::isVisible(const glm::vec3& centerRelCamera, const glm
         minZ = glm::min(minZ, clip.z * invW);
     }
     if (screenMax.x < 0.0f || screenMin.x >= float(Width) || screenMax.y < 0.0f || screenMin.y >= float(Height))
-        return true; // fully off-screen rects are the frustum test's business
+        return true; // off-screen: the frustum test decides
 
     minZ -= m_settings.depthBias;
     const int bx0 = glm::max(int(screenMin.x) / int(BlockSize), 0);
@@ -267,7 +265,7 @@ bool OcclusionBufferState::isVisible(const glm::vec3& centerRelCamera, const glm
     for (int by = by0; by <= by1; ++by)
         for (int bx = bx0; bx <= bx1; ++bx)
             if (m_blockMax[by * BlocksX + bx] >= minZ)
-                return true; // some pixel in this block is not covered nearer than the cell
+                return true; // a pixel in this block is not covered nearer than the cell
     m_statHiddenCells.fetch_add(1, oc::memory_order_relaxed);
     return false;
 }

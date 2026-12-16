@@ -27,8 +27,7 @@ void DecalPipeline::buildLayout(GraphicsPipelineLayout& layout, uint32 maxTextur
     layout.fragmentShader.debugFilePath = "Shaders/Particles/decal.fs.glsl";
     layout.vertexShader.text = FileSystem::readFileStr(layout.vertexShader.debugFilePath);
     layout.fragmentShader.text = FileSystem::readFileStr(layout.fragmentShader.debugFilePath);
-    // Cull FRONT faces and skip the depth test: the box's far/inside faces rasterize exactly once per
-    // covered pixel even with the camera inside the volume; the fragment shader clips to the box.
+    // Front faces culled: each covered pixel rasterizes once, even with the camera inside.
     layout.cullMode = vk::CullModeFlagBits::eFront;
     layout.blendEnable = true; // premultiplied: out = src.rgb + dst * (1 - src.a)
     layout.srcColorBlendFactor = vk::BlendFactor::eOne;
@@ -74,8 +73,8 @@ void DecalPipeline::initialize(vk::RenderPass sceneRenderPass, uint32 maxTexture
             vk::BufferUsageFlagBits2::eIndirectBuffer,
             vk::MemoryPropertyFlagBits::eHostVisible, false, "DecalIndirect", BufferHostAccess::eSequentialWrite);
         m_mappedIndirect[i] = m_indirectBuffers[i].mapMemory<uint32>();
-        m_mappedIndirect[i][0] = 36; // vertexCount: one cube per decal
-        m_mappedIndirect[i][1] = 0;  // instanceCount
+        m_mappedIndirect[i][0] = 36; // one cube per decal
+        m_mappedIndirect[i][1] = 0;
         m_mappedIndirect[i][2] = 0;
         m_mappedIndirect[i][3] = 0;
         m_indirectBuffers[i].flushMappedMemory(sizeof(vk::DrawIndirectCommand));

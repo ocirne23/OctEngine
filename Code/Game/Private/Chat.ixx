@@ -2,28 +2,21 @@ export module Game:Chat;
 
 import Core;
 import Core.Log;
-import Entity;  // NetworkManager
-import Network; // NetWriter/NetReader
-import UI;      // ChatView (the ChatPanel's snapshot)
+import Entity;
+import Network;
+import UI;
 
-// The multiplayer TEXT CHAT model: the message log every instance keeps, fed by ONE network
-// event - "ChM" [string text] (reliable ch1). A sent line is fireNetworkEvent'd: the local fire
-// lands it in our own log (sender = our clientId), the transport carries it to the server, which
-// relays it to every other client re-attributed to the real sender (NetworkManager never trusts
-// a client-written identity). Single player fires locally only, so the box still works offline.
-// Lives through the lobby AND the match (the lobby's conversation stays visible in-game); reset
-// on exit-to-menu. Main-thread only (NetworkManager contract); a plain stack object in main().
+// Multiplayer text chat model. Main thread only (NetworkManager contract).
 export class ChatSystem final
 {
 public:
 
 	static constexpr size_t c_maxMessages = 100;
 	static constexpr size_t c_maxTextLength = ChatPanel::c_maxTextLength;
-	// The event-filter cap: varint length + text (the Game layer's Gq* filter repeats this number).
+	// Event-filter cap; the Gq* filter in the Game layer repeats this number by hand.
 	static constexpr size_t c_maxEventBytes = 256;
 
 	static bool handlesEvent(oc::string_view name) { return name == "ChM"; }
-	// For the server-side event filters (lobby + game): a client may send chat lines this long.
 	static bool allowsEvent(oc::string_view name, oc::span<const uint8> data)
 	{
 		return handlesEvent(name) && data.size() <= c_maxEventBytes;
@@ -35,7 +28,6 @@ public:
 		++m_generation;
 	}
 
-	// The line the player typed (main thread, from the ChatPanel's takeOutgoing).
 	void send(oc::string_view text)
 	{
 		if (text.empty())
@@ -47,11 +39,9 @@ public:
 		writer.writeString(text);
 		if (writer.overflowed())
 			return;
-		Globals::networkManager.fireNetworkEvent("ChM", writer.data()); // local fire = our own log entry
+		Globals::networkManager.fireNetworkEvent("ChM", writer.data());
 	}
 
-	// main's dispatcher routes "ChM" here (main thread: chat events are only fired from main and
-	// received in receive()).
 	void handleNetEvent()
 	{
 		NetReader reader(Globals::networkManager.currentEventData());
@@ -61,7 +51,7 @@ public:
 		Message message;
 		message.clientId = Globals::networkManager.currentEventSender();
 		message.text = oc::string(text.substr(0, c_maxTextLength));
-		for (char& c : message.text) // the text came off the wire: keep it printable
+		for (char& c : message.text)
 			if ((unsigned char)c < 0x20)
 				c = ' ';
 		if (m_messages.size() >= c_maxMessages)

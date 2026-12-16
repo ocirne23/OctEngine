@@ -6,7 +6,6 @@ import :JobTypes;
 
 export class JobSystemState; // declared before their friend lines
 
-// Everything of JobMutex but its public API (JobSync.ixx). The scheduler's lock / unlock slow paths read and write it directly.
 export class JobMutexState
 {
 protected:
@@ -22,7 +21,6 @@ protected:
     FiberWaitNode* m_waiters = nullptr;          // guarded by m_listLock
 };
 
-// Everything of JobEvent but its public API (JobSync.ixx).
 export class JobEventState
 {
 protected:
@@ -31,7 +29,6 @@ protected:
     oc::atomic<bool> m_signaled = false;
 };
 
-// Everything of PerWorker but its public API (JobSync.ixx).
 export template<typename T>
 class PerWorkerState
 {

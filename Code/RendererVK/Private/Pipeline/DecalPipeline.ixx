@@ -12,13 +12,8 @@ import :Sampler;
 import :Layout;
 import :GIProbePipeline;
 
-// Projected box decals, drawn inside the scene-color render pass immediately after the opaque forward
-// draw (before particles/fog, so those layer on top). Decals are submitted per frame like lights
-// (Renderer::addDecal, lock-free atomic cursor into a mapped per-frame buffer) and rendered with ONE
-// instanced indirect draw of unit cubes (36 verts, front faces culled, no depth test - works with the
-// camera inside the volume): the fragment shader reconstructs the surface from the scene depth,
-// projects it into decal space and blends premultiplied over the lit scene. instanceCount rides in a
-// mapped indirect buffer, so the cached secondary command buffer never re-records for count changes.
+// ---- Projected box decals (Renderer::addDecal) ----
+// Front faces culled, no depth test: the camera may be inside the volume. The fragment shader clips to the box.
 export class DecalPipeline final
 {
 public:
@@ -48,11 +43,9 @@ public:
         vk::ImageView cloudShadowView;  // the cloud Beer shadow map (GENERAL; LIT decals)
         vk::Sampler   cloudShadowSampler;
     };
-    // Records the indirect instanced box draw; the caller has begun a command buffer inside the
-    // scene-color render pass and set the viewport/scissor. eye selects the per-eye set/views.
+    // Inside the scene-colour render pass, viewport and scissor set. eye selects the per-eye set.
     void recordDraw(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const DrawParams& params);
 
-    // Bindless texture array maintenance (same contract as the other texture-array pipelines).
     void updateTextureDescriptor(uint32 frameIdx, uint32 slotIdx, vk::ImageView view);
     void resizeTextureDescriptors(uint32 numTextureDescriptors);
 

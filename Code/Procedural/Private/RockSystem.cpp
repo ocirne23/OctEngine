@@ -15,7 +15,7 @@ import Threading;
 import :RockSystem;
 import :RockType;
 import :RockGenerator;
-import :TreeGenerator; // treeHash
+import :TreeGenerator;
 import :TreeSpecies;
 import :TreeBarkTexture;
 import :TerrainSampler;
@@ -25,11 +25,11 @@ namespace
 {
 	using namespace Procedural;
 
-	// Raytraced: the LOD chain shares ONE BLAS (RendererVK "RT/BLAS LOD level"), so RT shadows, GI and RTAO see the rock.
+	// The LOD chain shares one BLAS, so RT shadows, GI and RTAO see the rock.
 	void buildRockMeshData(const RockMesh& mesh, const char* name, RenderMeshData& out)
 	{
 		if (mesh.indices.empty())
-			return; // an empty level: createMesh's levels end here
+			return; // an empty level ends the chain
 		MeshGeometryDesc geometry;
 		geometry.positions = mesh.positions.data();
 		geometry.normals = mesh.normals.data();
@@ -43,11 +43,9 @@ namespace
 		out.build(geometry);
 	}
 
-	constexpr uint32 BARK_TEXTURE_SIZE = 1024; // TreeSystem's generated textures
+	constexpr uint32 BARK_TEXTURE_SIZE = 1024;
 
-	// A WOOD type's bark: its `Bark` species' bark (generated from Assets/Trees/<bark>.tree) x the type's tint, with the mip
-	// chains BC1 / BC5-compressed - cached as uploaded in Local/Rocks/Textures/<type>.tex (MeshCache's CachedTexture, keyed
-	// by the species file's text and the tint). A job: the IO, and seconds of work in Debug on a miss. False without a bark.
+	// A wood type's bark: the species' bark x the type's tint, BC-compressed and cached as uploaded. False without a bark.
 	bool loadBark(const RockTypeDesc& desc, oc::vector<oc::vector<uint8>>& outAlbedo, oc::vector<oc::vector<uint8>>& outNormal,
 		uint32& outSize, glm::vec3& outMean)
 	{
@@ -81,7 +79,7 @@ namespace
 		const uint32 size = BARK_TEXTURE_SIZE;
 		generateBarkImages(species, size, albedo, normal);
 
-		// The tint (sRGB), and the far volume's colour: the tinted texture's LINEAR mean (it uploads as sRGB).
+		// The tint, and the far volume's colour: the texture's linear mean.
 		float toLinear[256];
 		for (int i = 0; i < 256; ++i)
 		{
@@ -131,20 +129,18 @@ namespace Procedural
 	{
 		const float h0 = ground[0], hx0 = ground[1], hx1 = ground[2], hz0 = ground[3], hz1 = ground[4];
 		const glm::vec3 normal = glm::normalize(glm::vec3(hx0 - hx1, 2.0f * r, hz0 - hz1));
-		// `align` of the turn from straight up to the normal, about their common perpendicular (cross(up, normal)).
+		// `align` of the turn from straight up toward the normal.
 		const glm::vec3 axis(normal.z, 0.0f, -normal.x);
 		const float axisLength = glm::length(axis);
 		const glm::quat lean = axisLength > 1e-4f
 			? glm::angleAxis(std::acos(glm::clamp(normal.y, -1.0f, 1.0f)) * glm::clamp(align, 0.0f, 1.0f), axis / axisLength)
 			: glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		const glm::vec3 up = lean * glm::vec3(0.0f, 1.0f, 0.0f);
-		// The ground the footprint rests on: the plane through the four outer points, lowered to the centre where the
-		// centre is a dip and by the saddle the plane cannot follow - no edge of the rock floats.
+		// The footprint rests on the ground plane through its four outer points, so no edge floats.
 		const float average = 0.25f * (hx0 + hx1 + hz0 + hz1);
 		const float saddle = 0.25f * std::abs((hx0 + hx1) - (hz0 + hz1));
 		const float base = glm::min(h0, average - saddle);
-		// The part of the slope the lean does NOT follow lifts the rock's downhill edge off the ground by r x the
-		// tangent of the angle left: it sinks that much more (an upright rock on a slope is buried on its uphill side).
+		// The part of the slope the lean does not follow sinks the rock further (an upright rock on a slope is buried uphill).
 		const float cosLeft = glm::clamp(glm::dot(up, normal), 0.05f, 1.0f);
 		const float lift = glm::min(r * std::sqrt(1.0f - cosLeft * cosLeft) / cosLeft, 2.0f * r);
 		return Transform(glm::vec3(p.x, base, p.y) - up * (sink * height * scale + lift), scale, lean * yaw);
@@ -152,14 +148,14 @@ namespace Procedural
 
 	RockSystem::~RockSystem()
 	{
-		m_beforeFree = nullptr; // its owner may be gone already (the procedural globals' order is undefined)
+		m_beforeFree = nullptr; // its owner may be gone already
 		clearAll();
 	}
 
 	void RockSystem::clearAll()
 	{
 		clearMeshes();
-		m_types.clear(); // their own materials too
+		m_types.clear();
 	}
 
 	void RockSystem::clearMeshes()
@@ -178,14 +174,14 @@ namespace Procedural
 		for (Type& type : m_types)
 		{
 			const size_t count = type.variants.size();
-			type.variants.clear(); // the meshes
+			type.variants.clear();
 			type.variants.resize(count);
 		}
 	}
 
 	void RockSystem::initialize()
 	{
-		// "Grid resolution": the meshes only - the types (and so TreeWorld's placement) stay as read.
+		// "Grid resolution": regenerates the meshes only.
 		Tweak::onChange(m_settings.gridResolution, this, [this]() { m_remesh = true; });
 	}
 
@@ -207,7 +203,7 @@ namespace Procedural
 		if (!m_loaded || m_settings.reload)
 		{
 			if (m_loaded)
-				++m_typesRevision; // a RE-load (the first load follows the enable, which TreeWorld sees itself)
+				++m_typesRevision;
 			m_settings.reload = false;
 			m_remesh = false;
 			clearAll();
@@ -225,7 +221,7 @@ namespace Procedural
 		if (m_generating)
 		{
 			if (m_genInFlight.load(oc::memory_order_acquire) > 0)
-				return; // still generating: nothing to draw yet
+				return;
 			finishLoad(renderer);
 		}
 		if (!m_spawned || m_settings.respawn)
@@ -245,7 +241,7 @@ namespace Procedural
 	{
 		oc::vector<FileSystem::DirEntry> entries;
 		{
-			const FileSystem::AllowMainThreadIO allowIo; // explicit user action: enable / reload
+			const FileSystem::AllowMainThreadIO allowIo;
 			if (!FileSystem::listDirectory("Rocks", entries))
 			{
 				Log::warning("Rocks: no Assets/Rocks directory");
@@ -281,19 +277,17 @@ namespace Procedural
 
 	void RockSystem::kickGeneration()
 	{
-		// One Low job per variant (each single-threaded inside), in the BACKGROUND: the main thread never waits for
-		// generation (seconds in Debug), finishLoad uploads once the last one is done. m_types is not resized until
-		// clearAll has joined them.
+		// One Low job per variant, in the background. m_types is not resized until clearAll has joined them.
 		for (uint32 t = 0; t < (uint32)m_types.size(); ++t)
 		{
-			// A type with thin features asks for more cells (`Resolution`).
+			// Thin features ask for more cells (`Resolution`).
 			const uint32 resolution = (uint32)glm::clamp((float)m_settings.gridResolution * m_types[t].desc.resolution, 16.0f, 256.0f);
 			for (uint32 v = 0; v < (uint32)m_types[t].variants.size(); ++v)
 			{
 				m_genInFlight.fetch_add(1, oc::memory_order_relaxed);
 				Globals::jobSystem.submit([this, t, v, resolution]
 				{
-					// THE MESH CACHE (MeshCache): keyed by the .rock file's text, the grid resolution and the variant's seed.
+					// Mesh cache key: the .rock text, the grid resolution and the variant's seed.
 					Type& type = m_types[t];
 					const uint32 seed = treeHash(5000u, v);
 					const uint64 hash = meshCacheMix(meshCacheMix(type.meshHash, resolution), seed);
@@ -307,7 +301,7 @@ namespace Procedural
 					m_genInFlight.fetch_sub(1, oc::memory_order_release);
 				}, { "Rock generate", EProfileCategory::Procedural }, EJobPriority::Low, &m_genCounter);
 			}
-			// A wood type's bark texture (writes only the type's bark fields; the variant jobs write their variants).
+			// The bark job writes only the type's bark fields.
 			if (m_types[t].desc.surface == ERockSurface::Wood && !m_types[t].ownMaterial.isValid())
 			{
 				m_genInFlight.fetch_add(1, oc::memory_order_relaxed);
@@ -325,14 +319,13 @@ namespace Procedural
 
 	void RockSystem::finishLoad(Renderer& renderer)
 	{
-		Globals::jobSystem.wait(m_genCounter); // every job has decremented; this only retires the counter
+		Globals::jobSystem.wait(m_genCounter);
 		m_generating = false;
 
 		m_material = RenderMaterial::getOrCreateSolidColor(glm::vec3(0.42f, 0.40f, 0.38f));
 		for (Type& type : m_types)
 		{
-			// DEAD WOOD's material: the bark its job loaded. GI and the RT hits sample the same texture: wood-coloured
-			// bounce light.
+			// Dead wood's material: the bark its job loaded. GI and RT hits sample the same texture.
 			if (!type.ownMaterial.isValid() && type.barkSize > 0)
 			{
 				oc::vector<oc::span<uint8>> albedoMips, normalMips;
@@ -352,8 +345,7 @@ namespace Procedural
 				type.barkAlbedo = {};
 				type.barkNormal = {};
 			}
-			// A CACTUS's: its two colours as a 1 x 2 texture (sRGB: linear on fetch) - the skin in row 0, the spines in
-			// row 1. The hits sample it at the mesh's v (3 + ribs / 100: the skin, mostly).
+			// A cactus's: its two colours as a 1 x 2 texture (skin row 0, spines row 1).
 			if (!type.ownMaterial.isValid() && type.desc.surface == ERockSurface::Cactus)
 			{
 				const auto byte = [](float v) { return (uint8)(glm::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
@@ -372,7 +364,7 @@ namespace Procedural
 			size_t triangles[ROCK_MAX_LODS] = {};
 			for (Variant& variant : type.variants)
 			{
-				// The world colliders' mesh: the chain's last (coarsest) level, kept past the CPU meshes' free below.
+				// The world colliders' mesh: the chain's last level.
 				for (uint32 k = variant.data.lodCount; k-- > 0;)
 					if (!variant.data.lods[k].indices.empty())
 					{
@@ -389,7 +381,7 @@ namespace Procedural
 					levels[numLevels++] = &data[k];
 					triangles[k] += variant.data.lods[k].indices.size() / 3;
 				}
-				// With 2+ levels the GPU LOD chain too (the cull picks each instance's level by its screen-space error).
+				// With 2+ levels, the GPU LOD chain too.
 				variant.mesh = renderer.createMesh(oc::span<const RenderMeshData* const>(levels, numLevels),
 					oc::span<const float>(variant.data.lodError, numLevels), oc::format("Rocks/{}", type.desc.name), true);
 			}
@@ -398,8 +390,7 @@ namespace Procedural
 				type.desc.name, type.variants.size(), triangles[0] / n, triangles[1] / n, triangles[2] / n, triangles[3] / n));
 		}
 
-		// The world's view: every type with its uploaded variants (level 0 + its rock-local bounds, as RenderMeshData's:
-		// the box centre and half diagonal).
+		// The world's view: every type with its uploaded variants.
 		for (const Type& type : m_types)
 		{
 			WorldType world;
@@ -410,7 +401,7 @@ namespace Procedural
 			world.footprint = rockFootprint(type.desc).flat;
 			world.ownColour = type.ownMaterial.isValid();
 			world.material = world.ownColour ? type.ownMaterial.index() : m_material;
-			world.ownAlbedo = type.ownAlbedo; // the far volume's colour
+			world.ownAlbedo = type.ownAlbedo;
 			for (const Variant& variant : type.variants)
 			{
 				if (!variant.mesh.isValid())
@@ -446,7 +437,7 @@ namespace Procedural
 		fwd = glm::dot(fwd, fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec2(0.0f, -1.0f);
 		const glm::vec2 right(-fwd.y, fwd.x);
 		const glm::vec2 origin = glm::vec2(camera.position.x, camera.position.z) + fwd * 10.0f;
-		const FileSystem::AllowMainThreadIO groundIo; // explicit user action: enable / respawn
+		const FileSystem::AllowMainThreadIO groundIo;
 		auto groundAt = [&](glm::vec2 p) { return maps ? maps->sampleHeight(p.x, p.y) : 0.0f; };
 
 		// LitRock reads only a wood / cactus type's material; a rock's instance still needs one.

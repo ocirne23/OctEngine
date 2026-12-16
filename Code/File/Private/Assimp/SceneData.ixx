@@ -17,10 +17,9 @@ import :NodeData;
 
 export oc::unique_ptr<ISceneData> createAssimpLoader();
 
-// Module-internal (the scene cache uses them too):
-// Adds a clip to a set under a unique name (suffixes _N on collision) - the one naming rule for every clip set.
+// Adds a clip under a unique name (suffix _N on collision). The naming rule for every clip set.
 void addClipToSet(AnimationSet& set, AnimationClip&& clip, const oc::string& desiredName);
-// EVERY animation track of a file through Assimp, unfiltered (ISceneData::importClipAssets caches and filters it). False = unreadable.
+// Every animation track of a file, unfiltered. False = unreadable.
 bool importAllClipAssets(const char* filePath, oc::vector<ImportedClip>& out, oc::string* error);
 
 export class SceneData final : public ISceneData
@@ -29,7 +28,7 @@ public:
 	SceneData();
 	~SceneData();
 	SceneData(const SceneData&) = delete;
-	SceneData(SceneData&&) = delete; // was `= default`, which a non-movable member deletes anyway
+	SceneData(SceneData&&) = delete;
 
 	bool initialize(const char* filePath, bool mergeNodes, bool preTransformVertices) override;
 	bool isValid() const override { return m_pScene != nullptr; }

@@ -72,8 +72,7 @@ void TerrainWetnessPipeline::createImage()
     m_view = viewResult.value;
     Globals::device.setDebugName(m_view, "TerrainWetness");
 
-    // One-time init: clear to dry, then GENERAL for its whole life (compute read/write in place, fragment
-    // sampled read) - no per-frame layout churn.
+    // One-time init: clear to dry, then GENERAL for life.
     {
         CommandBuffer init;
         init.initialize(vk::CommandBufferLevel::ePrimary, "TerrainWetness.init");
@@ -139,8 +138,7 @@ void TerrainWetnessPipeline::record(CommandBuffer& commandBuffer, uint32 frameId
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
 
-    // Last frame's forward pass sampled the image and last frame's dispatch wrote it; this dispatch
-    // reads and writes it in place. The image never leaves GENERAL, so a global barrier is enough.
+    // The image never leaves GENERAL, so a global barrier is enough.
     vk::MemoryBarrier2 before{
         .srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader,
         .srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eShaderStorageWrite,

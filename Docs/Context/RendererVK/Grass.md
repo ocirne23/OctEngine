@@ -5,7 +5,7 @@
 The blades of grass: where they stand, the rings and LODs, tufts, grass types, seed stalks, the blade model and its vertex shader, the geomorph,
 the roots on the terrain and the GPU cull.
 
-**Code:** `GrassPipeline` (`Code/RendererVK/Private/Pipeline/GrassPipeline.ixx/.cpp`), `Assets/Shaders/Terrain/grass.inc.glsl`,
+**Code:** `GrassPipeline` (`Code/RendererVK/Private/Pipeline/GrassPipeline.ixx` / `Code/RendererVK/Private/Pipeline/GrassPipeline.cpp`), `Assets/Shaders/Terrain/grass.inc.glsl`,
 `grass_blade.inc.glsl`, `grass_wind.inc.glsl`, `grass.vs.glsl`, `grass_cull.cs.glsl`; `RendererState::grassRingLayout` / `uploadGrassFrame` /
 `buildUboGrass`; `RendererVKLayout::GRASS_*`; tweaks "Grass" (`GrassParams`).
 

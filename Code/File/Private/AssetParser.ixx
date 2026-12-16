@@ -5,11 +5,6 @@ import File.fwd;
 import Core;
 import Core.glm;
 
-// Grammar (indentation defines hierarchy, tabs or spaces):
-//   Key value value ...        -> key + values
-//   "quoted value"             -> a single value, may contain spaces
-//   0, 0, 0                    -> commas are treated as separators (vectors)
-//   # ... or // ...            -> comment line
 export OC_FWD_ATTACH struct AssetNode
 {
     oc::string key;
@@ -19,7 +14,7 @@ export OC_FWD_ATTACH struct AssetNode
     bool hasValue(size_t idx = 0) const { return idx < values.size(); }
     size_t numValues() const { return values.size(); }
 
-    const oc::string& asString(size_t idx = 0) const; // "" past the values (a namespace-scope empty string: parsed on jobs)
+    const oc::string& asString(size_t idx = 0) const; // "" past the values
     bool asBool(size_t idx = 0, bool fallback = false) const;
     int asInt(size_t idx = 0, int fallback = 0) const;
     float asFloat(size_t idx = 0, float fallback = 0.0f) const;

@@ -10,12 +10,8 @@ import :ComputePipeline;
 import :Layout;
 import :DescriptorSet;
 
-// GPU skinning: deforms each skinned mesh instance's base vertices into a per-instance output region of
-// the shared vertex mega-buffer, using a bone-matrix palette. The jobs of the instances pushed this frame
-// live packed in a per-frame SSBO, and a single CPU-written indirect dispatch covers all of them (each
-// job's own workgroups, from its firstGroup on), so spawning/despawning skinned instances never
-// invalidates the recorded command buffer. Output is in the standard MeshVertex format (model space), so
-// the existing cull / DGC / shadow paths consume it unchanged.
+// GPU skinning: each skinned instance writes its output region of the vertex mega-buffer. One indirect dispatch covers
+// every job, so spawning or despawning instances never invalidates the recorded command buffer. Output is MeshVertex, model space.
 export class SkinningComputePipeline final
 {
 public:
@@ -32,8 +28,7 @@ public:
 
     void initialize(uint32 maxPaletteEntries, uint32 maxJobs);
     void reloadShaders();
-    // This frame slot's mapped palettes and jobs (fence waited): SkinnedMeshRegistry::writeFrame fills them, then
-    // finishUpload flushes them, writes the job count and the indirect dispatch dimensions.
+    // This slot's mapped palettes and jobs (fence waited): SkinnedMeshRegistry::writeFrame fills them, finishUpload flushes them.
     oc::span<glm::mat4> getMappedPalettes(uint32 frameIdx) { return m_perFrameData[frameIdx].mappedPalettes; }
     oc::span<RendererVKLayout::SkinningJob> getMappedJobs(uint32 frameIdx) { return m_perFrameData[frameIdx].mappedJobs; }
     void finishUpload(uint32 frameIdx, uint32 paletteEnd, uint32 numJobs, uint32 numGroups);

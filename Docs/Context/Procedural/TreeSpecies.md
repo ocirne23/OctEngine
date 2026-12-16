@@ -3,7 +3,7 @@
 Every key of a `.tree` file (`Assets/Trees/*.tree`): trunk, crown, branch modules, leaves, foliage pads, bark, colours, undergrowth,
 wind, the world placement block, and the branch shape keys (droop, elbows, blades). Read it to author or tune a tree, a bush or a succulent.
 
-**Code:** `loadTreeSpecies` in `Code/Procedural/Private/TreeSpecies.cpp` / `TreeSpecies.ixx` (the parser, `TreeSpeciesDesc`),
+**Code:** `loadTreeSpecies` in `Code/Procedural/Private/TreeSpecies.cpp` / `Code/Procedural/Private/TreeSpecies.ixx` (the parser, `TreeSpeciesDesc`),
 `Code/Procedural/Private/TreeGenerator.cpp` (what the shape keys do).
 
 **See also:**
@@ -54,7 +54,7 @@ TreeSpecies <name>
 
 ## `Trunk`
 
-* `Count` (1..64) · `Height min max` · `Radius` · `Taper` (tip/base) · `Flare` · `Sink` (m below the base, default 0.5) · `<shape>`
+* `Count` (1..64) · `Height min max` · `Radius` · `Taper` (tip/base) · `Flare` (extra radius at the ground, a fraction, fading over the lowest 15%) · `Sink` (m below the base, default 0.5) · `<shape>`
 * `Lobes n` (0..12 ridges/buttresses around the trunk; 0 = round) · `LobeDepth base top` (radius fractions) · `LobeHeight` (height
   fraction over which the ridges fade to the top depth) · `Twist` (deg over the height)
 * `Stems min max` (1..8, default 1 1: each trunk piece grows that many stems from around one base)

@@ -5,7 +5,7 @@
 The native-resolution river routing: how a unit's rivers cross its edges, reach the sea or a lake, get their water budget, channel size,
 profile, smoothed and meandering path, waterfalls, end lakes and sea channels, and the unit disk cache.
 
-**Code:** `Code/Procedural/Private/Rivers/RiverUnits.ixx` / `.cpp` (`buildRiverUnit`), `RiverRouting.ixx` / `.cpp` (the router). Tweaks:
+**Code:** `Code/Procedural/Private/Rivers/RiverUnits.ixx` / `Code/Procedural/Private/Rivers/RiverUnits.cpp` (`buildRiverUnit`), `Code/Procedural/Private/Rivers/RiverRouting.ixx` / `Code/Procedural/Private/Rivers/RiverRouting.cpp` (the router). Tweaks:
 "Terrain/Rivers" (`Settings.Terrain`, `river*`).
 
 **See also:** [Rivers.md](Rivers.md) (the coarse network that decides the crossings, and the drawn water),

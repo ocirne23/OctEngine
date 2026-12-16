@@ -7,7 +7,7 @@ module;
 module RendererVK;
 
 import Core;
-import File; // disk access goes through FileSystem (Core no longer exports <filesystem>)
+import File; // disk access only through FileSystem
 import Core.Windows;
 import :Aftermath;
 import :Shader;
@@ -36,14 +36,7 @@ import :Shader;
 //
 //*********************************************************
 
-//*********************************************************
-// Some std::to_string overloads for some Nsight Aftermath
-// API types. These stay std:: (not oc::) on both sides: the
-// callers reach them by qualified lookup into std, which the
-// using-declaration in Core.OcSTL cannot serve -- it snapshots
-// the overloads visible where it is written.
-//
-
+// std:: to_string overloads for the Aftermath types. They stay std:: (not oc::): callers reach them by qualified lookup into std.
 namespace std
 {
     template<typename T>
@@ -70,11 +63,6 @@ namespace std
     }
 } // namespace std
 
-//*********************************************************
-// Helper for comparing shader hashes and debug info identifier.
-//
-
-// Helper for comparing GFSDK_Aftermath_ShaderDebugInfoIdentifier.
 inline bool operator<(const GFSDK_Aftermath_ShaderDebugInfoIdentifier& lhs, const GFSDK_Aftermath_ShaderDebugInfoIdentifier& rhs)
 {
     if (lhs.id[0] == rhs.id[0])
@@ -84,21 +72,15 @@ inline bool operator<(const GFSDK_Aftermath_ShaderDebugInfoIdentifier& lhs, cons
     return lhs.id[0] < rhs.id[0];
 }
 
-// Helper for comparing GFSDK_Aftermath_ShaderBinaryHash.
 inline bool operator<(const GFSDK_Aftermath_ShaderBinaryHash& lhs, const GFSDK_Aftermath_ShaderBinaryHash& rhs)
 {
     return lhs.hash < rhs.hash;
 }
 
-// Helper for comparing GFSDK_Aftermath_ShaderDebugName.
 inline bool operator<(const GFSDK_Aftermath_ShaderDebugName& lhs, const GFSDK_Aftermath_ShaderDebugName& rhs)
 {
     return strncmp(lhs.name, rhs.name, sizeof(lhs.name)) < 0;
 }
-
-//*********************************************************
-// Helper for checking Nsight Aftermath failures.
-//
 
 inline oc::string  AftermathErrorMessage(GFSDK_Aftermath_Result result)
 {
@@ -111,8 +93,7 @@ inline oc::string  AftermathErrorMessage(GFSDK_Aftermath_Result result)
     }
 }
 
-// Helper macro for checking Nsight Aftermath results and throwing exception
-// in case of a failure.
+// Exits the process on an Aftermath failure.
 #ifdef _WIN32
 #define AFTERMATH_CHECK_ERROR(FC)                                                                       \
 [&]() {                                                                                                 \
@@ -137,14 +118,9 @@ inline oc::string  AftermathErrorMessage(GFSDK_Aftermath_Result result)
 #endif
 
 
-//*********************************************************
-// ShaderDatabase implementation
-//*********************************************************
-
 namespace
 {
-    // The registered variants (ShaderDatabase::registerVariant): Aftermath hash -> where the SPIR-V is. Namespace scope
-    // (shaders compile on jobs: no function-local static), under its own mutex.
+    // Namespace scope: shaders compile on jobs (no function-local static). Guarded by g_variantMutex.
     struct RegisteredVariant
     {
         oc::string cachePath;
@@ -161,7 +137,7 @@ void ShaderDatabase::registerVariant(oc::span<const unsigned int> spirv, const o
     const GFSDK_Aftermath_SpirvCode code{ { spirv.data() }, uint32_t(spirv.size_bytes()) };
     GFSDK_Aftermath_ShaderBinaryHash hash{};
     if (!GFSDK_Aftermath_SUCCEED(Aftermath::GetShaderHashSpirv(GFSDK_Aftermath_Version_API, &code, &hash)))
-        return; // no name for this one in a crash dump: never worth stopping the app
+        return; // unnamed in a crash dump: not worth stopping the app
     std::lock_guard<std::mutex> lock(g_variantMutex);
     g_variants[hash.hash] = RegisteredVariant{ cachePath, debugFilePath };
 }
@@ -200,10 +176,8 @@ ShaderDatabase::~ShaderDatabase()
 {
 }
 
-// Initialize the shader database with application shader configuration
 void ShaderDatabase::Initialize(bool applicationUsesStrippedShaders)
 {
-    // Clear any existing data
     m_shaderBinaries.clear();
     m_shaderBinariesWithDebugInfo.clear();
 
@@ -216,11 +190,6 @@ void ShaderDatabase::Initialize(bool applicationUsesStrippedShaders)
     }
     else
     {
-        // If the application passes shaders with debug information to the Vulkan API,
-        // only those shader binaries need to be registered with the database to allow
-        // them to be correlated when decoding a GPU crash dump.
-
-        // for each file in Assets/Shaders, add
         const oc::string shaderFolder = "Local/spv";
 		if (!FileSystem::isDirectory(shaderFolder, /*allowMainThread*/ true))
 			return;
@@ -235,7 +204,7 @@ void ShaderDatabase::Initialize(bool applicationUsesStrippedShaders)
 
 bool ShaderDatabase::ReadFile(const char* filename, oc::vector<uint8_t>& data)
 {
-    // Aftermath crash-dump bookkeeping: runs at init/crash time on the main thread.
+    // Main thread only (init and crash time).
     return FileSystem::readFileBytes(filename, data, /*allowMainThread*/ true);
 }
 
@@ -244,14 +213,12 @@ void ShaderDatabase::AddShaderBinary(const char* shaderFilePath)
     if (!Aftermath::loaded())
         return;
 
-    // Read the shader binary code from the file
     oc::vector<uint8_t> data;
     if (!ReadFile(shaderFilePath, data))
     {
         return;
     }
 
-    // Create shader hash for the shader
     const GFSDK_Aftermath_SpirvCode shader{ { data.data() }, uint32_t(data.size()) };
     GFSDK_Aftermath_ShaderBinaryHash shaderHash;
     AFTERMATH_CHECK_ERROR(Aftermath::GetShaderHashSpirv(
@@ -259,8 +226,6 @@ void ShaderDatabase::AddShaderBinary(const char* shaderFilePath)
         &shader,
         &shaderHash));
 
-    // Store the data for shader mapping when decoding GPU crash dumps.
-    // cf. FindShaderBinary()
     m_shaderBinaries[shaderHash].swap(data);
 }
 
@@ -269,7 +234,6 @@ void ShaderDatabase::AddShaderBinaryWithDebugInfo(const char* strippedShaderFile
     if (!Aftermath::loaded())
         return;
 
-    // Read the shader debug data from the file
     oc::vector<uint8_t> data;
     if (!ReadFile(shaderFilePath, data))
     {
@@ -281,7 +245,6 @@ void ShaderDatabase::AddShaderBinaryWithDebugInfo(const char* strippedShaderFile
         return;
     }
 
-    // Generate shader debug name.
     GFSDK_Aftermath_ShaderDebugName debugName;
     const GFSDK_Aftermath_SpirvCode shader{ { data.data() }, uint32_t(data.size()) };
     const GFSDK_Aftermath_SpirvCode strippedShader{ { strippedData.data() }, uint32_t(strippedData.size()) };
@@ -291,15 +254,11 @@ void ShaderDatabase::AddShaderBinaryWithDebugInfo(const char* strippedShaderFile
         &strippedShader,
         &debugName));
 
-    // Store the data for shader instruction address mapping when decoding GPU crash dumps.
-    // cf. FindShaderBinaryWithDebugData()
     m_shaderBinariesWithDebugInfo[debugName].swap(data);
 }
 
-// Find a shader binary by shader hash.
 bool ShaderDatabase::FindShaderBinary(const GFSDK_Aftermath_ShaderBinaryHash& shaderHash, oc::vector<uint8_t>& shader) const
 {
-    // Find shader binary data for the shader hash
     auto i_shader = m_shaderBinaries.find(shaderHash);
     if (i_shader != m_shaderBinaries.end())
     {
@@ -307,7 +266,6 @@ bool ShaderDatabase::FindShaderBinary(const GFSDK_Aftermath_ShaderBinaryHash& sh
         return true;
     }
 
-    // A registered variant: read back from its cache file.
     RegisteredVariant variant;
     {
         std::lock_guard<std::mutex> lock(g_variantMutex);
@@ -329,7 +287,6 @@ bool ShaderDatabase::FindShaderBinary(const GFSDK_Aftermath_ShaderBinaryHash& sh
     }
     const uint8_t* bytes = reinterpret_cast<const uint8_t*>(spirv.data());
     shader.assign(bytes, bytes + spirv.size() * sizeof(unsigned int));
-    // The crashing shader BY NAME, and its SPIR-V (with its debug source) where Nsight Graphics can find it.
     const oc::string outPath = oc::format("Local/CrashShaders/{}.{:016x}.spv", variant.debugFilePath, shaderHash.hash);
     printf("GpuCrashTracker: shader in the dump: %s (hash %016llx) -> %s\n", variant.debugFilePath.c_str(), (unsigned long long)shaderHash.hash,
         outPath.c_str());
@@ -338,14 +295,11 @@ bool ShaderDatabase::FindShaderBinary(const GFSDK_Aftermath_ShaderBinaryHash& sh
     return true;
 }
 
-// Find a shader binary with debug information by shader debug name.
 bool ShaderDatabase::FindShaderBinaryWithDebugData(const GFSDK_Aftermath_ShaderDebugName& shaderDebugName, oc::vector<uint8_t>& shader) const
 {
-    // Find shader binary for the shader debug name.
     auto i_shader = m_shaderBinariesWithDebugInfo.find(shaderDebugName);
     if (i_shader == m_shaderBinariesWithDebugInfo.end())
     {
-        // Nothing found.
         return false;
     }
 

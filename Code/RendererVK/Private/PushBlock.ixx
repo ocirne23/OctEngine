@@ -4,25 +4,8 @@ import Core;
 import Core.glm;
 import Settings.Tweaks;
 
-// A PUSH BLOCK, the frame UBO's pattern (UboBlock) for push constants: its layout is REGISTERED, no C++ struct mirrors
-// it. A handle struct per block (PushValue<T> members, each binding itself where it is declared through a PushGroup)
-// IS the layout; the pipeline's layouts carry declaration() as their pushDeclaration, which the shader includes as
-// "push.generated.glsl" - an instance-less block of pc_<name> members at explicit offsets (scalar layout), so a value
-// can be a const while its neighbours stay members:
-//
-//     layout (push_constant, scalar) uniform PC
-//     {
-//         layout(offset = 0) uvec2 pc_size;
-//         layout(offset = 8) float pc_vol_rMaxBaked;  // baked: the slot stays, the C++ still writes it
-//     };
-//     const float pc_vol_rMax = 4000.0;
-//
-// A recorded dispatch fills a PushData (a stack buffer) through the handles and pushes its bytes.
-//
-// LOCKABLE values (lockable): a handle that also gets a lambda + the settings variables it reads (its SOURCES). Its value
-// is written by the PushData itself (writeLockables), so the fill site never computes it a second time; it is a GLSL
-// const while every source is locked (update, then the owner reloads the block's pipelines). PC_LIVE_<name> reads the
-// member in both modes. A lambda captures `this` or references to long-lived objects only.
+// Push block (the frame UBO's registered pattern, see FrameUbo.md "Push blocks"). No C++ struct mirrors its layout.
+// A lambda captures `this` or references to long-lived objects only.
 
 namespace PushBlockDetail
 {
@@ -129,8 +112,8 @@ public:
     // A lock click (resolve) or a changed setting: the next update() bakes again.
     void markDirty(bool resolve) { m_dirty = true; m_resolveDirty |= resolve; }
     bool isDirty() const { return m_dirty; }
-    // Re-resolves the locks when asked, evaluates the lockable values and bakes the locked ones. True = a const
-    // appeared, went or changed: the owner reloads the block's pipelines (their layouts take declaration()). PushBlock.cpp.
+    // Re-resolves the locks when asked, evaluates the lockable values and bakes the locked ones. True = a const changed:
+    // the owner reloads the block's pipelines.
     bool update();
 
     // The GLSL "push.generated.glsl" serves: the block, the PC_LIVE_ defines, the consts (as of the last update()).

@@ -10,23 +10,18 @@ import :Device;
 import :Buffer;
 import :Layout;
 import :InstanceStream;
-import :TextureManager; // the rock materials' textures (the far volume)
+import :TextureManager;
 import Settings;
 
 OC_FWD_ATTACH_BEGIN
 
-// The BAKED TREE RECORDS' CPU side (tree_cull.inc.glsl): sets of placed pieces uploaded ONCE to device-local
-// memory. The culls build each piece's four records from the camera distance inside a range of the frame's instance
-// stream (tree_cull.inc.glsl: what each slot holds per type and band); per frame the CPU only lists the drawn
-// chunks' pieces, claims that range and notes the chunks' per-mesh bucket sizes. Nothing writes the range's stream
-// entries.
-//
-// The GPU layouts below are MIRRORED in tree_cull.inc.glsl - keep them in step.
+// The baked tree records' CPU side (tree_cull.inc.glsl; see TreeRecords.md). The GPU layouts below are MIRRORED in
+// tree_cull.inc.glsl - keep them in step.
 
 namespace
 {
     constexpr uint32 TREE_RECORD_ABSENT = 0xFFFFFFFFu;
-    constexpr uint32 TREE_RECORDS_PER_PIECE = 3; // at most 3 representations draw at once: bark, leaves, voxels (tree_cull.inc.glsl)
+    constexpr uint32 TREE_RECORDS_PER_PIECE = 3; // bark, leaves, voxels
 
     // One representation: an InMeshInstance minus its node (meshIdx | materialIdx << 16, pipelineIdx | alphaMode << 16).
     struct TreeCullRecordGpu
@@ -35,9 +30,7 @@ namespace
         uint32 pipelineAlpha = 0;
     };
 
-    // A piece TYPE (one baked variant of one species, or a rock variant): its representations, its crossfade band and its
-    // voxel grid, its leaf colours. Six 32-byte sectors (tree_type.inc.glsl): the culls read the first two, the LitTree and
-    // voxel-tier shaders the next two, LitTree's leaves the last two.
+    // A piece TYPE: its representations, crossfade band, voxel grid and leaf colours, in six 32-byte sectors (tree_type.inc.glsl).
     struct TreeCullTypeGpu
     {
         TreeCullRecordGpu bark;
@@ -50,7 +43,6 @@ namespace
         float fadeWidth = 1.0f;   // crossfade band (m), centred on it
         float shadowDistance = 0.0f; // no sun shadow beyond this from the cascades' centre (m); 0 = no limit
         uint32 wind = 0;             // x the trunk bend | x the branch sway << 16, each 4.12 fixed point (tree_wind.inc.glsl)
-        // The type's voxel grid (RenderTreeSet::Type's voxelGrid*): its box in the tree's own space, its textures, its header.
         glm::vec3 gridInvSize{ 0.0f };
         float gridCbrtVolume = 0.0f;   // the cube root of the box's volume (m); 0 = NO GRID
         uint32 gridTextures = 0;       // the opacity atlas | the index texture << 16
@@ -80,19 +72,15 @@ namespace
         glm::vec3 centre{ 0.0f };
         float radius = 0.0f;
         uint32 type = 0;
-        uint32 pad2 = 0;         // (was the LOD hysteresis base: tree meshes have no LOD chains)
+        uint32 pad2 = 0;
         uint32 pad0 = 0;
         uint32 pad1 = 0;
     };
     static_assert(sizeof(TreeCullPieceGpu) == 64);
 }
 
-// The baked tree records' UBO words (u_present_tree*, tree_cull.inc.glsl): the claimed range, the band scale, forceFar,
-// and the far-tree volume's start. Evaluated in present(): the UBO uploads in beginFrame, BEFORE RenderTreeSet::render
-// claims the range - left at that upload's values, the culls read the range's never-written stream entries as
-// instances (garbage mesh indices, out-of-bounds bucket writes).
-// The culls' THREAD count (their dispatch, IndirectCullComputePipeline::update): one per stream instance outside the
-// range, one per PIECE inside it - tree_cull.inc.glsl's treeCullThreadInstance.
+// The tree UBO words (u_present_tree*) are evaluated in present(): the UBO uploads in beginFrame, BEFORE RenderTreeSet::render
+// claims the range. Read at that upload's values, the culls see the range's unwritten stream entries as instances.
 uint32 RendererState::treeCullThreads() const
 {
     return m_instances.getInstanceCount() - (m_treeCullCount - m_treeCullPieces);
@@ -194,8 +182,7 @@ uint32 RendererState::addTreeSetChunk(uint32 setId, oc::span<const TreeInstanceP
         return UINT32_MAX;
     TreeInstanceSet& set = m_treeSets[setId];
     std::lock_guard<std::mutex> lock(m_treeSetMutex);
-    // The removals that are due: their slots (every frame that could list them is done) and their indices (this
-    // frame's walk was stamped without them).
+    // Due removals: their slots and block indices are reusable once no in-flight frame lists them.
     for (size_t i = 0; i < set.pendingFrees.size(); )
     {
         if (set.pendingFrees[i].readyFrame <= m_frameCounter)
@@ -247,7 +234,7 @@ uint32 RendererState::addTreeSetChunk(uint32 setId, oc::span<const TreeInstanceP
     chunk = {};
     if (blocks > 0)
         writeTreeChunk(set, chunk, pieces, firstBlock * TREE_SET_BLOCK);
-    return index; // (no re-bake: the far volume reads the records, never a set's pieces - recordFarTrees)
+    return index; // No re-bake: the far volume reads the records, not the pieces.
 }
 
 void RendererState::removeTreeSetChunk(uint32 setId, uint32 index)
@@ -287,7 +274,6 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
         TreeCullTypeGpu& gpu = gpuTypes[t];
         gpu = TreeCullTypeGpu{ record(type.bark), record(type.barkFade), record(type.leaves), record(type.leavesFade),
             record(type.voxel), record(type.shadowBillboard), type.farDistance, type.fadeWidth };
-        // The voxel tier needs its band (tree_cull.inc.glsl treeCullMainPiece).
         if (type.farDistance <= 0.0f)
             gpu.voxel = TreeCullRecordGpu{};
         gpu.shadowDistance = type.shadowDistance;
@@ -312,12 +298,10 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
         if (!hasGrid)
             gpu.voxel = TreeCullRecordGpu{};
     }
-    // A tree's record carries its type in 16 bits (the main cull, instanced_indirect.cs.glsl).
+    // The main cull's record carries the type in 16 bits.
     assert(types.size() <= 0x10000);
 
-    // RT-CAPABLE types: their RT representation (tree_cull.inc.glsl treeCullRtPiece: the shadow billboard, else the
-    // leaves, else the bark - a rock) has a BLAS. The others (bushes: created without one) would only ever take inactive
-    // TLAS slots.
+    // RT-capable: the RT representation (shadow billboard, else leaves, else bark) has a BLAS. Others would only take inactive TLAS slots.
     set.typeRtCapable.assign(types.size(), 0);
     set.typeMeshes.assign(types.size(), {});
     for (size_t t = 0; t < types.size(); ++t)
@@ -325,8 +309,7 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
         const TreeCullRecordGpu& rec = gpuTypes[t].shadowBillboard.meshMaterial != TREE_RECORD_ABSENT ? gpuTypes[t].shadowBillboard
             : gpuTypes[t].leaves.meshMaterial != TREE_RECORD_ABSENT ? gpuTypes[t].leaves : gpuTypes[t].bark;
         set.typeRtCapable[t] = rec.meshMaterial != TREE_RECORD_ABSENT && m_rt.hasStaticBlas(rec.meshMaterial & 0xFFFFu) ? 1 : 0;
-        // The bucket sizes: a piece draws each of its meshes at most once (normal OR fade material - the same mesh).
-        // Level-0 meshes: present() sizes a chain's buckets from its level 0.
+        // Bucket sizes: a piece draws each mesh at most once (normal or fade material), level-0 meshes only.
         const TreeInstanceType& type = types[t];
         auto mesh = [&](const TreeInstanceRep& a, const TreeInstanceRep& b)
         {
@@ -341,11 +324,8 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
             mesh(type.voxel, type.voxel);
     }
 
-    // THE FAR VOXEL TREES' view: per type of the far ring (`farRing`: the trees, not the bushes) its voxel bucket (one per
-    // distinct voxel mesh), material, trunk-bend scale and box (centre height, half diagonal at scale 1); the buckets' draw
-    // ranges from the meshes' level 0.
-    // resize, not assign(n, {}): that left `bucket` 0 (not the member default, "none") on every type without a voxel tier,
-    // and the bushes and rocks drew as bucket 0's box with material 0.
+    // The far voxel trees' view: per far-ring tree type its voxel bucket, material, bend and box. Use resize, not assign(n, {}):
+    // assign would zero `bucket`, where the member default means none.
     set.farTypes.clear();
     set.farTypes.resize(types.size());
     set.farBuckets.clear();
@@ -367,8 +347,8 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
                 continue;
             const RendererVKLayout::MeshInfo& info = m_meshInfos.items()[meshIdx];
             bucket = (uint32)set.farBuckets.size();
-            // 6 indices: the box mesh's first quad, which the vertex shader places on the screen rectangle around the box.
-            set.farBuckets.push_back({ 6u, info.firstIndex, info.vertexOffset, meshIdx }); // pad: the mesh (the dedupe)
+            // 6 indices: the box mesh's first quad, placed on the screen rectangle by the vertex shader.
+            set.farBuckets.push_back({ 6u, info.firstIndex, info.vertexOffset, meshIdx });
         }
         TreeVoxelFarPipeline::FarTypeGpu& far = set.farTypes[t];
         far.bucket = bucket;
@@ -377,7 +357,7 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
         far.centreY = farMesh->getBounds().pos.y;
         far.radius = farMesh->getBounds().radius;
 
-        // THE FAR SHADOW CASTERS: the same trees as their SHADOW BILLBOARD (its own buckets) with its mask.
+        // Far shadow casters: the same trees, as their shadow billboard.
         const TreeInstanceRep& billboard = types[t].shadowBillboard;
         if (!billboard.mesh || !billboard.mesh->isValid())
             continue;
@@ -402,9 +382,7 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
         vk::BufferUsageFlagBits2::eStorageBuffer | vk::BufferUsageFlagBits2::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal, false, "TreeCullTypes");
     set.types.upload(gpuTypes.size() * sizeof(TreeCullTypeGpu), gpuTypes.data());
 
-    // The far-tree volume's view (TreeVolumePipeline): per type its extinction mip chain (box filtered down to
-    // 1^3). Types without density add nothing to the volume. Host-visible, read through device addresses at its (rare)
-    // rebakes.
+    // The far-tree volume's view: per type its extinction mip chain (box filtered down to 1^3). Types without density add nothing.
     oc::vector<TreeVolumeTypeGpu> volumeTypes(types.size());
     oc::vector<float> volumeData;
     for (size_t t = 0; t < types.size(); ++t)
@@ -456,8 +434,7 @@ void RendererState::initTreeSetTypes(TreeInstanceSet& set, oc::span<const TreeIn
     upload(set.volumeData, volumeData.data(), volumeData.size() * sizeof(float), "TreeVolumeData");
 }
 
-// The piece slots: the culls' pieces (device-local, written per chunk through the staging ring) and the per-frame lists
-// (at most every slot).
+// The piece slots (device-local) and the per-frame lists, one slot per piece at most.
 void RendererState::initTreeSetPieces(TreeInstanceSet& set, uint32 capacity)
 {
     set.pieces.initialize(oc::max<size_t>((size_t)capacity * sizeof(TreeCullPieceGpu), 16),
@@ -470,9 +447,7 @@ void RendererState::initTreeSetPieces(TreeInstanceSet& set, uint32 capacity)
     }
 }
 
-// Within the chunk the RT-capable pieces FIRST (a stable partition - the caller does not address single pieces):
-// renderTreeSet lists them ahead of every other piece, and the TLAS takes slots for those only. The sphere
-// around them is the CPU's RT range test.
+// The RT-capable pieces come FIRST in a chunk (a stable partition): renderTreeSet lists them ahead, and the TLAS takes slots for those only.
 void RendererState::writeTreeChunk(TreeInstanceSet& set, TreeInstanceSet::Chunk& chunk, oc::span<const TreeInstancePiece> pieces, uint32 first)
 {
     oc::vector<uint32> order(pieces.size());
@@ -494,7 +469,6 @@ void RendererState::writeTreeChunk(TreeInstanceSet& set, TreeInstanceSet::Chunk&
         chunk.rtRadius = glm::length(hi - lo) * 0.5f;
     }
 
-    // No LOD hysteresis slots: tree meshes have no LOD chains (Procedural TreeSystem; the culls skip the lookup).
     oc::vector<TreeCullPieceGpu> gpuPieces(pieces.size());
     oc::unordered_map<uint16, uint32> meshCounts;
     for (size_t i = 0; i < pieces.size(); ++i)
@@ -518,10 +492,7 @@ void RendererState::writeTreeChunk(TreeInstanceSet& set, TreeInstanceSet::Chunk&
         set.pieces.upload(oc::min(CHUNK, bytes - offset), (const uint8*)gpuPieces.data() + offset, (size_t)first * sizeof(TreeCullPieceGpu) + offset);
 }
 
-// "Far start" scaled with the camera's height h above the ground under it: sqrt(start^2 + h^2) is the 3D distance
-// of a ground tree at HORIZONTAL distance start. The voxel trees hand over (tree_cull) and the march starts there,
-// so from the air the hand-over stays at horizontal "Far start" - where the volume's fixed ring begins - instead of
-// moving in under the camera (the trees vanished below it with nothing in their place).
+// The hand-over distance from the voxel trees; see "The hand-over from the voxel trees" in FarTreeShading.md.
 float RendererState::farTreesStart() const
 {
     const float ground = std::isnan(m_cameraGround) ? m_terrain.getHeightMap().getUserParam() : m_cameraGround;
@@ -535,15 +506,13 @@ bool RendererState::treeVoxelFarActive() const
         && m_treeRecordSet < (uint32)m_treeSets.size() && m_treeSets[m_treeRecordSet].alive && !m_treeSets[m_treeRecordSet].farBuckets.empty();
 }
 
-// The far volume's hand-over (where the near set's trees leave the main pass too: treeCullVolumeStart), or without the
-// volume "Trees/Voxel far end".
+// The far volume's hand-over, or without the volume the "Trees/Voxel far end" setting.
 float RendererState::treeVoxelFarEnd() const
 {
     return farTreesActive() ? farTreesStart() + m_farTreeParams.overlap : Globals::settings.foliage.voxelFarEnd;
 }
 
-// present: the slot's chunk list - every resident record chunk that is not the near set's and reaches within the end
-// distance (horizontally, from the camera) - and the world set's far tables.
+// present(): the slot's chunk list (resident record chunks not in the near set, within the end distance) and the far tables.
 void RendererState::updateTreeVoxelFar(uint32 frameIdx)
 {
     m_treeVoxelFarListed = false;
@@ -554,16 +523,14 @@ void RendererState::updateTreeVoxelFar(uint32 frameIdx)
     const float end = treeVoxelFarEnd();
     const float chunkSize = m_treeRecordChunkSize;
     const glm::vec2 eye(m_cameraPos.x, m_cameraPos.z);
-    // THE FAR SHADOW CASTERS: the same chunks within the cascades' reach (the shadow distance + "Foliage shadow cascade
-    // margin", from the scene focus; the GPU keeps a tree per cascade split), with the sun cascades on.
+    // Far shadow casters: the chunks within the cascades' reach (shadow distance + cascade margin, from the scene focus).
     const bool shadows = !m_rtParams.effectiveSunShadow() && !set.farShadowBuckets.empty();
     const glm::vec3 focus3 = self().sceneFocusOrCamera();
     const glm::vec2 focus(focus3.x, focus3.z);
     const float shadowEnd = m_shadowParams.maxDistance + oc::max(Globals::settings.foliage.shadowCascadeMargin, 0.0f)
         + Globals::settings.farTree.height;
     oc::vector<TreeVoxelFarPipeline::ChunkGpu> shadowChunks;
-    // NEAREST FIRST: the workgroups append in about their order, so when the trees outnumber MAX_INSTANCES it is the
-    // farthest that are dropped (in the table's order the overflow fell anywhere past ~9 km, different trees every frame).
+    // Nearest first: when the trees outnumber the cap, the farthest are the ones dropped.
     oc::vector<oc::pair<float, TreeVoxelFarPipeline::ChunkGpu>> listed;
     for (const TreeRecordChunkGpu& chunk : m_treeRecords.tableCpu(frameIdx))
     {
@@ -606,9 +573,7 @@ void RendererState::recordFarTrees(uint32 frameIdx, vk::CommandBuffer primary, c
         m_treeVolumeMarkFrame = m_frameCounter;
         m_treeVolume.markDirty();
     }
-    // The world tree records (W4): this frame slot's chunk table, expanded into the world set's volume types. The set's
-    // own pieces are never a source: the records expand to the same trees - one source, so a chunk entering / leaving the
-    // set never changes the volume.
+    // The world tree records are the only source (never the set's pieces): a chunk entering or leaving the set never changes the volume.
     TreeVolumePipeline::RecordSource records;
     if (m_treeRecords.numTypes() > 0 && m_treeRecords.tableCount(frameIdx) > 0 && m_treeRecordSet < (uint32)m_treeSets.size()
         && m_treeSets[m_treeRecordSet].alive)
@@ -630,8 +595,7 @@ void RendererState::recordFarTrees(uint32 frameIdx, vk::CommandBuffer primary, c
             .worldSeed = m_treeRecordSeed,
         };
     }
-    // ROCKS (R5): the terrain's rock materials' diffuse textures (slot order, after the ground ones), the volume's climate
-    // bedrock colour per column; the fallback diffuse past their count.
+    // Rock materials' diffuse textures (after the ground ones); the fallback past their count.
     oc::array<vk::ImageView, TreeVolumePipeline::ROCK_TEXTURES> rockTextures;
     rockTextures.fill(Globals::textureManager.getViewForDescriptor(RendererVKLayout::FALLBACK_DIFFUSE_TEX_IDX));
     uint32 numRock = 0;
@@ -669,7 +633,7 @@ void RendererState::recordFarTrees(uint32 frameIdx, vk::CommandBuffer primary, c
         m_treeVolume.recordBake(primary, frameIdx, params);
         m_gpuProfiler.endScope(primary);
     }
-    // The march's phases run in the post-scene compute group (recordPostSceneCompute); params live until it returns.
+    // params must outlive the post-scene compute group (recordPostSceneCompute).
     march(m_treeVolume.ready(m_farTreeParams) ? &params : nullptr);
 }
 
@@ -698,9 +662,7 @@ void RendererState::destroyTreeSet(uint32 setId)
     (void)waitResult;
     if (m_treeCullSet == setId)
     {
-        // The recorded culls bind its buffers: back to the dummies, and no tree this frame. A range claimed already
-        // stays claimed (a claim cannot be returned) with NO trees in it: the culls' threads then skip it whole
-        // (tree_cull.inc.glsl treeCullThreadInstance), instead of reading its never-written entries as instances.
+        // Back to the dummies, no trees this frame. A range already claimed stays claimed with no trees in it (the culls skip it).
         m_treeCullSet = UINT32_MAX;
         m_treeCullPieces = 0;
         m_treeCullRtPieces = 0;
@@ -734,14 +696,13 @@ void RendererState::bindTreeSet(uint32 setId)
 {
     if (setId >= (uint32)m_treeSets.size() || !m_treeSets[setId].alive || m_treeCullSet == setId)
         return;
-    m_treeCullSet = setId; // the recorded culls bind its buffers
+    m_treeCullSet = setId;
     setHaveToRecordCommandBuffers();
 }
 
 void RendererState::renderTreeSet(uint32 setId, oc::span<const TreeChunkDraw> chunks, float distanceScale, bool forceFar)
 {
-    // The culls carry the BOUND set's records (bindTreeSet, main), one set per frame. The distance test runs
-    // from the main view: the culls' camera.
+    // The culls carry the bound set's records (bindTreeSet): one set per frame.
     if (setId != m_treeCullSet || setId >= (uint32)m_treeSets.size())
         return;
     TreeInstanceSet& set = m_treeSets[setId];
@@ -754,13 +715,8 @@ void RendererState::renderTreeSet(uint32 setId, oc::span<const TreeChunkDraw> ch
     }
     std::lock_guard<std::mutex> lock(m_treeSetMutex); // the set's chunks change on main meanwhile
 
-    // The LIST in two sections. First the RT section: the RT-capable pieces (first in their chunk) of the chunks drawn
-    // for GI / shadows whose RT sphere reaches into "Trees/RT range" of the scene focus - the TLAS takes ONE slot per
-    // entry of this section only (m_treeCullRtPieces; tree_cull.inc.glsl treeCullTlasInstance). Then every other
-    // listed piece. The culls read the whole list, in any order.
-    // The RT section's own FIRST part: the chunks that reach into RTAO's range (its max distance + a ray's length) - each
-    // of their trees takes a SECOND TLAS slot, its bark mesh for RTAO's rays (m_treeCullAoPieces; treeCullAoPiece tests
-    // the tree itself).
+    // The list: the RT section first (RT-capable pieces of GI / shadow chunks in the RT range, one TLAS slot each, m_treeCullRtPieces).
+    // Its RTAO-range chunks lead it and take a second TLAS slot each (m_treeCullAoPieces). Then every other piece.
     const uint32 frameIdx = m_swapChain.getCurrentFrameIndex();
     oc::span<uint32> list = set.mappedLists[frameIdx];
     const float rtRange = m_foliageParams.rtRange;

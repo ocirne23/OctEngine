@@ -20,15 +20,11 @@ public:
     void setSpeed(float speed) { m_settings.speed = speed; }
     void setSensitivity(float sensitivity) { m_settings.sensitivity = sensitivity; }
     void setLockToWorldUp(bool lock) { m_settings.lockToWorldUp = lock; }
-    // Off = mouse-look only: the WASD/Space/Ctrl fly keys and the wheel (fly speed) are released to whoever
-    // borrowed them (player control routes them to the owned entity while active - see InputControls key C)
+    // Off = mouse-look only: the fly keys and the wheel go to whoever borrowed them.
     void setMovementEnabled(bool enabled) { m_movementEnabled = enabled; }
-    // Hard reposition (view matrix refreshes on the next update): player control hands the camera
-    // back where the possessed capsule left it instead of popping to the pre-possession spot
+    // Hard reposition. The view matrix refreshes on the next update().
     void setPosition(const glm::vec3& position) { m_position = position; }
-    // Hard reposition PLUS re-aim (world-up-locked basis): the game's detached camera starts the
-    // flight from the follow camera's exact view instead of the testbed pose. No re-registration
-    // of tweaks or listeners - initialize() stays a once-per-run call.
+    // Reposition and re-aim (world-up-locked). Does not re-register tweaks or listeners.
     void setPose(const glm::vec3& position, const glm::vec3& lookAt);
 
     glm::vec3 getPosition() const { return m_position; }
@@ -49,14 +45,14 @@ public:
 
 private:
 
-    MouseListenerHandle m_mouseListener; // unregisters itself on destruction
+    MouseListenerHandle m_mouseListener;
 
     bool m_isMouseDown = false;
     bool m_mousePosUpdated = false;
-    FreeFlyCameraSettings& m_settings = Globals::settings.freeFlyCamera; // the mouse wheel writes speed
+    FreeFlyCameraSettings& m_settings = Globals::settings.freeFlyCamera;
     bool m_movementEnabled = true;
     float m_boostMultiplier = 10.0f;
-    float m_maxLookDelta = 150.0f; // pixels between two mouse events; beyond this we missed some
+    float m_maxLookDelta = 150.0f; // px between two mouse events; larger deltas are dropped
     glm::vec2 m_lastMousePos;
     glm::vec3 m_position;
     glm::vec3 m_direction;

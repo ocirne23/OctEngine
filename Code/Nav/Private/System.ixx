@@ -8,17 +8,11 @@ import :Grid;
 import :Field;
 import :Density;
 
-// The navigation service: owns one published TeamField per team (rebuilt on Low-priority jobs
-// whenever obstacles/sources change or the rebuild interval elapses, swapped in on the main thread
-// between entity passes), plus per-team Flow and Pressure fields. The GAME feeds obstacles + sources every
-// frame (it knows footprints and teams; this library knows nothing about entities); UNITS read
-// teamField(otherTeam)->sample(), flow(ownTeam) and pressure(ownTeam) from the parallel entity pass.
+// Navigation service: one published TeamField per team (rebuilt on Low jobs, swapped on main), plus per-team Flow and
+// Pressure fields. The game feeds obstacles and sources; units read the fields in the parallel entity pass.
 //
-// Thread contract: update/drawDebug are MAIN THREAD, called outside the entity pass.
-// setObstacles/setTeamSources are main thread OR the game's nav-feed POST-UPDATE job (that batch
-// runs during present, when nothing on main touches Nav, and runFieldSteps in the same batch holds
-// only the fields; the batch joins before the next update). teamField()/density() reads are worker-safe during the pass because published
-// pointers only change inside update(). teamField()/flow()/pressure() reads are worker-safe likewise.
+// Thread contract: update/drawDebug are MAIN. setObstacles/setTeamSources are main OR the nav-feed post-update job,
+// which joins before the next update. Field reads are worker-safe during the pass: published pointers change only in update().
 export namespace Nav
 {
     constexpr uint32 MaxTeams = 8;
@@ -31,16 +25,12 @@ export namespace Nav
 
         void initialize(); // JobSystem must be initialized
         bool isEnabled() const { return m_settings.enabled; }
-        float rebuildInterval() const { return m_settings.rebuildInterval; } // the cadence sources are consumed at (the game's feed slices its sweep over it)
+        float rebuildInterval() const { return m_settings.rebuildInterval; } // cadence of the game's feed
 
         void setObstacles(oc::span<const NavObstacle> obstacles);         // main; change-detected
         void setTeamSources(uint32 team, oc::span<const NavSource> sources); // main; every frame
-        // Main; publish + kick the per-team builds, and QUEUE the flow/pressure steps as a
-        // POST-UPDATE job (see JobSystem): main kicks it just before present and joins it at the top
-        // of the next frame, so the steps fill the present/fence window and the entity pass samples
-        // fields that are one frame old - which is what pays for them costing nothing on the
-        // critical path. Nothing waits on that job during a frame: it can only run in the present
-        // window, where no game code executes.
+        // Main. Publish finished builds, kick the per-team builds, and queue the flow/pressure steps as a post-update
+        // job. Nothing waits on that job during a frame.
         void update(float deltaSec);
 
         const TeamField* teamField(uint32 team) const // may be null (no sources / not built yet)
@@ -52,35 +42,19 @@ export namespace Nav
         const PressureField& pressure(uint32 team) const { return m_pressure[glm::min(team, MaxTeams - 1)]; }
         const FlowField& flow(uint32 team) const { return m_flow[glm::min(team, MaxTeams - 1)]; }
         bool anyFieldPublished() const { return m_publishedCount > 0; }
-        // Any published field - every field shares the obstacle raster, so this is THE raster for
-        // lineOfSight/avoid when a walker has no distance field of its own (routes, locked orders).
+        // Every field shares the obstacle raster: used by lineOfSight/avoid when a walker has no distance field.
         const TeamField* raster() const { return m_raster.published.get(); }
-        // SEED PATH (main thread): plan a route from -> to with A* over the obstacle raster
-        // (string-pulled) and WRITE it into `team`'s flow field as a lane of `speed` m/s, `width`
-        // metres wide. Units following the crowd flow then take that route without any of them
-        // planning; the lane decays like any other ("Nav/Flow decay"). The A* runs on a JOB: this
-        // only queues the plan, and the next update() whose job has finished writes the lane - one
-        // or two frames of latency, none of it on main. false = no raster yet (nothing queued).
-        // `laneWidth` is how wide the lane is PAINTED (0 = one cell; the pressure push spreads it
-        // further either way); `clearance` is the planning width - how much room the planned route
-        // keeps from walls.
+        // Main. Queues an A* plan from -> to over the raster; a later update() writes it into team's flow as a lane of
+        // `speed` m/s, `laneWidth` metres wide. clearance is the room the route keeps from walls. false = no raster yet.
         bool seedPath(uint32 team, const glm::vec3& from, const glm::vec3& to, float speed,
             float laneWidth = 0.0f, float clearance = 2.0f);
-        // The RATE-LIMITED entry point (main thread) - EVERY unit asks on its own timer, this is
-        // what makes that affordable: a request is refused when a plan of the same team was already
-        // made within "Seed area" metres of BOTH its start and its destination inside the last
-        // "Seed cooldown" seconds, and at most "Seed max/frame" plans run in a frame. A crowd
-        // heading the same way therefore produces ONE path and the rest ride the lane it writes.
-        // Proximity, not buckets: two units either side of a bucket border are one request.
+        // Main. The rate-limited entry point: refused when a plan of the same team was made within "Seed area" of both
+        // start and destination inside "Seed cooldown" seconds; at most "Seed max/frame" plans run per frame.
         bool requestSeedPath(uint32 team, const glm::vec3& from, const glm::vec3& to, float speed,
             float laneWidth = 0.0f, float clearance = 2.0f);
 
-        // GOAL fields: a single-destination field per KEY (the local player's move order, each
-        // barracks route waypoint), the same TeamField with ONE source. Rebuilt when the
-        // destination moves > half a cell or the obstacle raster changes; radius sized per goal.
-        // setGoal every frame the goal is wanted - a key not set for GoalExpireFrames is dropped.
-        // setGoal/clearGoal are main-thread; goalField() is worker-safe during the entity pass
-        // (the key map only changes inside update()).
+        // Goal fields: a single-destination TeamField per key (the player's move order, a route waypoint). A key not
+        // set for GoalExpireFrames is dropped. setGoal/clearGoal are main; goalField() is worker-safe in the pass.
         static constexpr uint32 GoalExpireFrames = 60;
         static constexpr uint64 GoalKeyPlayer = 1;
         static uint64 goalKeyRoute(uint32 structureId, uint32 waypoint) { return (uint64(structureId) << 8) | (waypoint & 0xFF) | (1ull << 62); }
@@ -88,8 +62,7 @@ export namespace Nav
         void clearGoal(uint64 key);
         const TeamField* goalField(uint64 key) const;
 
-        // Debug lines (renderer-agnostic sink): mode 1 = chunk outlines + descent arrows of "Debug
-        // team" near `focus`, 2 = crowd FLOW arrows + PRESSURE columns of "Debug team".
+        // Debug lines to a sink: mode 1 = chunk outlines and descent arrows, 2 = flow arrows and pressure columns.
         void drawDebug(const glm::vec3& focus,
             const oc::function<void(const glm::vec3&, const glm::vec3&, uint32)>& line) const;
         int debugMode() const { return m_settings.debugMode; }
@@ -104,11 +77,8 @@ export namespace Nav
             oc::vector<NavSource> buildSources; // snapshot the in-flight job reads
             oc::shared_ptr<TeamField> pending;  // being built
             oc::shared_ptr<const TeamField> published;
-            // The two fields ROTATE instead of being re-made every 0.25 s: `live` is the non-const
-            // handle behind `published`, `retired` the one it replaced. kickBuild rebuilds INTO
-            // `retired` when nothing else holds it (a seed-path job may still, via plan->raster -
-            // then it is dropped and a fresh field is made), so the chunk pool, the map table and
-            // the wave vectors of the last-but-one build are reused.
+            // `live` backs `published`; `retired` is the field it replaced. kickBuild rebuilds into `retired` when nothing
+            // else holds it, so the chunk pools are reused.
             oc::shared_ptr<TeamField> live;
             oc::shared_ptr<TeamField> retired;
             JobCounter counter;
@@ -119,11 +89,10 @@ export namespace Nav
             bool rasterOnly = false; // the obstacle-only raster: builds with NO sources
             bool sourcesDirty = false;
             bool building = false;
-            uint32 lastBuildChunks = 0; // chunk solves of the last completed build: sizes the next build's per-frame steps
+            uint32 lastBuildChunks = 0; // chunk solves of the last build: sizes the next build's steps
         };
 
-        // One queued seed plan: the A* job fills `path`/`found` over `raster` (its own reference,
-        // so a publish on main cannot free the field under the search), and update() applies it.
+        // Queued seed plan: the A* job fills path/found over `raster` (its own reference, so a publish cannot free it).
         struct SeedPlan
         {
             oc::shared_ptr<const TeamField> raster;
@@ -139,9 +108,7 @@ export namespace Nav
         void applySeedPlans(); // main: write every finished plan's lane + trough, drop it
         void kickBuild(TeamSlot& slot, float deltaSec);       // beginBuild + the first step, as one Low job
         void submitBuildStep(TeamSlot& slot, float deltaSec); // the next step (update, once the previous step is done)
-        // The per-step chunk budget: the last build's total spread evenly over "Build spread (s)"
-        // at this frame's delta - a build costs the SAME slice of every frame and lands just as
-        // the next rebuild is due. A slot with no history builds in one step.
+        // Per-step chunk budget: the last build's total spread over "Build spread (s)". A slot with no history builds in one step.
         uint32 buildStepBudget(const TeamSlot& slot, float deltaSec) const;
         void tickSlot(TeamSlot& slot, float deltaSec);
         void waitAll();
@@ -151,22 +118,18 @@ export namespace Nav
         TeamSlot m_raster; // obstacle raster only (rebuilt on obstacle change) - for avoid()/lineOfSight
         oc::unordered_map<uint64, oc::unique_ptr<TeamSlot>> m_goals; // JobCounter is immovable
         float m_stepDelta = 0.0f; // dt for the step job (a member: the job outlives update()'s stack)
-        oc::vector<FlowField::StepItem> m_flowItems;         // the step job's gathered chunks (one job in flight;
-        oc::vector<PressureField::StepItem> m_pressureItems; // kept so the capacity survives across steps)
+        oc::vector<FlowField::StepItem> m_flowItems;         // the step job's gathered chunks (capacity kept)
+        oc::vector<PressureField::StepItem> m_pressureItems;
         uint32 m_frame = 0;
         FlowField m_flow[MaxTeams];
         PressureField m_pressure[MaxTeams];
         oc::vector<oc::unique_ptr<SeedPlan>> m_seedPlans; // queued/in-flight plans, applied by update() (JobCounter is immovable)
-        oc::vector<oc::unique_ptr<SeedPlan>> m_seedPlanPool; // applied plans, reused by seedPath: a plan (and its path
-                                                            // vector) was allocated per request, up to "Seed max/frame" a frame
+        oc::vector<oc::unique_ptr<SeedPlan>> m_seedPlanPool; // applied plans, reused by seedPath
         oc::vector<NavObstacle> m_obstacles;
         oc::vector<NavObstacle> m_buildObstacles; // snapshot shared by every in-flight job
         uint64 m_obstacleHash = 0;
         bool m_obstaclesDirty = false;
-        // Recent plans, BUCKETED BY THEIR START at exactly the dedup radius: a request only has to
-        // look at the 3x3 bucket neighbourhood around its own start, so the check costs the same
-        // whether ten units or a thousand are asking every second (a flat list was O(plans) per
-        // request, and every unit now requests on its own timer).
+        // Recent plans bucketed by start at the dedup radius: a request checks only its 3x3 bucket neighbourhood.
         struct SeedStamp { glm::vec2 from{ 0.0f }, to{ 0.0f }; float time = 0.0f; };
         static uint64 seedBucketKey(uint32 team, const glm::ivec2& bucket)
         {
@@ -174,9 +137,7 @@ export namespace Nav
                 | (uint64(uint32(bucket.y)) & 0xFFF'FFFFull);
         }
         oc::unordered_map<uint64, oc::vector<SeedStamp>> m_seedBuckets;
-        // EXPIRY QUEUE: stamps are made in time order and each bucket is append-only at the back,
-        // so one global FIFO of (time, bucket) retires them without ever walking the map - update()
-        // pops only what has actually expired, which is nothing at all on most frames.
+        // Expiry FIFO of (time, bucket): stamps arrive in time order, so expiry never walks the map.
         oc::deque<oc::pair<float, uint64>> m_seedExpiry;
         float m_time = 0.0f;
         int m_seedsThisFrame = 0;

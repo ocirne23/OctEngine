@@ -7,7 +7,7 @@
 two fixed steps, the teleport snap, suspend / park / unpark (SIM LOD), the per-component buoyancy and water splashes, and how
 contact and sensor events reach a component and a script.
 
-**Code:** `Code/Entity/Private/Components/PhysicsComponent.ixx` + `.cpp`, `Code/Entity/Private/CollisionCache.cpp` (hulls,
+**Code:** `Code/Entity/Private/Components/PhysicsComponent.ixx` + `Code/Entity/Private/Components/PhysicsComponent.cpp`, `Code/Entity/Private/CollisionCache.cpp` (hulls,
 meshes and occluders from assets).
 
 **See also:**

@@ -9,8 +9,7 @@ public:
 
 	AssetBrowser() {}
 	void initialize();
-	// Refresh stale directory LISTINGS (the panel's only real cost - filesystem enumeration).
-	// No ImGui: UI::prepare runs it on a job, so the I/O overlaps the frame's other work.
+	// Refresh stale directory listings. No ImGui: UI::prepare runs it on a job.
 	void prepare();
 	void render();
 
@@ -28,8 +27,7 @@ public:
 		m_changes.clear();
 	}
 
-	// Script files: the UI drains this and routes by extension -- .dsl to the Script Editor, .scr to the node
-	// panel. Covers open AND create ("New Script" writes a minimal .dsl and raises this same request).
+	// Script open / create requests (.dsl), drained by UI into the Script Editor.
 	oc::string takeScriptOpenRequest()   { return oc::move(m_scriptOpenRequest); }
 
 	// Text (.txt) files: the UI drains this and drives the Text Editor panel.
@@ -44,24 +42,16 @@ public:
 
 private:
 
-	// CACHED DIRECTORY LISTING. The browser used to enumerate the filesystem every frame - the
-	// current folder once (plus a file_size syscall per row in list view) and, worse, the tree ran
-	// TWO directory_iterator passes per expanded folder, recursively. That was ~1 ms/frame of pure
-	// syscalls. Now each folder is scanned once and re-scanned at most every "RescanIntervalSec"
-	// (files also appear from outside the browser: prefab saves, compiled scripts, cooked assets),
-	// with the rescans running on the prepare job instead of the main thread - and ONLY while the
-	// Content panel is focused or hovered (m_active): a browser sitting in a background tab has no
-	// reason to touch the disk at all, and the first interaction re-scans what it draws.
+	// Cached directory listings (Panels.md: The listing cache). Re-scanned at most every RescanIntervalSec, on the prepare job,
+	// and only while the panel is in use (m_active).
 	struct DirEntryInfo
 	{
 		oc::string path;
-		oc::string name;      // filename
+		oc::string name;
 		oc::string extension;
 		bool isDirectory = false;
-		uint64 size = 0;       // files only, cached (list view drew this with a syscall per row)
-		// Grid view's fitted caption: truncateLabel binary-searches ImGui::CalcTextSize with a
-		// substring allocation per probe - far too much to redo per item per frame. Cached against
-		// the width it was fitted to (the icon-size slider changes it).
+		uint64 size = 0;       // files only, cached at scan time
+		// Grid caption, fitted to displayWidth (fitting is too costly per frame).
 		oc::string display;
 		float displayWidth = -1.0f;
 	};

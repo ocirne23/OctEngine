@@ -4,8 +4,8 @@ One file that holds a folder tree (by default `Assets/`) and mounts into `FileSy
 with no change: the layout, reads, mount priority and the disk fallback, the root choice, the pack config, build / in-place
 update, unpack.
 
-**Code:** `Code/File/Private/Pack/`: `NativeFile` (Win32 positional IO + mapping), `PackFormat`
-(the layout), `PackFile` (a mounted pack), `PackBuilder` (build / update / verify / list, exported); the mount table is in
+**Code:** `Code/File/Private/Pack/`: `Code/File/Private/Pack/NativeFile.ixx` (Win32 positional IO + mapping), `Code/File/Private/Pack/PackFormat.ixx`
+(the layout), `Code/File/Private/Pack/PackFile.ixx` (a mounted pack), `Code/File/Private/Pack/PackBuilder.ixx` (build / update / verify / list, exported); the mount table is in
 `Code/File/Private/FileSystem.cpp`; the config is `Assets/dat.cfg`.
 
 **See also:** [CONTEXT.md](CONTEXT.md) (`FileSystem`, `FileReader`), [SceneCache.md](SceneCache.md) (the cooked caches a pack can
@@ -60,7 +60,7 @@ the update would drop every file from the packs.
 ### The lookup order
 
 **A lookup walks the mounts highest priority first and the first that has the file serves it**; ties go to the later
-mount. So:
+mount. Only paths under `Assets/` (relative, or absolute below it) are looked up in packs. So:
 
 | Setup | Effect |
 |---|---|
@@ -85,7 +85,7 @@ once, the highest priority mount's entry winning; overridden packed entries are 
 
 ## What reads through the packs, and what does not
 
-**THE ASSIMP IMPORT READS THROUGH `FileSystem`** (`FileSystemIOSystem` in `Assimp/SceneData.cpp`, set on every importer:
+**THE ASSIMP IMPORT READS THROUGH `FileSystem`** (`FileSystemIOSystem` in `Code/File/Private/Assimp/SceneData.cpp`, set on every importer:
 `SceneData::initialize` and `importAllClipAssets`): Assimp opens the model and every file the format names (an OBJ's
 `.mtl`, a glTF's `.bin`) through it, each read whole into memory, so a cook from packed sources works too. With the caches
 in `Local/Cooked/` (Generated.dat) nothing reaches Assimp at all - skinned scenes and animation files cook like the rest

@@ -8,8 +8,7 @@ import :PhysicsTypes;
 import :Body;
 import :TaskScheduler;
 
-// Everything of PhysicsWorld but its public API (PhysicsWorld.ixx): the box3d world, the step, the body-command queue, the solver's task scheduler, the
-// buoyancy sampler and the debug-draw sinks. No helper here calls the API, so there is no self().
+// The state and private helpers of PhysicsWorld (PhysicsWorld.ixx is the public API).
 export class PhysicsWorldState
 {
 protected:
@@ -19,8 +18,8 @@ protected:
     void shutdown();
     void applyQueuedCommands(); // main thread, start of update
     void stepSimulation(double deltaSec);
-    void debugDraw(const glm::vec3& viewPos, const oc::function<void(const glm::vec3&, const glm::vec3&, uint32)>& line); // driven by update()
-    void applyContactTuning(); // Globals::settings.physics' contact tuning -> box3d
+    void debugDraw(const glm::vec3& viewPos, const oc::function<void(const glm::vec3&, const glm::vec3&, uint32)>& line);
+    void applyContactTuning();
     void setGravity(const glm::vec3& gravity);
 
     // ---- The body-command queue ----
@@ -43,9 +42,7 @@ protected:
     uint32 m_worldHandle = 0; // b3WorldId bits
     bool m_initialized = false;
     float m_accumulator = 0.0f;
-    // Handed to box3d as b3WorldDef::userTaskContext and returned through both task callbacks, so
-    // the solver's fork/join state is owned by this world rather than by file statics.
-    PhysicsTaskScheduler m_taskScheduler;
+    PhysicsTaskScheduler m_taskScheduler; // box3d's userTaskContext
     uint32 m_stepCount = 0;
     uint32 m_lastDispatchedStep = 0; // dispatchContactEvents' double-fire guard
     PhysicsBody m_staticBody;
@@ -57,6 +54,6 @@ protected:
 
     // ---- Debug draw (the Physics/Debug tweaks) ----
 
-    oc::function<void(const glm::vec3&, const glm::vec3&, uint32)> m_debugLine; // registered by the App, see setDebugDrawCallback
-    oc::function<glm::vec3()> m_debugViewPos; // ditto: where the wireframes are centred/range-culled
+    oc::function<void(const glm::vec3&, const glm::vec3&, uint32)> m_debugLine; // see setDebugDrawCallback
+    oc::function<glm::vec3()> m_debugViewPos;
 };

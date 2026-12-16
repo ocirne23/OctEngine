@@ -46,20 +46,9 @@ export void installUnattendedFailureHandling()
 }
 #else
 
-// FAILURE HANDLING FOR UNATTENDED RUNS (--quit-after / --profile-after: Tools/profile.ps1 and Claude's
-// runs, nobody at the screen). Two problems it solves:
-//   1. A Debug assert / abort / crash parked the process on a modal message box (Abort / Retry / Ignore,
-//      or the OS fault box) until someone clicked it - the run hung instead of failing.
-//   2. A crash died into a redirected log with its block buffer lost: no stack, often not even the last
-//      lines.
-// installUnattendedFailureHandling() routes the CRT's assert text to stderr, disables every dialog, and
-// installs an unhandled-exception filter that prints the faulting thread's stack, symbolized from the
-// PDB with file:line, to stderr. Interactive runs never call it, so a debugger session still gets the
-// dialog / first-chance break as before.
-//
-// DbgHelp is declared here by hand: its header cannot be a header unit (it needs Windows.h included
-// first), so the two structs below layout-match SYMBOL_INFO / IMAGEHLP_LINE64 and the lib rides a
-// pragma so the App link stays untouched.
+// Failure handling for unattended runs (CommandLine.md, Unattended runs): no modal dialogs, and a stack on stderr.
+// Interactive runs never call installUnattendedFailureHandling(). DbgHelp is declared by hand (its header cannot be a
+// header unit); the structs below layout-match SYMBOL_INFO / IMAGEHLP_LINE64.
 #pragma comment(lib, "dbghelp.lib")
 
 namespace
@@ -84,9 +73,7 @@ namespace
 {
     LONG __stdcall unattendedCrashFilter(EXCEPTION_POINTERS* info)
     {
-        // ONE report: several job threads can fault together (the same bad pointer, every worker), and
-        // DbgHelp is single-threaded - the second SymInitialize fails and the two reports interleave.
-        // Later faulting threads park until the first one's report terminates the process.
+        // ONE report: DbgHelp is single-threaded. Later faulting threads park until the first report ends the process.
         static oc::atomic<bool> s_reporting = false;
         if (s_reporting.exchange(true))
             Sleep(INFINITE);

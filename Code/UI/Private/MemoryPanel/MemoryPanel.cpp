@@ -15,21 +15,21 @@ import :MemoryPanel;
 
 namespace
 {
-    constexpr float kTitleHeight = 15.0f;  // label strip at the top of a box with visible children
+    constexpr float kTitleHeight = 15.0f;
     constexpr float kBoxPadding = 2.0f;
     constexpr float kMinBoxSize = 3.0f;    // below this a box draws as a filled sliver, no recursion
     constexpr uint32 kMaxDrawDepth = 12;
-    constexpr double kRateHalfLifeSec = 0.5;   // churn-rate EMA half-life (per-frame deltas are bursty)
-    constexpr double kRateMaxGapSec = 1.0;     // sample gap past this (panel closed) = reseed, no fold
+    constexpr double kRateHalfLifeSec = 0.5;
+    constexpr double kRateMaxGapSec = 1.0;
 
     // Indexed by MemoryPanel::EVramGroup
     constexpr const char* kVramGroupNames[] = { "GPU memory", "Images", "Buffers", "Host-visible", "VMA block slack" };
     constexpr uint32 kVramGroupColors[] = { 0xFF403C3C, 0xFFC88246, 0xFF5AA050, 0xFF3C8CC8, 0xFF6E6E6E };
-    constexpr uint64 kVramRootId = 14695981039346656037ull; // FNV-1a offset basis
+    constexpr uint64 kVramRootId = 14695981039346656037ull;
 
     uint64 hashSegment(uint64 parentId, const char* segment, uint32 len)
     {
-        uint64 hash = parentId ^ 0x2F; // separator byte, so "ab"+"c" and "a"+"bc" differ
+        uint64 hash = parentId ^ 0x2F; // separator, so "ab"+"c" and "a"+"bc" differ
         hash *= 1099511628211ull;
         for (uint32 i = 0; i < len; ++i)
         {
@@ -66,9 +66,7 @@ namespace
         return (r * 3 + g * 4 + b * 2) > 1300 ? 0xE0101010 : 0xF0F0F0F0;
     }
 
-    // Squarified treemap (Bruls et al.): greedily grow a row while it improves the worst aspect
-    // ratio, lay each finished row along the current short side. areas are in px^2 and must sum to
-    // at most rect area; outRects parallels areas (both `count` long, caller-owned).
+    // Squarified treemap (Bruls et al.). areas are px^2 and sum to at most the rect area; outRects parallels areas.
     double rowWorstAspect(const double* areas, uint32 begin, uint32 end, double shortSide)
     {
         double sum = 0.0, minArea = 1e300, maxArea = 0.0;
@@ -95,7 +93,7 @@ namespace
                 outRects[i] = FRect{ remaining.x, remaining.y, 0.0f, 0.0f };
             return;
         }
-        if (remaining.w >= remaining.h) // row = vertical strip on the left
+        if (remaining.w >= remaining.h)
         {
             const float stripW = oc::min((float)(rowArea / remaining.h), remaining.w);
             float y = remaining.y;
@@ -108,7 +106,7 @@ namespace
             remaining.x += stripW;
             remaining.w -= stripW;
         }
-        else // row = horizontal strip on top
+        else
         {
             const float stripH = oc::min((float)(rowArea / remaining.w), remaining.h);
             float x = remaining.x;
@@ -158,10 +156,8 @@ void MemoryPanel::prepare()
         return;
     }
 
-    // Churn-rate sample window for this frame: the delta of each node's cumulative counters since
-    // the previous prepare, folded into the EMA. A long gap (panel just opened) only reseeds the
-    // baselines, else the whole gap's churn would read as one giant frame. Tracking disabled =
-    // the counters stand still, so folding would decay every rate to zero - freeze instead.
+    // Churn sample: the counter delta since the last prepare, folded into the EMA. A long gap only reseeds.
+    // Tracking disabled freezes the rates (folding zeros would decay them to 0).
     const double now = Globals::time.getElapsedSec();
     const double gap = m_lastRateSampleSec >= 0.0 ? now - m_lastRateSampleSec : -1.0;
     m_lastRateSampleSec = now;
@@ -188,7 +184,7 @@ void MemoryPanel::prepare()
 
     if (const MemScopeNode* root = Globals::memoryTracker.getRoot())
     {
-        m_nodes.resize(1); // trivial nodes: clear + resize keeps the capacity
+        m_nodes.resize(1);
         buildSnapshot(0, root);
     }
 }
@@ -196,7 +192,7 @@ void MemoryPanel::prepare()
 void MemoryPanel::render()
 {
     if (!m_prepared)
-        prepare(); // nothing ran ahead of us - inline
+        prepare(); // no UI::prepare ran ahead
     m_prepared = false;
 
     m_zoomIdx = 0;
@@ -253,11 +249,10 @@ void MemoryPanel::buildSnapshot(uint32 idx, const MemScopeNode* node)
         case EMetric::Live:       view.selfBytes = oc::max<int64>(liveBytes, 0); break;
         case EMetric::Cumulative: view.selfBytes = (int64)view.cumBytes; break;
         case EMetric::Churn:      view.selfBytes = (int64)oc::max(view.rateBytes, 0.0f); break;
-        case EMetric::Vram:       break; // the VRAM view lists GPU allocations, not this CPU tree
+        case EMetric::Vram:       break;
         }
     }
-    // Reserve the children's CONTIGUOUS block first, then descend: everything the subtrees append
-    // lands above it, so the block never fragments. (m_nodes may reallocate - index, never hold.)
+    // Reserve the children's contiguous block first. m_nodes may reallocate: index, never hold a reference.
     uint32 numChildren = 0;
     for (const MemScopeNode* child = node->firstChild.load(oc::memory_order_acquire); child != nullptr;
          child = child->nextSibling.load(oc::memory_order_relaxed))
@@ -283,7 +278,7 @@ void MemoryPanel::sortChildren(uint32 first, uint32 count)
 {
     oc::sort(m_nodes.begin() + first, m_nodes.begin() + first + count,
         [](const ViewNode& a, const ViewNode& b) { return a.inclusiveBytes > b.inclusiveBytes; });
-    // The sort moved the children: re-point their own children's parent index at the new slots.
+    // Re-point the moved children's own children at the new slots.
     for (uint32 c = first; c < first + count; ++c)
         for (uint32 g = 0; g < m_nodes[c].numChildren; ++g)
             m_nodes[m_nodes[c].firstChild + g].parent = c;
@@ -296,7 +291,6 @@ void MemoryPanel::addVramEntry(uint8 group, const char* name, uint64 bytes, cons
     m_vramNames.insert(m_vramNames.end(), label, label + strlen(label));
     if (name != nullptr)
     {
-        // A path splits on its slashes; a plain name like "GI.volumeSky" on its dots.
         const bool isPath = strpbrk(name, "/\\") != nullptr;
         bool inSegment = false;
         for (const char* c = name; *c != '\0'; ++c)
@@ -355,7 +349,6 @@ void MemoryPanel::buildVramSnapshot()
 void MemoryPanel::buildVramNode(uint32 idx, uint32 begin, uint32 end, uint32 prefixLen)
 {
     const char* names = m_vramNames.data();
-    // Entries whose whole name IS the prefix are this node's own bytes; they sort first.
     int64 selfBytes = 0, selfCount = 0;
     uint32 i = begin;
     for (; i < end && m_vramEntries[i].nameLen == prefixLen; ++i)
@@ -364,7 +357,6 @@ void MemoryPanel::buildVramNode(uint32 idx, uint32 begin, uint32 end, uint32 pre
         ++selfCount;
     }
 
-    // The rest groups into runs of equal next segments, one child each.
     const uint32 segStart = prefixLen == 0 ? 0 : prefixLen + 1; // past the '\0' separator
     auto runEnd = [&](uint32 j, uint32 segLen)
     {
@@ -386,7 +378,6 @@ void MemoryPanel::buildVramNode(uint32 idx, uint32 begin, uint32 end, uint32 pre
     for (uint32 j = i; j < end; j = runEnd(j, segmentLen(j)))
         ++numChildren;
 
-    // Reserve the children's contiguous block before descending (see buildSnapshot)
     const uint32 first = (uint32)m_nodes.size();
     m_nodes.resize(first + numChildren);
     int64 inclusive = selfBytes;
@@ -460,7 +451,7 @@ void MemoryPanel::drawHeader()
     if (metricChanged)
     {
         m_metric = (EMetric)metric;
-        m_zoomId = 0; // metric switch: restart from the top
+        m_zoomId = 0;
     }
 
     if (m_snapshotMetric == EMetric::Vram)
@@ -479,7 +470,6 @@ void MemoryPanel::drawHeader()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("What the driver reports this process uses in device-local heaps (VK_EXT_memory_budget),\nagainst the budget it grants. Past the VMA blocks it holds swapchain images and driver-internal memory.");
 
-        // Per-group totals: the root's children are the groups
         bool first = true;
         if (!m_nodes.empty())
             for (uint32 i = 0; i < m_nodes[0].numChildren; ++i)
@@ -501,9 +491,7 @@ void MemoryPanel::drawHeader()
     ImGui::SameLine();
     ImGui::Text("engine: %s  |  tracked: %s in %u allocs, %u paths", bytesBuf, bytesBuf2, tracker.getTrackedCount(), tracker.getNumNodes());
 
-    // Whole process, for perspective: the gap vs "engine" is everything the hooks can't see
-    // (driver + host-visible GPU memory, onnxruntime, raw-malloc C libs, images, stacks, heap
-    // overhead - see getProcessMemoryUsage's commit/working-set distinction).
+    // Whole process: the gap vs engine is what the hooks cannot see.
     SIZE_T processPrivate = 0, processWorkingSet = 0;
     if (getProcessMemoryUsage(processPrivate, processWorkingSet))
     {
@@ -522,7 +510,7 @@ void MemoryPanel::drawHeader()
             ImGui::SetTooltip("Allocations the tracker could not record (pointer map shard or node pool full) -\nthe view under-reports by whatever those hold");
     }
 
-    // Pointer-map health: allocation rate, shard-lock contention, headroom of the fullest shard
+    // Pointer-map health: allocation rate, shard-lock contention, headroom of the fullest shard.
     const float peakFill = (float)m_lastMapStats.peakShardCount / (float)MemoryTracker::SHARD_CAPACITY;
     ImGui::TextDisabled("allocs: %.0f/frame  frees: %.0f/frame  |  lock spins: %.0f/s  |  fullest shard peak: %.0f%%",
         m_allocsPerSec * m_rateDt, m_freesPerSec * m_rateDt, m_lockSpinsPerSec, peakFill * 100.0f);
@@ -533,7 +521,6 @@ void MemoryPanel::drawHeader()
             "fullest shard peak = the highest fill any shard reached; inserts drop at 75%%",
             MemoryTracker::NUM_SHARDS);
 
-    // Total allocator bandwidth (root inclusive = every path) while the churn metric is up
     const char* suffix = m_snapshotMetric == EMetric::Churn ? "/s" : "";
     if (m_snapshotMetric == EMetric::Churn && !m_nodes.empty())
     {
@@ -544,7 +531,6 @@ void MemoryPanel::drawHeader()
             ImGui::SetTooltip("Bytes allocated per second across every tracked path (EMA-smoothed);\nthe per-frame figure is that rate over the last sample interval");
     }
 
-    // Per-category totals (self metric summed over every path)
     oc::array<int64, (uint32)EProfileCategory::Count> categoryBytes = {};
     for (const ViewNode& view : m_nodes)
         categoryBytes[view.category] += view.selfBytes;
@@ -568,7 +554,6 @@ void MemoryPanel::drawBreadcrumb()
 {
     if (m_zoomIdx == 0)
         return;
-    // walk up to build the path root-first
     uint32 path[64];
     uint32 pathLen = 0;
     for (uint32 walk = m_zoomIdx; walk != UINT32_MAX && pathLen < 64; walk = m_nodes[walk].parent)
@@ -613,7 +598,6 @@ void MemoryPanel::drawTreemap()
         char bytesBuf[64];
         ImGui::BeginTooltip();
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(nodeColor(view)), "%s", view.name);
-        // full path
         char pathBuf[256] = {};
         uint32 path[64];
         uint32 pathLen = 0;
@@ -625,7 +609,7 @@ void MemoryPanel::drawTreemap()
             const int written = _snprintf_s(pathBuf + pathOffset, sizeof(pathBuf) - pathOffset, _TRUNCATE,
                 i == pathLen - 1 ? "%s" : " > %s", m_nodes[path[i]].name);
             if (written < 0)
-                break; // truncated: the buffer is full
+                break;
             pathOffset += (size_t)written;
         }
         ImGui::TextDisabled("%s", pathBuf);
@@ -678,7 +662,7 @@ void MemoryPanel::drawTreemap()
         ImGui::EndTooltip();
     }
     if (m_canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && m_zoomIdx != 0)
-        m_clickedZoom = m_nodes[m_zoomIdx].parent; // right-click = up one level
+        m_clickedZoom = m_nodes[m_zoomIdx].parent;
 }
 
 void MemoryPanel::drawVramEntry(const VramEntry& entry) const
@@ -738,7 +722,7 @@ void MemoryPanel::drawNode(uint32 nodeIdx, float x0, float y0, float x1, float y
     drawList->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), fillColor);
     drawList->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), 0x66000000);
 
-    // hover + click (deepest hovered box wins: children draw after and overwrite)
+    // Deepest hovered box wins: children draw after and overwrite.
     const ImVec2 mousePos = ImGui::GetMousePos();
     const bool hovered = m_canvasHovered && mousePos.x >= x0 && mousePos.x < x1 && mousePos.y >= y0 && mousePos.y < y1;
     if (hovered)
@@ -763,19 +747,14 @@ void MemoryPanel::drawNode(uint32 nodeIdx, float x0, float y0, float x1, float y
     if (view.numChildren == 0 || depth >= kMaxDrawDepth || w < kMinBoxSize * 4.0f || h < kMinBoxSize * 4.0f)
         return;
 
-    // Children squarified into the content area under the title strip. No explicit "(self)" box:
-    // children are sized by the parent's per-byte scale (areaScale divides by INCLUSIVE bytes), so
-    // whatever parent background stays uncovered IS the node's own allocations - hovering it hits
-    // the parent, whose tooltip shows the exact Self value.
+    // No "(self)" box: the uncovered parent background IS the node's own bytes. Hovering it hits the parent.
     const float cx0 = x0 + kBoxPadding, cy0 = y0 + (drawTitle ? kTitleHeight : kBoxPadding);
     const float cx1 = x1 - kBoxPadding, cy1 = y1 - kBoxPadding;
     if (cx1 - cx0 < kMinBoxSize || cy1 - cy0 < kMinBoxSize || view.inclusiveBytes <= 0)
         return;
 
     const double areaScale = (double)(cx1 - cx0) * (double)(cy1 - cy0) / (double)view.inclusiveBytes;
-    // Layout scratch as a stack: this node's range is [base, base + n); the recursion below appends
-    // above it and pops back to our top, so the range stays ours. Index, never hold a reference -
-    // a child's push may reallocate.
+    // Layout scratch is a stack: index, never hold a reference (a child's push may reallocate).
     const uint32 n = view.numChildren;
     const size_t base = m_areaStack.size();
     m_areaStack.resize(base + n);

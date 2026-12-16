@@ -7,124 +7,83 @@ import Force;
 import Settings;
 import :PlayerLocomotion;
 
-// The player character: upright physics capsule (Entities/Game/player.pre) carrying a personal
-// shield ForceEmitter (via its ForceComponent) and a health pool. BATTERY MODEL: while the Energy
-// battery holds any charge the shield runs at constant "Max output" - its radius squishes with
-// PRESSURE alone (field equilibrium), never with the battery level, so regen refills the bar
-// without regrowing the bubble. Pressure drains the battery; at empty the shield COLLAPSES
-// (latched) and restarts only once regen reaches "Reboot energy". The opposing field also
-// physically pushes the capsule (applied-force readback -> impulse). Health drains while the
-// equilibrium radius sits below "Damage radius" AND enemy pressure is actually present.
-// All ticks run on the main thread before physics.update (direct body setters sanctioned).
-// The tuning is the "Game/Player" settings (Globals::settings.game.player).
+// The player character: a physics capsule with a battery-backed shield (a ForceEmitter through its ForceComponent)
+// and a health pool. Ticks run on the main thread before physics.update. Rules: Docs/Context/Game/Units.md (Player).
 export class GamePlayer final
 {
 public:
-    void spawn(const glm::vec3& pos); // spawnAssetFile + addRootEntity; creates the territory query
+    void spawn(const glm::vec3& pos);
     void despawn();
-    // PvP: the player's Force team - the shield, projectiles and the cover check all follow it.
-    // Applies to an already-spawned/adopted capsule too (the client learns its team at Welcome).
+    // PvP: the player's Force team. Applies to a spawned or adopted capsule too.
     void setTeam(uint32 team);
     uint32 team() const { return m_team; }
-    // Re-anchor the death respawn (a client learns its team - and so its Base - after adopting).
+    // Re-anchor the death respawn.
     void setRespawnPos(const glm::vec3& pos) { m_spawnPos = pos; }
-    // The RESOLVER the respawn runs the anchor through (GameMatch wires it): returns a FREE cell
-    // near the anchor, so a player never respawns inside a building placed on the spawn spot.
+    // Maps the respawn anchor to a free cell near it (GameMatch wires it).
     void setRespawnResolver(oc::function<glm::vec3(const glm::vec3&)> resolver) { m_respawnResolver = oc::move(resolver); }
-    // CO-OP CLIENT: the server spawned our player (Component Network + setOwner) - poll-adopt the
-    // locally-owned capsule instead of spawning one. Movement/shield/health then run on the SAME
-    // code paths (the owner simulates; the claim stream carries the body state to the server).
+    // CO-OP CLIENT: adopt the locally owned capsule the server spawned, instead of spawning one.
     void clientAdopt(const glm::vec3& respawnPos);
-    // The SANDBOX WORLD (co-op): the third-person body (playerCoop.pre, ThirdPersonAnimator) driven by camera-relative
-    // WASD with the camera-locked strafe (PlayerLocomotion), at the testbed capsule's "Network/Player" speeds. Off =
-    // the top-down player.pre, moved by RMB orders only. Set before spawn; clients adopt whatever the server spawned.
+    // Sandbox world (co-op): third-person body driven by camera-relative WASD. Set before spawn.
     void setDirectControl(bool enabled) { m_directControl = enabled; }
     bool directControl() const { return m_directControl; }
     static const char* prefabPath(bool directControl)
     {
         return directControl ? "Entities/Game/playerCoop.pre" : "Entities/Game/player.pre";
     }
-    // Below this world Y the capsule counts as fallen out of the world (respawn). The flat maps keep -20; the
-    // sandbox world sets it under the spawn.
+    // Below this world Y the capsule counts as fallen (respawn).
     void setKillFloor(float y) { m_killFloor = y; }
 
-    // Velocity steering + LShift sprint + Space jump off a ground raycast. Top-down: toward the standing RMB move
-    // order only (WASD are grid hotkeys there). Direct control: camera-relative WASD. Windowed input only - no-ops
-    // without window focus.
+    // Velocity steering, sprint and jump. Windowed input only.
     void tickMovement(const glm::vec3& cameraForwardPlanar, float deltaSec);
 
-    // RTS move order (right-click ground, or hold RMB to steer at the cursor): a planar
-    // destination the capsule walks to and forgets on arrival. Set from the windowed tick,
-    // consumed by tickMovement.
+    // RMB move order: a planar destination, forgotten on arrival.
     void setMoveTarget(const glm::vec3& worldPos) { m_moveTarget = worldPos; m_hasMoveTarget = true; }
     void clearMoveTarget() { m_hasMoveTarget = false; }
     bool hasMoveTarget() const { return m_hasMoveTarget; }
-    glm::vec3 moveTarget() const { return m_moveTarget; } // for the destination marker
-    // Shield shrink/regen from the shield emitter's pressure readback, push-out impulse, health
-    // drain / death respawn.
+    glm::vec3 moveTarget() const { return m_moveTarget; }
+    // Shield, push-out, health drain and death respawn.
     void tickShieldAndHealth(float deltaSec);
-    // DIRECT damage (enemy unit melee, routed from the server's unit sim). The SHIELD BATTERY
-    // absorbs it first ("Damage absorb" energy per hp) - only the overflow, or everything while
-    // the shield is collapsed, reaches health. Spawn grace applies; death resolves through
-    // tickShieldAndHealth's existing respawn path.
+    // Direct damage. The shield battery absorbs it first; only the overflow reaches health.
     void applyDamage(float amount);
-    // Regeneration (standing near an own-team Base). Never revives past max; dead players are
-    // handled by the respawn path, so this is a plain top-up.
+    // Regeneration near an own-team Base. Never past max.
     void heal(float amount) { m_health = glm::min(m_health + glm::max(amount, 0.0f), healthMax()); }
-    // Shield battery top-up (a medic station). The shield tick's reboot latch reopens a collapsed
-    // shield once the battery passes "Reboot energy", so this needs no state of its own.
+    // Shield battery top-up.
     void charge(float amount) { m_energy = glm::min(m_energy + glm::max(amount, 0.0f), energyMax()); }
-    void drain(float amount) { m_energy = glm::max(m_energy - glm::max(amount, 0.0f), 0.0f); } // the staff beam's cost
-    // x "Energy regen" this tick (GameMatch::updatePlayer: the sandbox world's daylight, or a light store in reach;
-    // 1 elsewhere). 0 = the staff light does not come back by itself.
+    void drain(float amount) { m_energy = glm::max(m_energy - glm::max(amount, 0.0f), 0.0f); }
+    // Scale of the energy regen this tick (0 = no regen).
     void setRegenScale(float scale) { m_regenScale = glm::clamp(scale, 0.0f, 1.0f); }
-    // THE SHIP (GameMatch::updatePlayer, before tickMovement): the deck's velocity under the player while it stands
-    // on it (the walk is relative to it), and the controls locked while it steers the ship (WASD / Space are the ship's).
+    // The ship: the deck's velocity under the player, and the controls locked while it steers.
     void setPlatform(const glm::vec3& velocity, bool on) { m_platformVel = velocity; m_onPlatform = on; }
     void setControlsLocked(bool locked) { m_controlsLocked = locked; }
-    // THE SEAT (the ship's helm, GameMatch::tickShip, before tickMovement): the body is PUT there every tick - its feet on
-    // `feet`, the deck's `velocity` - so nothing throws it off (a hit, a unit, the ship's turn or climb); tickMovement
-    // leaves it alone. Cleared, it goes on from there with the deck's velocity. A death clears it (the respawn).
+    // The helm seat: the body is placed every tick at `feet` with the deck's `velocity`. A death clears it.
     void setSeat(const glm::vec3& feet, const glm::vec3& velocity);
     void clearSeat() { m_seated = false; }
     bool seated() const { return m_seated; }
     float regenScale() const { return m_regenScale; }
 
-    // Hard move of the capsule (F10 load). Follows the respawn TELEPORT CONTRACT: physics
-    // teleport, zeroed velocity, both interpolation poses stomped and the step stamp refreshed -
-    // otherwise the render mix runs backward on stepping frames. Main thread only. Drops the
-    // standing move order so the capsule does not walk back to where it was.
+    // Hard move (F10 load): follows the respawn teleport contract. Drops the move order.
     void teleport(const glm::vec3& pos);
     Entity* entity() const { return m_entity.get(); }
-    // "Detach camera" tweak: the follow camera and ALL game mouse/hotkey input stand down and the
-    // testbed fly camera takes the frame - the capsule keeps simulating (a standing move order
-    // still completes), it just receives no new orders. Personal, never synced.
+    // Detach camera: the follow camera and game input stand down; the capsule keeps simulating and takes no new orders.
     bool cameraDetached() const { return Globals::settings.game.player.detachCamera; }
-    // "Detach focus point" tweak: with the camera detached, ALSO move the scene focus (shadow cascades,
-    // RTAO falloff, GI clipmap) to the fly camera. Off = the focus stays on the player entity, so the
-    // fly camera inspects the player's lighting from anywhere. Personal, never synced.
+    // Detach focus point: with the camera detached, the scene focus also follows the fly camera.
     bool focusDetached() const { return Globals::settings.game.player.detachFocus; }
-    glm::vec3 interpolatedPos() const; // render-smooth body pose for the follow camera
-    glm::vec3 bodyPos() const;         // current body position (authority logic)
+    glm::vec3 interpolatedPos() const;
+    glm::vec3 bodyPos() const;
 
     float health() const { return m_health; }
     float healthMax() const { return Globals::settings.game.player.healthMax; }
-    // Energy IS the shield resource: the bar drains/refills in its own units ("Energy regen/s",
-    // "Energy drain/s @ pressure 1" tweaks); the emitter's field output is derived from the
-    // energy fraction (full energy = "Max output").
+    // Energy is the shield resource; the field output follows its fraction.
     float energy() const { return m_energy; }
     float energyMax() const { return Globals::settings.game.player.energyMax; }
     float shieldFrac() const { return energyMax() > 0.0f ? m_energy / energyMax() : 0.0f; }
-    float shieldRadius() const; // pressure-aware equilibrium radius estimate, 0 = no bubble
-    // MATERIALS inventory: refilled near own-team Silos/Base, invested into nearby blueprints.
-    // Server-authoritative for every player (GameMatch runs the transfers); clients receive their
-    // own value through the entity snapshot's game blob (GameUnitComponent::materialsFrac).
+    float shieldRadius() const; // 0 = no bubble
+    // Materials: server-authoritative; clients receive theirs through the snapshot game blob.
     float materials() const { return m_materials; }
     float materialsMax() const { return Globals::settings.game.player.materialsMax; }
     void setMaterials(float value) { m_materials = glm::clamp(value, 0.0f, materialsMax()); }
-    float pressure() const { return m_lastPressure; } // last readback, for the HUD (threshold tuning)
-    float density() const { return m_lastDensity; }   // field density at the body (strongest team's
-                                                      // field, the Density debug view's value)
+    float pressure() const { return m_lastPressure; }
+    float density() const { return m_lastDensity; }
     bool shieldCollapsed() const { return m_shieldCollapsed; }
 
 private:
@@ -148,10 +107,7 @@ private:
     bool m_seated = false;
     float m_lastPressure = 0.0f;
     float m_lastDensity = 0.0f;
-    float m_outputHistory[3] = { 1.5f, 1.5f, 1.5f }; // outputs of recent ticks - the applied-force
-                                                     // readback is ~2 frames latent and scales with
-                                                     // output, so the push normalizes by the output
-                                                     // that PRODUCED it (shield-state-independent)
+    float m_outputHistory[3] = { 1.5f, 1.5f, 1.5f }; // recent outputs; the push normalises by the one that produced it
     float m_graceTimer = 0.0f;      // seconds of post-spawn drain immunity (stale readbacks)
     bool m_shieldCollapsed = false; // latched at empty battery, cleared at "Reboot energy"
     float m_materials = Globals::settings.game.player.materialsMax; // carried construction stock (see materials())

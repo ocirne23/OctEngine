@@ -36,10 +36,10 @@ void ShadowCullComputePipeline::buildComputeLayout(ComputePipelineLayout& comput
     computePipelineLayout.computeShaderText = FileSystem::readFileStr(computePipelineLayout.computeShaderDebugFilePath);
 
     auto& b = computePipelineLayout.descriptorSetLayoutBindings;
-    for (uint32 i = 0; i <= 16; i++) // 11/12 = LOD group idx per mesh / LOD group data; 13/14/15 the baked tree pieces / types / list; 16 the voxel casters
+    for (uint32 i = 0; i <= 16; i++)
     {
         if (i == 7)
-            continue; // free: the casters go to their draw slots (binding 6), with no index list
+            continue; // no index list: the casters go to their draw slots (binding 6)
         b.push_back(vk::DescriptorSetLayoutBinding{
             .binding = i,
             .descriptorType = (i == 0) ? vk::DescriptorType::eUniformBuffer : vk::DescriptorType::eStorageBuffer,
@@ -95,7 +95,7 @@ void ShadowCullComputePipeline::record(CommandBuffer& commandBuffer, uint32 fram
     vkCommandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_computePipeline.getPipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
 
     // Full-capacity clear so the recorded size never depends on the live mesh count (see IndirectCull).
-    vkCommandBuffer.fillBuffer(params.outIndirectCommandBuffer.getBuffer(), 0, vk::WholeSize, 0); // clear per-mesh instance counts
+    vkCommandBuffer.fillBuffer(params.outIndirectCommandBuffer.getBuffer(), 0, vk::WholeSize, 0);
     vkCommandBuffer.fillBuffer(params.outVoxelCommandBuffer.getBuffer(), 0, vk::WholeSize, 0);
     {
         vk::MemoryBarrier2 memoryBarrier{

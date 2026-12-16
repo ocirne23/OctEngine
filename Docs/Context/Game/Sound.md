@@ -4,8 +4,8 @@ When and how loud a game sound plays: cues (posted, never played), the voice lim
 (gain, air filter, reverb), bursts, the battle / horde / wind / day / night beds, the positional ambience (birds, crickets, owl, gusts,
 the animals' fear) and the building loops. Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `Game:Sound` — `GameSound` (`Code/Game/Private/Sound.ixx` / `Sound.cpp`), a member of `GameMatch` (`m_sound`), plus the
-synthesizer (`SoundSynth.cpp`). Tweaks: "Game/Sound" (`Globals::settings.game.sound`).
+**Code:** `Game:Sound` — `GameSound` (`Code/Game/Private/Sound.ixx` / `Code/Game/Private/Sound.cpp`), a member of `GameMatch` (`m_sound`), plus the
+synthesizer (`Code/Game/Private/SoundSynth.cpp`). Tweaks: "Game/Sound" (`Globals::settings.game.sound`).
 
 **See also:** [SoundSynth.md](SoundSynth.md) (how each sound is synthesized, the sound cache, the `.wav` overrides, looking at a sound),
 [`Docs/Context/Audio/CONTEXT.md`](../Audio/CONTEXT.md) (the audio engine: buffers, sources, HRTF).
@@ -17,7 +17,7 @@ synthesizer (`SoundSynth.cpp`). Tweaks: "Game/Sound" (`Globals::settings.game.so
 
 | Source | How |
 |---|---|
-| Game code, main thread | `GameSound::post(sound, pos, gain, size, delaySec)` / `post2D(sound, gain)`: a static queue (at most 2048 entries; `discardPosted` in the `GameMatch` constructor) |
+| Game code, main thread | `GameSound::post(sound, pos, gain, size, delaySec)` / `post2D(sound, gain)`: a static queue (at most 2048 entries, the cap that bounds a lobby client, which never drains it; `discardPosted` in the `GameMatch` constructor) |
 | The unit and projectile components, any thread | `GameUnitComponent::reportSound` — a bounded queue, see Sound cues in [`Docs/Context/Entity/GameComponents.md`](../Entity/GameComponents.md) |
 
 The cue sites:
@@ -51,7 +51,7 @@ The game can have 30 000 units that attack and die at the same time. In order:
    battle that cut sounds off many times a second, and every cut is a click).
 4. **The voice pool:** all one-shots share "Max one-shot voices" (24). With all busy, a cue 1.25 x louder than the
    quietest voice takes it; else the cue is dropped. A voice is free when its buffer's time is over (no engine query).
-5. **Variety:** up to 6 VARIANTS per sound (`c_gameSoundVariants`; a start never takes one of the last two). The
+5. **Variety:** up to 8 buffers per one-shot (`c_gameSoundVariants`; `c_soundDefs` uses at most 6 per sound; a start never takes one of the last two). The
    unit's SIZE (body radius over 0.5 m) makes a big body lower and louder. A variant is NOT the same sound at another
    pitch: see [SoundSynth.md](SoundSynth.md). On top of that, the random feel below.
 

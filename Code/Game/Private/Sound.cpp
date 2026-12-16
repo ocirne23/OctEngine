@@ -12,13 +12,10 @@ import Settings;
 import :Sound;
 import :Structures;
 
-// The limits and the beds of the game's sound: see the header comment in Sound.ixx.
-
 namespace
 {
     enum EGroup : uint8 { GroupEffects, GroupStructures, GroupAmbience, GroupCrowd, GroupInterface };
-    // World = attenuated by the distance to the ear; Far = a direction only (the caller's gain holds the distance);
-    // Flat = no place.
+    // World: attenuated by the distance to the ear. Far: a direction only. Flat: no place.
     enum EPlace : uint8 { PlaceWorld, PlaceFar, PlaceFlat };
 
     struct SoundDef
@@ -30,9 +27,8 @@ namespace
         uint8 maxVoices;    // of this sound at a time
         float gain;
         float minInterval;  // s between two starts
-        // THE RANDOM FEEL. A one-shot: every start is shifted by up to this share in pitch (as a ratio, most starts near the
-        // middle) and in volume. A loop: its pitch and volume DRIFT by up to this share, slowly, for as long as it plays.
-        // 0 where a shift would be wrong: a sound with a note of its own.
+        // A one-shot: each start shifts pitch and volume by up to this share. A loop: pitch and volume drift by it.
+        // 0 where a shift would be wrong (a sound with a note of its own).
         float pitchJitter;
         float gainJitter;
         float crowdWeight;  // what one cue at the ear adds to the battle bed
@@ -41,37 +37,33 @@ namespace
     {
         //                                                    var  voices gain  interval pitch  volume crowd
         { "melee_hit",          GroupEffects,    PlaceWorld, 6, 4, 0.55f, 0.07f, 0.14f, 0.30f, 1.0f },
-        { "unit_reveal",        GroupEffects,    PlaceWorld, 5, 2, 0.16f, 0.12f,  0.12f, 0.30f, 0.0f }, // the sizzle with the reveal smoke: SUBTLE, and no part of the battle bed
+        { "unit_reveal",        GroupEffects,    PlaceWorld, 5, 2, 0.16f, 0.12f,  0.12f, 0.30f, 0.0f },
         { "unit_death",         GroupEffects,    PlaceWorld, 6, 3, 0.40f, 0.14f, 0.16f, 0.25f, 2.0f },
         { "shot_fired",         GroupEffects,    PlaceWorld, 4, 3, 0.50f, 0.06f,  0.12f, 0.25f, 0.5f },
         { "lob_fired",          GroupEffects,    PlaceWorld, 3, 2, 0.70f, 0.10f,  0.08f, 0.20f, 0.5f },
         { "shot_impact",        GroupEffects,    PlaceWorld, 4, 3, 0.50f, 0.06f,  0.14f, 0.30f, 0.5f },
         { "splash_impact",      GroupEffects,    PlaceWorld, 3, 3, 1.00f, 0.12f,  0.10f, 0.20f, 2.0f },
-        { "turret_fire",        GroupEffects,    PlaceWorld, 5, 4, 0.35f, 0.06f,0.07f, 0.15f, 1.0f }, // a machine: nearly the same every time
+        { "turret_fire",        GroupEffects,    PlaceWorld, 5, 4, 0.35f, 0.06f,0.07f, 0.15f, 1.0f },
         { "structure_placed",   GroupStructures, PlaceWorld, 4, 2, 0.60f, 0.08f,  0.09f, 0.20f, 0.0f },
-        { "structure_built",    GroupStructures, PlaceWorld, 2, 2, 0.60f, 0.25f,  0.00f, 0.10f, 0.0f }, // bells: the note stays
+        { "structure_built",    GroupStructures, PlaceWorld, 2, 2, 0.60f, 0.25f,  0.00f, 0.10f, 0.0f },
         { "structure_collapse", GroupStructures, PlaceWorld, 3, 2, 1.00f, 0.30f,  0.10f, 0.15f, 0.0f },
-        { "bird_song",          GroupAmbience,   PlaceWorld, 8, 6, 0.50f, 0.10f,  0.02f, 0.20f, 0.0f }, // NOTES and fast RUNS: singBird makes the song
+        { "bird_song",          GroupAmbience,   PlaceWorld, 8, 6, 0.50f, 0.10f,  0.02f, 0.20f, 0.0f }, // notes and runs: singBird makes the song
         { "cricket_bout",       GroupAmbience,   PlaceWorld, 4, 4, 0.35f, 0.10f,  0.02f, 0.20f, 0.0f },
         { "owl_call",           GroupAmbience,   PlaceWorld, 2, 1, 0.50f, 1.00f,  0.03f, 0.15f, 0.0f },
-        { "wind_gust",          GroupAmbience,   PlaceWorld, 4, 3, 0.60f, 0.50f,  0.00f, 0.30f, 0.0f }, // long noise: pitch 1 (see the loops)
-        { "thunder",            GroupAmbience,   PlaceFar,   6, 2, 1.00f, 0.50f,  0.00f, 0.15f, 0.0f }, // the variant is the distance (tickLightning); long noise: pitch 1
-        { "thunder_crack",      GroupAmbience,   PlaceFar,   4, 3, 0.80f, 0.02f,  0.00f, 0.15f, 0.0f }, // one per later stroke of a flash; variants 0, 1 near, 2, 3 middle
+        { "wind_gust",          GroupAmbience,   PlaceWorld, 4, 3, 0.60f, 0.50f,  0.00f, 0.30f, 0.0f },
+        { "thunder",            GroupAmbience,   PlaceFar,   6, 2, 1.00f, 0.50f,  0.00f, 0.15f, 0.0f }, // variant = distance (tickLightning)
+        { "thunder_crack",      GroupAmbience,   PlaceFar,   4, 3, 0.80f, 0.02f,  0.00f, 0.15f, 0.0f }, // one per later stroke; variants 0-1 near, 2-3 middle
         { "alarm",              GroupInterface,  PlaceFlat,  1, 1, 0.60f, 1.00f,  0.00f, 0.00f, 0.0f },
         { "player_hurt",        GroupInterface,  PlaceFlat,  3, 2, 0.80f, 0.30f,  0.07f, 0.15f, 0.0f },
-        // EVERY LOOP PLAYS AT PITCH 1 (pitch drift 0), and so does every long noise one-shot above. The engine changes a
-        // pitch by LINEAR interpolation with no filter (miniaudio's pitch resampler). Between two samples that is a low
-        // pass, on a sample it is none: at a pitch a little off 1 the highs are turned down and up thousands of times a
-        // second, at a rate that moves with the pitch. On a tone or a short hit nobody hears it; on NOISE that goes on -
-        // wind, leaves, water, fire, a crowd - it is a grit over the whole sound. At exactly 1 the engine copies samples.
-        // A loop's life is its volume drift (the next column) and what is in its buffer.
-        { "loop_wind",          GroupAmbience,   PlaceFlat,  1, 1, 0.50f, 0.0f,   0.0f,  0.30f, 0.0f }, // gusts longer than the loop
-        { "loop_day",           GroupAmbience,   PlaceFlat,  1, 1, 0.35f, 0.0f,   0.0f,  0.15f, 0.0f }, // the far background only:
-        { "loop_night",         GroupAmbience,   PlaceFlat,  1, 1, 0.30f, 0.0f,   0.0f,  0.15f, 0.0f }, // the perches are in front
+        // EVERY LOOP, AND EVERY LONG NOISE ONE-SHOT ABOVE, PLAYS AT PITCH 1: the engine's pitch change is linear
+        // interpolation with no filter, which turns noise into grit (Sound.md, The random feel).
+        { "loop_wind",          GroupAmbience,   PlaceFlat,  1, 1, 0.50f, 0.0f,   0.0f,  0.30f, 0.0f },
+        { "loop_day",           GroupAmbience,   PlaceFlat,  1, 1, 0.35f, 0.0f,   0.0f,  0.15f, 0.0f },
+        { "loop_night",         GroupAmbience,   PlaceFlat,  1, 1, 0.30f, 0.0f,   0.0f,  0.15f, 0.0f },
         { "loop_battle",        GroupCrowd,      PlaceFlat,  1, 1, 0.55f, 0.0f,   0.0f,  0.15f, 0.0f },
         { "loop_horde",         GroupCrowd,      PlaceFar,   1, 1, 0.45f, 0.0f,   0.0f,  0.20f, 0.0f },
-        { "loop_hum",           GroupStructures, PlaceWorld, 1, 1, 0.22f, 0.0f,   0.0f,  0.10f, 0.0f }, // a steady field: a little
-        { "loop_fire",          GroupStructures, PlaceWorld, 1, 1, 0.70f, 0.0f,   0.0f,  0.25f, 0.0f }, // a fire is never steady
+        { "loop_hum",           GroupStructures, PlaceWorld, 1, 1, 0.22f, 0.0f,   0.0f,  0.10f, 0.0f },
+        { "loop_fire",          GroupStructures, PlaceWorld, 1, 1, 0.70f, 0.0f,   0.0f,  0.25f, 0.0f },
         { "loop_works",         GroupStructures, PlaceWorld, 1, 1, 0.60f, 0.0f,   0.0f,  0.15f, 0.0f },
     };
     static_assert(oc::size(c_soundDefs) == (size_t)EGameSound::Count);
@@ -87,7 +79,7 @@ namespace
         int8 variant = -1; // >= 0: this variant, not a random one
         float pitch = 1.0f;
     };
-    constexpr size_t c_maxPosted = 2048; // a match with no windowed update (a lobby client) never drains: bounded
+    constexpr size_t c_maxPosted = 2048; // bounded: a client with no windowed update never drains
     oc::vector<Posted> g_posted;         // main thread only
 
     // The loudest due cue of each sound this frame.
@@ -108,7 +100,7 @@ namespace
         case EStructureType::Emitter:
         case EStructureType::Bastion:
         case EStructureType::Base:
-            return EGameSound::LoopHum; // the buildings that make a FIELD: the hum is the field's (a store and a lens are silent)
+            return EGameSound::LoopHum;
         case EStructureType::Generator:
             return EGameSound::LoopFire;
         case EStructureType::Lumberyard:
@@ -124,10 +116,8 @@ namespace
     constexpr float c_noFalloff = 3.0e38f;
 }
 
-// THE POST QUEUE IS BOUNDED PER SOUND: between two updates a sound keeps c_maxPostedOfSound cues; one over that is only
-// counted (it still weighs in the battle bed, like the components' cues over their bound). Without it ONE sound could
-// fill the whole queue - thousands of melee hits in a frame - and every other sound posted after it in that frame was
-// lost: a "built", a thunder, the notes of a bird.
+// Per sound, a frame keeps c_maxPostedOfSound posts; one over that is only counted (it still weighs in the battle bed).
+// Without the bound one sound could fill the queue, and every sound posted after it in that frame would be lost.
 namespace
 {
     constexpr uint32 c_maxPostedOfSound = 32;
@@ -155,9 +145,7 @@ void GameSound::postVariant(EGameSound sound, const glm::vec3& pos, float gain, 
     pushPosted(Posted{ pos, gain, 1.0f, Globals::time.getElapsedSec() + (double)delaySec, sound, true, (int8)variant, pitch });
 }
 
-// Everything that waits to be heard, dropped: the posts and the components' cues. For the moments whose cues are no
-// events of the game: a match that starts (the last one's teardown posted a collapse per structure), a load (the
-// same, and an impact per shot that the load removed), a long gap between two updates.
+// Drops everything waiting to be heard (posts and components' cues): a match start, a load, a long gap between updates.
 void GameSound::discardPosted()
 {
     g_posted.clear();
@@ -174,7 +162,6 @@ float GameSound::rand01()
     return float(m_rng >> 8) * (1.0f / 16777216.0f);
 }
 
-// Inverse distance from "Full volume distance", faded to nothing over the last 40 % of "Hearing range".
 float GameSound::attenuation(float dist) const
 {
     const float full = glm::max(m_settings.fullVolumeDistance, 0.5f);
@@ -182,13 +169,8 @@ float GameSound::attenuation(float dist) const
     return full / glm::max(dist, full) * (1.0f - glm::smoothstep(range * 0.6f, range, dist));
 }
 
-// THE SOUND CACHE: `Local/Sounds/game.snd`. The synthesis takes seconds and gives the same samples on every run, so
-// its output is kept: a header (magic, stamp, entry count), then per sound and variant a record (sound, variant, stereo,
-// rate, sample count) and the samples as 16 bit. The STAMP is the synthesizer's (the time SoundSynth.cpp was changed)
-// mixed with every sound's name and variant count, in order - so an edit of the synthesis, a new sound or another
-// variant count each make a file with another stamp, and a file with another stamp is not read at all.
-// A sound the file does not hold (the first run; a `Sounds/Game/*.wav` that was removed) is synthesized, and the file
-// is written again with it. A sound that comes from a .wav is not in the file.
+// Local/Sounds/game.snd: the synthesized samples, read only with the same stamp (SoundSynth.md, The sound cache).
+// A sound the file does not hold is synthesized and the file is written again. A sound from a .wav is not in it.
 namespace
 {
     constexpr uint32 c_cacheMagic = 0x444e5347u; // "GSND"
@@ -220,7 +202,6 @@ void GameSound::load()
     ProfileScope scope("Game sound load", EProfileCategory::Audio);
     m_buffers.resize((size_t)EGameSound::Count * c_gameSoundVariants);
 
-    // What the cache holds: where each sound's record is in the file's bytes.
     const uint32 stamp = cacheStamp();
     oc::vector<uint8> cached;
     oc::vector<uint32> recordAt((size_t)EGameSound::Count * c_gameSoundVariants, 0u); // byte offset of the record; 0 = not there
@@ -244,7 +225,6 @@ void GameSound::load()
             }
     }
 
-    // The file as it will be written if anything was synthesized: every cached sound copied, every new one added.
     oc::vector<uint8> written(12);
     uint32 writtenCount = 0, synthesized = 0;
     const auto append = [&](const CacheRecord& record, const void* samples)
@@ -324,9 +304,7 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
     }
     if (!m_loaded)
         load();
-    // A GAP: no update for half a second (the lobby or the main menu was up, the sounds were being synthesized, a long
-    // hitch). Everything that came in meanwhile is old: played now it would be one burst of late sounds, and the cue
-    // counts of the whole gap, read as one frame's, would throw the battle bed to its full level.
+    // A gap of over 0.5 s with no update: what came in is old, and the cue counts of the gap would throw the battle bed up.
     const double now = Globals::time.getElapsedSec();
     if (now - m_now > 0.5)
     {
@@ -336,7 +314,6 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
     m_now = now;
     const float dt = glm::clamp((float)Globals::time.getDeltaSec(), 0.0f, 0.1f);
 
-    // The ear's frame (heardAt): the camera's axes, and the same right / forward laid flat on the ground.
     {
         const glm::mat4 camToWorld = glm::inverse(frame.camera->viewMatrix);
         m_camPos = frame.camera->position;
@@ -393,8 +370,7 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
             b = Best{ pos, loudness, size, placed && def.place != PlaceFlat, variant, pitch };
     };
 
-    // The components' cues. A kind over its bound was only counted: the cues that did arrive stand for all of them
-    // in the battle bed (crowdScale).
+    // The components' cues. A kind over its bound: the cues that arrived stand for all in the battle bed (crowdScale).
     {
         uint32 counts[(int)GameUnitComponent::ESoundCue::Count];
         GameUnitComponent::takeSoundCues(m_cueScratch, counts);
@@ -413,7 +389,6 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
             consider(c_cueSound[(int)cue.kind], cue.pos, 1.0f, size, true, crowdScale);
         }
     }
-    // What the game posted.
     {
         size_t keep = 0;
         for (size_t i = 0; i < g_posted.size(); ++i)
@@ -425,7 +400,6 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
                 continue;
             }
             ++m_statCues;
-            // A sound over its bound: the cues that are here stand for all of them in the battle bed.
             const uint32 posted = g_postedOfSound[(int)p.sound];
             consider(p.sound, p.pos, p.gain, p.size, p.placed, posted > c_maxPostedOfSound ? (float)posted / (float)c_maxPostedOfSound : 1.0f,
                 p.variant, p.pitch);
@@ -434,17 +408,14 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
         for (uint32& count : g_postedOfSound)
             count = 0;
     }
-    // One start per sound a frame.
-    // THE BATTLE FOCUS: while a battle is on (busy = the battle bed's level x "Battle focus"), the bed carries the mass
-    // and the one-shots must get FEWER, or the two say the same thing twice and the result is noise. A combat sound
-    // (the Effects group) then starts up to 4 x less often, and only for a cue that is near: a far one is in the bed.
+    // One start per sound a frame. Battle focus: while a battle is on, combat sounds start up to 4 x less often, and only for a near cue.
     const float busy = battleBusy();
     for (int s = 0; s < (int)EGameSound::Count; ++s)
     {
         const SoundDef& def = c_soundDefs[s];
         const bool combat = def.group == GroupEffects;
         const float interval = def.minInterval * (combat ? 1.0f + 3.0f * busy : 1.0f);
-        const float audible = combat ? glm::max(0.004f, def.gain * 0.3f * busy) : 0.004f; // at full busy: within about 3 x "Full volume distance"
+        const float audible = combat ? glm::max(0.004f, def.gain * 0.3f * busy) : 0.004f;
         if (best[s].loudness > audible && m_now - m_lastStart[s] >= (double)interval)
             startVoice((EGameSound)s, best[s].pos, best[s].loudness, best[s].size, best[s].placed, best[s].variant, best[s].pitch);
     }
@@ -475,8 +446,7 @@ void GameSound::update(const Frame& frame, const StructureSystem& structures)
 
 glm::vec3 GameSound::heardAt(const glm::vec3& pos) const
 {
-    // A sound AT the ear (a blow on the player) has no direction: it goes half a metre
-    // ahead. (The engine guards a source at its listener too; this keeps such a sound in front, where it belongs.)
+    // A sound AT the ear has no direction: it goes half a metre ahead (the engine guards a source at its listener too).
     glm::vec3 offset = pos - m_ear;
     if (glm::dot(offset, offset) < 0.25f)
         offset = m_earForward * 0.5f;
@@ -486,21 +456,16 @@ glm::vec3 GameSound::heardAt(const glm::vec3& pos) const
 
 void GameSound::applyDistance(AudioSource& source, float dist) const
 {
-    // The send is a share of the sound AFTER its gain, which already falls with the distance: so the share must
-    // rise with it (the square root: at four times the distance, twice the share), or the reverb would die away as
-    // fast as the direct sound and a far sound would be dry.
+    // The send is a share of the already attenuated gain, so it rises with the distance (sqrt), or a far sound goes dry.
     const float full = glm::max(m_settings.fullVolumeDistance, 0.5f);
     source.setReverbSend(glm::min(m_settings.reverbSend * std::sqrt(glm::max(dist, full) / full), 1.0f));
     source.setLowpass(18000.0f * std::exp(-dist / glm::max(m_settings.airDistance, 1.0f)));
 }
 
-// THE LOUDNESS LIMIT (see m_duck): the power sum of every one-shot, bed and building loop at its own gain.
-// The beds and the loops set their gain every frame and take m_duck there; the one-shots get it here.
+// The power sum of everything playing, held under "Loudness limit" by m_duck (see m_duck).
 void GameSound::updateLoudnessLimit(float dt)
 {
-    // A one-shot dies away: it counts with the part of its time that is left, not at its full gain to its last
-    // moment. (At full gain, every start and every end of a sound was a jump in the sum, and the limit turned
-    // everything else down and up with it: the whole mix pumped.)
+    // A one-shot counts with the part of its time that is left: at full gain, every start and end pumped the whole mix.
     float power = 0.0f;
     for (const Voice& v : m_voices)
         if (v.end > m_now)
@@ -517,13 +482,12 @@ void GameSound::updateLoudnessLimit(float dt)
     const float level = std::sqrt(power);
     const float limit = glm::max(m_settings.loudnessLimit, 0.05f);
     const float target = level > limit ? limit / level : 1.0f;
-    // SLOW, both ways (down in about a fifth of a second, up in a second or more): it is a hand on the master fader
-    // for a mix that stays too loud, not a limiter that follows single sounds. A fast one is heard as pumping.
+    // Slow both ways: a fader for a mix that stays too loud, not a limiter (a fast one pumps).
     const float before = m_duck;
     m_duck += (target - m_duck) * glm::min(dt * (target < m_duck ? 5.0f : 0.8f), 1.0f);
     m_settings.loudness = level;
     if (glm::abs(m_duck - before) < 0.002f)
-        return; // no change worth a call (the engine glides over 20 ms; a step under 0.2 % is nothing)
+        return; // a step under 0.2 % is not worth a call
     for (Voice& v : m_voices)
         if (v.end > m_now)
             v.source.setGain(v.gain * m_duck);
@@ -558,9 +522,7 @@ void GameSound::startVoice(EGameSound sound, const glm::vec3& pos, float loudnes
         if (!quietest || v.loudness < quietest->loudness)
             quietest = &v;
     }
-    // THE BATTLE FOCUS (see update): while a battle is on, a combat sound has half its voices, and all combat sounds
-    // together at most 40 % of the pool. A sound that has its voices DROPS the new cue: it never cuts one of its own
-    // playing voices off (a sound cut in the middle is a click, and many of them are noise).
+    // Battle focus (see update). A sound with all its voices DROPS the new cue: it never cuts one of its own off (a click).
     const bool combat = def.group == GroupEffects;
     const float busy = combat ? battleBusy() : 0.0f;
     const int sameCap = glm::max((int)((float)def.maxVoices * (1.0f - 0.5f * busy) + 0.5f), 1);
@@ -582,7 +544,7 @@ void GameSound::startVoice(EGameSound sound, const glm::vec3& pos, float loudnes
         voice->source = Globals::audio.createSource();
     if (!voice->source.isValid())
         return;
-    // VARIETY: never one of the last two variants (with three or more), and every start has its own pitch and volume.
+    // Variety: never one of the last two variants.
     const int variants = m_variantCount[(int)sound];
     int variant = (int)(rand01() * (float)variants) % variants;
     if (givenVariant >= 0)
@@ -600,14 +562,10 @@ void GameSound::startVoice(EGameSound sound, const glm::vec3& pos, float loudnes
 
     const float volumes[] = { m_settings.effectsVolume, m_settings.structureVolume, m_settings.ambienceVolume,
         m_settings.crowdVolume, m_settings.interfaceVolume };
-    // The pitch shift is a RATIO (as far down as up), and the sum of two rolls: most starts are near the sound's own
-    // pitch, a few are far from it.
+    // The pitch shift is a ratio, the sum of two rolls: most starts are near the sound's own pitch.
     const float pitch = glm::clamp(std::exp2((rand01() + rand01() - 1.0f) * std::log2(1.0f + def.pitchJitter))
         * glm::clamp(std::pow(glm::max(size, 0.05f), -0.4f), 0.55f, 1.3f) * givenPitch, 0.3f, 3.0f);
-    // THE ORDER MATTERS: every value first, the buffer last. The engine glides every volume change over 20 ms, except
-    // the FIRST one of a new sound - and setBuffer makes the new sound and sets its volume from what the source holds.
-    // With the gain set after it, the sound would start at the source's LAST gain and glide to its own: a loud start
-    // on a quiet sound.
+    // Order matters: every value before setBuffer. A gain set after it starts at the source's last gain (a loud start).
     AudioSource& source = voice->source;
     voice->gain = loudness * volumes[def.group];
     source.setLooping(false);
@@ -623,8 +581,7 @@ void GameSound::startVoice(EGameSound sound, const glm::vec3& pos, float loudnes
         applyDistance(source, glm::distance(pos, m_ear));
     else
     {
-        // A far-field sound (thunder) has its distance in its own samples: a fixed share to the reverb, no filter.
-        // A sound with no place stays out of the room.
+        // Far field (thunder): its distance is in its samples, so a fixed reverb share and no filter. No place: no reverb.
         source.setReverbSend(positional ? 0.3f : 0.0f);
         source.setLowpass(20000.0f);
     }
@@ -662,7 +619,7 @@ void GameSound::setBed(int index, EGameSound sound, float gain, float dt, float 
             bed.source.setLooping(true);
             bed.source.setRelative(c_soundDefs[(int)sound].place == PlaceFlat);
             bed.source.setAttenuation(1.0f, c_noFalloff, 0.0f);
-            bed.source.setGain(0.0f); // before the buffer: a loop comes up from nothing (see startVoice on the order)
+            bed.source.setGain(0.0f); // before the buffer: a loop comes up from nothing
             bed.source.setBuffer(bufferOf(sound, 0));
         }
         bed.source.play();
@@ -692,9 +649,7 @@ void GameSound::updateBeds(const Frame& frame, float dt)
         m_crowdAccum = 0.0f;
         m_crowdTimer = 0.0f;
     }
-    // THE FEAR: the animals know the demons are there before the player sees them. Enemies in the horde radius (a few
-    // are enough: "Enemies that silence the animals") or a fight near the ear. Up fast, down slowly - and the wind
-    // goes on, so what is left is the wind alone.
+    // Fear: enemies near, or a fight near the ear, silence the animals. Up fast, down slowly; the wind is not affected.
     const float scare = glm::max(glm::clamp(m_hordeNear / glm::max(m_settings.fearUnits, 0.1f), 0.0f, 1.0f), glm::clamp(m_crowdLevel * 3.0f, 0.0f, 1.0f));
     if (scare > m_fear)
         m_fear = glm::min(m_fear + dt / 1.5f, scare);
@@ -708,16 +663,13 @@ void GameSound::updateBeds(const Frame& frame, float dt)
     setBed(BedDay, EGameSound::LoopDay, frame.outdoors ? ambience * day : 0.0f, dt); // leaves only: no animal in it
     // The night loop is a far cricket field: it thins out with the fear, down to the night air.
     setBed(BedNight, EGameSound::LoopNight, frame.outdoors ? ambience * (1.0f - day) * (1.0f - 0.85f * m_fear) : 0.0f, dt);
-    // The level curve is nearly straight (power 0.8). A square root made both beds loud from the first few cues or
-    // units on: a bed that is always nearly at full level is a drone, not a crowd that grows.
     setBed(BedBattle, EGameSound::LoopBattle, m_crowdLevel > 0.01f ? crowd * std::pow(m_crowdLevel, 0.8f) : 0.0f, dt);
     if (m_hordePosValid && m_beds[BedHorde].source.isValid())
     {
         m_beds[BedHorde].source.setPosition(heardAt(m_hordePos));
         applyDistance(m_beds[BedHorde].source, glm::distance(m_hordePos, m_ear));
     }
-    // The horde bed is the horde BEFORE the fight (they come). In the fight the battle bed is the crowd: two crowd
-    // loops at full level are one noise, so the horde bed steps back as the battle bed comes up.
+    // The horde bed steps back as the battle bed comes up: two crowd loops at full level are one noise.
     setBed(BedHorde, EGameSound::LoopHorde, m_hordeLevel > 0.01f ? crowd * std::pow(m_hordeLevel, 0.8f) * (1.0f - 0.7f * m_crowdLevel) : 0.0f, dt);
 }
 
@@ -726,8 +678,7 @@ float GameSound::battleBusy() const
     return glm::clamp(m_crowdLevel * m_settings.battleFocus, 0.0f, 1.0f);
 }
 
-// THE HORDE: how many units of another team stand near the ear, and where. A slice of the World's root list a frame
-// (every unit is a root); the list only changes on the main thread, where this runs.
+// Horde: units of other teams near the ear, one slice of the World's root list a frame. The list changes only on the main thread.
 void GameSound::updateHorde(const Frame& frame)
 {
     const oc::vector<EntityPtr>& roots = Globals::world.rootEntities();
@@ -764,8 +715,7 @@ void GameSound::updateHorde(const Frame& frame)
     m_hordeCursor = 0;
 }
 
-// THE BUILDING LOOPS: "Max building loops" voices, on the nearest built, powered buildings that have a loop. Picked
-// four times a second; a voice that lost its building fades out before it takes another.
+// Building loops: picked four times a second; a voice whose building is gone fades out before it takes another.
 void GameSound::updateStructureLoops(const Frame& frame, const StructureSystem& structures, float dt)
 {
     const size_t maxLoops = (size_t)glm::clamp(m_settings.maxLoops, 0, 12);
@@ -788,9 +738,7 @@ void GameSound::updateStructureLoops(const Frame& frame, const StructureSystem& 
             if (dist < (sound == EGameSound::LoopHum ? range * 0.5f : range)) // the hum is a near sound: half the reach
                 m_loopCandidates.push_back(LoopCandidate{ s.state->structureId, sound, s.entity->pos, dist });
         }
-        // The nearest first, and AT MOST ONE HUM, two fires and two workshops: a loop is a steady sound, and several of
-        // one kind do not read as several buildings - they add up to one louder, rougher drone (six field hums, each at
-        // its own pitch, were a wall of noise over every base). One hum says "a field is here".
+        // Nearest first; at most one hum and two of each other kind (several of one kind add up to one drone).
         oc::sort(m_loopCandidates.begin(), m_loopCandidates.end(),
             [](const LoopCandidate& a, const LoopCandidate& b) { return a.dist < b.dist; });
         int hums = 0, fires = 0, works = 0;
@@ -830,12 +778,12 @@ void GameSound::updateStructureLoops(const Frame& frame, const StructureSystem& 
                 voice.pos = c.pos;
                 voice.gain = 0.0f;
                 voice.wanted = true;
-                voice.pitch = 1.0f; // pitch 1, as every loop (c_soundDefs): two of a kind start at other moments, so they are not in step anyway
+                voice.pitch = 1.0f; // pitch 1, as every loop
                 voice.source.setLooping(true);
                 voice.source.setRelative(false);
                 voice.source.setAttenuation(1.0f, c_noFalloff, 0.0f);
                 voice.source.setPosition(c.pos);
-                voice.source.setGain(0.0f); // every value before the buffer (see startVoice on the order)
+                voice.source.setGain(0.0f); // every value before the buffer
                 voice.source.setPitch(voice.pitch);
                 voice.source.setBuffer(bufferOf(c.sound, 0));
                 voice.source.play();
@@ -856,7 +804,7 @@ void GameSound::updateStructureLoops(const Frame& frame, const StructureSystem& 
             voice.structureId = 0;
             continue;
         }
-        // Each building's loop drifts by itself (its id is the seed): one fire flares while the one next to it dies down.
+        // Each loop drifts on its own, seeded by its structure id.
         const SoundDef& def = c_soundDefs[(int)voice.sound];
         const float seed = (float)(voice.structureId % 1024u);
         voice.source.setPosition(heardAt(voice.pos));
@@ -866,9 +814,8 @@ void GameSound::updateStructureLoops(const Frame& frame, const StructureSystem& 
     }
 }
 
-// THE PERCHES (the sandbox world): each one is a place in the world with one animal - or, a gust, with none - that
-// makes its sound from there. A bird and a cricket keep their place and their song (the variant) while the player is
-// in reach; one that the player left behind gets a new place near the ear. A gust takes a new place every time.
+// Perches (sandbox world): a place with one animal that sings from there. A bird or a cricket keeps place and song while
+// the player is in reach; a gust takes a new place every time.
 void GameSound::updateAmbience(const Frame& frame, const StructureSystem& structures, float dt)
 {
     if (!frame.outdoors)
@@ -883,7 +830,7 @@ void GameSound::updateAmbience(const Frame& frame, const StructureSystem& struct
     };
     constexpr Kind c_kinds[] = {
         { EGameSound::BirdSong,    12.0f, 65.0f, 85.0f,  4.0f, 14.0f, 5.0f, 20.0f },
-        { EGameSound::CricketBout, 6.0f,  40.0f, 55.0f,  0.1f, 0.3f,  2.5f, 6.0f }, // the bout is 1 - 3 s of it
+        { EGameSound::CricketBout, 6.0f,  40.0f, 55.0f,  0.1f, 0.3f,  2.5f, 6.0f },
         { EGameSound::OwlCall,     40.0f, 80.0f, 100.0f, 6.0f, 12.0f, 12.0f, 35.0f },
         { EGameSound::WindGust,    15.0f, 45.0f, 60.0f,  2.0f, 12.0f, 3.0f, 10.0f } };
     if (!m_perchesInit)
@@ -908,15 +855,14 @@ void GameSound::updateAmbience(const Frame& frame, const StructureSystem& struct
             const float x = frame.ear.x + std::cos(angle) * dist, z = frame.ear.z + std::sin(angle) * dist;
             perch.pos = glm::vec3(x, structures.groundHeightAt(x, z, frame.ear.y, true) + glm::mix(kind.lowHeight, kind.highHeight, rand01()), z);
             perch.variant = (uint8)(rand01() * 120.0f); // another animal: another song (startVoice takes it modulo the count)
-            perch.pitch = 0.7f + 0.65f * rand01();      // a bird's voice: small birds high, big ones low
+            perch.pitch = 0.7f + 0.65f * rand01();
             perch.placed = true;
         }
         perch.timer -= dt;
         if (perch.timer > 0.0f)
             continue;
         perch.timer = glm::mix(kind.minPause, kind.maxPause, rand01());
-        // Birds sing by day (most at full light), crickets and the owl by night. A cricket is silent while someone
-        // stands next to it. The wind does not care.
+        // Birds by day, crickets and the owl by night. A cricket is silent while someone stands next to it.
         float chance = 1.0f;
         if (perch.kind == PerchBird)
             chance = glm::smoothstep(0.25f, 0.7f, day);
@@ -924,8 +870,7 @@ void GameSound::updateAmbience(const Frame& frame, const StructureSystem& struct
             chance = (1.0f - glm::smoothstep(0.2f, 0.5f, day)) * (glm::distance(perch.pos, frame.ear) > 5.0f ? 1.0f : 0.0f);
         else if (perch.kind == PerchOwl)
             chance = day < 0.15f ? 1.0f : 0.0f;
-        // THE FEAR: an animal is less and less likely to make a sound, and none does from a fear of 0.7. They do not
-        // stop at one moment and do not come back at one moment: each one rolls for itself.
+        // Fear: each animal rolls for itself, and none sings from a fear of 0.7 up.
         if (perch.kind != PerchGust)
             chance *= glm::clamp(1.0f - m_fear / 0.7f, 0.0f, 1.0f);
         if (rand01() < chance)
@@ -940,15 +885,9 @@ void GameSound::updateAmbience(const Frame& frame, const StructureSystem& struct
     }
 }
 
-// A BIRD SINGS: no song is a recording. The `BirdSong` buffers are single NOTES (0 a flat whistle, 1 a rising chirp,
-// 2 a falling chirp, 4 a long soft whistle) and fast RUNS (3, 6 a trill; 5, 7 a chatter), and a song is a row of cues
-// made here, each with its own time, pitch and level.
-// NOTHING HERE IS POSTED LESS THAN 0.13 s AFTER THE LAST: a cue starts on a frame, so a row of notes 50 ms apart is
-// heard 33, 50 or 67 ms apart - an uneven rhythm, a chop. A fast run is one buffer, with every note in its place.
-// The bird has a voice (perch.pitch) and a STYLE (perch.variant % 6) -
-// which notes, how fast, which way the pitch goes - but every number is rolled again each time: how many notes, every
-// gap, every interval. So one hears "that kind of bird", never "that sound again".
-// MOST of what a bird says is a plain CALL (one to three of its usual chirps); the full song is the rare one.
+// A bird sings with no recording: the BirdSong buffers are notes and runs, and a song is a row of cues made here, each with
+// its own time, pitch and level. Never post less than 0.13 s after the last cue: a cue starts on a frame, and closer notes
+// come out unevenly. perch.variant % 6 is the song style; every number is rolled again each time (mostly a plain call).
 void GameSound::singBird(const Perch& perch)
 {
     const int style = perch.variant % 6;
@@ -994,7 +933,7 @@ void GameSound::singBird(const Perch& perch)
             t += roll(0.14f, 0.24f);
         }
         break;
-    case 2: // a trill, or two with a breath between them: the runs are whole buffers (3, 6), at this song's pitch
+    case 2: // a trill: the run buffers 3 and 6
     {
         float pitch = roll(1.2f, 1.6f);
         for (int k = 0, n = count(1, 2); k < n; ++k)
@@ -1027,7 +966,7 @@ void GameSound::singBird(const Perch& perch)
         }
         break;
     }
-    default: // a low chatter: one to three runs of rough pulses (whole buffers: 5, 7), each at another pitch
+    default: // a low chatter: the run buffers 5 and 7
         for (int k = 0, n = count(1, 3); k < n; ++k)
         {
             note(rand01() < 0.5f ? 5 : 7, roll(0.6f, 0.85f), roll(0.6f, 1.0f));
@@ -1037,8 +976,7 @@ void GameSound::singBird(const Perch& perch)
     }
 }
 
-// THE ALARM: the own team's built structures lost health since the last sample (twice a second), with none removed -
-// a demolish takes health out of the sum too, and is no attack.
+// Alarm: the own team's built structures lost health since the last sample, with none removed (a demolish is no attack).
 void GameSound::updateAlarm(const Frame& frame, const StructureSystem& structures)
 {
     const float dt = (float)Globals::time.getDeltaSec();

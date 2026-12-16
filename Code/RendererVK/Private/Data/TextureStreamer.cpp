@@ -11,8 +11,6 @@ import :Texture;
 import :Layout;
 import Settings;
 
-// StreamRequest carries an owned, null-terminated copy of the source path (unique_ptr<const char[]>)
-// instead of referencing the meta's oc::string across the worker thread.
 static oc::unique_ptr<const char[]> copyPathString(const oc::string& path)
 {
     oc::unique_ptr<char[]> buffer = oc::make_unique<char[]>(path.size() + 1);
@@ -53,7 +51,7 @@ void TextureStreamer::shutdown()
     m_completions.clear();
     if (!m_retiredImages.empty())
     {
-        // Fallback path (Renderer teardown normally calls shutdown after its own waitIdle).
+        // Fallback: Renderer teardown normally waits first.
         (void)Globals::device.graphicsQueueWaitIdle();
         onGpuIdle();
     }
@@ -74,7 +72,6 @@ void TextureStreamer::onGpuIdle()
 void TextureStreamer::workerRun(std::stop_token stopToken)
 {
     Globals::profiler.registerThread("TexStream", Profiler::SORT_KEY_BACKGROUND + 0);
-    //ProfileScope profileScope("TextureStreamer::workerRun", EProfileCategory::Renderer);
 
     for (;;)
     {
@@ -86,7 +83,7 @@ void TextureStreamer::workerRun(std::stop_token stopToken)
             request = oc::move(m_requests.front());
             m_requests.pop_front();
         }
-        ProfileScope profileScope("Tex mip read", EProfileCategory::Renderer); // after the cv wait: measure the work, not the idle
+        ProfileScope profileScope("Tex mip read", EProfileCategory::Renderer);
 
         StreamCompletion completion;
         completion.texIdx = request.texIdx;
@@ -96,7 +93,7 @@ void TextureStreamer::workerRun(std::stop_token stopToken)
         completion.byteCount = request.byteCount;
         completion.data = oc::unique_ptr<uint8[]>(new uint8[request.byteCount]);
 
-        FileReader file; // the .dds on disk or in a mounted .dat pack
+        FileReader file;
         if (file.open(request.filePath.get()))
             completion.ok = file.read(request.fileOffset, completion.data.get(), request.byteCount);
 
@@ -121,8 +118,6 @@ void TextureStreamer::registerTexture(uint16 texIdx, StreamedTextureMeta&& meta,
     state.log2FullDim = std::log2((float)oc::max(state.meta.fullWidth, state.meta.fullHeight));
     state.lastSeenFrame = m_frameCounter;
 
-    // The tail = the smallest mips (maxDim <= tailMaxDim), always resident so the texture never
-    // disappears from the descriptor array. At least the last mip always qualifies.
     state.tailTop = computeStreamTailTop(state.meta, (uint32)m_settings.tailMaxDim);
     assert(state.residentTop == 0 || state.residentTop == state.tailTop);
     state.desiredTop = state.tailTop;
@@ -149,12 +144,11 @@ void TextureStreamer::unregisterTexture(uint16 texIdx, uint64 allocatedBytes)
     {
         StreamState& state = m_states[texIdx];
         if (state.opInFlight)
-            m_numOpsInFlight--; // the completion is dropped by applyCompletion (opInFlight false / slot reset)
+            m_numOpsInFlight--;
         m_residentBytes -= state.residentBytes;
         m_tailBytes -= state.tailBytes;
         m_numStreamable--;
-        state = StreamState{}; // numMips 0 = slot unused; a recycled slot re-registers cleanly
-        // m_desiredBytes/m_committedBytes are recomputed from the states every update().
+        state = StreamState{};
     }
     else
     {
@@ -188,7 +182,7 @@ void TextureStreamer::applyCompletion(StreamCompletion&& completion)
     m_numOpsInFlight--;
     if (!completion.ok)
     {
-        // Missing/truncated file: freeze this texture at its current residency instead of retry-looping.
+        // Read failed: freeze at the current residency, no retry.
         printf("TextureStreamer: read failed for '%s', pinning at mip %u\n", state.meta.filePath.c_str(), state.residentTop);
         state.failed = true;
         return;
@@ -206,10 +200,7 @@ bool TextureStreamer::swapResidency(uint16 texIdx, StreamState& state, uint8 tar
     assert(targetTop != state.residentTop);
     assert(dataMipEnd >= state.residentTop && "GPU-copied mips must exist in the old image");
 
-    // Build the replacement image spanning mips [targetTop..numMips). Freshly read mips join this
-    // frame's staging batch (the per-mip upload path transitions each level Undefined -> TransferDst ->
-    // ShaderReadOnly); the rest is GPU-copied out of the old image in the same batch. The primary CB
-    // waits the staging semaphore, so this frame's rendering samples a fully populated image.
+    // Freshly read mips and the GPU copies from the old image join this frame's staging batch.
     const uint32 numMips = (uint32)state.numMips - targetTop;
     const vk::ImageCreateInfo imageCreateInfo{
         .imageType = vk::ImageType::e2D,
@@ -267,8 +258,6 @@ bool TextureStreamer::swapResidency(uint16 texIdx, StreamState& state, uint8 tar
         Globals::stagingManager.copyImageMips(texture.getImage(), image, (uint32)(dataMipEnd - targetTop), oc::move(regions));
     }
 
-    // Swap into the live Texture; the old image keeps servicing the frames still in flight and is
-    // destroyed NUM_FRAMES_IN_FLIGHT streamer frames later.
     RetiredImage retired{ .swapFrame = m_frameCounter };
     texture.adoptStreamedImage(image, memory, viewResult.value, numMips, retired.image, retired.memory, retired.view);
     m_retiredImages.push_back(retired);
@@ -291,8 +280,7 @@ void TextureStreamer::issueOps()
     uint64 bytesLeft = (uint64)((double)m_settings.maxMBPerFrame * 1024.0 * 1024.0);
     bool issuedAny = false;
 
-    // dataMipEnd = end of the disk-read mip range [targetTop..dataMipEnd); the rest comes from the old
-    // image via GPU copies (see swapResidency).
+    // dataMipEnd: end of the disk-read range; the rest is GPU-copied from the old image.
     auto tryIssue = [&](uint32 texIdx, StreamState& state, uint8 dataMipEnd) -> bool
     {
         if (m_numOpsInFlight >= (uint32)oc::max(0, m_settings.maxOpsInFlight))
@@ -322,8 +310,7 @@ void TextureStreamer::issueOps()
         return true;
     };
 
-    // Demotions first: they free memory and never need budget headroom. With GPU copies they skip the
-    // disk entirely - the surviving mips are copied out of the old image right here, synchronously.
+    // Demotions first: they free memory and need no headroom.
     uint32 demotionsLeft = (uint32)oc::max(0, m_settings.maxOpsInFlight);
     for (uint32 texIdx = 0; texIdx < (uint32)m_states.size() && demotionsLeft > 0; ++texIdx)
     {
@@ -339,10 +326,8 @@ void TextureStreamer::issueOps()
         else
             tryIssue(texIdx, state, state.numMips);
     }
-    // Promotions ordered by how much resolution the priority pass wants (lowest desiredTop = biggest on
-    // screen sharpens first, cheaper reads breaking ties), and only while the committed ledger (resident
-    // + in-flight growth) stays under budget, so a burst of issued reads can't land us above it.
-    oc::vector<uint32>& promotions = m_promotions; // kept scratch
+    // Promotions by desire, then by read size, within the committed ledger.
+    oc::vector<uint32>& promotions = m_promotions;
     promotions.clear();
     for (uint32 texIdx = 0; texIdx < (uint32)m_states.size(); ++texIdx)
     {
@@ -373,10 +358,8 @@ void TextureStreamer::issueOps()
 
 void TextureStreamer::update()
 {
-    // 1. Apply finished disk reads: create + upload the replacement images, swap them into the live
-    //    textures, queue their descriptor rewrites, park the old images for deferred destruction.
     {
-        oc::deque<StreamCompletion>& completions = m_completionScratch; // kept twin: swap, not a fresh deque per frame
+        oc::deque<StreamCompletion>& completions = m_completionScratch;
         {
             std::scoped_lock lock(m_completionMutex);
             completions.swap(m_completions);
@@ -386,11 +369,6 @@ void TextureStreamer::update()
         completions.clear();
     }
 
-    // 2. Fold this frame's want accumulators into the hysteresis-filtered desired mips: promotions apply
-    //    immediately (a texture filling the screen should sharpen now), demotions only after the want has
-    //    been consistently lower, and textures no rendered instance touched decay to their tail. Also
-    //    refresh the committed-bytes ledger (file-byte estimate of what is / is about to be resident:
-    //    in-flight promotions count at their target so a burst of issues can't overshoot the budget).
     uint64 desiredBytes = 0;
     uint64 committedBytes = 0;
     for (StreamState& state : m_states)
@@ -429,16 +407,10 @@ void TextureStreamer::update()
     m_desiredBytes = desiredBytes;
     m_committedBytes = committedBytes;
 
-    // 3. Solve residency targets under the budget (all sizes are file-byte estimates; VMA alignment
-    //    overhead makes the true footprint a hair larger). Every texture is owed its tail; the remaining
-    //    headroom is granted one mip level at a time to the largest desire deficit (cheapest grant first
-    //    on ties, then lowest index - a deterministic order, so targets stay stable while desires do).
     {
         const uint64 budgetBytes = (uint64)m_settings.budgetMB * 1024ull * 1024ull;
         const uint64 availBytes = budgetBytes > m_pinnedBytes ? budgetBytes - m_pinnedBytes : 0;
 
-        // A max-heap over the kept m_grantHeap (the same order a priority_queue<Grant, ..., lowerPriority>
-        // would give), so the solver allocates nothing once warm.
         oc::vector<Grant>& grants = m_grantHeap;
         grants.clear();
         const auto pushGrant = [&](const Grant& g) { grants.push_back(g); oc::push_heap(grants.begin(), grants.end(), grantLowerPriority); };
@@ -468,10 +440,7 @@ void TextureStreamer::update()
                 pushGrant(Grant{ (uint8)(state.targetTop - state.desiredTop), state.meta.mips[state.targetTop - 1].byteSize, grant.texIdx });
         }
 
-        // Retention phase: after every need is met, keep already-resident mips that still fit instead of
-        // evicting them (a camera spin must not re-stream everything behind you). Most recently seen
-        // textures retain first, so under real budget pressure eviction is oldest-first.
-        oc::vector<uint32>& retainOrder = m_retainOrder; // kept scratch
+        oc::vector<uint32>& retainOrder = m_retainOrder;
         retainOrder.clear();
         for (uint32 texIdx = 0; texIdx < (uint32)m_states.size(); ++texIdx)
         {
@@ -499,12 +468,9 @@ void TextureStreamer::update()
         }
     }
 
-    // 4. Issue disk reads for textures whose target differs from what is resident.
     issueOps();
 
-    // 5. Retire replaced images once no frame in flight can still be sampling them. A swap at streamer
-    //    frame N is last sampled by frame N-1 (frame N's sets were rewritten at record time), and frame
-    //    N+1's swapchain acquire fence-waits frame N-1, so destruction at N+2 is safe.
+    // A swap at frame N is last sampled by frame N-1: destruction at N+2 is safe.
     oc::erase_if(m_retiredImages, [&](RetiredImage& retired)
     {
         if (m_frameCounter - retired.swapFrame < RendererVKLayout::NUM_FRAMES_IN_FLIGHT)
@@ -515,7 +481,7 @@ void TextureStreamer::update()
         return true;
     });
 
-    m_wantMipBias.store(m_settings.mipBias - std::log2(m_settings.texelRatio), oc::memory_order_relaxed); // for next frame's noteUse
+    m_wantMipBias.store(m_settings.mipBias - std::log2(m_settings.texelRatio), oc::memory_order_relaxed);
     m_frameCounter++;
 }
 

@@ -9,18 +9,8 @@ import :DescriptorSet;
 import :Layout;
 import :PushBlock;
 
-// THE SNOW CAPS (Snow.md "The caps"): the snow's VOLUME on the object tops - a heightfield over the snow site map's texels
-// (0.25 m), drawn in the opaque pass before the opaque set (the tops under a cap then fail early depth). Its compute half
-// and its buffers; the draw is StaticMeshGraphicsPipeline's (it needs the lit core's set).
-// THE PREPARE (snow_cap_prepare.cs.glsl, inline in the primary right after the site trace, every frame): one workgroup per
-// 8 m TILE of the site window (SNOW_CAP_TILES^2 slots) within "Cap range" + a tile. It writes one WORD per site texel (the
-// cap's height over the top + its quad bits; RendererVKLayout::SNOW_CAP_*) - every cap vertex reads only these and the
-// tops, so the vertices that share a texel always agree (no cracks inside a tile, between tiles or LODs) - and appends
-// each visible tile with a cap to its LOD's draw list (16 B records, read by gl_InstanceIndex by device address), and its
-// LOD to the LOD TABLE (one uint per tile slot, reset each frame: the VS stitches a border vertex to a coarser neighbour).
-// THE DRAW: one indexed indirect draw per LOD (SNOW_CAP_LODS): (32 >> lod)^2 quads of 4 vertices of their own (a dropped
-// quad collapses to a point), a static index buffer, no vertex buffer (snow_cap.vs.glsl).
-// The words: one buffer (4 MB), written after every earlier frame's reads (the barrier at the start of the prepare).
+// Snow caps: the snow's volume on object tops, drawn in the opaque pass. Rules: SnowObjects.md ("The caps").
+// The words buffer is written only after every earlier frame's reads (the barrier at the start of the prepare).
 export class SnowCapPipeline final
 {
 public:
@@ -42,7 +32,7 @@ public:
         vk::ImageView deformCoarseView; // the deformation's coarse map (its R16G16 view): the tracks on the caps
         glm::ivec2 siteOrigin{ 0 };   // the window the site map HOLDS (its last recorded trace)
     };
-    // Into the primary (desktop), after the site trace, on a live frame: the draws reset, the prepare, the barrier to the draw.
+    // Into the primary (desktop), after the site trace, on a live frame.
     void record(vk::CommandBuffer cmd, uint32 frameIdx, const RecordParams& params);
     // A frame without the caps: no draws.
     void recordClear(vk::CommandBuffer cmd, uint32 frameIdx);
@@ -74,7 +64,7 @@ private:
     Buffer m_words;
     bool m_wordsCleared = false; // the first record zeroes the words
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_draws;
-    oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_lods; // per tile slot: its drawn LOD, 0xFFFFFFFF = none (the VS's stitch)
+    oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_lods; // per tile slot: drawn LOD, 0xFFFFFFFF = none
     oc::array<Buffer, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_commands;
     Buffer m_indices;
 };

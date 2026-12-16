@@ -191,9 +191,7 @@ void VolumetricFogPipeline::initialize()
     createImageSet(m_integrated, froxelExtent, "Fog.integrated", 1);
     createImageSet(m_aerial, vk::Extent3D{ RendererVKLayout::AERIAL_LUT_X, RendererVKLayout::AERIAL_LUT_Y, RendererVKLayout::AERIAL_LUT_Z }, "Fog.aerial", 1);
 
-    // One-time UNDEFINED -> GENERAL (images stay in GENERAL forever) + clear: the scatter history must read
-    // zeros on the first frame, and the integrated grid and the aerial LUT must hold "no fog" (transmittance 1)
-    // while disabled.
+    // One-time UNDEFINED -> GENERAL and clear: the scatter history reads zeros; integrated and aerial hold "no fog".
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "Fog.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -280,9 +278,7 @@ void VolumetricFogPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
     const uint32 gx = (RendererVKLayout::VOL_FROXEL_X + 7) / 8;
     const uint32 gy = (RendererVKLayout::VOL_FROXEL_Y + 7) / 8;
 
-    // Make prior producers visible to this compute pass: the light grid / GI SH (compute storage writes)
-    // and, in cascade mode, the sun shadow map depth writes. Also re-publish last frame's scatter image
-    // (this frame's temporal history) for sampled reads.
+    // Makes the light grid, GI SH and (in cascade mode) the sun shadow writes visible; re-publishes last frame's scatter image.
     vk::MemoryBarrier2 inputBarrier{
         .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
         .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
@@ -375,8 +371,7 @@ void VolumetricFogPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx
 void VolumetricFogPipeline::recordApply(CommandBuffer& commandBuffer, uint32 frameIdx, uint32 eye, const ApplyParams& params)
 {
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
-    // eye (0/1) selects the per-eye apply descriptor set; viewIndex selects the UBO view used to reconstruct
-    // depth (0 = centre/desktop, 1/2 = the eyes in VR). The froxel volume itself is the shared centre view.
+    // eye selects the per-eye apply set; viewIndex selects the UBO view for depth (the froxel volume is the centre view).
     const uint32 viewIndex = RendererVKLayout::eyeToViewIndex(eye, m_applyViewCount);
     DescriptorSet& set = m_applySets[applySlot(frameIdx, eye)];
     vk::DescriptorSet vkSet = set.getDescriptorSet();
@@ -409,8 +404,7 @@ void VolumetricFogPipeline::recordApply(CommandBuffer& commandBuffer, uint32 fra
 
 void VolumetricFogPipeline::updateTerrainDescriptor(uint32 frameIdx, vk::ImageView terrainView, vk::Sampler terrainSampler)
 {
-    // Points the terrain height binding (10, UPDATE_AFTER_BIND) at the active ping-pong image; refreshed
-    // every frame so a CPU re-bake swaps images without re-recording the cached fog CB.
+    // Points the terrain height binding (10, UPDATE_AFTER_BIND) at the active image; called per frame.
     vk::DescriptorImageInfo imageInfo{ .sampler = terrainSampler, .imageView = terrainView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
     // Scatter set (binding 10), the aerial set (binding 3), then every eye's apply set (binding 3).
     oc::array<vk::WriteDescriptorSet, 2 + MAX_VIEWS> writes{};

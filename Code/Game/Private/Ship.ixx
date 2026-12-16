@@ -6,11 +6,8 @@ import Entity;
 import Physics;
 import Settings;
 
-// THE SHIP: the players' flying magic ship (the sandbox world, authority only). A render-only entity (airship.pre) plus
-// a KINEMATIC body GameShip makes itself (the deck, the hull, and while it flies the structures on the deck), so players
-// and units stand on it. GameShip integrates its own state - a weighty flight model ("Game/Ship" tweaks) - and every
-// tick drives the body with it and writes the entity's pose. It LANDS on the world's grid, and then the structures on
-// its deck are part of the base. Main thread, pre-physics (GameMatch::updatePlayer). See Docs/Context/Game/Ship.md.
+// The players' flying ship (sandbox world, authority only): a render-only entity plus a kinematic body that players
+// and units stand on. Main thread, pre-physics (GameMatch::updatePlayer). Rules: Docs/Context/Game/Ship.md.
 export class GameShip final
 {
 public:
@@ -26,46 +23,40 @@ public:
         bool brake = false;    // X: the lever goes to stop fast and the hull brakes at "Brake (m/s2)"
     };
 
-    // BLOCKY: 28 x 11 grid tiles of 2 m (airship.obj; rowHalfTiles is the same outline). A CENTRE COLUMN of tiles: the
-    // origin stays on a tile corner (the landing grid), so the middle line is x = DeckCentreX and the beam x -10 .. 12.
+    // 28 x 11 tiles of 2 m; the origin is a tile corner (the landing grid).
     static constexpr float DeckHalfWidth = 11.0f;  // X (the widest beam), around DeckCentreX
     static constexpr float DeckCentreX = 1.0f;
     static constexpr int MaxHalfTiles = 5;         // the widest row: the tiles -5 .. 5
     static constexpr float DeckHalfLength = 28.0f; // Z (the bow -28, the stern +28)
     static constexpr float KeelDepth = 7.0f;       // the keel's bottom under the deck top
-    // Where the PILOT stands (the deck top): the tile right behind the Beacon (sternward). No wheel is drawn.
+    // The pilot's stand (deck top).
     static glm::vec3 helmLocal() { return glm::vec3(1.0f, 0.0f, 3.0f); }
 
-    // ---- THE DECK'S TILES (the ship-local 2 m grid: tile (cx, cz) spans x 2cx .. 2cx + 2, z 2cz .. 2cz + 2) ----
+    // ---- The deck's tiles ----
     static constexpr int DeckRows = 28;    // 2 m rows from the bow (z -DeckHalfLength) to the stern
-    static int rowHalfTiles(int row);      // the outline: a row of half-width h holds the tiles -h .. h (0 = off the deck)
-    static bool deckCell(int cx, int cz);  // a tile of the deck
-    // THE RAIL (the ship's wall, a ShipRail structure per edge tile): bit 0 +X, 1 -X, 2 +Z, 3 -Z = the tile's
-    // neighbour on that side is off the deck. 0 = no rail: an inner tile, or an ENTRANCE (entranceCell).
+    static int rowHalfTiles(int row);      // a row of half-width h holds the tiles -h .. h (0 = off the deck)
+    static bool deckCell(int cx, int cz);
+    // Rail bits 0 +X, 1 -X, 2 +Z, 3 -Z: the neighbour on that side is off the deck. 0 = no rail (inner tile or entrance).
     static uint8 railSides(int cx, int cz);
-    // THE ENTRANCES: the gaps in the rail, the way on and off a landed ship (each gets stairs down to the ground). A group
-    // of `count` edge tiles from `first` along the edge, opening toward `out` (a unit step in tiles: +-X or +-Z).
+    // The gaps in the rail: `count` edge tiles from `first`, opening toward `out` (a unit step).
     struct Entrance { glm::ivec2 first; int count; glm::ivec2 out; };
     static oc::span<const Entrance> entrances();
     static bool entranceCell(int cx, int cz);
     static bool helmCell(int cx, int cz);     // the pilot's tile (helmLocal): nothing builds there
 
-    // A box of the ship's body in ship space (a structure on the deck while it flies: StructureSystem::shipColliderBoxes).
+    // A box of the ship's body in ship space.
     struct Box { glm::vec3 center{ 0.0f }, half{ 0.5f }; };
 
     void spawn(const glm::vec3& deckPos, float yaw);
     void despawn();
     bool exists() const { return (bool)m_entity; }
     void teleport(const glm::vec3& deckPos, float yaw); // a load: the pose, the state at rest
-    // The structures' boxes the body carries while it flies (none while it is landed: they have their own colliders
-    // then). A change rebuilds the body.
+    // Structure boxes the body carries while flying. A change rebuilds the body.
     void setStructureBoxes(oc::span<const Box> boxes);
 
-    // ---- LANDING (Docs/Context/Game/Ship.md "Landing") ----
-    // A LANDED ship sits on the world's 2 m grid: its yaw a quarter turn, its centre on a tile corner, its deck top at
-    // the ground. Every deck tile is then a world grid cell, and the structures on it join the world (StructureSystem).
-    // land() starts the SETTLE toward that pose (the flight is off from then on); landed() once it is there. takeOff()
-    // lets go: the flight takes over at rest and the floor push lifts the hull out of the ground.
+    // ---- Landing ----
+    // A landed ship sits on the 2 m grid: a quarter-turn yaw, its centre on a tile corner, its deck top at the ground.
+    // land() settles toward that pose; landed() once there; takeOff() releases to the flight.
     static int quarterTurnsOf(float yaw);                 // the nearest quarter turn (0..3) of a yaw
     static float yawOfQuarterTurns(int turns) { return (float)(turns & 3) * glm::half_pi<float>(); }
     static glm::vec3 snapCentre(const glm::vec3& pos);   // x, z to the nearest tile corner (a multiple of 2 m)
@@ -98,8 +89,8 @@ private:
     void makeBody();
     void disturbWater(const glm::vec3& deckPos, float water) const; // the hull's boxes under the water, as disturbers
     void tickGrounded(float dt, const GroundFn& ground);
-    float m_travelY = 0.0f; // the settle's cruise height on the way to a far site (land(); it rises over the ground ahead)
-    // The body to the state's pose: its own velocity (and the yaw rate in rad/s as its spin) plus a gentle pull.
+    float m_travelY = 0.0f; // the settle's cruise height toward a far site
+    // Drives the body to the state's pose with its velocity and spin.
     void driveBody(const glm::vec3& next, const glm::quat& nextRot, const glm::vec3& velocity, float yawRate);
     enum class ELand : uint8 { Flying, Settling, Landed };
     ELand m_land = ELand::Flying;
@@ -121,7 +112,7 @@ private:
     float m_pitch = 0.0f, m_bank = 0.0f; // deg, smoothed
     float m_time = 0.0f;
     bool m_sailing = false;
-    float m_seaLeave = 0.0f;        // s off deep water while sailing (it stops sailing after a second)
+    float m_seaLeave = 0.0f;        // s off deep water while sailing
     glm::vec3 m_spin{ 0.0f };       // the body's angular velocity this tick (rad/s), for pointVelocity
     glm::vec3 m_linear{ 0.0f };     // and its linear velocity
 };

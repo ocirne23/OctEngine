@@ -3,9 +3,9 @@
 Every flag of `App.exe` (game modes, network, scenario, profiling, screenshot, camera, packs), what makes a run unattended, and the
 one-shot tools (`App.Tools`) that run one job instead of the engine.
 
-**Code:** [Session.ixx](../../../Code/App/Session.ixx) (`LaunchOptions`, `parseCommandLine`), [Tools.ixx](../../../Code/App/Tools.ixx)
-(`runCommandLineTool`, `mountCommandLinePacks`), [UnattendedRun.ixx](../../../Code/App/UnattendedRun.ixx),
-[main.cpp](../../../Code/App/main.cpp), `Tools/profile.ps1`, `Tools/screenshot.ps1`.
+**Code:** `Code/App/Session.ixx` (`LaunchOptions`, `parseCommandLine`), `Code/App/Tools.ixx`
+(`runCommandLineTool`, `mountCommandLinePacks`), `Code/App/UnattendedRun.ixx`,
+`Code/App/main.cpp`, `Tools/profile.ps1`, `Tools/screenshot.ps1`.
 
 **See also:** [Core's Profiling.md](../Core/Profiling.md) (the report, `Tools/profile.ps1`, the game scenario),
 [File's Packs.md](../File/Packs.md) (`.dat` packs), [Settings](../Settings/CONTEXT.md) (`--tweak` / `--tweaks`, `@lock/`),

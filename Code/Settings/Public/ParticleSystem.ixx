@@ -2,15 +2,14 @@ export module Settings.ParticleSystem;
 
 import Core;
 
-// One built-in ambient effect (a camera-following volume .pfx): the "Particles/<Name>" toggle and the
-// multipliers on top of the .pfx.
+// One built-in camera-following volume (.pfx): the "Particles/<Name>" toggle and its multipliers.
 export struct ParticleBuiltinSettings
 {
     bool enabled = false;
-    float countScale = 1.0f;   // fill count + rate
+    float countScale = 1.0f;
     float sizeScale = 1.0f;
     float alphaScale = 1.0f;
-    float sizeVarScale = 1.0f; // multiplier on the .pfx SizeVariance (the product clamps to 1)
+    float sizeVarScale = 1.0f; // multiplies the .pfx SizeVariance, clamped to 1
 };
 
 // "Particles": ParticleSystem's built-in effects.
@@ -20,8 +19,8 @@ export struct ParticleSystemSettings
     ParticleBuiltinSettings snow{ false, 1.0f, 1.0f, 0.5f };
     ParticleBuiltinSettings dust{ true, 1.0f, 0.5f, 0.2f, 2.0f };
     ParticleBuiltinSettings underwater{ true, 2.0f, 1.0f, 0.05f };
-    bool oceanSpray = true; // one Effects/ocean_spray.pfx instance the renderer's spray producer spawns into
-    bool riverMist = true;  // one Effects/river_mist.pfx instance the renderer's river mist producer spawns into
+    bool oceanSpray = true; // Effects/ocean_spray.pfx, spawned by the renderer's spray producer
+    bool riverMist = true;  // Effects/river_mist.pfx, spawned by the renderer's river mist producer
 };
 
 export namespace Settings

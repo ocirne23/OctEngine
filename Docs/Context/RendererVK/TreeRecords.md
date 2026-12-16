@@ -5,7 +5,7 @@
 How placed trees, bushes and world rocks reach the GPU: the pool of 4-byte world tree records per terrain chunk, and the baked tree set
 whose pieces the culls and the TLAS writer turn into instances (the three slots, the type table, chunks, RT range).
 
-**Code:** `Data/TreeRecordPool`, `Public/TreeRecords.ixx`, `Public/RenderTreeSet.ixx`, `RendererTrees.cpp`; shaders
+**Code:** `Code/RendererVK/Private/Data/TreeRecordPool.ixx`, `Code/RendererVK/Private/Data/TreeRecordPool.cpp`, `Code/RendererVK/Public/TreeRecords.ixx`, `Code/RendererVK/Public/RenderTreeSet.ixx`, `Code/RendererVK/Private/RendererTrees.cpp`; shaders
 `Assets/Shaders/Trees/`: `tree_record.inc.glsl`, `tree_cull.inc.glsl`, `tree_type.inc.glsl`; `GI/gi_tlas_instances.cs.glsl`.
 
 **See also:** [TreeShading.md](TreeShading.md) (how a tree is shaded), [TreeVoxels.md](TreeVoxels.md) (the voxel tier and the far voxel
@@ -39,6 +39,12 @@ In Data/; the API types - `TreeRecordTypeGpu`, the ground layout, `TreeRecordSta
   tree_record.inc.glsl).
 
 `setTreeRecordTypes` takes the world set as a `const RenderTreeSet&` (a friend of its state reads the id).
+
+* **The record TYPES** (`TreeRecordTypeGpu`, mirrored in `tree_volume_splat` / `tree_volume_records` / `tree_volume_far`): how a record
+  expands into the world set's volume types (variant, scale and yaw from the record's seed, its bushes), and the species' extinction per
+  height for the far columns: `P(h) = mass x shape(h)`, `shape` over `TREE_RECORD_PROFILE_BINS` (32) bins integrating to 1 at the mean
+  size. `mass` 0 = not in the volume. `albedo.w` = 0: a solid rock (occupancy grids, colour from the climate's bedrock).
+* With the types set, the far volume takes EVERY tree from the records and none from the world set.
 
 ## Baked tree records (the `RenderTreeSet` handle)
 

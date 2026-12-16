@@ -1,17 +1,7 @@
 project(AppScripts)
 
-# The "App-Scripts" module (see the SCRIPTS_STATIC option in the root CMakeLists). In a cooked build it generates
-# ONE aggregate TU that #includes every Assets/Scripts/*.scr AND *.dsl into its own namespace and compiles it
-# into the engine, linking every engine library like App - so the scripts' ctx->* calls resolve to the real
-# thunks and get whole-program-optimized (/GL + /LTCG) and inlined. A .dsl is just as includable as a .scr: it
-# holds real body-only C++ up top (the DSL editor writes it there on every save, see Transpiler.ixx), the
-# "//@@dsl ... //@@end" block below it is ordinary comments as far as the compiler's concerned. Either kind ends
-# with REGISTER_*() markers (see ScriptAPI.h) that register the functions it defines; the aggregate needs no
-# parsing. App links this target. Off (default), it is an empty stub so App's link line names it unconditionally
-# and the runtime-DLL script path (ScriptHost) stays the only one in play.
-#
-# Adding/renaming/removing a script needs a reconfigure (the glob + generated aggregate change). Editing a
-# script's body just recompiles the aggregate (each file is an #include dependency of the generated TU).
+# App-Scripts: with SCRIPTS_STATIC on, one aggregate TU #includes every Assets/Scripts/*.dsl and App links it.
+# Adding, renaming or removing a script needs a reconfigure. Editing a body only recompiles the aggregate.
 
 if(SCRIPTS_STATIC)
 	# .dsl only: .scr (the removed node editor's format) is no longer cooked in -- leftover .scr assets are

@@ -119,7 +119,6 @@ void MotionBlurPipeline::createImage(Image& image, uint32 width, uint32 height, 
         .arrayLayers = 1,
         .samples = vk::SampleCountFlagBits::e1,
         .tiling = vk::ImageTiling::eOptimal,
-        // TRANSFER_DST: the one-time clear (recreateImages).
         .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
         .sharingMode = vk::SharingMode::eExclusive,
         .initialLayout = vk::ImageLayout::eUndefined,
@@ -165,7 +164,7 @@ void MotionBlurPipeline::recreateImages(uint32 width, uint32 height)
     createImage(m_subTiles, m_subTilesX, m_subTilesY, "MotionBlur.subTiles");
     createImage(m_neighborMax, m_tilesX, m_tilesY, "MotionBlur.neighborMax");
 
-    // GENERAL for life, cleared to 0 (no motion): the composite binds them before the first blur runs.
+    // GENERAL for life, cleared to 0: the composite may bind them before the first blur.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "MotionBlur.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -200,7 +199,6 @@ void MotionBlurPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, c
 
     if (params.velocityPass) // TAA is off: the velocity + sub-tiles TAA would have written
     {
-        // Last frame's reads of the images (the neighbour pass, the composite) -> these writes.
         computeBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eFragmentShader, {},
             vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite);
         vk::DescriptorSet vkSet = m_tilesSets[frameIdx].getDescriptorSet();
@@ -219,8 +217,7 @@ void MotionBlurPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, c
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(pc), &pc);
         cmd.dispatch(m_subTilesX, m_subTilesY, 1); // one workgroup per sub-tile
     }
-    // The velocity + sub-tiles (TAA's or the pass above) -> the neighbour pass. (TAA's own closing barrier covers
-    // this too; kept for the TAA-off path.)
+    // Also orders the TAA-off path; TAA's own closing barrier covers it too.
     computeBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eShaderStorageWrite);
 
@@ -238,7 +235,6 @@ void MotionBlurPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, c
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(npc), &npc);
         cmd.dispatch((m_tilesX + 7) / 8, (m_tilesY + 7) / 8, 1);
     }
-    // The neighbour max + the velocity -> the composite's gather (fragment).
     computeBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead);
 }

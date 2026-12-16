@@ -4,19 +4,14 @@ import Core;
 
 export namespace Procedural
 {
-	// Encoding range of the baked 8-bit temperature channel: TEMPERATURE_MIN_C maps to 0, MAX_C to 255
-	// (~0.29 C steps). Shared by the baker and the terrain shaders (terrain_height.inc.glsl mirrors it).
+	// 8-bit temperature encoding: MIN_C..MAX_C map to 0..255. terrain_height.inc.glsl mirrors it.
 	inline constexpr float TEMPERATURE_MIN_C = -25.0f;
 	inline constexpr float TEMPERATURE_MAX_C = 50.0f;
 
-	// Humidity encoding: sampleHumidity is [0,1], where 1 means HUMIDITY_FULL_PRECIP_MM of annual
-	// precipitation or more. The generator models real precipitation (its diffusion model emits mm/yr)
-	// and maps through this.
+	// Humidity [0,1]: 1 = this much annual precipitation or more.
 	inline constexpr float HUMIDITY_FULL_PRECIP_MM = 2200.0f;
 
-	// Physical climate -> the normalized (t01, h01) space that the tree / rock / clutter Placement boxes and
-	// the terrain shader's texture splatting BOTH share. The shader mirrors temperatureTo01 as
-	// clamp((temp + 25) / 75) - keep them in step.
+	// Physical climate to the normalized (t01, h01) space shared by the Placement boxes and the terrain splat. Keep the shader in step.
 	constexpr float temperatureTo01(float celsius)
 	{
 		constexpr float invRange = 1.0f / (TEMPERATURE_MAX_C - TEMPERATURE_MIN_C);
@@ -29,11 +24,7 @@ export namespace Procedural
 		const float h = mmPerYear * invFull;
 		return h < 0.0f ? 0.0f : (h > 1.0f ? 1.0f : h);
 	}
-	// Encoding range of the baked 8-bit fog height-falloff MULTIPLIER: 0..FOG_FALLOFF_MUL_MAX maps to
-	// 0..255 (1.0 = the global Fog/Height Falloff unchanged).
-	// NOT baked any more - it is a pure function of temperature, so the shaders recompute it (see
-	// fogFalloffFromTemperature) and its 8 bits in the packed channel now carry the LAPSE RATE, which
-	// nothing else can reconstruct. Kept because both sides still need the range to agree.
+	// Fog height-falloff multiplier range. Not baked: a pure function of temperature.
 	inline constexpr float FOG_FALLOFF_MUL_MAX = 4.0f;
 
 	// Fog height-falloff from temperature: cold air hugs the ground, warm air lets fog tower. Mirrored by
@@ -46,9 +37,7 @@ export namespace Procedural
 		return f < 0.0f ? 0.0f : (f > FOG_FALLOFF_MUL_MAX ? FOG_FALLOFF_MUL_MAX : f);
 	}
 
-	// What water a point is under. `waterLevel` is ALWAYS the sea's (the ocean, its swash, its buoyancy and the bake's
-	// water channel ride it); inland water - a river, a lake - is `TerrainPoint::inlandWater` instead, drawn by its
-	// own pipeline (Docs/Context/Procedural/Rivers.md).
+	// What water a point is under. `waterLevel` is always the sea's; inland water is TerrainPoint::inlandWater (Rivers.md).
 	enum class ETerrainWater : uint8
 	{
 		None,
@@ -57,9 +46,7 @@ export namespace Procedural
 		River,
 	};
 
-	// Every field the terrain-data bake needs, from ONE evaluation. Sampling these one at a time is fine
-	// for a noise field but not for a generator with a per-point cost (V3 does a tile lookup + bilinear per
-	// call, so the six separate calls were six times the work).
+	// Every field the terrain-data bake needs, from ONE evaluation.
 	struct TerrainPoint
 	{
 		float height = 0.0f;         // surface Y (m)
@@ -68,22 +55,9 @@ export namespace Procedural
 		float temperature = 15.0f;   // degrees CELSIUS
 		float humidity = 0.5f;       // [0,1]
 		float fogThickness = 0.0f;   // [0,1]
-		float fogFalloffMul = 1.0f;  // [0, FOG_FALLOFF_MUL_MAX], 1 = neutral. NOT baked (derived from
-		                             // temperature); still reported for CPU consumers.
-		// The SEA-LEVEL baseline `temperature` is derived from: temperature = temperatureSeaLevel +
-		// lapse * max(0, height above sea level), for a lapse rate the GENERATOR holds fixed and publishes
-		// once (ITerrainSampler::lapseRatePerMetre) rather than varying per point.
-		//
-		// This - not `temperature` - is what the terrain-data map bakes, and the reason is the map's two
-		// cascades: they bake DIFFERENT heights for the same spot (the near one the full-detail surface, the
-		// far one its 7.68 km average, which cannot know a peak exists). A baked temperature is only valid at
-		// the height it was baked from, so the far one reported the temperature of the plateau a peak stands
-		// on - 10.6 C too warm, wider than a climate box, and its texture flipped at the crossfade. A
-		// baseline plus a shared constant has no such anchor: every consumer evaluates at the height it
-		// shades, and the cascades agree by construction.
-		//
-		// A generator that models no lapse (lapseRatePerMetre() == 0) reports this equal to `temperature`:
-		// evaluating at any height then returns it unchanged, so the two agree by construction.
+		float fogFalloffMul = 1.0f;  // [0, FOG_FALLOFF_MUL_MAX], 1 = neutral
+		// The sea-level baseline: temperature = temperatureSeaLevel + lapse * height above sea level. The map bakes this, not
+		// `temperature` (a baked temperature is only valid at its own height).
 		float temperatureSeaLevel = 15.0f;
 		float flowAngle01 = -1.0f;   // angle/2pi in [0,1), or < 0 for no direction
 		// Rivers and lakes (a generator with no inland water leaves these at their defaults).
@@ -94,32 +68,15 @@ export namespace Procedural
 		uint8 dryBed = 0;            // 1 in the channel of a dry (ephemeral) river, or on a salt pan
 	};
 
-	// How much fidelity a query needs.
-	//   Full   - the real field, whatever it costs. Geometry and near-field bakes.
-	//   Coarse - a cheap, low-resolution approximation, for bakes that span tens of km at low texel
-	//            density. A generator whose field is built hierarchically may answer these from a much
-	//            cheaper level; one that is a plain function of (x, z) just ignores the hint.
-	// This exists because V3 (diffusion) generates 7.68 km TILES at real cost: a far cascade covering the
-	// whole view distance would otherwise force thousands of full-detail tiles - for terrain largely beyond
-	// the mesh ring - and evict the ones the geometry needs. V3 answers Coarse from its coarse stage alone,
-	// where one tile covers several hundred km. The shader crossfades near->far, so the drop in fidelity
-	// blends in rather than seaming.
+	// Query fidelity: Full = the real field; Coarse = a cheap approximation for bakes spanning tens of km (see CONTEXT.md).
 	enum class ESampleDetail : uint8
 	{
 		Full,
 		Coarse
 	};
 
-	// The point-evaluable terrain field the generator (TerrainGenV3) implements.
-	// All methods are pure functions of world position - seeded, thread-safe, world-continuous - which is
-	// what keeps chunks, LODs, bakes (shore/fog maps) and buoyancy consistent with each other regardless
-	// of which generator produced them. Consumers hold shared_ptr<const ITerrainSampler>.
-	//
-	// A PURE interface: nothing here has a default. The defaults it used to carry composed the single-field
-	// samplers point by point, which is only free if the field is a cheap function of (x, z) - true of the
-	// noise generator they were written for, false of a tile-based one, which would silently inherit a
-	// cache lock per texel of every bake. An implementer answers each question the way that is actually
-	// cheap for it, or says so explicitly (a constant, or a value it does not model).
+	// The terrain field the generator implements. Pure functions of world position (seeded, thread-safe, world-continuous).
+	// A pure interface: nothing has a default (see CONTEXT.md).
 	class ITerrainSampler
 	{
 	public:
@@ -129,20 +86,12 @@ export namespace Procedural
 		virtual void samplePoint(double worldX, double worldZ, TerrainPoint& out,
 		                         ESampleDetail = ESampleDetail::Full) const = 0;
 
-		// A regular XZ grid: point (i, j) sits at (originX + i*step, originZ + j*step) and is written to
-		// out[j*resX + i]. out must hold resX*resZ entries.
-		//
-		// This is where an implementer hoists its PER-POINT overhead out of the loop, and wide-area consumers
-		// should prefer it over samplePoint. For V3 it is the difference between a shared-cache lock per point
-		// and one per tile: a terrain-data cascade is 512x512 texels resolving to a couple of dozen tiles, so
-		// a point-at-a-time loop means a quarter-million lock/unlock pairs contending with the mesh worker.
+		// Regular XZ grid: point (i, j) at (originX + i*step, originZ + j*step), written to out[j*resX + i].
+		// Wide-area consumers should prefer this over samplePoint.
 		virtual void sampleGrid(double originX, double originZ, double step, uint32 resX, uint32 resZ,
 		                        oc::span<TerrainPoint> out, ESampleDetail detail = ESampleDetail::Full) const = 0;
 
-		// The river influence ALONE (TerrainPoint::river: 1 in a channel, 0 past its floodplain) on the same grid layout as
-		// sampleGrid, without the terrain - cheap enough for a grid far finer than the terrain one. Channels are often
-		// narrower than a placement grid's step, so placement asks for this at its own resolution. A generator with no
-		// rivers writes 0.
+		// River influence alone (TerrainPoint::river) on the sampleGrid layout. A generator with no rivers writes 0.
 		virtual void sampleRiverGrid(double originX, double originZ, double step, uint32 resX, uint32 resZ,
 		                             oc::span<float> outInfluence) const = 0;
 
@@ -159,40 +108,18 @@ export namespace Procedural
 		// Regional multiplier on the global Fog/Height Falloff, [0, FOG_FALLOFF_MUL_MAX] (1 = neutral):
 		// lets a generator make fog hug the ground in one region and tower in another. 1 = no variation.
 		virtual float sampleFogHeightFalloff(double worldX, double worldZ) const = 0;
-		// Directed water-flow angle at (x, z), as angle / 2pi in [0,1) (0 = +X, counter-clockwise), or
-		// < 0 where the water has no direction (open ocean/lakes -> the global wind drives the waves).
-		// Baked into the ocean shore map so the water shader orients its wave field along rivers.
-		// A generator that models no rivers returns < 0 everywhere.
+		// Water-flow angle / 2pi in [0,1) (0 = +X), or < 0 where there is no direction.
 		virtual float sampleFlowAngle01(double worldX, double worldZ) const = 0;
-		// The MACRO elevation (m above sea level) before fine detail - what separates "a mountain" (height
-		// far above the local altitude) from "high-altitude flatland" (height ~ altitude). Fed per-vertex
-		// to the terrain shader for coloring. A generator with no macro/detail split returns the full
-		// height above sea level.
+		// Macro elevation (m above sea level) before fine detail.
 		virtual float sampleAltitude(double worldX, double worldZ) const = 0;
 		virtual float seaLevel() const = 0;
 
-		// Temperature change per metre of elevation above sea level, in this generator's VERTICAL FRAME
-		// (model metres for V3 - divide by vertScale for world metres). ONE value for the whole world, not a
-		// field: `sampleTemperature` and `TerrainPoint::temperatureSeaLevel` are consistent with it by
-		// construction, so a consumer can re-derive the temperature at any height from the baseline alone.
-		//
-		// It was per-point once, regressed by the diffusion model per region and baked into the terrain-data
-		// map. Measured, that bought nothing: the two cascades regress the same data through the same
-		// windows, so their rates AGREE - near-vs-far disagreement was 0.15 C max either way, and all of it
-		// came from the baselines. The per-region rate only bought fidelity to the model's own temperature,
-		// which has no consumer (the field is an artistic input, not a measurement), and cost 8 bits of the
-		// packed climate channel. What it did buy was regional variety in the lapse; that is now a tweak.
-		//
-		// 0 = temperature does not vary with height - correct for a generator that folds its own lapse into
-		// sampleTemperature and exposes no way to move it: there the baseline IS the temperature, and a
-		// consumer lapsing it again would double-count.
+		// Temperature change per metre of height, in the generator's vertical frame. ONE value for the whole world (see CONTEXT.md).
+		// 0 = temperature does not vary with height (the baseline IS the temperature).
 		virtual float lapseRatePerMetre() const = 0;
 	};
 
-	// A terrain node TerrainStreamer just generated, handed to its NODE HOOK (TreeWorld places the tree chunks under it while
-	// its tiles are hot): the sampler it came from, its base chunks, and - for a LOD0 node - its own sample grid (gridRes^2
-	// points from (originX, originZ) every `step` m; empty otherwise). The samplers are pure functions of position, so a
-	// consumer that needs the same world points may read them here instead of sampling again.
+	// A generated terrain node, handed to TerrainStreamer's node hook: its sampler, base chunks, and for LOD0 its sample grid.
 	struct TerrainNodeSamples
 	{
 		const ITerrainSampler* maps = nullptr;

@@ -10,9 +10,8 @@ public:
     ~IndirectCommandsLayout();
     IndirectCommandsLayout(const IndirectCommandsLayout&) = delete;
 
-    // shaderStages must cover every stage swapped by the execution set / touched by the draw.
-    // useExecutionSet == false omits the EXECUTION_SET token (single-pipeline draws); required when the
-    // generated commands run inside a multiview render pass, where an execution set is not permitted.
+    // shaderStages must cover every stage the set swaps or the draw touches. useExecutionSet false (required in a multiview pass)
+    // omits the EXECUTION_SET token.
     bool initialize(const char* debugName, vk::PipelineLayout pipelineLayout, vk::ShaderStageFlags shaderStages, bool useExecutionSet = true);
     void destroy();
 

@@ -14,25 +14,15 @@ import :GeneratorV3; // teardown order on Linux: this global dies before the dif
 
 export namespace Procedural
 {
-	// Physics for the procedural terrain: a focus-centered ring of small static triangle-mesh collider
-	// tiles, sampled from the SAME ITerrainSampler the terrain renders - heights are sampled on the render
-	// LOD0 lattice with the render mesh's triangulation, so bodies rest exactly on the drawn surface.
-	//
-	// Kept performant by never touching the render chunks (a LOD0 chunk is ~500k triangles; a collider
-	// only needs the ground near dynamic bodies): tiles are a few tens of meters, only exist within
-	// "Radius" of the focus (the camera - thrown bodies start there), and each is built off the main
-	// thread (sampleGrid + BVH build) with ONE build in flight, nearest-first. The per-frame body
-	// create/destroy and tile scan run on the "Terrain collider" job, joined before the post-update
-	// kick. Tiles clear and rebuild when the sampler identity changes (terrain regenerated), exactly
-	// like the streamer's residents.
+	// Physics for the procedural terrain: a focus-centered ring of static triangle-mesh tiles, sampled from the same
+	// ITerrainSampler the terrain renders, so bodies rest on the drawn surface. See TerrainCollider.md.
 	class TerrainCollider
 	{
 	public:
 		TerrainCollider() = default;
 		TerrainCollider(const TerrainCollider&) = delete;
 		TerrainCollider& operator=(const TerrainCollider&) = delete;
-		// Wait out the in-flight jobs (main thread helps), then tiles destroy their
-		// bodies/meshes - Globals::physics outlives any stack-local instance.
+		// Waits out the in-flight jobs, then destroys the tiles' bodies and meshes (Globals::physics outlives any stack-local instance).
 		~TerrainCollider()
 		{
 			Globals::jobSystem.wait(m_updateCounter);
@@ -41,12 +31,9 @@ export namespace Procedural
 
 		void initialize(void* terrainUserData); // attaches the "Terrain/Collision" listeners
 
-		// Per frame, after TerrainStreamer::update. Kicks the update job. maps == nullptr (terrain
-		// disabled, models still loading) clears every collider.
-		// SEVERAL FOCUS POINTS (at most MaxFocus; the rest are dropped): a tile exists within "Radius" of ANY of them. The
-		// game passes its players and its Base, so their ground stays under them while the camera flies somewhere else.
-		// minRadius: the radius is at least this ("Radius" or it, the larger). The game passes the SIM LOD's reach: a body is
-		// live that far from a focus, and a live body with no tile under it falls.
+		// Per frame, after TerrainStreamer::update. maps == nullptr (terrain disabled or models loading) clears every collider.
+		// Up to MaxFocus focus points; a tile exists within "Radius" of ANY of them.
+		// minRadius: the radius is at least this. A live body with no tile under it falls.
 		static constexpr int MaxFocus = 8;
 		void update(oc::span<const glm::vec3> focusPoints, oc::shared_ptr<const ITerrainSampler> maps, float minRadius = 0.0f);
 		void update(const glm::vec3& focusPos, oc::shared_ptr<const ITerrainSampler> maps)
@@ -54,8 +41,7 @@ export namespace Procedural
 			update(oc::span<const glm::vec3>(&focusPos, 1), oc::move(maps));
 		}
 
-		// Main thread, before kickPostUpdateJobs: the job creates/destroys box3d bodies, and the Sim
-		// batch (the game's nav feed) and the next frame's main-thread physics users read the world.
+		// Main thread, before kickPostUpdateJobs: the update job creates and destroys box3d bodies.
 		void joinUpdate() { Globals::jobSystem.wait(m_updateCounter); }
 
 	private:
@@ -80,8 +66,7 @@ export namespace Procedural
 		bool  m_configDirty = false; // geometry-affecting tweak changed: rebuild everything
 		bool  m_inactiveIdle = false; // inactive AND cleared: update() only polls the in-flight build
 
-		// The update job's inputs, written by update() on main before the kick. The config is a
-		// snapshot so the job never reads a tweak member.
+		// The update job's inputs, written by update() on main before the kick. The config is a snapshot: the job never reads a tweak.
 		JobCounter m_updateCounter;
 		oc::shared_ptr<const ITerrainSampler> m_jobMaps;
 		glm::vec2 m_jobFocus[MaxFocus]{};

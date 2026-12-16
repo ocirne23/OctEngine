@@ -11,7 +11,7 @@ namespace
 {
     constexpr vk::Format BLOOM_FORMAT = vk::Format::eB10G11R11UfloatPack32;
 
-    // Must match both shaders' push constant block (the downsample declares only the first three).
+    // Must match both shaders' push block (the downsample declares only the first three fields).
     struct BloomPC
     {
         glm::ivec2 srcRegion;
@@ -130,7 +130,6 @@ void BloomPipeline::recreateImages(uint32 width, uint32 height)
         .arrayLayers = 1,
         .samples = vk::SampleCountFlagBits::e1,
         .tiling = vk::ImageTiling::eOptimal,
-        // TRANSFER_DST: the one-time clear below.
         .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
         .sharingMode = vk::SharingMode::eExclusive,
         .initialLayout = vk::ImageLayout::eUndefined,
@@ -150,7 +149,7 @@ void BloomPipeline::recreateImages(uint32 width, uint32 height)
         Globals::device.setDebugName(m_levelViews[level], oc::format("Bloom[{}]", level).c_str());
     }
 
-    // GENERAL for life, cleared to black: the composite may sample level 0 before bloom first runs.
+    // GENERAL for life; cleared to black because the composite may sample level 0 before the first bloom run.
     CommandBuffer init;
     init.initialize(vk::CommandBufferLevel::ePrimary, "Bloom.init");
     vk::CommandBuffer cmd = init.begin(true);
@@ -177,7 +176,7 @@ void BloomPipeline::recreateImages(uint32 width, uint32 height)
 
 glm::vec4 BloomPipeline::getUvTransform(glm::ivec2 viewportMin, glm::ivec2 viewportSize) const
 {
-    // The histogram puts viewport pixel q into level-0 texel q / 2, so level-0 uv = (uv * full - vpMin) / 2 / size0.
+    // The histogram puts viewport pixel q into level-0 texel q / 2.
     const glm::vec2 size0 = glm::vec2(levelSize(0));
     const glm::vec2 scale = glm::vec2((float)m_width, (float)m_height) * 0.5f / size0;
     return glm::vec4(scale, -glm::vec2(viewportMin) * 0.5f / size0);
@@ -202,8 +201,7 @@ void BloomPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, glm::i
     vk::CommandBuffer cmd = commandBuffer.getCommandBuffer();
     levels = clampLevels(levels);
 
-    // The viewport region of every level: level 0 is what the histogram wrote, then half (rounded up) per level,
-    // inside the level's own size.
+    // Viewport region per level: half (rounded up) per level, clamped to the level's size.
     oc::array<glm::ivec2, MAX_LEVELS> region;
     region[0] = glm::clamp((viewportSize + 1) / 2, glm::ivec2(1), levelSize(0));
     for (uint32 level = 1; level < levels; ++level)
@@ -226,21 +224,17 @@ void BloomPipeline::record(CommandBuffer& commandBuffer, uint32 frameIdx, glm::i
             .dstWeight = dstWeight, .srcWeight = srcWeight };
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(pc), &pc);
         cmd.dispatch((uint32)(region[dst].x + 7) / 8, (uint32)(region[dst].y + 7) / 8, 1);
-        // This level's writes -> the next step's reads (sampled, or the upsample's own load of its level).
         computeBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
             vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite);
     };
 
-    // Level 0 (the histogram pass's storage write) -> the first downsample's read.
     computeBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderSampledRead);
     for (uint32 level = 0; level + 1 < levels; ++level)
         step(m_downPipeline, m_downSets[frameIdx][level], level, level + 1, 1.0f, 1.0f);
-    // Each level weighs its own blur once (the "Radius" curve); the smallest one on the first step.
     for (uint32 level = levels - 1; level-- > 0;)
         step(m_upPipeline, m_upSets[frameIdx][level], level + 1, level,
             levelWeight(level, radius), level + 2 == levels ? levelWeight(level + 1, radius) : 1.0f);
-    // Level 0 -> the composite's fragment read.
     computeBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
         vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderSampledRead);
 }

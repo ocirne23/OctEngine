@@ -50,14 +50,6 @@ bool RenderPass::initialize(const SwapChain& swapChain)
     vk::PipelineStageFlags depthStages = vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
     oc::array<vk::SubpassDependency2, 2> dependencies
     {
-        //vk::SubpassDependency2{
-        //    .srcSubpass = vk::SubpassExternal,
-        //    .dstSubpass = 0,
-        //    .srcStageMask = vk::PipelineStageFlagBits::eComputeShader,
-        //    .dstStageMask = vk::PipelineStageFlagBits::eDrawIndirect,
-        //    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
-        //    .dstAccessMask = vk::AccessFlagBits::eIndirectCommandRead,
-        //},
          vk::SubpassDependency2{
             .srcSubpass = vk::SubpassExternal,
             .dstSubpass = 0,
@@ -69,8 +61,8 @@ bool RenderPass::initialize(const SwapChain& swapChain)
         vk::SubpassDependency2{
             .srcSubpass = vk::SubpassExternal,
             .dstSubpass = 0,
-            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,// | vk::PipelineStageFlagBits::eEarlyFragmentTests,
-            .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,// | vk::PipelineStageFlagBits::eEarlyFragmentTests,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
             .srcAccessMask = vk::AccessFlags(),
             .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
         }
