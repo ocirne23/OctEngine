@@ -7,7 +7,6 @@ lib.fileset.toSource {
   inherit root;
   fileset = lib.fileset.unions [
     (root + "/CMakeLists.txt")
-    (root + "/Utils.cmake")
     (root + "/Code")
     (root + "/Dependencies/Include")
     (root + "/Linux/Linux.cmake")
