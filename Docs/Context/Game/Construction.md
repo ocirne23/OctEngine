@@ -140,7 +140,7 @@ overlapping `Cube`s (3 m tall: no 3 m piece exists and a scale is uniform), Batt
 ### Refusals: overlaps and bodies
 
 * `cellsFree` refuses overlaps at aim (red ghost) AND at `placeStructure` (**the MP seam**); its rules per cell are in
-  [Transport.md](Transport.md) (The cell hash). A resource node (the flat maps) keeps its own 2×2 cells: nothing builds on the deposit.
+  [Transport.md](Transport.md) (The cell hash).
 * `actorInFootprint` (a spatial query for GameUnitComponents) refuses a placement a UNIT OR A PLAYER is standing in, at both seams.
   **Nothing moves a body out of a building**, so no building may be made around one: the ghost is red while a player stands in the
   footprint, and rubble with a body on the pile is not built up (`rubbleBlocked`). The walk-through types are never refused, and a player
@@ -166,8 +166,6 @@ corners, edge midpoints, center — and refuses:
   height (`setGroundSource`); a building's ground never does.
 * **The MP seam:** `GqP` carries the client's ground height; when the SERVER has no collider there (`NoGround` — the client builds far from
   the server's camera), that height stands.
-* On the flat maps the ground is the y = 0 plane and every test passes. Debug rings and routes draw at `structureGroundPos` / the terrain
-  height.
 
 ### The ghost
 
@@ -185,7 +183,6 @@ The buildings are placeholder models of the setting (stone, timber, bronze, ligh
 * `applyStructureTint` turns the children gray with a blueprint and gives each its OWN authored colour once built.
 * The Lumberyard (`lumberyard.pre`, a timber yard), the Quarry (`quarry.pre`, grey) and the Farm (`farm.pre`, a barn with hay bales) are
   placeholder models.
-* The flat maps' two resource nodes are models too: a rock outcrop with ore (`mineralNode.pre`) and a log stack (`fuelNode.pre`).
 
 ### The light crystals
 

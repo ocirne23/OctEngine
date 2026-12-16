@@ -21,7 +21,7 @@ A full sim snapshot to `Assets/Local/gamesave.txt` through AssetParser
   blueprint / stores / route — **cable segments are ordinary Structure entries, with NO Cable nodes**;
 * the painted area tiles (`Area <kind> <team> <cx> <cz> <cells along X> <state> <s left to grow>`, one node per row run of one
   state; [Areas.md](Areas.md));
-* the PvP arena and `PlayerPos`, the LOCAL player's body position;
+* `PlayerPos`, the LOCAL player's body position;
 * co-op saves also carry the wave
   clock (`WaveIndex` waves launched; `WaveTimer` seconds to the next), `MatchTime` (the HUD clock), `NightIndex` /
   `Night` / `TimeOfDay` / `NightWave` / `WaveScale` (the light rules and the night's build-up, [CoopLight.md](CoopLight.md),
@@ -89,8 +89,6 @@ those direct body setters are sanctioned. **REMOTE players are not saved, and no
 `runScenario(savePath)` — authority only, called once at `--scenario-at`. **In the sandbox world the load WAITS for
 the Base site** (`m_scenarioWaitsForSite`): before `tickBaseSite` there is no player capsule to move and no ship, so
 `tickBaseSite` runs the load right after it spawns them (it spawns no Base: the players place it) — the save then brings its own
-Base and puts the player at `PlayerPos`, as F10 does. PvP: the select-all +
-move order on the other team's Base runs from the next `update()` (`issueScenarioOrder`, retried up
-to 600 frames until units, the enemy Base and the Nav raster exist). Co-op: no order — the session is
+Base and puts the player at `PlayerPos`, as F10 does. Co-op: no order — the session is
 measured as saved. See [`Docs/Context/Core/Profiling.md`](../Core/Profiling.md) for the
 flags.

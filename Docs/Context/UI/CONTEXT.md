@@ -158,7 +158,7 @@ render must not cache thread_locals across it — **the widget pass is itself a 
 
 ## Game layout
 
-`UI::setGameLayout(true)`, set by the session's `startWorldAndGame` for co-op and PvP, cleared by
+`UI::setGameLayout(true)`, set by the session's `startWorldAndGame` for co-op, cleared by
 exit-to-menu. Main thread, in the pre-kick window — **the pass reads it on the job.**
 
 The widget pass draws **NO editor panels**. Instead:

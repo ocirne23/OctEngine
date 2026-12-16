@@ -40,7 +40,7 @@ Seconds are formatted InvariantCulture — a Dutch locale would print "10,5".
   the user's display is 1440p, and the default 1920x1080 window with docked panels renders a far smaller viewport.
 * **Sandbox GPU timings: `-Fullscreen -After 20`** - the terrain + tree streaming has settled by then (a forest view
   reads the same at 20 s and at 45 s). Rendering work is the sandbox (`--sandbox` in `-AppArgs`: with no mode flag
-  App opens the main menu; `-Game` is PvP).
+  App opens the main menu).
 * **PIN THE SUN for a GPU comparison:** `-Tweak "Sky/Sun cycle paused=1","Sky/Time of day (h)=13"` (an array
   works when the script is called directly, not through `powershell -File`). The cycle starts before sunrise (5.40 h),
   where the sun moves fast: the shadow draw and every shadow lookup then cost a different amount in each run. Pinned,
@@ -67,11 +67,7 @@ It calls `GameMatch::runScenario` on the authority (single player or server):
 
 1. `loadGame(path)`.
 2. **Co-op (`--coop`): nothing else** — the session is measured as saved, with no order.
-3. PvP: `issueScenarioOrder` RETRIES each update (up to 600) until three things are ready — own-team
-   units exist (`NpcSystem::queryAllUnits`, a walk of the World's root list), the enemy Base is in
-   `StructureSystem`'s per-frame view (refreshed later in the update), and `navSystem.raster()` is
-   published.
-4. Then it selects EVERY live own-team unit and issues `moveOrderAt(pointOutsideFootprint(base))` — THE
+3. Then it selects EVERY live own-team unit and issues `moveOrderAt(pointOutsideFootprint(base))` — THE
    RMB move order, so locked targets plus one seeded lane. **The push-out matters: the Base CENTRE is
    blocked cells, where the A\* fails** and every unit's own plan request fails too.
 

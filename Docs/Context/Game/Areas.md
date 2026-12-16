@@ -29,15 +29,15 @@ kind - `EAreaKind` Field / Mine / Timber - and a team).
 
 ### Where a tile fits (`areaCellFit`)
 
-`areaCellFit(kind, cell, team, records, ...)`: no structure on the cell (and inside the arena, off a deposit, off the landed ship's
+`areaCellFit(kind, cell, team, records, ...)`: no structure on the cell (off a deposit, off the landed ship's
 deck: `footprintAreaClear`), ground under it and no water over it (the sandbox world), on the Base's land, and THE KIND'S RULE
 against the world's trees and rocks around (`records`, the survey below):
 
-| Kind | Rule in the sandbox world | On the flat maps (no trees or rocks) |
-|---|---|---|
-| **Field** | no tree and no rock within "Field clearance from trees and rocks (m)" (2.5; + half a rock's size) | anywhere |
-| **Mine** | a rock within "Mine reach from a rock (m)" (5; + half the rock's size) | within 14 m of a mineral node (`nodeNear`) |
-| **Timber** | a tree (dead wood too) within "Timber reach from a tree (m)" (6) | within 14 m of a fuel node (`nodeNear`) |
+| Kind | Rule |
+|---|---|
+| **Field** | no tree and no rock within "Field clearance from trees and rocks (m)" (2.5; + half a rock's size) |
+| **Mine** | a rock within "Mine reach from a rock (m)" (5; + half the rock's size) |
+| **Timber** | a tree (dead wood too) within "Timber reach from a tree (m)" (6) |
 
 ### Painting and erasing
 

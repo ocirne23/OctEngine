@@ -13,14 +13,12 @@ tweaks "Game/Coop", "Game/Camera", "Game/Player", "Network/Player".
 | [CoopLight.md](CoopLight.md) | The light rules: day and night, daylight burn, fields, shadow form, demon bubbles, shield-less bodies; the beacon (beam + cloud hole) |
 | [CoopEvents.md](CoopEvents.md) | The faction layer, the enemy outposts, lightning, the fog effects |
 | [CoopWaves.md](CoopWaves.md) | Night waves, wave size, the spawn blob, unit types and costs, archetypes, the raiders, the weather |
-| [Pvp.md](Pvp.md) | PvP: the arenas and their terrain grid, teams, structure damage |
 | [Economy.md](Economy.md) | The Base's land |
 | [Ship.md](Ship.md) | The ship the game starts on |
 
 ## Co-op PvE (`--coop`)
 
-**Co-op is the SANDBOX WORLD** (`GameMatch::m_sandboxWorld` = `m_coop`; `sandboxWorld()`): the flat maps and the
-rock grid are PvP's. "Game/Coop" "Spawn enemies" (on) gates the waves (the wave HUD counters go with them); off = a
+**Co-op is the SANDBOX WORLD** (`GameMatch::m_sandboxWorld` = `m_coop`; `sandboxWorld()`). "Game/Coop" "Spawn enemies" (on) gates the waves (the wave HUD counters go with them); off = a
 peaceful building game.
 
 **The setting is [`Docs/GDD.md`](../../GDD.md)**: light is safety, demons come at night - see The light rules in
@@ -134,8 +132,7 @@ Every player is on **team 0** around ONE central Base (`allocateClientTeam` retu
 `teamStartPos` is the shared start). The AI team is `GameMatch::CoopAiTeam` = **1, NOT a high slot**,
 and fields UNITS ONLY.
 
-> Co-op runs the Force system at **TWO LIVE TEAMS** (`ForceSystem::setNumTeams(2)` in the ctor; PvP
-> sets 8 explicitly, since exit-to-menu can chain a co-op session into a PvP one), so every force
+> Co-op runs the Force system at **TWO LIVE TEAMS** (`ForceSystem::setNumTeams(2)` in the ctor), so every force
 > shader recompiles with `NUM_FORCE_TEAMS=2` and the bake volume and buffers shrink to fit. **Every
 > co-op team index must stay < 2.**
 

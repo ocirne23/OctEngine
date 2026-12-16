@@ -140,7 +140,6 @@ file is referenced as a backticked repo path.
 | ↳ [CoopLight](Game/CoopLight.md) | **The light rules**: daylight burn, fields, the shadow form, demon bubbles; the beacon |
 | ↳ [CoopWaves](Game/CoopWaves.md) | The night waves: size, spawn blob, unit types + costs, composition, raiders; the co-op weather |
 | ↳ [CoopEvents](Game/CoopEvents.md) | The faction layer (land ownership), enemy outposts, lightning, spawn fog |
-| ↳ [Pvp](Game/Pvp.md) | PvP: the arenas, the terrain grid, determinism (GMp), teams, structure damage |
 | ↳ [SaveLoad](Game/SaveLoad.md) | The F9 / F10 save, the profiling scenario |
 | ↳ [Sync](Game/Sync.md) | Multiplayer sync: the sync layers, the game blob, player capsules, client intents |
 | ↳ [Economy](Game/Economy.md) | The economy's index, **the Base's land** (the player-placed Base, the build radius), workers and staffing, food, buffers |

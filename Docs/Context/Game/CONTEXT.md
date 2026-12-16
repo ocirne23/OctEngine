@@ -10,8 +10,7 @@ Game tweak: `Code/Settings/Public/Game.ixx` + `Code/Settings/Private/Game.cpp`.
 live in Entity — see [`Docs/Context/Entity/GameComponents.md`](../Entity/GameComponents.md). Unit steering over the flow
 fields is in [`Docs/Context/Nav/Steering.md`](../Nav/Steering.md).
 
-A static lib linked by App; links Entity, Force, Physics and Input. Two modes on one codebase: a
-top-down tactical **PvP** whitebox, and a **co-op** mode — a third-person building game in the SANDBOX
+A static lib linked by App; links Entity, Force, Physics and Input. The co-op mode: a third-person building game in the SANDBOX
 WORLD (terrain, trees, ocean) with night waves; see [Modes.md](Modes.md).
 
 ```
@@ -32,7 +31,6 @@ The rest of the Game documentation lives in topic files in this folder: read onl
 |---|---|
 | **Modes and the player** | |
 | Co-op basics: the sandbox world, the start, the third-person player and camera, crosshair aim, the staff beam, co-op teams, targeting range gates, known gaps | [Modes.md](Modes.md) |
-| PvP: the arenas, their rock grid, resource nodes, GMp, teams, structure damage by shots and territory | [Pvp.md](Pvp.md) |
 | Units and the player capsule: the unit sim / NpcSystem split, targets, melee, damage, the far tick, parked loose units, friction; the player's shield battery, healing, respawn | [Units.md](Units.md) |
 | The flying ship: model, collider, flight, sea, landing, stairs, building on the deck, the rail, the helm (F) | [Ship.md](Ship.md) |
 | **Co-op enemies and the night** | |
@@ -224,23 +222,6 @@ no production, no flows, no turret fire.
 > stay LOD-selected** — they carry no stores, and hundreds of them would sit in the always-visited
 > list.
 
-`terrainroot.pre` is Global too (with `CullMode None`), so the arena's rocks and markers are selected individually by
-their own position.
-
-## The world: the flat maps
-
-(The co-op SANDBOX WORLD stands on the procedural terrain instead — see [Modes.md](Modes.md). This section is the
-flat maps: PvP.)
-
-A flat 600 m plane (`Assets/Entities/Game/*.pre`, baseshapes solid meshes with per-prefab `Color`
-tints), plus the arena's rock terrain and resource nodes. **Every enemy unit's body is the
-shared box-limb model `Debug/CubeGuy.pre`** as a Scene child — size by the reference-site `Scale`,
-colour by `Component GameUnit` `Color`; the GameUnit turns it to the heading and feeds its walk (The
-MODEL, in [`Docs/Context/Entity/GameComponents.md`](../Entity/GameComponents.md)). `player.pre` keeps its own shape.
-
-**NO win condition yet.**
-
-The arenas, their rock terrain grid and the GMp event: [Pvp.md](Pvp.md).
 
 ## Settings
 

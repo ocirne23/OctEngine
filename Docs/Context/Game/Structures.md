@@ -125,7 +125,7 @@ a request for any other type is refused; a load or a mirror of one becomes Grunt
 aim the crosshair at the barracks and click (the press selects it), then **1 .. 5** pick in the popup's order
 (`updateModeSwitching`: with an own barracks selected and the build UI closed, a number key is
 `requestSetUnitType`, not a build slot). The popup's title and button labels name the keys there. With the build UI
-open (the cursor is free) the buttons are clicked as on the flat maps.
+open (the cursor is free) the buttons are clicked.
 
 **The pick is an ORDER**: `queueUnitTypeRequest` → validated in `tickAuthority` →
 `onUnitTypeChanged` → GBu broadcast plus join replay. Clients request through GqU; saved as
@@ -260,7 +260,7 @@ One placement burst caps at `c_cableMaxSegments` 32 cells.
 
 ## The Bases
 
-One per team. **On the flat maps** they exist from game start (`spawnBase`). **In the sandbox world the players PLACE
+One per team. **The players PLACE
 theirs** (the build bar's only item until it stands; free, built at once, with no place range), and from then on the team builds only on
 the land around it - see The Base's land in [Economy.md](Economy.md). A second Base is refused (`baseFit`).
 
@@ -283,8 +283,7 @@ the land around it - see The Base's land in [Economy.md](Economy.md). A second B
 ## Structure health and the emitters
 
 Every structure taps the pressure bake at its position (`sampleBakedField`, no GPU query slot);
-**territory owned by ANY other team's bubble drains health** ("Damage/s in enemy field"; the depth rule is in Structure damage in
-[Pvp.md](Pvp.md)).
+**territory owned by ANY other team's bubble drains health** ("Damage/s in enemy field").
 
 **Death sweep order** (`tickAuthority`): `tickDamage` runs BEFORE the constructors, so a repair cannot resurrect a structure
 at 0 hp. Repairs-first made buildings unkillable inside any constructor's range (the heal landed between the killing blow and
@@ -297,7 +296,7 @@ prefabs): one point light per bubble at its centre, sized by its iso radius, so 
 with the powered field and goes dark with it — see [`Docs/Context/Force/ForceMerging.md`](../Force/ForceMerging.md).
 
 * **In the co-op sandbox the Beacon's shield throws no light of its own:** the beam carries the same light, in its own
-  colour, while it glows (The beam in [CoopLight.md](CoopLight.md)); in PvP the Base keeps its bubble light.
+  colour, while it glows (The beam in [CoopLight.md](CoopLight.md)).
 * **Lanterns and great lanterns placed close together share ONE light**: their bubbles are too large to
   group-merge, so the Force system merges their LIGHTS (Light merging in the same file) — one large light per
   cluster of overlapping same-team bubbles, not one per building. The game does nothing for it, and every client forms

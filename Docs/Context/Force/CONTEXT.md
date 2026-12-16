@@ -200,7 +200,7 @@ renderer slot back.
 
 ## Live team count
 
-`setNumTeams(2..8)` is a **GAME-MODE setting, not a tweak** (co-op = 2, PvP default 8). Call it
+`setNumTeams(2..8)` is a **GAME-MODE setting, not a tweak** (co-op = 2). Call it
 before the mode's world spawns.
 
 `MAX_FORCE_TEAMS` (8) stays the CAP: the UBO colour array size, and the "outside every bubble"

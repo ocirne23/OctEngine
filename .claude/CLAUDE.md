@@ -9,6 +9,7 @@ Guidance for Claude Code when working in this repository.
   * [Building](#building)
   * [Style](#style)
 * [Libraries](#libraries): dependency direction, and where the documentation is
+* [`Docs/Context/FileIndex.md`](../Docs/Context/FileIndex.md): the doc for each source file
 * [`Docs/TODO.md`](../Docs/TODO.md): loose list of improvements and open issues (not a plan). Add ideas there.
 
 ---
@@ -21,6 +22,8 @@ Guidance for Claude Code when working in this repository.
 * Always read CLAUDE.md / CONTEXT.md files. Library-specific documentation lives in
   `Docs/Context/<Lib>/CONTEXT.md` (see [Libraries](#libraries)). **Read the CONTEXT.md of every library you
   touch BEFORE changing it**, plus the topic file(s) of the feature you change when the library has topic files.
+* **To find the doc for a source file, read [`Docs/Context/FileIndex.md`](../Docs/Context/FileIndex.md) first.** It maps each
+  `Code/` file or folder to its docs. If a file has no entry there, use the library fallback in the same file.
 * For each assertion, add a tag for your confidence in the statement, rather than relying on English:
   * `[Certain]` — hard evidence
   * `[Likely]` — strong guess
@@ -57,7 +60,7 @@ editor, animation editor, tweaks, profiler, memory panel) around a viewport. App
 fullscreen main menu. See [`Docs/Context/App/Menu.md`](../Docs/Context/App/Menu.md) for the menu, lobby and chat flow, and
 [`Docs/Context/App/CONTEXT.md`](../Docs/Context/App/CONTEXT.md) for **the frame loop** and the testbed keys.
 
-The actual game (top-down tactical PvP plus co-op) is `Code/Game`; see [`Docs/Context/Game/CONTEXT.md`](../Docs/Context/Game/CONTEXT.md).
+The actual game is a co-op, third-person building game in the sandbox world. It is `Code/Game`; see [`Docs/Context/Game/CONTEXT.md`](../Docs/Context/Game/CONTEXT.md).
 
 ## Building
 

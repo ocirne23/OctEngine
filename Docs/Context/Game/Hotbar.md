@@ -96,7 +96,7 @@ a centred bar of wide slots on a dark plate, only as many as are assigned, the a
 
 ### The build pages
 
-`buildCategoryItems`, MatchInput.cpp; the same six on the flat maps' root page:
+`buildCategoryItems`, MatchInput.cpp:
 
 | Page | Items, in slot order |
 |---|---|
@@ -114,7 +114,7 @@ a centred bar of wide slots on a dark plate, only as many as are assigned, the a
 | **Tab** | `toggleBuildUi`: opens the build UI on the LAST armed item (Tab + a click builds again). While it is open: the NEXT PAGE (Emplacement → Unit → Structure → Production → Resource → Areas → Emplacement), **Shift+Tab the previous one**, armed on that page's last item. |
 | **Q / E** | `stepSelection`: the previous / next item in ONE list over all pages (past a page's end comes the next page), wrapping. Opens the build UI. |
 | **1 .. 9, 0, -, =** | the item slots of the open page (slot k = key k + 1). Opens the build UI. |
-| **R** | With a ROTATED placement armed (`isRotatedPlacement`: the Cannon): turns it an eighth of a turn (`m_buildTurn`; kept across placements). The ghost shows the arc it fires in. On the flat maps R is a grid key too: with a rotated piece armed it turns instead. |
+| **R** | With a ROTATED placement armed (`isRotatedPlacement`: the Cannon): turns it an eighth of a turn (`m_buildTurn`; kept across placements). The ghost shows the arc it fires in. |
 | **Z X C V B N** | THE PAGE KEYS (`updateModeSwitching`): open the build UI on that page - Emplacement, Unit, Structure, Production, Resource, Areas - armed on the page's last item, like Tab. The tab strip shows each key before the page's name. Not at the helm (X is the ship's brake there). |
 | **G** | Delete mode (opens the build UI: a click needs the cursor), and back to the page from it. |
 | **RMB** | CLOSES the build UI at once, whatever is armed or half done (`updateGameInput`). The item stays the page's last one, so Tab arms it again. |

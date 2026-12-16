@@ -1,13 +1,13 @@
 # Main menu, lobby, chat and escape menu (the mode flow)
 
-How a game mode starts and ends: the fullscreen main menu, the co-op / PvP lobby (ready check, map and team picks, the local lobby's
+How a game mode starts and ends: the fullscreen main menu, the co-op lobby (ready check, map settings, the local lobby's
 "Seed world" block), the text chat, the escape menu with the shared game pause, and the way back to the menu.
 
 **Code:** `Code/App/Session.ixx` (`App.Session`: the flow), `Code/Game/Private/Lobby.ixx` (`LobbySystem`),
 `Code/Game/Private/Chat.ixx` (`ChatSystem`), `Code/UI/Private/MainMenu/`, `Code/UI/Private/Chat/ChatPanel.ixx`.
 
 **See also:** [UI's Panels.md](../UI/Panels.md) (how the menu, the lobby page and the chat draw), [CONTEXT.md](CONTEXT.md) (where the
-frame loop services them), [Game's Modes.md](../Game/Modes.md) and [Pvp.md](../Game/Pvp.md) (the modes),
+frame loop services them), [Game's Modes.md](../Game/Modes.md) (the modes),
 [CommandLine.md](CommandLine.md) (starting a mode without the menu).
 
 ---
@@ -50,7 +50,7 @@ terrain as background — and nothing mode-specific starts until a selection arr
 
 Contents:
 
-* co-op / PvP / sandbox buttons;
+* co-op / sandbox buttons;
 * a **"Load scenario (co-op)" button** with its save path field (see below);
 * a **"Host a server" checkbox** or an address field (`ip[:port]`, empty = offline);
 * Quit;
@@ -91,8 +91,8 @@ keys are muted (`setGameMode(true)`) and free flight is paused; the mode start r
 `LobbySystem` is a Session member — **plain state, no entity handles.** The UI is the MainMenu's lobby
 page, with `LobbyView` / `LobbyAction` snapshots polled exactly like the menu action.
 
-**Every MULTIPLAYER co-op or PvP pick, and offline PvP, enters the lobby instead of starting** — multiplayer to
-gather players, offline PvP as a LOCAL lobby (see below). **Offline co-op starts immediately** at the default spawn (the
+**Every MULTIPLAYER co-op pick enters the lobby instead of starting** — multiplayer to
+gather players. **Offline co-op starts immediately** at the default spawn (the
 sandbox's seed and camera start, see [Game's Modes.md](../Game/Modes.md)), like the sandbox, so the local lobby's world block is
 unused for now. Command-line runs never lobby — **a CLI game server calls `lobby.markStarted` so menu clients joining it still get
 the go signal.**
@@ -104,13 +104,12 @@ the go signal.**
 | `LbR` | Client ready toggle. |
 | `LbG` | Start request — **the server re-validates that all are ready.** |
 | `LbS` | Full state broadcast on every change. |
-| `LbT` | Client PvP team pick. |
 | `LbX` | Countdown done — launch. |
 
 `LbS` carries the coop / countdown / started flags, the host's **co-op map settings** (seed, fill,
-lanes), the PvP `numTeams` and `pvpMap`, and the roster with ready bits AND team picks.
+lanes), and the roster with ready bits.
 
-**Clients ignore relayed `LbR` / `LbT` / `LbG` through `sender != 0`.**
+**Clients ignore relayed `LbR` / `LbG` through `sender != 0`.**
 
 ### The map and match blocks
 
@@ -118,14 +117,6 @@ lanes), the PvP `numTeams` and `pvpMap`, and the roster with ready bits AND team
 on release as a `SetMapSettings` action, read-only on clients. At launch the session hands them to the
 host's GameMatch through `setMapSettings` before `spawnWorld`. **Clients still generate ONLY from the
 game's GMp event — the lobby copy is display.**
-
-**PvP** — the host's MAP combo (`EPvpMap`; **the names reach the UI through
-`LobbyView::pvpMapNames`, so UI never imports Game**) and a "Number of teams" slider (2..8, commit on
-release). Every player picks a team through the combo on their OWN row of the player list.
-
-**A joiner lands on the least-populated team, lowering the count re-seats anyone above it, and any map
-or team-layout change mid-countdown cancels it.** At launch the session hands count + picks + arena to
-GameMatch (`setLobbyTeams`, `setPvpMap`) before `spawnWorld`.
 
 ### Ready check and launch
 
@@ -208,7 +199,7 @@ disk; the caches keep serving and nothing infers in game), then runs
 
 * Co-op in the sandbox world plays ON the seeded terrain (its player starts at (0, 0), the pick) and keeps the WHOLE world: instead of
   unloading the models, Start restores the ring radius and lifts the generated bounds, so the chunks past the area generate live.
-* PvP and the generated co-op map keep their flat ground at y = 0 over it.
+* The generated co-op map keeps its flat ground at y = 0 over it.
 * Until a preview runs, the seed field shows "Terrain/Seed" (the sandbox's world).
 * `exitToMenu` unseeds, resets the preview and switches the terrain off.
 
@@ -221,7 +212,7 @@ session pushes a `ChatView` snapshot **only when `chat.generation()` changed**, 
 `takeChatOutgoing()` every frame.
 
 Drawn EMBEDDED in the lobby page and as a translucent OVERLAY in the game layout's bottom-right corner
-(co-op and PvP; single player fires locally only).
+(co-op; single player fires locally only).
 
 **ONE event, `"ChM"` [string ≤ 200 chars], reliable.** A sent line is `fireNetworkEvent`'d — the local
 fire is our own log entry, and **the server relays to the other clients re-attributed to the real
