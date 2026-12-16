@@ -77,7 +77,6 @@ CMake (min 3.14), the Visual Studio 18 2026 generator, build dir `Build/`.
 * Asset paths are relative to `Assets/`. The working directory never changes. An API outside `FileSystem` gets
   `FileSystem::resolve(path)`.
 * `Assets/Local/` is generated output. **Never hand-edit it.**
-* Do not raise `/arch` above `AVX2`. See [Build/Flags.md](Docs/Context/Build/Flags.md).
 * Do not build after an edit that changes only default values. Report the change instead.
 * **Do not start a GPU timing run or a long App run on your own.** Ask the user first. The user is often on the GPU.
   The measurement tools are in [Build/Tooling.md](Docs/Context/Build/Tooling.md).
@@ -117,7 +116,6 @@ goes through `FileSystem`.
 * **Code comments are API briefs and critical caveats only.** Feature, process and history explanations go in `Docs/Context/`,
   not in code comments.
 * **Comments wrap at 160 characters.** A section separator is `// ---- Title ----` (four dashes each side, no padding).
-* **Tweak names say what the knob does, never whose name the model carries** ("Evaporation curve", not "Budyko w"). Exception: "Fresnel".
 * **Per-frame runtime cost matters. Load and creation cost matters little.** Assume modern hardware. Do not tune for old CPUs.
 * `int8` / `uint64`-style typedefs from `Core`; glm through `Core.glm`; `assert` compiled out in non-debug through `forceinclude.h`.
 * **No save compatibility.** Remove unused enum slots and load mappings. Do not keep retired slots for old saves.

@@ -25,6 +25,9 @@ Force, ParticleSystem, Weather, Hud, Input, App, Game.
 A field in the domain's struct (with its default) + one `Tweak::` line in its `register<X>`. A new domain = a module
 pair, a member in `EngineSettings`, an `export import` and a `register<X>` call in `registerAll`.
 
+**Tweak names say what the knob does, never whose name the model carries** ("Evaporation curve", not "Budyko w"). The
+scientist's name may go in a code comment. The one exception is "Fresnel".
+
 ---
 
 ## The model
