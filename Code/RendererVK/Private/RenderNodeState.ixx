@@ -38,12 +38,10 @@ export namespace Globals
     TransformSlots renderNodeTransforms;
 }
 
-// Declared before the friend lines below, which would otherwise introduce the names (RendererVK.fwd has extern "C++" ones).
+// Declared before the friend lines below, which would otherwise introduce the names.
 export class ObjectContainer;
 export class Renderer;
-#ifndef _MSC_VER // clang: same for RendererState, global-module attached like Renderer
 export class RendererState;
-#endif
 
 // Everything of RenderNode but its public API (RenderNode.ixx).
 export class RenderNodeState

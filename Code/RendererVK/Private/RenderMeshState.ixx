@@ -3,10 +3,9 @@ export module RendererVK:RenderMeshState;
 import Core;
 import Core.Sphere;
 
-export class Renderer; // declared before the friend line below, which would otherwise introduce the name (RendererVK.fwd has an extern "C++" one)
-#ifndef _MSC_VER // clang: same for RendererState, global-module attached like Renderer
+// Declared before the friend lines below, which would otherwise introduce the names.
+export class Renderer;
 export class RendererState;
-#endif
 
 // Everything of RenderMesh but its public API (RenderMesh.ixx).
 export class RenderMeshState

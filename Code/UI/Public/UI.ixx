@@ -9,9 +9,7 @@ import Entity;
 import Threading;
 import UI.Gizmo;
 
-#ifdef _MSC_VER // clang: UI.fwd's global-module `class UI` clashes with the definition below
 import UI.fwd;
-#endif
 export import :MainMenu;
 export import :ChatPanel;
 import :AssetBrowser;
