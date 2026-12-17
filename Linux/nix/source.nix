@@ -12,6 +12,7 @@ lib.fileset.toSource {
     (root + "/Linux/Linux.cmake")
     (root + "/Linux/Include")
     (root + "/Linux/Ngx")
+    (root + "/Linux/FwdAttach")
     (root + "/Assets/Shaders")
     (lib.fileset.fileFilter (f: f.hasExt "dsl") (root + "/Assets/Scripts"))
   ];

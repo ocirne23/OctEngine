@@ -97,7 +97,13 @@ function(apply_compile_settings target)
         endforeach()
         set_property(TARGET ${target} PROPERTY SOURCES ${kept_sources})
         if(interfaces)
-            target_sources(${target} PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${ROOT_DIR}" "${OC_FWD_DIR}" FILES ${interfaces})
+            # The copies' folder is a base folder of its own only when it is outside the repo (base folders may not nest).
+            set(base_dirs "${ROOT_DIR}")
+            cmake_path(IS_PREFIX ROOT_DIR "${OC_FWD_DIR}" NORMALIZE fwd_inside_root)
+            if(NOT fwd_inside_root)
+                list(APPEND base_dirs "${OC_FWD_DIR}")
+            endif()
+            target_sources(${target} PUBLIC FILE_SET CXX_MODULES BASE_DIRS ${base_dirs} FILES ${interfaces})
         endif()
         # Dependencies/Include becomes the vendored-header folder of Linux.cmake (a plain -I, so it keeps coming before
         # the nixpkgs -isystem folders; its headers count as system headers through OC_VENDORED_HEADER_FLAGS).

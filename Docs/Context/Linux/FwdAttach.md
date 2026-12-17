@@ -65,7 +65,10 @@ condition is `_MSC_VER`, `_WIN32`, `__clang__` or `__linux__`, and both branches
   custom command per file and target, `rewrite` into `Build-Linux/FwdAttach/<target>/<path>`, depending on the source,
   the tool and `names.txt`. The copy is written on every run, so a changed name set recompiles every module unit once.
   Each target has its own copies (`ScriptEditorSim` compiles UI sources too). The module file set's `BASE_DIRS` includes
-  the copies' folder; `CMP0118` makes the generated files visible across directories.
+  the copies' folder only when the build folder is outside the repo (CMake rejects nested base folders; inside the repo,
+  the repo root covers it); `CMP0118` makes the generated files visible across directories.
+* **The package** (`nix build`): `Linux/nix/source.nix` lists `Linux/FwdAttach`. A flake built from git sees tracked
+  files only, so the folder must be added to git before a git-form build.
 * Plain sources (`main.cpp`, the vendored imgui-node-editor `.cpp`s) compile as they are.
 
 ## Testing the tool on Windows
