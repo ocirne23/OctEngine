@@ -29,7 +29,8 @@ For each module unit, `fwd_attach rewrite` writes a copy:
   `export extern "C++" class Renderer final : ...`, `export extern "C++" struct SDL_KeyboardEvent;`. Not on an explicit
   specialization, not inside an unnamed namespace, not where one is already (an `extern "C++"` block or prefix).
 * **`extern "C++" { ... }` around each run of out-of-class member definitions of a global class** (`void Renderer::f()`,
-  `inline` bodies below a class, static data members, `struct Owner::Nested { };`). A run ends at any other declaration,
+  `inline` bodies below a class, static data members, `struct Owner::Nested { };`). The owner is found under the enclosing
+  namespaces and under each `using namespace` of the file (`Link::update` after `using namespace NodeEditor;`). A run ends at any other declaration,
   at a conditional directive and at a namespace boundary, so a file-local helper between two members stays in the module.
 * **The copy keeps every line number**: insertions only. After the module line (`module;` or the module declaration:
   nothing may come before it) a `#line` names the source, so errors, `__FILE__` and debug info point at the real file.
@@ -46,10 +47,9 @@ enum declaration with its module (the primary name: partitions count as their mo
 3. **no module unit defines it** (a C library type that a module forward-declares: `SDL_KeyboardEvent`, `aiMesh`,
    `VmaAllocator_T`). An explicit specialization counts as a definition of its template.
 
-**`Linux/FwdAttach/global-names.txt` adds names that the rules do not find**: `RendererState` and
-`ObjectContainerState`, whose declarations are all in RendererVK but which the clang build has always kept global next to
-`Renderer` / `ObjectContainer` (the friend and forward lines of the State partitions say so). It is unproven that they
-need it: empty the list and build Linux to find out.
+**`Linux/FwdAttach/global-names.txt` adds names that the rules do not find** (it is empty). `RendererState` and
+`ObjectContainerState` were in it, as the macros had kept them global; all their declarations are in RendererVK, so the
+rules leave them in the module.
 
 The parser is a lexer plus a namespace-scope walker, not a compiler: it reads conditionals as Linux does when the
 condition is `_MSC_VER`, `_WIN32`, `__clang__` or `__linux__`, and both branches otherwise. A declaration it cannot read
@@ -78,6 +78,8 @@ prompt). With no Linux build at hand:
 
 * `fwd_attach check <Code> <reference Code>` compares, declaration by declaration, the attachment the rewrite gives with
   the one a reference copy of the sources gives, its `OC_FWD_ATTACH` macros expanded as the Linux build expanded them
-  (`git archive` of a commit that still had the macros). A difference is printed with its file and line.
+  (`git archive` of a commit that still had the macros). A difference is printed with its file and line. It also prints
+  a SUSPECT: a member definition left in the module whose class name is the last part of a global name (an owner the
+  parser could not resolve). The `Node` members of `BitPathTrie.ixx` are a known false one (another class of that name).
 * `fwd_attach dump <file>`: the declarations the parser finds in one file.
 * `fwd_attach scan` / `rewrite` by hand, then a `diff` of the copy against the source.

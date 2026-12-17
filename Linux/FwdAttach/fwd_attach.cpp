@@ -469,6 +469,26 @@ Parsed parse(const Lexed& lexed)
         return s;
     };
 
+    std::vector<std::string> usingNamespaces;
+    // The candidate owners of a member defined as Q1::...::Qk::name: each leading part of the qualifiers, under each
+    // enclosing namespace prefix and under each `using namespace` of the file.
+    const auto ownersOf = [&](const std::vector<std::string>& qualifiers) {
+        std::vector<std::string> owners;
+        const std::vector<std::string> path = namespacePath();
+        for (size_t len = 1; len <= qualifiers.size(); ++len)
+        {
+            const std::string head = join(std::vector<std::string>(qualifiers.begin(), qualifiers.begin() + len));
+            for (size_t keep = path.size() + 1; keep-- > 0;)
+            {
+                const std::string prefix = join(std::vector<std::string>(path.begin(), path.begin() + keep));
+                owners.push_back(prefix.empty() ? head : prefix + "::" + head);
+            }
+            for (const std::string& used : usingNamespaces)
+                owners.push_back(used + "::" + head);
+        }
+        return owners;
+    };
+
     size_t i = 0;
     while (i < n)
     {
@@ -571,6 +591,16 @@ Parsed parse(const Lexed& lexed)
                 break;
             }
         }
+        if (p.word(i, "using") && p.word(i + 1, "namespace"))
+        {
+            // `using namespace X;`: X:: is one more prefix for the owner of a qualified definition (`Link::f` = X::Link::f).
+            std::vector<std::string> names;
+            for (size_t k = i + 2; k < n && !p.punct(k, ';'); ++k)
+                if (p.ident(k))
+                    names.push_back(std::string(tk[k].text));
+            if (!names.empty())
+                usingNamespaces.push_back(join(names));
+        }
         if (p.word(i, "using") || p.word(i, "static_assert") || p.word(i, "typedef"))
         {
             i = p.toSemicolon(i) + 1;
@@ -639,14 +669,7 @@ Parsed parse(const Lexed& lexed)
                 if (nameParts.size() > 1 && !specialization)
                 {
                     // `struct Owner::Nested { ... };`: a member defined outside its class, attached as its owner is.
-                    const std::vector<std::string> path = namespacePath();
-                    for (size_t len = 1; len < nameParts.size(); ++len)
-                        for (size_t keep = path.size() + 1; keep-- > 0;)
-                        {
-                            std::vector<std::string> owner(path.begin(), path.begin() + keep);
-                            owner.insert(owner.end(), nameParts.begin(), nameParts.begin() + len);
-                            d.owners.push_back(join(owner));
-                        }
+                    d.owners = ownersOf(std::vector<std::string>(nameParts.begin(), nameParts.end() - 1));
                     d.kind = Decl::Other;
                     d.name = join(nameParts);
                     d.definition = definition;
@@ -790,20 +813,7 @@ Parsed parse(const Lexed& lexed)
                     id += std::string(tk[k].text);
                 d.name = join(qualifiers) + (qualifiers.empty() ? "" : "::") + id;
                 if (!qualifiers.empty())
-                {
-                    // The candidate owners: each leading part of the qualifier chain, under each enclosing namespace prefix.
-                    const std::vector<std::string> path = namespacePath();
-                    for (size_t len = 1; len <= qualifiers.size(); ++len)
-                    {
-                        const std::vector<std::string> head(qualifiers.begin(), qualifiers.begin() + len);
-                        for (size_t keep = path.size() + 1; keep-- > 0;)
-                        {
-                            std::vector<std::string> full(path.begin(), path.begin() + keep);
-                            full.insert(full.end(), head.begin(), head.end());
-                            d.owners.push_back(join(full));
-                        }
-                    }
-                }
+                    d.owners = ownersOf(qualifiers);
             }
         }
         d.kind = Decl::Other;
@@ -968,7 +978,8 @@ bool writeIfChanged(const fs::path& path, const std::string& text)
 {
     if (fs::exists(path) && readFile(path) == text)
         return false;
-    fs::create_directories(path.parent_path());
+    if (path.has_parent_path())
+        fs::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary);
     out << text;
     return true;
@@ -1100,6 +1111,23 @@ int check(const fs::path& root, const fs::path& reference)
         };
         index(theirs, a);
         index(mine, b);
+        // Consistency: a member definition left in the module whose class name is the last part of a global name (an owner
+        // the rules could not resolve - a using-declaration, an alias) is reported as a suspect.
+        for (const Decl& d : mine.decls)
+        {
+            if (d.kind != Decl::Other || d.inExtern || d.internal || d.owners.empty())
+                continue;
+            const size_t last = d.name.rfind("::");
+            const size_t before = last == std::string::npos ? std::string::npos : d.name.rfind("::", last - 1);
+            const std::string owner = d.name.substr(before == std::string::npos ? 0 : before + 2, last - (before == std::string::npos ? 0 : before + 2));
+            for (const std::string& g : global)
+                if (g == owner || (g.size() >= owner.size() + 2 && g.compare(g.size() - owner.size() - 2, std::string::npos, "::" + owner) == 0))
+                {
+                    std::cout << file.generic_string() << ":" << d.line << ": " << d.name << " - suspect: in the module, but " << g << " is global\n";
+                    ++differences;
+                    break;
+                }
+        }
         for (const auto& [key, seen] : a)
         {
             const auto it = b.find(key);
@@ -1147,7 +1175,8 @@ int main(int argc, char* argv[])
         edits.insert(edits.end(), copy.begin(), copy.end());
         // Always written: the copy is the build step's output, so it must be newer than its inputs afterwards.
         const fs::path out = argv[4];
-        fs::create_directories(out.parent_path());
+        if (out.has_parent_path())
+            fs::create_directories(out.parent_path());
         std::ofstream(out, std::ios::binary) << apply(text, edits);
         return 0;
     }

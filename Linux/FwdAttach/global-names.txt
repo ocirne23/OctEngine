@@ -1,6 +1,2 @@
 # Names that fwd_attach attaches to the global module on Linux although its rules do not find them (all their
 # declarations are in one module). One qualified name per line. See Docs/Context/Linux/FwdAttach.md.
-
-# RendererVK: clang needs them global next to the global Renderer / ObjectContainer (their friend and forward lines).
-RendererState
-ObjectContainerState
