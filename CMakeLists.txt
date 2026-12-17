@@ -64,25 +64,40 @@ function(apply_compile_settings target)
     if(NOT MSVC)
         # Ninja needs every module interface in a CXX_MODULES file set (the VS generator finds them by itself), and
         # the nixpkgs headers of the libraries that link from nixpkgs must win over the vendored Windows copies.
+        # Every module unit under Code/ compiles from its fwd_attach copy (Linux/Linux.cmake, oc_fwd_attach_copy).
         get_target_property(all_sources ${target} SOURCES)
         set(kept_sources "")
         set(interfaces "")
         foreach(source ${all_sources})
-            if(source MATCHES "\\.ixx$")
-                # An .ixx with no module declaration (a parked, commented-out one) compiles to nothing on MSVC; Ninja
-                # rejects it as a module source, so it leaves the target here.
+            set(module_unit FALSE)
+            set(interface FALSE)
+            if(source MATCHES "\\.(ixx|cpp)$" AND source MATCHES "^${ROOT_DIR}/Code/")
                 file(READ "${source}" text)
                 string(REGEX REPLACE "/\\*.*\\*/" "" text "${text}")
                 if(text MATCHES "(^|\n)[^a-zA-Z/\n]*export[ \t]+module[ \t]") # [^a-zA-Z/\n]*: whitespace, or a UTF-8 BOM
-                    list(APPEND interfaces "${source}")
+                    set(module_unit TRUE)
+                    set(interface TRUE)
+                elseif(text MATCHES "(^|\n)[^a-zA-Z/\n]*module[ \t]+[A-Za-z_]")
+                    set(module_unit TRUE)
                 endif()
+            endif()
+            if(source MATCHES "\\.ixx$" AND NOT interface)
+                # An .ixx with no module declaration (a parked, commented-out one) compiles to nothing on MSVC; Ninja
+                # rejects it as a module source, so it leaves the target here.
+                continue()
+            endif()
+            if(module_unit)
+                oc_fwd_attach_copy(${target} "${source}" source)
+            endif()
+            if(interface)
+                list(APPEND interfaces "${source}")
             else()
                 list(APPEND kept_sources "${source}")
             endif()
         endforeach()
         set_property(TARGET ${target} PROPERTY SOURCES ${kept_sources})
         if(interfaces)
-            target_sources(${target} PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${ROOT_DIR}" FILES ${interfaces})
+            target_sources(${target} PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${ROOT_DIR}" "${OC_FWD_DIR}" FILES ${interfaces})
         endif()
         # Dependencies/Include becomes the vendored-header folder of Linux.cmake (a plain -I, so it keeps coming before
         # the nixpkgs -isystem folders; its headers count as system headers through OC_VENDORED_HEADER_FLAGS).

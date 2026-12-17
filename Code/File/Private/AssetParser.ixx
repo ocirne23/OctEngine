@@ -5,7 +5,7 @@ import File.fwd;
 import Core;
 import Core.glm;
 
-export OC_FWD_ATTACH struct AssetNode
+export struct AssetNode
 {
     oc::string key;
     oc::vector<oc::string> values;

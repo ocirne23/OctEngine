@@ -10,29 +10,29 @@ export module Input:Input;
 import Core;
 import Core.fwd;
 
-export OC_FWD_ATTACH struct SDL_MouseWheelEvent;
-export OC_FWD_ATTACH struct SDL_MouseMotionEvent;
-export OC_FWD_ATTACH struct SDL_MouseButtonEvent;
+export struct SDL_MouseWheelEvent;
+export struct SDL_MouseMotionEvent;
+export struct SDL_MouseButtonEvent;
 
-export OC_FWD_ATTACH struct SDL_TextEditingEvent;
-export OC_FWD_ATTACH struct SDL_TextInputEvent;
-export OC_FWD_ATTACH struct SDL_KeyboardEvent;
+export struct SDL_TextEditingEvent;
+export struct SDL_TextInputEvent;
+export struct SDL_KeyboardEvent;
 
-export OC_FWD_ATTACH struct SDL_JoyButtonEvent;
-export OC_FWD_ATTACH struct SDL_JoyAxisEvent;
-export OC_FWD_ATTACH struct SDL_JoyHatEvent;
+export struct SDL_JoyButtonEvent;
+export struct SDL_JoyAxisEvent;
+export struct SDL_JoyHatEvent;
 
-export OC_FWD_ATTACH struct SDL_WindowEvent;
+export struct SDL_WindowEvent;
 
 #ifdef _MSC_VER
 export enum SDL_Scancode : int;
 #endif
 
 #ifndef _MSC_VER // clang: the listeners' friend lines would otherwise add a module-attached Input
-export OC_FWD_ATTACH class Input;
+export class Input;
 #endif
 
-export OC_FWD_ATTACH class MouseListener
+export class MouseListener
 {
 public:
     oc::function<void(const SDL_MouseMotionEvent&)> onMouseMoved;
@@ -41,7 +41,7 @@ public:
     oc::function<void(const SDL_MouseButtonEvent&)> onMouseReleased;
 };
 
-export OC_FWD_ATTACH class KeyboardListener
+export class KeyboardListener
 {
 public:
     oc::function<void(const SDL_TextEditingEvent&)> onTextEditing;
@@ -50,14 +50,14 @@ public:
     oc::function<void(const SDL_KeyboardEvent&)>    onKeyReleased;
 };
 
-export OC_FWD_ATTACH class SystemEventListener
+export class SystemEventListener
 {
 public:
     oc::function<void(const SDL_WindowEvent&)> onWindowEvent;
     oc::function<void()> onQuit;
 };
 
-export OC_FWD_ATTACH class JoystickListener
+export class JoystickListener
 {
 public:
     virtual void joyButtonPressed(const SDL_JoyButtonEvent& evt, int button) {}
@@ -102,7 +102,7 @@ export using MouseListenerHandle       = InputListenerHandle<MouseListener>;
 export using KeyboardListenerHandle    = InputListenerHandle<KeyboardListener>;
 export using SystemEventListenerHandle = InputListenerHandle<SystemEventListener>;
 
-export OC_FWD_ATTACH class Input final
+export class Input final
 {
 public:
 

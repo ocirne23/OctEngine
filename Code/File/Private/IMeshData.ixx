@@ -6,7 +6,7 @@ import Core;
 import Core.glm;
 import Core.AABB;
 
-export OC_FWD_ATTACH class IMeshData
+export class IMeshData
 {
 public:
     virtual ~IMeshData() = default;

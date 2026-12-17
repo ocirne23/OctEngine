@@ -36,8 +36,6 @@ import :ObjectContainer;
 import :LightingUtils;
 import :UboBlock;
 
-OC_FWD_ATTACH_BEGIN
-
 // Shared by a lockable entry and the live build: one definition, so they cannot drift.
 namespace
 {
@@ -2617,5 +2615,3 @@ void RendererState::registerUboValues(UboBlock& list)
             }, UboPresent);
     }
 }
-
-OC_FWD_ATTACH_END

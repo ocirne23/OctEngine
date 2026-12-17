@@ -25,7 +25,7 @@ export enum class EValidation { ENABLED, DISABLED };
 export enum class EVr { ENABLED, DISABLED };
 
 // The renderer's API. Value types: RendererTypes.ixx; state and private helpers: RendererState.ixx.
-export OC_FWD_ATTACH class Renderer final : public RendererState
+export class Renderer final : public RendererState
 {
 public:
 
@@ -285,7 +285,7 @@ public:
 // ---- Batched submission [Concurrency: LOCK-FREE, one batch per job] ----
 // The renderNode pushes of one job, flushed together. MUST flush before present(); the destructor does.
 // Holds no pointer to a node and no thread-local state, so a fiber wait inside its life is harmless.
-export OC_FWD_ATTACH class RenderBatch final
+export class RenderBatch final
 {
 public:
     explicit RenderBatch(Renderer& renderer) : m_renderer(renderer) {}
@@ -331,7 +331,6 @@ OC_INIT_SEG(OC_SEG_VK_RENDERER)
 
 // ---- Inline bodies ----
 
-OC_FWD_ATTACH_BEGIN
 inline void Renderer::addDebugLine(const glm::vec3& a, const glm::vec3& b, uint32 color)
 {
     oc::vector<DebugLinePipeline::LineVertex>& verts = m_debugLineVerts.local();
@@ -415,4 +414,3 @@ inline oc::span<const uint16> Renderer::getOceanDisplacementReadback(uint32& out
     outRes = OceanSimulationPipeline::READBACK_RES;
     return m_oceanSimPipeline.getDisplacementReadback(m_swapChain.getCurrentFrameIndex());
 }
-OC_FWD_ATTACH_END

@@ -13,7 +13,7 @@ import :EntityPreviewTypes;
 import :Layout;
 import :ObjectContainerState;
 
-export OC_FWD_ATTACH class RenderNode;
+export class RenderNode;
 
 export enum NodeSpawnIdx : uint16
 {
@@ -36,7 +36,7 @@ export struct ContainerMaterialOverrides
 };
 
 // A loaded model: its meshes, materials and node tree in the renderer's tables, spawned as RenderNodes.
-export OC_FWD_ATTACH class ObjectContainer final : public ObjectContainerState
+export class ObjectContainer final : public ObjectContainerState
 {
 public:
 

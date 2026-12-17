@@ -4,7 +4,7 @@ import File.fwd;
 
 import Core;
 
-export OC_FWD_ATTACH class ITextureData
+export class ITextureData
 {
 public:
     virtual ~ITextureData() = default;

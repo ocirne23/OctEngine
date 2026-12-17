@@ -380,8 +380,6 @@ namespace
     }
 }
 
-OC_FWD_ATTACH_BEGIN
-
 FileSystem::AllowMainThreadIO::AllowMainThreadIO() { ++t_allowMainThreadDepth; }
 FileSystem::AllowMainThreadIO::~AllowMainThreadIO() { --t_allowMainThreadDepth; }
 
@@ -1279,8 +1277,6 @@ FileSystem::ESource FileSystem::sourceOf(const oc::string& path, oc::string* out
     }
     return diskExists(path) ? ESource::Disk : ESource::Missing;
 }
-
-OC_FWD_ATTACH_END
 
 // ---------------------------------------------------------------- FileReader
 

@@ -4,7 +4,7 @@ import Core;
 
 // acquire* / release* are lock-free when ThreadSafe. resize() and isBitSet() are NOT concurrent-safe: the owner must
 // exclude every other call around resize() (MeshDataManager's grow lock).
-export OC_FWD_ATTACH template<bool ThreadSafe = false>
+export template<bool ThreadSafe = false>
 class BitRangeAllocator final
 {
 public:

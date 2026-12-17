@@ -4,7 +4,7 @@ import Core;
 
 constexpr static size_t MAX_ITEMS_PER_BUCKET = 20;
 
-export OC_FWD_ATTACH template<size_t Size>
+export template<size_t Size>
 class RefCountTracker
 {
 private:
@@ -145,7 +145,7 @@ inline uint16 getRefCount(const void* obj)
 	return g_refCounter.getRefCount(obj);
 }
 
-export OC_FWD_ATTACH class RefCheckable
+export class RefCheckable
 {
 public:
 
@@ -160,7 +160,7 @@ public:
 export template <typename T>
 concept IsRefCheckable = std::is_base_of<RefCheckable, T>::value;
 
-export OC_FWD_ATTACH template<IsRefCheckable T>
+export template<IsRefCheckable T>
 class CheckedPtr
 {
 public:

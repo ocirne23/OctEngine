@@ -9,7 +9,7 @@ import :ScriptEventManagerState;
 import Script;
 
 // Global named script events (Globals::scriptEvents) and the thread-safe queue of script-driven entity changes that main drains.
-export OC_FWD_ATTACH class ScriptEventManager final : public ScriptEventManagerState
+export class ScriptEventManager final : public ScriptEventManagerState
 {
 public:
 
@@ -45,7 +45,6 @@ OC_INIT_SEG(OC_SEG_SCRIPT_EVENTS)
 
 // ---- Inline bodies ----
 
-OC_FWD_ATTACH_BEGIN
 inline void ScriptEventManager::initialize()
 {
     Globals::scriptHost.m_scriptLoadedCallback = [](const ScriptModule* script, const oc::vector<oc::string>& oldNames) { Globals::scriptEvents.onScriptLoadedCallback(script, oldNames); };
@@ -99,4 +98,3 @@ inline void ScriptEventManager::addSpawnRequest(oc::string path, const glm::vec3
     const std::lock_guard<std::mutex> lock(m_entityChangeMutex);
     m_entityChanges.emplace_back(EntityChange::SpawnAtPosition{ oc::move(path), position });
 }
-OC_FWD_ATTACH_END

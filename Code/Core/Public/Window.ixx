@@ -9,7 +9,7 @@ export import Core.fwd;
 // The window thread. It creates the window (Win32 binds an HWND's message queue to its creator) and owns the OS
 // message pump for the process lifetime. Engine code uses requestPump / waitPumpDone / lockEvents, and
 // runOnWindowThread for window-affine SDL calls. Full design: Input's CONTEXT.md.
-export OC_FWD_ATTACH class Window
+export class Window
 {
 public:
 

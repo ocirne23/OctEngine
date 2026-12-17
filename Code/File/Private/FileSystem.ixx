@@ -13,7 +13,7 @@ class PackFile;
 // or passes `allowMainThread`. The scope is thread_local: a fiber that parks inside it resumes without it, so keep it
 // tight around the call, never around a job wait.
 // Pure PATH helpers (bottom) are string math with no thread rule.
-export OC_FWD_ATTACH class FileSystem final
+export class FileSystem final
 {
 public:
 

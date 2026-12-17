@@ -52,7 +52,7 @@ export struct ImportedClip
 	ClipAsset clip;
 };
 
-export OC_FWD_ATTACH class ISceneData
+export class ISceneData
 {
 public:
 

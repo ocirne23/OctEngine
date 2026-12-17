@@ -12,8 +12,6 @@ import :PushBlock;
 import :Device;
 import :Shader;
 
-OC_FWD_ATTACH_BEGIN
-
 // Renderer: the TWEAK LOCKS (rules and events: Docs FrameUbo.md). Event-driven: a lock click or a bakeable row's change
 // marks the UBO and the push blocks dirty; nothing is polled.
 
@@ -193,5 +191,3 @@ void RendererState::applyUboLocks()
     for (PushBlockOwner* owner : rebaked)
         owner->onRebake();
 }
-
-OC_FWD_ATTACH_END

@@ -366,8 +366,6 @@ bool importAllClipAssets(const char* filePath, oc::vector<ImportedClip>& out, oc
     return true;
 }
 
-OC_FWD_ATTACH_BEGIN
-
 bool ISceneData::loadAnimations(const char* filePath, const Skeleton& targetSkeleton, AnimationSet& outSet, const char* skipName, const char* clipNameOverride, const char* trackName)
 {
     oc::vector<ImportedClip> imported;
@@ -387,8 +385,6 @@ bool ISceneData::loadAnimations(const char* filePath, const Skeleton& targetSkel
     }
     return true;
 }
-
-OC_FWD_ATTACH_END
 
 const IMeshData* SceneData::getMesh(const char* pMeshName) const
 {

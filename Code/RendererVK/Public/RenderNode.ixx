@@ -9,7 +9,7 @@ import :RenderNodeState;
 
 // RAII handle to a spawned renderer instance (movable, like PhysicsBody). Destroying it recycles the transform slot and, for a
 // skinned node, parks its allocation bundle for the next spawnSkinnedNode of the same container.
-export OC_FWD_ATTACH class RenderNode final : public RenderNodeState
+export class RenderNode final : public RenderNodeState
 {
 public:
 
@@ -60,7 +60,6 @@ static_assert(sizeof(RenderNode) <= 56);
 
 // ---- Inline bodies ----
 
-OC_FWD_ATTACH_BEGIN
 inline RenderNode& RenderNode::operator=(RenderNode&& other) noexcept
 {
     if (this != &other)
@@ -91,4 +90,3 @@ inline void RenderNode::setMaterialOverride(uint16 materialIdx)
     for (RendererVKLayout::InMeshInstance& instance : m_meshInstances)
         instance.materialIdx = materialIdx;
 }
-OC_FWD_ATTACH_END

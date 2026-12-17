@@ -7,7 +7,7 @@ import :Entity;
 import Script;
 
 export struct ScriptComponent;
-export OC_FWD_ATTACH class ScriptEventManager; // global module: ScriptHost (module Script) befriends it
+export class ScriptEventManager; // global module: ScriptHost (module Script) befriends it
 
 export class ScriptEventManagerState
 {

@@ -13,8 +13,6 @@ import UI;
 
 import :Input;
 
-OC_FWD_ATTACH_BEGIN
-
 bool Input::initialize()
 {
     m_pKeyStates = SDL_GetKeyboardState(nullptr);
@@ -117,5 +115,3 @@ void Input::update(double deltaSec)
     events.clear();
     m_window->unlockEvents();
 }
-
-OC_FWD_ATTACH_END

@@ -6,7 +6,7 @@ import Core.AABB;
 import Animation;
 import :IMeshData;
 
-export OC_FWD_ATTACH struct aiMesh;
+export struct aiMesh;
 
 export class MeshData final : public IMeshData
 {

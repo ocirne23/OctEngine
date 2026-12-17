@@ -134,13 +134,49 @@ list(APPEND COMPILE_OPTIONS
 	"-DSEEK_END=2"
 	"-DEOF=(-1)"
 	"-DNAN=__builtin_nanf(\"\")"
-	"-DOC_FWD_ATTACH=extern \"C++\""
-	"-DOC_FWD_ATTACH_BEGIN=extern \"C++\" {"
-	"-DOC_FWD_ATTACH_END=}"
 	"-DOC_NOINLINE=__attribute__((noinline))"
 	"-DOC_FORCEINLINE=inline __attribute__((always_inline))"
 	"-Doffsetof(type,member)=__builtin_offsetof(type,member)"
 	"$<IF:$<CONFIG:Debug>,-Dassert(e)=((e) ? (void)0 : __builtin_debugtrap()),-Dassert=(void)sizeof>")
+
+# ---- fwd_attach: clang compiles a COPY of each module unit (Docs/Context/Linux/FwdAttach.md) ----
+# The copy adds `extern "C++"` to every declaration of a type that must be attached to the global module (forward-declared
+# in another module), and to the out-of-class definitions of its members. The scan finds those names (names.txt, written
+# only when it changes); apply_compile_settings swaps each module unit of a target for its copy (oc_fwd_attach_copy).
+cmake_policy(SET CMP0118 NEW) # names.txt and the copies are GENERATED in every directory, not only where they are made
+set(OC_FWD_DIR "${CMAKE_BINARY_DIR}/FwdAttach")
+set(OC_FWD_NAMES "${OC_FWD_DIR}/names.txt")
+set(OC_FWD_EXTRA "${ROOT_DIR}/Linux/FwdAttach/global-names.txt")
+add_executable(oc_fwd_attach "${ROOT_DIR}/Linux/FwdAttach/fwd_attach.cpp")
+target_compile_options(oc_fwd_attach PRIVATE "-O2")
+set_target_properties(oc_fwd_attach PROPERTIES FOLDER "_Deps" CXX_SCAN_FOR_MODULES OFF)
+file(GLOB_RECURSE OC_FWD_SOURCES CONFIGURE_DEPENDS "${ROOT_DIR}/Code/*.ixx" "${ROOT_DIR}/Code/*.cpp")
+# The stamp is the output (always touched); names.txt is a byproduct, so Ninja re-stats it: an unchanged name set
+# rewrites no copy.
+add_custom_command(
+	OUTPUT "${OC_FWD_DIR}/names.stamp"
+	BYPRODUCTS "${OC_FWD_NAMES}"
+	COMMAND oc_fwd_attach scan "${ROOT_DIR}/Code" "${OC_FWD_NAMES}" "${OC_FWD_EXTRA}"
+	COMMAND "${CMAKE_COMMAND}" -E touch "${OC_FWD_DIR}/names.stamp"
+	DEPENDS oc_fwd_attach ${OC_FWD_SOURCES} "${OC_FWD_EXTRA}"
+	COMMENT "fwd_attach: the names attached to the global module"
+	VERBATIM)
+add_custom_target(oc_fwd_names DEPENDS "${OC_FWD_DIR}/names.stamp")
+set_target_properties(oc_fwd_names PROPERTIES FOLDER "_Deps")
+
+# The copy of one module unit for `target` (each target its own: ScriptEditorSim compiles UI sources too), in out_var.
+function(oc_fwd_attach_copy target source out_var)
+	cmake_path(NORMAL_PATH source)
+	file(RELATIVE_PATH rel "${ROOT_DIR}" "${source}")
+	set(copy "${OC_FWD_DIR}/${target}/${rel}")
+	add_custom_command(
+		OUTPUT "${copy}"
+		COMMAND oc_fwd_attach rewrite "${OC_FWD_NAMES}" "${source}" "${copy}"
+		DEPENDS oc_fwd_attach "${source}" "${OC_FWD_NAMES}"
+		VERBATIM)
+	add_dependencies(${target} oc_fwd_names)
+	set(${out_var} "${copy}" PARENT_SCOPE)
+endfunction()
 
 # ---- import std (libc++'s own std.cppm / std.compat.cppm) ----
 add_library(oc_std STATIC)

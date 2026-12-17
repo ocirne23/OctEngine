@@ -4,7 +4,7 @@ The Linux build with clang 22 + libc++: the dev shell and the flake, packaging a
 that keep a code change building with clang**, and what differs at run time (fibers, teardown order, DLSS, CUDA diffusion).
 
 **Code:** `Linux/flake.nix`, `Linux/nix/`, `Linux/package.nix`, `Linux/Linux.cmake`, `Linux/Include/`, `Linux/Ngx/`,
-`Code/Core/Private/forceinclude.h`, `Code/Core/Public/ImguiGmf.h`.
+`Linux/FwdAttach/` (see [FwdAttach.md](FwdAttach.md)), `Code/Core/Private/forceinclude.h`, `Code/Core/Public/ImguiGmf.h`.
 
 | To do | Read |
 |---|---|
@@ -45,9 +45,8 @@ Build-Linux/Code/App/App        # from the repo root, like on Windows (FileSyste
 
 ### After every upstream pull
 
-MSVC accepts code that breaks the rules below (a missing `ImguiGmf.h`, a missing `OC_FWD_ATTACH`, a name used without
-its import), so an upstream change written on Windows often breaks the Linux build in small ways. Build Linux after
-every pull.
+MSVC accepts code that breaks the rules below (a missing `ImguiGmf.h`, a name used without its import), so an upstream
+change written on Windows often breaks the Linux build in small ways. Build Linux after every pull.
 
 ## Rules for code that must keep building on Linux
 
@@ -60,10 +59,10 @@ every pull.
   through the GMF and its free operators are re-exported by name (`export namespace eastl { using eastl::operator==; ...}`
   in OcSTL) - a new EASTL free function used from outside Core needs a line there.
 * **`module;` is never inside `#if`** (clang): a file that needs a GMF only on Linux has an unconditional `module;`.
-* **A type a `*.fwd.ixx` forward-declares** (they are `extern "C++"`, global module) is defined with
-  `export OC_FWD_ATTACH class X`, and its out-of-class member definitions sit between `OC_FWD_ATTACH_BEGIN` /
-  `OC_FWD_ATTACH_END`. The same holds for a class another module befriends (`ScriptEventManager`) and for the friend /
-  forward declarations of these types inside partitions. MSVC accepts a mismatch here; clang rejects it.
+* **A type forward-declared across modules needs no annotation in the source.** clang wants every declaration of a type
+  that a `*.fwd.ixx` (or another module) forward-declares attached to the global module (`extern "C++"`), with its
+  out-of-class member definitions; MSVC does not. The Linux build compiles a rewritten COPY of each module unit that adds
+  it: see [FwdAttach.md](FwdAttach.md). Write such a type, and a forward declaration of it, as plain C++.
 * **Inlining control is `OC_NOINLINE` / `OC_FORCEINLINE`**, never `__declspec(noinline)` / `__forceinline`:
   forceinclude.h defines them for MSVC, `Linux/Linux.cmake` as the clang attributes.
 * **Visible, not just reachable**: clang wants the import of every module whose names a file spells

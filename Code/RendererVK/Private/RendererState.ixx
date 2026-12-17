@@ -95,10 +95,10 @@ import :RendererTypes;
 
 import Core.fwd;
 
-export OC_FWD_ATTACH class Renderer;
-export OC_FWD_ATTACH class RenderBatch; // Renderer.ixx
+export class Renderer;
+export class RenderBatch; // Renderer.ixx
 #ifndef _MSC_VER // clang: the friend line below would otherwise introduce a module-attached ObjectContainerState
-export OC_FWD_ATTACH class ObjectContainerState;
+export class ObjectContainerState;
 #endif
 export class MeshStreamer;     // declared before their friend lines
 export class RenderMaterial;
@@ -111,7 +111,7 @@ export enum class EValidation; // Renderer.ixx (opaque: a scoped enum's underlyi
 export enum class EVr;         // Renderer.ixx
 
 // The Renderer's state and private helpers. A helper reaches the API through self().
-export OC_FWD_ATTACH class RendererState : public RendererTypes
+export class RendererState : public RendererTypes
 {
 protected:
     struct PerFrameData;

@@ -5,7 +5,7 @@ import File.fwd;
 import Core;
 import Core.glm;
 
-export OC_FWD_ATTACH class IMaterialData
+export class IMaterialData
 {
 public:
     virtual ~IMaterialData() = default;

@@ -49,7 +49,7 @@ export struct ScriptCompileReport
 };
 
 #ifndef _MSC_VER // clang: a friend may not name another module's class
-export OC_FWD_ATTACH class ScriptEventManager;
+export class ScriptEventManager;
 #endif
 
 export class ScriptHost final

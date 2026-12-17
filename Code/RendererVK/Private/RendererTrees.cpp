@@ -13,8 +13,6 @@ import :InstanceStream;
 import :TextureManager;
 import Settings;
 
-OC_FWD_ATTACH_BEGIN
-
 // The baked tree records' CPU side (tree_cull.inc.glsl; see TreeRecords.md). The GPU layouts below are MIRRORED in
 // tree_cull.inc.glsl - keep them in step.
 
@@ -126,8 +124,6 @@ uint32 RendererState::allocTreeSet()
     return setId;
 }
 
-OC_FWD_ATTACH_END
-
 RenderTreeSet RenderTreeSet::create(oc::span<const Type> types, uint32 pieceCapacity)
 {
     RenderTreeSet set;
@@ -162,8 +158,6 @@ void RenderTreeSet::render(oc::span<const ChunkDraw> chunks, float distanceScale
 {
     Globals::rendererVK.renderTreeSet(m_setId, chunks, distanceScale, forceFar);
 }
-
-OC_FWD_ATTACH_BEGIN
 
 uint32 RendererState::createTreeSet(oc::span<const TreeInstanceType> types, uint32 pieceCapacity)
 {
@@ -787,5 +781,3 @@ void RendererState::renderTreeSet(uint32 setId, oc::span<const TreeChunkDraw> ch
     m_treeCullDistanceScale = distanceScale;
     m_treeCullForceFar = forceFar;
 }
-
-OC_FWD_ATTACH_END

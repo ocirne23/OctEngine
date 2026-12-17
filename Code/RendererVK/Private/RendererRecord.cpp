@@ -34,8 +34,6 @@ import :Layout;
 import :ObjectContainer;
 import :LightingUtils;
 
-OC_FWD_ATTACH_BEGIN
-
 // ---- Command buffer recording ----
 
 vk::CommandBuffer RendererState::beginComputeSecondary(CommandBuffer& cb)
@@ -2236,5 +2234,3 @@ void RendererState::setHaveToRecordCommandBuffers()
     for (PerFrameData& perFrame : m_perFrameData)
         perFrame.updated = false;
 }
-
-OC_FWD_ATTACH_END

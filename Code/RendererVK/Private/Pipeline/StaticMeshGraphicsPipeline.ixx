@@ -18,7 +18,7 @@ import :TreeVoxelFarPipeline;
 import :SnowCapPipeline;
 
 class CommandBuffer;
-OC_FWD_ATTACH class ObjectContainer;
+class ObjectContainer;
 
 export class StaticMeshGraphicsPipeline final
 {

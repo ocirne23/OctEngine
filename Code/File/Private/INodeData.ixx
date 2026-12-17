@@ -5,7 +5,7 @@ import File.fwd;
 import Core;
 import Core.glm;
 
-export OC_FWD_ATTACH class INodeData
+export class INodeData
 {
 public:
     virtual ~INodeData() = default;

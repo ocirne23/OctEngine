@@ -10,15 +10,15 @@ import File.fwd;
 
 import :Layout;
 
-export OC_FWD_ATTACH class RenderNode;    // declared before the friend line below, which would otherwise introduce the name (RendererVK.fwd has an extern "C++" one)
+export class RenderNode;    // declared before the friend line below, which would otherwise introduce the name (RendererVK.fwd has an extern "C++" one)
 export struct ContainerMaterialOverrides; // ObjectContainer.ixx
 
 // Everything of ObjectContainer but its public API (ObjectContainer.ixx): the load steps and the bookkeeping.
 #ifndef _MSC_VER // clang: the friend line below would otherwise introduce a module-attached RendererState
-export OC_FWD_ATTACH class RendererState;
+export class RendererState;
 #endif
 
-export OC_FWD_ATTACH class ObjectContainerState
+export class ObjectContainerState
 {
 protected:
 

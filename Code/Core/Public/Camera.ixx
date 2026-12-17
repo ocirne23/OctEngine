@@ -18,7 +18,7 @@ export inline glm::mat4 reverseZProjection(glm::mat4 proj, float nearZ, float fa
     return proj;
 }
 
-export OC_FWD_ATTACH struct Camera
+export struct Camera
 {
 public:
 

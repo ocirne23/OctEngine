@@ -14,8 +14,8 @@ export struct TimeSettings
     float pumpLeadMs = 2.0f;
 };
 
-export OC_FWD_ATTACH class Timer;
-export OC_FWD_ATTACH class Time
+export class Timer;
+export class Time
 {
 public:
 
@@ -90,7 +90,7 @@ export namespace Globals
     Time time;
 }
 
-export OC_FWD_ATTACH class Timer
+export class Timer
 {
 public:
 

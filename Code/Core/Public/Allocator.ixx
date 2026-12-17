@@ -52,7 +52,7 @@ struct AllocationTail
 #endif
 
 // The engine heap. A block allocated over-aligned (align > 16) MUST free through deallocateAligned with the same align.
-export OC_FWD_ATTACH class Allocator final
+export class Allocator final
 {
 public:
 
