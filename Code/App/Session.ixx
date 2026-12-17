@@ -35,6 +35,7 @@ export struct LaunchOptions
     bool gameMode = false;
     bool coopMode = false;
     bool sandbox = false;
+    bool fullscreen = false; // --fullscreen: a borderless desktop-size window, the editor panels hidden
 
     double profileAfterSec = 0.0;
     double profileSeconds = 5.0; // the dump's window (--profile-after and F7): the mean over this many seconds (Profiler's capture)
@@ -48,9 +49,19 @@ export struct LaunchOptions
     oc::string scenarioSave;
     double scenarioAtSec = 1.0;
     oc::optional<oc::pair<glm::vec3, glm::vec3>> cameraStart; // --camera: the free-fly camera's start (position, direction)
+    // --fly <startSec> <seconds> x y z dx dy dz: from startSec on, the free-fly camera moves in a line from its start pose to this one.
+    struct CameraFly
+    {
+        double startSec = 0.0;
+        double seconds = 1.0;
+        glm::vec3 pos{ 0.0f };
+        glm::vec3 dir{ 0.0f, 0.0f, -1.0f };
+    };
+    oc::optional<CameraFly> cameraFly;
+    oc::vector<oc::pair<double, oc::string>> screenshotsAt; // --screenshot-at <sec> <path> (repeatable)
 
     bool headlessServer() const { return headless && launchMode == ELaunchMode::Server; }
-    bool unattendedRun() const { return profileAfterSec > 0.0 || quitAfterSec > 0.0 || screenshotAfterSec > 0.0; }
+    bool unattendedRun() const { return profileAfterSec > 0.0 || quitAfterSec > 0.0 || screenshotAfterSec > 0.0 || !screenshotsAt.empty(); }
     bool mainMenu() const { return !headlessServer() && launchMode == ELaunchMode::Single && !gameMode && !unattendedRun() && !scenario && !sandbox; }
 };
 
@@ -68,6 +79,23 @@ export LaunchOptions parseCommandLine(int argc, char* argv[])
         else if (arg == "--vram-dump" && i + 1 < argc)    o.vramDumpPath = argv[++i];
         else if (arg == "--screenshot-after" && i + 1 < argc) o.screenshotAfterSec = oc::max(std::atof(argv[++i]), 0.01);
         else if (arg == "--screenshot-out" && i + 1 < argc) o.screenshotOutPath = argv[++i];
+        else if (arg == "--screenshot-at" && i + 2 < argc)
+        {
+            const double at = oc::max(std::atof(argv[++i]), 0.01);
+            o.screenshotsAt.emplace_back(at, oc::string(argv[++i]));
+        }
+        else if (arg == "--fly" && i + 8 < argc)
+        {
+            LaunchOptions::CameraFly fly;
+            fly.startSec = oc::max(std::atof(argv[++i]), 0.0);
+            fly.seconds = oc::max(std::atof(argv[++i]), 0.01);
+            float v[6];
+            for (float& f : v)
+                f = (float)std::atof(argv[++i]);
+            fly.pos = glm::vec3(v[0], v[1], v[2]);
+            fly.dir = glm::vec3(v[3], v[4], v[5]);
+            o.cameraFly = fly;
+        }
         else if (arg == "--no-vsync")                    TweakRegistry::get().setOverride("Time/VSync=0");
         else if (arg == "--scenario" && i + 1 < argc)     { o.scenarioSave = argv[++i]; o.scenario = true; }
         else if (arg == "--scenario-at" && i + 1 < argc)  o.scenarioAtSec = oc::max(std::atof(argv[++i]), 0.0);
@@ -95,7 +123,7 @@ export LaunchOptions parseCommandLine(int argc, char* argv[])
         else if (arg == "--game")                         o.gameMode = true;
         else if (arg == "--coop")                         o.coopMode = true;
         else if (arg == "--sandbox")                      o.sandbox = true;
-        else if (arg == "--fullscreen")                   {} // main reads it itself, before the window exists
+        else if (arg == "--fullscreen")                   o.fullscreen = true;
         else if ((arg == "--pack" || arg == "--disk-priority") && i + 1 < argc) ++i; // mountCommandLinePacks
         else if (arg == "--pack-only" || arg == "--packs") {}
         else if (arg == "--no-encrypt")                   NetworkManager::setEncryption(false);
@@ -460,9 +488,33 @@ public:
         else
         {
             m_cameraController.update(deltaSec);
+            if (m_options.cameraFly)
+                applyCameraFly();
             camera = m_cameraController.getCamera();
             m_controls->applyPlayerCamera(camera);
         }
+    }
+
+    // --fly: main's timer starts the flight at its startSec (the clock of the --screenshot-at timers).
+    void startCameraFly()
+    {
+        m_flyClockStart = Globals::time.getElapsedSec();
+        Log::info(oc::format("--fly: started at {:.2f} s", m_flyClockStart));
+    }
+
+    // --fly: the camera's pose on the line from its start (--camera, else the default start) to the target.
+    void applyCameraFly()
+    {
+        const LaunchOptions::CameraFly& fly = *m_options.cameraFly;
+        if (m_flyClockStart < 0.0)
+            return;
+        const double t = (Globals::time.getElapsedSec() - m_flyClockStart) / fly.seconds;
+        const float s = (float)glm::min(t, 1.0);
+        const glm::vec3 fromPos = m_options.cameraStart ? m_options.cameraStart->first : START_POS;
+        const glm::vec3 fromDir = glm::normalize(m_options.cameraStart ? m_options.cameraStart->second : START_DIR);
+        const glm::vec3 pos = glm::mix(fromPos, fly.pos, s);
+        const glm::vec3 dir = glm::normalize(glm::mix(fromDir, glm::normalize(fly.dir), s));
+        m_cameraController.setPose(pos, pos + dir);
     }
 
 private:
@@ -740,6 +792,7 @@ private:
     Window* m_window = nullptr;          // attachWindow
     bool m_mouseCaptured = false;        // the window is in relative mouse mode (see updateCamera)
     FreeFlyCameraController m_cameraController;
+    double m_flyClockStart = -1.0; // --fly: Globals::time's elapsed seconds when the flight started (startCameraFly)
     VRFreeFlyCameraController m_vrCameraController;
 
     oc::optional<GameMatch> m_game;

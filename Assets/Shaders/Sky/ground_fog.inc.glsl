@@ -62,8 +62,9 @@ float groundFogSigma(vec3 p, out float below, out float top)
     if (below <= 0.0)
         return 0.0;
     top = groundFogThickness(p.xz);
-    below = top - above;
-    if (below <= 0.0)
+    // A point under the map's ground counts as at the ground: the drawn mesh (a coarse LOD far away) can lie under it.
+    below = top - max(above, 0.0);
+    if (top <= 0.0 || below <= 0.0)
         return 0.0;
     return u_groundFog_extinction * drawn * (1.0 - ocean) * clamp(below / max(top * u_groundFog_topSoftness, 0.25), 0.0, 1.0);
 }

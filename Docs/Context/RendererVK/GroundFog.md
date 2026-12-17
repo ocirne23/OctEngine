@@ -86,7 +86,10 @@ THE GATE makes the share NEGATIVE where little would form: no fog forms there, a
 * `groundFogThickness(worldXZ)` (the finest cascade that holds the point, faded to the next one over the outer 10 % of its square; the last
   one fades to no fog);
 * `groundFogSigma(p, below)`: "March extinction (1/m)" under the layer's top, falling to 0 over "Top softness" x the thickness below the
-  top.
+  top. **A point under the map's ground counts as AT the ground, and a column with no layer has no fog.** The drawn mesh far away is a
+  coarse LOD that can lie under the terrain data's ground, so the march samples under it. With the plain `top - above`, every such
+  sample was "below the top" even where the map held no fog: in fast flight, a flat-topped band of fog over the plain ahead (filled up
+  to the data's ground) that went when the mesh refined.
 
 Tried a value noise on the top and wisps (the clouds' detail noise carving the density into strands along the wind), both dropped: not the
 look that was wanted - the detail comes from the simulation, where the fog is in the smoke clipmap.

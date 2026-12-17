@@ -277,11 +277,9 @@ public:
     GpuAllocator::MemoryUsage getGpuMemoryUsage() const { return Globals::gpuAllocator.getMemoryUsage(); }
     static void gpuEnumName(GpuEnum kind, uint64 value, char* out, size_t outSize) { GpuAllocator::enumName(kind, value, out, outSize); }
 
-#ifndef _MSC_VER
-    // ---- Process exit (Linux) ----
-    // Unloads the run-time driver libraries (NGX / DLSS) before glibc's exit handlers destroy them. main() calls it last.
+    // ---- Process exit  ----
+    // Unloads the run-time driver libraries (NGX / DLSS) before (Linux) glibc's exit handlers destroy them. main() calls it last.
     void releaseDriverLibraries();
-#endif
 };
 
 // ---- Batched submission [Concurrency: LOCK-FREE, one batch per job] ----
