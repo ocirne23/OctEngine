@@ -100,15 +100,7 @@ public:
         bool homeReachable = true;   // Cannon with no crew: a House or the Beacon of its team is on its road
         bool ammoReachable = false;  // alarmed Cannon: it holds a munition, or one is reachable
         float goodsIncoming[GameStructureComponent::NumStores] = {}; // per store index: goods the walkers carry toward it now
-        float cannonReload = 0.0f;   // seconds to its next shot
-        // Cannon gun turn: cannonAim = the turn about +Y (rad, within the arc) from the placed facing. The entity's rotation
-        // is the facing turned by it. Authority only; clients get it in GSt's output byte.
-        float cannonAim = 0.0f;
-        float cannonAimGoal = 0.0f;
-        float cannonSeek = 0.0f;              // seconds to the next target search
-        bool cannonHasTarget = false;
-        bool cannonPastWall = false;
-        glm::vec3 cannonTargetPos{ 0.0f };    // the target's place at the last search
+        // (A gun's turn, reload and target are its component's: GameStructureComponent::gun, the parallel pass.)
         float buildIncoming = 0.0f; // a blueprint: the stone the walkers carry toward it now
         // The light link (Light.cpp, ~1 s): the HUB this structure sends light to or takes it from, or a hub's parent in its tree.
         // 0 = none. lightBlocked: a hub is in range but has no clear line to it.
@@ -178,7 +170,7 @@ public:
     int structureAreaReady(int index) const { return m_frame[index].areaReady; }
     int structureAreaTiles(int index) const { return m_frame[index].areaTiles; } // Harvest: area tiles in its workers' range
     int structureGatherers(int index) const { return m_frame[index].gatherers; } // Harvest: workers out on them (authority)
-    float structureCannonAim(int index) const { return m_frame[index].cannonAim; } // Cannon gun turn (rad from its facing)
+    float structureCannonAim(int index) const { return isGunType(m_frame[index].type) ? m_frame[index].state->gun.aim : 0.0f; } // gun turn (rad from its facing)
     float structureOutputFrac(int index) const // Emitter output (Base included)
     {
         return hasShieldEmitter(m_frame[index].type) ? m_frame[index].state->emitter.outputFrac : 0.0f;
@@ -757,23 +749,17 @@ public:
     // power / pierce: the gun's tier (a shell's damage and splash x power; a bolt's units, 0 = the prefab's).
     struct CannonShot { glm::vec3 from, velocity; uint8 team; EShotKind kind = EShotKind::Shell; float power = 1.0f; uint8 pierce = 0; };
     oc::vector<CannonShot>& cannonShots() { return m_cannonShots; }
+    // THE GUNS run in their components (GameStructureComponent::tickGun, the parallel entity pass): this stamps each gun's
+    // crew for the pass and turns last pass's shots (takeGunShotRequests) into cannonShots.
     void tickCannons(float deltaSec);
+    oc::vector<GameStructureComponent::GunShotRequest> m_gunShotScratch;
     // A gun's placed facing: its rotation without the gun's turn.
     static glm::quat cannonFacingRot(const Ref& r)
     {
-        return isGunType(r.type) ? r.entity->rot * glm::angleAxis(-r.cannonAim, glm::vec3(0.0f, 1.0f, 0.0f)) : r.entity->rot;
+        return isGunType(r.type) ? r.entity->rot * glm::angleAxis(-r.state->gun.aim, glm::vec3(0.0f, 1.0f, 0.0f)) : r.entity->rot;
     }
-    // Turns the gun toward cannonAimGoal ("Turn rate (deg/s)"). Authority and mirror.
-    void turnCannon(Ref& r, float deltaSec) const
-    {
-        const float step = glm::radians(glm::max(m_settings.cannonTurnRate, 1.0f)) * deltaSec;
-        const float aim = r.cannonAim + glm::clamp(r.cannonAimGoal - r.cannonAim, -step, step);
-        if (aim == r.cannonAim)
-            return;
-        const glm::quat facing = cannonFacingRot(r);
-        r.cannonAim = aim;
-        r.entity->rot = facing * glm::angleAxis(aim, glm::vec3(0.0f, 1.0f, 0.0f));
-    }
+    // Turns the gun toward its aimGoal ("Turn rate (deg/s)"): the mirror's (the authority's turn is the component's).
+    static void turnCannon(Ref& r, float deltaSec) { GameStructureComponent::turnGun(*r.entity, r.state->gun, deltaSec); }
     // Ammo store blasts this tick (tickDamage): the match shows the flash and clears the list. The damage is already done.
     struct Blast { glm::vec3 pos; float radius; };
     oc::vector<Blast>& blasts() { return m_blasts; }
@@ -911,6 +897,7 @@ private:
     void tickProduction(float deltaSec); // income, fuel burn, consumer drain, emitter ramps
     void tickDamage(float deltaSec);     // death sweep + strainable marks
     void tickConstructors(float deltaSec);
+    oc::vector<int> m_builderPick; // tickConstructors' parallel pre-pass: each Builder's hut's target (roster index, -1 = none)
     // The Builder's huts on a mirror: the same pick and turn from the mirrored roster (the stone is the authority's).
     void mirrorConstructors(float deltaSec);
     // Turns the hut's crystal toward its target at "Constructor turn speed (deg/s)"; true = it points at it.
@@ -953,6 +940,14 @@ private:
     float m_wardLookTimer = 0.0f;
     size_t m_wardLinkCount = 0;
     // ---- The carriers (Carriers.cpp, authority) ----
+    // A guard's or a mage's aim: its victim (none: no target in sight), and for an arrow the lead-aimed point and the arc.
+    struct GuardAim
+    {
+        GameUnitComponent* victim = nullptr;
+        Entity* entity = nullptr;
+        glm::vec3 victimPos{ 0.0f }, aim{ 0.0f };
+        float arc = 0.0f;
+    };
     // Walkers carry wood and stone over the ROAD (Carriers.md).
     struct Walker
     {
@@ -973,8 +968,15 @@ private:
         bool guard = false;          // its entity is guard.pre / mage.pre (it is armed): setGuardLook
         bool mage = false;           // its job is a Mage tower: armed with a staff, not a bow
         uint8 team = 0;              // its house's team
+        // THE SHOT, precomputed in parallel for a guard due to shoot this tick (planGuardShot; the search's rays).
+        bool shotPlanned = false;
+        GuardAim plannedShot;
     };
     oc::vector<Walker> m_walkers;
+    // A guard's aim from `here` (read-only: the target search with its sight rays, the arrow's lead and arc).
+    GuardAim planGuardShot(const Walker& w, const glm::vec3& here, glm::ivec2 hereCell, uint8 team) const;
+    // A walker's next position on its path after `distance` more metres; true = at the path's end.
+    static bool walkerStep(const Walker& w, const glm::vec3& here, float distance, glm::vec3& outPos, glm::vec3& outDir);
     // The Armory's guards are walkers too (Armory.md).
     GameUnitComponent* nearestEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3& outPos,
         const glm::vec3* sightFrom = nullptr, Entity** outEntity = nullptr, bool overLowWalls = false) const;
@@ -1025,9 +1027,35 @@ private:
     bool guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self, oc::vector<glm::vec3>& outPath) const;
     void setGuardLook(Walker& w, bool guard);
     int m_carrierCount[GameMaxTeams] = {}; // walkers on the road per team (the HUD)
-    float m_carrierPassTimer = 0.0f;       // the ~1 s pass: sendReady, and the houses send out / call back workers
+    float m_carrierPassTimer = 0.0f;       // the ~1 s dispatch: the team's free workers go out, the extra ones are called back
     void tickCarriers(float deltaSec);
-    void carrierHousePass();
+    // THE DISPATCH (~1 s): the team's workers are ONE POOL. Extra walkers are dismissed; free workers go to the open jobs,
+    // most urgent first, each from the nearest House or Beacon on the job's road (one search per job, from the job).
+    void carrierDispatch();
+    struct DispatchCandidate { uint8 kind; float cost; int index; };
+    oc::vector<DispatchCandidate> m_dispatchCandidates;
+    // THE READINESS SLICE (every frame): a share of the roster, so each structure is checked about once a second without a
+    // spike - the guns' and armories' alarm, sendReady, buildReady, repairReady, transportReady (each a road search).
+    void carrierReadySlice(float deltaSec);
+    // One SEARCH of the slice (a parallel task): a gun's or an armory's checks, or one search for a good (found / urgent out).
+    struct ReadyTask
+    {
+        enum : uint8 { Gun, Armory, Send, Cart, Build, Repair };
+        int index = -1;
+        uint8 kind = Gun;
+        uint8 good = 0;
+        bool found = false;
+        bool urgent = false;
+    };
+    oc::vector<ReadyTask> m_readyTasks;
+    void runReadyTask(ReadyTask& task, oc::vector<glm::vec3>& scratch);
+    oc::vector<int> m_readySlice;                    // this frame's structures (roster indices)
+    int m_readyCursor = 0;
+    bool m_readyBlueprintWaits[GameMaxTeams] = {}; // the slice's team gates, refreshed when a cycle starts
+    bool m_readyRepairWaits[GameMaxTeams] = {};
+    int m_readyStorages[GameMaxTeams][GameStructureComponent::NumStores] = {};
+    bool m_buildFoundCycle[GameMaxTeams] = {}; // build work found in the cycle so far
+    bool m_buildFoundLast[GameMaxTeams] = {};  // ... in the last whole cycle (repair waits while either is set)
     // throughGates: a built gate with road on two opposite sides counts as road. Off for that test, so two gates do not ask each other.
     bool roadAt(int cx, int cz, float& outY, bool throughGates = true) const;
     bool touchesRoad(int index) const;
@@ -1079,14 +1107,34 @@ private:
     mutable oc::vector<RoadNode> m_roadNodes;
     mutable oc::unordered_map<uint64, int> m_roadNodeAt; // cellKey -> road node
     mutable uint64 m_roadGraphVersion = UINT64_MAX;
-    mutable RoadSearchScratch m_roadScratch[2];
-    mutable int m_roadSearchDepth = 0;
+    // A search's scratch: two depths (a search may run one inside its cost) and a path. Main uses m_roadContext; a parallel
+    // job installs its own in t_roadContext (pinned by a ThreadLocalScope: a road search never waits), which roadSearchBest
+    // takes first.
+    struct RoadSearchContext
+    {
+        RoadSearchScratch scratch[2];
+        int depth = 0;
+        oc::vector<glm::vec3> path;
+    };
+    mutable RoadSearchContext m_roadContext;
+    static inline thread_local RoadSearchContext* t_roadContext = nullptr;
+    oc::vector<RoadSearchContext> m_readyContexts; // carrierReadySlice: one per parallel chunk
     uint64 m_layoutVersion = 0;
     void markLinksDirty() { m_linksDirty = true; ++m_layoutVersion; } // a structure came, went, was built or fell
-    // The two nearest storages of a good with a load to send, by road from a consumer, for this tick (m_carrierTick).
-    // Slot = consumer roster index x NumStores + good.
-    struct NearStores { uint32 tick = 0; int index[2] = { -1, -1 }; int steps[2] = {}; };
-    mutable oc::vector<NearStores> m_nearStores;
+    // THE NEAR-STORAGE FIELD per team and good, for this tick (m_carrierTick): ONE breadth-first search from every storage
+    // that can send a load of the good, keeping the two nearest DISTINCT storages (roster index) and their road steps at each
+    // road node. nearerStorage reads it at the road cells around a consumer.
+    struct NearField
+    {
+        uint32 tick = UINT32_MAX;
+        uint64 graph = UINT64_MAX;     // m_roadGraphVersion it was built on
+        oc::vector<int> source[2];     // per road node: the nearest / second nearest storage (-1 none)
+        oc::vector<int> steps[2];
+        struct Open { int node, source, steps; };
+        oc::vector<Open> open;         // the search's queue (kept)
+    };
+    mutable NearField m_nearFields[GameMaxTeams][GameStructureComponent::NumStores];
+    const NearField& nearField(uint8 team, int good) const;
     uint32 m_carrierTick = 0;
 
     // ---- CELL OCCUPANCY + DERIVED LINKS ----
@@ -1294,6 +1342,8 @@ private:
         uint8 state = 0;       // EGatherState (Areas.cpp)
         uint8 good = 1;        // the store index of its load
         uint8 team = 0;
+        // The leg as walked: the ground sampled every 2 m from `from` to `to` (tickGatherers' walk; its walker component walks it).
+        oc::vector<glm::vec3> leg;
     };
     oc::vector<Gatherer> m_gatherers;
     uint32 m_nextGathererId = 1;

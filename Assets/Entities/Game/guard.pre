@@ -1,4 +1,5 @@
-# Guard: a worker with a bow from the Armory (StructureSystem::tickCarriers moves it and shoots for it: no physics
+# Guard: a worker with a bow from the Armory (StructureSystem::tickCarriers decides and shoots for it, its GameWalker
+# component walks the legs it is handed: no physics
 # body, no unit sim, and nothing can hurt it). Global: the game writes its position. Spawned with its feet on the road.
 # SHAPE (a placeholder; uniform scales): a dark red tunic (the root), a head, a helmet, and the BOW it holds in FRONT
 # of its body (-Z: an entity's forward is -Z).
@@ -7,6 +8,7 @@ Prefab gameGuard
 	Global true
 	Mover true
 	CullMode RootOnly
+	Component GameWalker
 	Component Render
 		ObjectContainer baseshapes
 		Node Pillar2

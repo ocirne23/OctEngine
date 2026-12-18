@@ -77,7 +77,7 @@ static bool hasRootOnlyAncestor(const Entity* parent)
 static bool spawnsAsMover(const Entity* entity)
 {
     constexpr uint16 moving = (1u << EComponentID_Animator) | (1u << EComponentID_GameUnit) | (1u << EComponentID_GameProjectile)
-        | (1u << EComponentID_HumanoidAnimator);
+        | (1u << EComponentID_HumanoidAnimator) | (1u << EComponentID_GameWalker);
     for (const Entity* e = entity; e; e = e->getParent())
     {
         const EntitySpawnTemplate* tmpl = e->getSpawnTemplate();
@@ -216,6 +216,8 @@ void EntityState::updateSelf(RenderBatch& renderBatch, float deltaSeconds, const
                 gameStructure->update(self(), deltaSeconds);
             if (GameProjectileComponent* gameProjectile = getComponent<GameProjectileComponent>(this, offsets))
                 gameProjectile->update(self(), deltaSeconds);
+            if (GameWalkerComponent* gameWalker = getComponent<GameWalkerComponent>(this, offsets))
+                gameWalker->update(self(), deltaSeconds);
 
             if (ScriptComponent* script = getComponent<ScriptComponent>(this, offsets))
                 script->update(self(), deltaSeconds);
@@ -555,6 +557,13 @@ void EntityState::createComponent(EComponentID id, uint16 componentOffset, const
         ha->spawn(self(), *static_cast<const HumanoidAnimatorComponent::SpawnInfo*>(info), base);
         break;
     }
+    case EComponentID_GameWalker:
+    {
+        GameWalkerComponent* gw = reinterpret_cast<GameWalkerComponent*>(reinterpret_cast<uint8*>(this) + componentOffset);
+        new (gw) GameWalkerComponent();
+        gw->spawn(self(), *static_cast<const GameWalkerComponent::SpawnInfo*>(info), base);
+        break;
+    }
     case EComponentID_Script:
     {
         ScriptComponent* scr = reinterpret_cast<ScriptComponent*>(reinterpret_cast<uint8*>(this) + componentOffset);
@@ -660,6 +669,13 @@ void EntityState::destroyComponent(EComponentID id, uint16 componentOffset, cons
         HumanoidAnimatorComponent* ha = reinterpret_cast<HumanoidAnimatorComponent*>(reinterpret_cast<uint8*>(this) + componentOffset);
         ha->destroy(self(), *static_cast<const HumanoidAnimatorComponent::SpawnInfo*>(info));
         ha->~HumanoidAnimatorComponent();
+        break;
+    }
+    case EComponentID_GameWalker:
+    {
+        GameWalkerComponent* gw = reinterpret_cast<GameWalkerComponent*>(reinterpret_cast<uint8*>(this) + componentOffset);
+        gw->destroy(self(), *static_cast<const GameWalkerComponent::SpawnInfo*>(info));
+        gw->~GameWalkerComponent();
         break;
     }
     case EComponentID_Script:

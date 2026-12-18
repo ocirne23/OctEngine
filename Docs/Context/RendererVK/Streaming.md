@@ -38,6 +38,11 @@ the GPU.
 
 **Non-DDS, procedural and embedded textures are pinned at full res.**
 
+**Threading:** a texture may be uploaded from ANY thread - a spawn job, the particle texture job - also while `present()` runs
+`update()`. `TextureStreamer::m_stateMutex` covers `registerTexture`, `unregisterTexture`, `notePinned`, `getStats` and the whole
+`update()` (lock order: `TextureManager::m_uploadMutex`, then this; `update` never takes the upload lock). `m_states` is reserved to
+the descriptor cap at the first registration and never reallocated, so `noteUse` (render jobs) stays a lock-free atomic min.
+
 Both streamers' `update()` allocate nothing per frame once warm: the completion queue is swapped into
 a KEPT twin deque (a fresh deque per frame allocates even when empty), and the solver's grant heap,
 retention order, promotion order and eviction candidates are kept member scratch.

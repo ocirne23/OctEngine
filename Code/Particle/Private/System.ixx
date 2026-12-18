@@ -137,7 +137,9 @@ private:
     ParticleEffect createEffectInstance(oc::shared_ptr<const ParticleEffectDesc> desc, const glm::vec3& pos, const glm::quat& rot);
     EffectInstance* findEffect(uint64 id);
     void destroyEffect(uint64 id);
-    uint16 getTexture(const oc::string& path, bool sRGB);
+    uint16 getTexture(const oc::string& path, bool sRGB); // PARTICLE_TEX_NONE while tryGetTexture is false
+    // The cached texture. Off main it loads inline; on MAIN an uncached one loads on a job and this is false until it is in.
+    bool tryGetTexture(const oc::string& path, bool sRGB, uint16& out);
 
     // Serializes m_effects and the caches under parallel spawn jobs. Held for short map work only: .pfx loads, texture
     // loads and slot creation run outside it. setTransform / setVelocity stay lock-free.
@@ -146,6 +148,7 @@ private:
     oc::vector<DecalInstance> m_decals;
     oc::unordered_map<oc::string, oc::shared_ptr<const ParticleEffectDesc>> m_effectCache;
     oc::unordered_map<oc::string, uint16> m_textureCache;
+    oc::unordered_set<oc::string> m_textureLoading; // main-thread requests loading on a job
     uint64 m_nextEffectId = 1;
     uint32 m_nextDecalId = 1;
     uint32 m_rngState = 0x12345678;

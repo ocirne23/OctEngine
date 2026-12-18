@@ -121,7 +121,7 @@ Two users, both food Consumers: a walker brings it by road from a Storehouse. Wh
 before the alarm: "The urgent needs" in [Carriers.md](Carriers.md).
 
 * **A House eats.** It holds "Game/Population" "House food store" (10) and uses "House food use / min" (2; `tickProduction`).
-  **With no food it gives ONE worker** (`houseWorkersOf`, in `updateStaffing` and in the walkers a House sends out; every
+  **With no food it gives ONE worker** (`houseWorkersOf`, in `updateStaffing`: the team's worker count; every
   instance, from the synced store), and it carries the badge "No food". A new House is empty. A storage tops it up when it is
   under half full.
 * **A Barracks trains with food.** Its food capacity is the selected unit's cost ("<Type> food cost", `spawnEnergy`, stamped per

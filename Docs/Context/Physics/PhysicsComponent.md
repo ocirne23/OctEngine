@@ -112,7 +112,7 @@ entity pass (the player camera) it is the pose the mesh showed last frame.
 
 | Call | Meaning |
 |---|---|
-| `suspendBody()` / `suspendPhysicsTree` | The entity was DISABLED (`EEntityFlag_Enabled`). `updateTree` stops reaching it, so the body would otherwise keep colliding invisibly. Drops the occluder too; the next update after re-enable re-adds and resyncs. |
+| `suspendBody()` / `suspendPhysicsTree` | The entity was DISABLED (`EEntityFlag_Enabled`). `updateTree` stops reaching it, so the body would otherwise keep colliding invisibly. Drops the occluder too; the next update after re-enable re-adds and resyncs. Both the disable and the re-enable are QUEUED commands (`SetEnabled`), not direct writes: they run in the parallel pass, which makes no box3d write (ray queries run beside it, Physics CONTEXT.md). |
 | `park(disable)` | SIM LOD dormancy. Zero the velocities, then either DISABLE or merely sleep. |
 | `unpark(entity, velocity)` | Set the linear velocity to `velocity` (a marching unit's walk from `GameUnitComponent::wakeVelocity` — full speed along its far heading, so it does not stand until its first throttled tick; zero for anything at rest, and a body parked inside a crowd may still hold a contact push-out), zero the angular velocity, and enable. **Skipped while `suspended`**: an Enabled-off subtree owns its own disable. |
 

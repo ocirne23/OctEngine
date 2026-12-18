@@ -3,11 +3,12 @@
 > Part of the Entity documentation ([`Docs/Context/Entity/CONTEXT.md`](CONTEXT.md)) — read that first. The other components are
 > in [Components.md](Components.md).
 
-`GameUnitComponent` (9), `GameStructureComponent` (10) and `GameProjectileComponent` (11): what each simulates in the entity
-pass (a unit's damage, targeting, steering and field push; its model, colour, eyes and shadow form), the sound cues, every
-authoring key of the three `.pre` blocks, the height limit, and the structures' stores.
+`GameUnitComponent` (9), `GameStructureComponent` (10), `GameProjectileComponent` (11) and `GameWalkerComponent` (13): what each
+simulates in the entity pass (a unit's damage, targeting, steering and field push; its model, colour, eyes and shadow form; a gun's
+targeting and shot; a walker's step), the sound cues, every authoring key of the `.pre` blocks, the height limit, and the structures'
+stores.
 
-**Code:** `Code/Entity/Private/Components/Game/` — `GameUnitComponent`, `GameStructureComponent`, `GameProjectileComponent`
+**Code:** `Code/Entity/Private/Components/Game/` — `GameUnitComponent`, `GameStructureComponent`, `GameProjectileComponent`, `GameWalkerComponent`
 (`.ixx` + `.cpp`). Tweaks: "Game/Enemies", "Game/Nav" (`Settings.Game`, registered in `Code/Settings/Private/Game.cpp`).
 
 **See also:**
@@ -208,6 +209,30 @@ Team / UnitDamage / StructureDamage / Lifetime / EmitterDrain / EmitterDrainRadi
 | FireImpact | the same burst in FIRE: two puffs of `params.fireImpactPuff` + one `fireImpactFlash`, and a smaller orange impact light - the mage's fireball |
 | MuzzleFlash | its launch flashes where it starts: `params.muzzlePuff` (three puffs), `impactFlash` and `muzzleSmoke` in `spawn`, and a point light for its first 0.15 s in `update`, on every role - `update` counts `age` on a client too, before the client early-out |
 | Pierce | up to `MaxPierce` 8: the shot flies THROUGH units - its body must not collide with them, e.g. `CollidesWith Terrain` - and `update` (authority) hurts each enemy unit the segment since the last tick passes, planar within the body radius + 0.35 m and within its height, once each, up to that many; then it is spent. Without HitsShadows a shadow is passed and not counted. The Ballista's bolt |
+
+### `Component GameWalker`
+
+No keys. A WALKER of the game: `carrier.pre` (the carriers and the harvest workers), `guard.pre`, `mage.pre`; Global, so the pass visits
+it every frame.
+
+## The guns: `GameStructureComponent::tickGun`
+
+A Cannon or a Ballista is `EMachineKind::Gun` (game-stamped in `stampTuning`, which also zeroes its `GunData` the first time: the
+union's zero-initialisation covers its first member only). In the pass, on the authority: the reload (by `GunData::manned`, the crew
+the game stamps each tick), the target search every 0.2 s (a sphere query, then the wall probe and the lob rays - rays are legal in the
+pass, Physics CONTEXT.md), the turn (`turnGun`: the entity's rotation), and the shot: the munition comes off its own store, the reload
+starts, and the launch goes out as a `GunShotRequest` (`takeGunShotRequests`, mutexed), which the game turns into a projectile on its
+next tick. A mirror turns the gun in the game's tick (`turnCannon` -> `turnGun`) from the synced aim. The rules:
+[Game Munitions.md](../Game/Munitions.md).
+
+## `GameWalkerComponent`: the step
+
+The game decides on main (`StructureSystem::tickCarriers` / `tickGatherers`) and HANDS the walker its leg each tick (`handLeg`: a
+pointer to the walker's path - valid through the pass, since walkers are only added and removed on main - where it stands on it, and
+its speed). `update` walks it in the pass: the position on the polyline (`walkLeg`), the facing, the snow track, and the report
+(`along`, `arrived`, `stepFrom`). The game takes it next tick (`takeStep`) only if it handed that very `along` - a decision that
+replaced the leg meanwhile (every new leg starts at 0) drops the stale step. So arriving is seen one tick after it happens. A mirror
+hands nothing.
 
 ## Structure stores and the transport
 

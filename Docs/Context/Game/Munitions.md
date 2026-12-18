@@ -56,11 +56,13 @@ their damage inbox) and every building in it (its own team's too: another store 
 
 ### The gun turn
 
-The whole model turns: the entity's rotation is the placed facing turned by `Ref::cannonAim` (radians about +Y, within the arc).
+The whole model turns: the entity's rotation is the placed facing turned by `GunData::aim` (its `GameStructureComponent`'s,
+radians about +Y, within the arc).
 
 * `cannonFacingRot` undoes the turn wherever the FACING is meant (the arc, the save's `Facing`, `structureFacing` for the GPl replay - so a client
   spawns it facing the right way); `tickShipStructures` puts the turn on a ship cannon's rotation.
-* `turnCannon` turns it toward `Ref::cannonAimGoal` at "Turn rate (deg/s)" (60).
+* `GameStructureComponent::turnGun` turns it toward `GunData::aimGoal` at "Turn rate (deg/s)" (60): in the pass on the authority,
+  through `turnCannon` in the mirror's tick on a client.
 * A client gets the turn in GSt's OUTPUT byte (no emitter on a cannon: 0..255 = -pi..pi) and its `tickMirror` turns the gun toward it at the same
   rate.
 
@@ -69,11 +71,11 @@ The whole model turns: the entity's rotation is the placed facing turned by `Ref
 Carriers.cpp. **A cannon fires only when MANNED**: a walker of its crew at the gun (`Ref::crewAtGun`). With the carriers off there is no crew and
 every cannon is manned.
 
-* **The ALARM** (`Ref::alarm`, the ~1 s pass): an enemy unit within "Crew call range (m)" (60), held for "Crew stand down (s)" (15).
-* **Only a gun that CAN FIRE calls a crew** (`Ref::ammoReachable`, the ~1 s pass, alarmed cannons only: a munition in the gun or on its way, a crew
+* **The ALARM** (`Ref::alarm`, the readiness slice: each gun about once a second): an enemy unit within "Crew call range (m)" (60), held for "Crew stand down (s)" (15).
+* **Only a gun that CAN FIRE calls a crew** (`Ref::ammoReachable`, the readiness slice, alarmed cannons only: a munition in the gun or on its way, a crew
   on a munitions trip, or an Ammo store / Ammo works holding one on its road - `crewAmmoSource` from the gun); without, no crew comes and the crew at
   the gun stands down: nobody stands at an empty gun.
-* **The call:** an alarmed cannon with fewer than "Crew" (2) walkers (`crewWanted`) calls FREE workers like an Armory calls guards: a House sends one
+* **The call:** an alarmed cannon with fewer than "Crew" (2) walkers (`crewWanted`) calls FREE workers like an Armory calls guards: the dispatch sends one
   (BEFORE a guard and the carrier jobs), and a waiting walker goes (before the Armory). **The guns come before the posts**: a crew for a Cannon or a
   Ballista, then a guard for an Armory or a Mage tower.
 * **At the gun:** the crew walks to the road cell next to the gun (`Walker_CrewToCannon`), then stands AT THE GUN (`Walker_Crewing`): one on each
@@ -87,7 +89,12 @@ every cannon is manned.
   finishes first).
 * The crew counters are counted from `m_walkers` every tick like the guards.
 
-## Firing a Cannon (`tickCannons`, authority, after the constructors)
+## Firing a Cannon (`GameStructureComponent::tickGun`, authority, in the parallel entity pass)
+
+**Where it runs:** a gun is `EMachineKind::Gun`, and the steps below run in its component in the entity pass, in parallel with
+everything else (rays there are legal: Physics CONTEXT.md). `tickCannons` (the structure tick) only stamps each gun's crew
+(`GunData::manned`, the last count) and turns last pass's `GunShotRequest`s into `cannonShots`: a shot leaves a frame after the pass
+fired it. See [Entity GameComponents.md](../Entity/GameComponents.md).
 
 1. **Reload.** Manned, a cannon RELOADS at "Fire interval (s)" (3) x "Crew" / the crew at the gun (one of two at the gun: half the rate).
 2. **Target.** Every 0.2 s it takes the NEAREST enemy unit - a SHADOW too - within "Arc (deg)" (120) / 2 of its placed facing, between "Min range (m)"

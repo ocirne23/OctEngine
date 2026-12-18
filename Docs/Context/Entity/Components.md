@@ -27,7 +27,7 @@ models (`HumanoidAnimatorComponent` = the walk of CubeGuy and of every game unit
 | `ForceComponent` | See [`Docs/Context/Force/CONTEXT.md`](../Force/CONTEXT.md). |
 | `LightComponent` | Below. |
 | `NetworkComponent` | Multiplayer ([Multiplayer.md](Multiplayer.md)). |
-| Game components (9/10/11) | [GameComponents.md](GameComponents.md). |
+| Game components (9/10/11, and `GameWalkerComponent` 13) | [GameComponents.md](GameComponents.md). |
 
 ## Bone models
 

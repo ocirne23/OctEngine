@@ -136,8 +136,13 @@ void StructureSystem::refreshRubbleSafety(float deltaSec)
     m_rubbleCheckTimer = c_rubbleCheckPeriod;
     ProfileScope scope("Structures rubble safety", EProfileCategory::Game);
     const float radius = m_settings.rubbleSafeRadius;
-    for (const Ref& s : m_frame)
+    // Parallel: each site writes only its own flag (a lock-free spatial query).
+    Globals::jobSystem.parallelFor(0u, (uint32)m_frame.size(), 64u, JobProfile{ "Structures rubble checks", EProfileCategory::Game },
+        [&](uint32 begin, uint32 end)
     {
+    for (uint32 i = begin; i < end; ++i)
+    {
+        const Ref& s = m_frame[i];
         if ((!s.state->rubble && !s.state->upgrading) || radius <= 0.0f)
         {
             s.rubbleUnsafe = false;
@@ -159,6 +164,7 @@ void StructureSystem::refreshRubbleSafety(float deltaSec)
         });
         s.rubbleUnsafe = enemy;
     }
+    });
 }
 
 float StructureSystem::investMaterials(const Ref& s, float amount, float repairHealCap, bool byPlayer)
@@ -548,201 +554,16 @@ void StructureSystem::tickDamage(float)
 void StructureSystem::tickCannons(float deltaSec)
 {
     ProfileScope scope("Structures cannons", EProfileCategory::Game);
-    const float gravity = glm::max(-Globals::settings.physics.gravity.y, 0.1f);
-    const int crewFull = glm::max(m_settings.cannonCrew, 1);
-    struct GunParams { float range, minRange, halfArc, cosHalfArc, interval, muzzleHeight, muzzleOut; };
-    const auto gunParams = [&](bool ballista)
-    {
-        GunParams g;
-        g.range = glm::max(ballista ? m_settings.ballistaRange : m_settings.cannonRange, 1.0f);
-        g.minRange = ballista ? 0.0f : glm::clamp(m_settings.cannonMinRange, 0.0f, g.range * 0.9f);
-        g.halfArc = glm::radians(glm::clamp(ballista ? m_settings.ballistaArcDeg : m_settings.cannonArcDeg, 1.0f, 360.0f) * 0.5f);
-        g.cosHalfArc = std::cos(g.halfArc);
-        g.interval = glm::max(ballista ? m_settings.ballistaFireInterval : m_settings.cannonFireInterval, 0.1f);
-        // The mouth over / ahead of the origin (cannon.pre's Mouth, ballista.pre's Tip).
-        g.muzzleHeight = ballista ? 0.45f : 0.55f;
-        g.muzzleOut = ballista ? 1.3f : 1.65f;
-        return g;
-    };
-    const GunParams cannonParams = gunParams(false), ballistaParams = gunParams(true);
-    constexpr float c_seekSeconds = 0.2f, c_aimTolerance = 0.05f;
-    // Lob to `aim` from `muzzle`. Attempts firstAttempt .. c_attempts-1 each fly 1.3x longer; the lowest with a clear arc
-    // (every c_clearSteps ray against the static world) wins. The shell starts c_launchAhead along its own arc.
-    constexpr int c_attempts = 5, c_clearSteps = 12;
-    constexpr float c_shellRadius = 0.35f, c_launchAhead = 1.0f, c_landClear = 1.5f;
-    const uint64 clearMask = PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate") | PhysicsLayers::bit("Terrain");
-    struct Lob { glm::vec3 start, velocity; };
-    const auto planLob = [&](const glm::vec3& muzzle, const glm::vec3& aim, int firstAttempt, Lob& out) -> bool
-    {
-        const glm::vec2 flat(aim.x - muzzle.x, aim.z - muzzle.z);
-        const float dist = glm::length(flat);
-        const float rise = aim.y - muzzle.y;
-        float time = glm::max(glm::max(dist / glm::max(m_settings.cannonShotSpeed, 1.0f), 1.0f),
-            std::sqrt(glm::max(2.0f * (dist - rise) / gravity, 0.0f)));
-        for (int attempt = 0; attempt < firstAttempt; ++attempt)
-            time *= 1.3f;
-        for (int attempt = firstAttempt; attempt < c_attempts; ++attempt, time *= 1.3f)
-        {
-            const glm::vec2 horizontal = dist > 1e-3f ? flat / time : glm::vec2(0.0f);
-            const float vertical = (rise + 0.5f * gravity * time * time) / time;
-            const auto arcAt = [&](float t) { return muzzle + glm::vec3(horizontal.x * t, vertical * t - 0.5f * gravity * t * t, horizontal.y * t); };
-            const float startTime = glm::min(c_launchAhead / glm::max(glm::length(glm::vec3(horizontal.x, vertical, horizontal.y)), 0.1f), time * 0.25f);
-            const float landSpeed = glm::length(glm::vec3(horizontal.x, vertical - gravity * time, horizontal.y));
-            const float endTime = glm::max(time - c_landClear / glm::max(landSpeed, 0.1f), startTime);
-            const glm::vec3 low(0.0f, c_shellRadius, 0.0f);
-            bool blocked = false;
-            glm::vec3 prev = arcAt(startTime) - low;
-            for (int k = 1; k <= c_clearSteps && !blocked; ++k)
-            {
-                const glm::vec3 next = arcAt(startTime + (endTime - startTime) * (float)k / c_clearSteps) - low;
-                blocked = Globals::physics.castRayClosest(prev, next - prev, clearMask, nullptr, true).hit;
-                prev = next;
-            }
-            if (!blocked)
-            {
-                out = { arcAt(startTime), glm::vec3(horizontal.x, vertical - gravity * startTime, horizontal.y) };
-                return true;
-            }
-        }
-        return false;
-    };
-    // Aim point: the target, or with a wall on the gun's side, a point "Aim past a wall" farther along the line.
-    const uint64 wallMask = PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate");
-    // outWall: the shot then also starts at a higher lob.
-    const auto aimPointFor = [&](const glm::vec3& from, const glm::vec3& target, bool& outWall)
-    {
-        constexpr float c_wallNear = 3.0f, c_probeHeight = 0.6f;
-        outWall = false;
-        const glm::vec2 flat(target.x - from.x, target.z - from.z);
-        if (glm::length(flat) < 1e-3f)
-            return target;
-        const glm::vec2 dir = glm::normalize(flat);
-        const glm::vec3 probe = target + glm::vec3(0.0f, c_probeHeight, 0.0f);
-        outWall = Globals::physics.castRayClosest(probe, glm::vec3(-dir.x, 0.0f, -dir.y) * c_wallNear, wallMask, nullptr, true).hit;
-        return outWall ? target + glm::vec3(dir.x, 0.0f, dir.y) * glm::max(m_settings.cannonAimPastWall, 0.0f) : target;
-    };
-    for (Ref& ref : m_frame)
-    {
-        if (!isGunType(ref.type))
-            continue;
-        const bool ballista = ref.type == EStructureType::Ballista;
-        const GunParams& gun = ballista ? ballistaParams : cannonParams;
-        const float range = gun.range, minRange = gun.minRange, halfArc = gun.halfArc, cosHalfArc = gun.cosHalfArc;
-        const float c_muzzleHeight = gun.muzzleHeight, c_muzzleOut = gun.muzzleOut;
-        GameStructureComponent& s = *ref.state;
-        const int manned = m_settings.carriers ? glm::min((int)ref.crewAtGun, crewFull) : crewFull;
-        if (s.blueprint || manned == 0)
-        {
-            ref.cannonHasTarget = false;
-            continue;
-        }
-        ref.cannonReload = glm::max(ref.cannonReload - deltaSec * (float)manned / (float)crewFull, 0.0f);
-        const glm::quat facing = cannonFacingRot(ref);
-        const glm::vec3 pos = ref.entity->pos;
-        ref.cannonSeek -= deltaSec;
-        if (ref.cannonSeek <= 0.0f)
-        {
-            ref.cannonSeek = c_seekSeconds;
-            const glm::vec3 fwd3 = facing * glm::vec3(0.0f, 0.0f, -1.0f); // an entity's forward is -Z
-            const glm::vec2 fwd = glm::length(glm::vec2(fwd3.x, fwd3.z)) > 1e-4f ? glm::normalize(glm::vec2(fwd3.x, fwd3.z)) : glm::vec2(0.0f, -1.0f);
-            // The c_candidates nearest enemies in the arc; the first a lob can reach is the target. None: the gun holds.
-            constexpr int c_candidates = 4;
-            struct Candidate { float distSq; Entity* entity; };
-            Candidate nearest[c_candidates];
-            int count = 0;
-            Entity* strongest = nullptr;
-            float strongestHealth = -1.0f, strongestDistSq = FLT_MAX;
-            bool strongestShielded = false;
-            Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), range, SpatialLayer_Render, [&](uint64 user)
-            {
-                Entity* other = reinterpret_cast<Entity*>(user);
-                const GameUnitComponent* u = getComponent<GameUnitComponent>(other);
-                if (!u || u->puppet || u->team == s.team || !u->alive())
-                    return;
-                const glm::vec2 d(other->pos.x - pos.x, other->pos.z - pos.z);
-                const float distSq = glm::dot(d, d);
-                if (distSq >= range * range || distSq < minRange * minRange)
-                    return;
-                if (glm::dot(d, fwd) < cosHalfArc * std::sqrt(distSq))
-                    return; // outside the arc
-                // Ballista rank: a shielded unit, then the strongest (highest healthMax), then the nearer one.
-                const bool shielded = ballista && getComponent<ForceComponent>(other) != nullptr && !u->shieldGone();
-                if (shielded != strongestShielded ? shielded
-                    : u->healthMax > strongestHealth || (u->healthMax == strongestHealth && distSq < strongestDistSq))
-                {
-                    strongest = other;
-                    strongestShielded = shielded;
-                    strongestHealth = u->healthMax;
-                    strongestDistSq = distSq;
-                }
-                if (count == c_candidates && distSq >= nearest[c_candidates - 1].distSq)
-                    return;
-                int k = glm::min(count, c_candidates - 1);
-                count = glm::min(count + 1, c_candidates);
-                for (; k > 0 && nearest[k - 1].distSq > distSq; --k)
-                    nearest[k] = nearest[k - 1];
-                nearest[k] = { distSq, other };
-            });
-            Entity* target = ballista ? strongest : nullptr;
-            glm::vec3 aimPoint = target ? glm::vec3(target->pos) : glm::vec3(0.0f);
-            for (int k = 0; k < count && !target; ++k)
-            {
-                const glm::vec3 to = nearest[k].entity->pos - pos;
-                const glm::vec2 dir = glm::length(glm::vec2(to.x, to.z)) > 1e-4f ? glm::normalize(glm::vec2(to.x, to.z)) : fwd;
-                const glm::vec3 muzzle = pos + glm::vec3(dir.x * c_muzzleOut, c_muzzleHeight, dir.y * c_muzzleOut);
-                bool wall = false;
-                const glm::vec3 point = aimPointFor(pos, nearest[k].entity->pos, wall);
-                Lob lob;
-                if (planLob(muzzle, point, c_attempts - 1, lob))
-                {
-                    target = nearest[k].entity;
-                    aimPoint = point;
-                    ref.cannonPastWall = wall;
-                }
-            }
-            ref.cannonHasTarget = target != nullptr;
-            if (target)
-            {
-                ref.cannonTargetPos = aimPoint; // the shell's landing place
-                const glm::vec3 local = glm::inverse(facing) * (target->pos - pos);
-                ref.cannonAimGoal = glm::clamp(std::atan2(-local.x, -local.z), -halfArc, halfArc);
-            }
-        }
-        turnCannon(ref, deltaSec);
-        if (!ref.cannonHasTarget || ref.cannonReload > 0.0f || s.store[GoodMunitions] < 1.0f
-            || glm::abs(ref.cannonAimGoal - ref.cannonAim) > c_aimTolerance)
-            continue;
-        const glm::vec3 aimed3 = ref.entity->rot * glm::vec3(0.0f, 0.0f, -1.0f);
-        const glm::vec2 fwd = glm::length(glm::vec2(aimed3.x, aimed3.z)) > 1e-4f ? glm::normalize(glm::vec2(aimed3.x, aimed3.z)) : glm::vec2(0.0f, -1.0f);
-        const glm::vec3 muzzle = pos + glm::vec3(fwd.x * c_muzzleOut, c_muzzleHeight, fwd.y * c_muzzleOut);
-        if (ballista)
-        {
-            // Bolt: straight at the target's place of the last search, vertical raised for gravity.
-            const glm::vec3 to = ref.cannonTargetPos - muzzle;
-            const float time = glm::max(glm::length(to) / glm::max(m_settings.ballistaBoltSpeed, 5.0f), 0.05f);
-            glm::vec3 velocity = to / time;
-            velocity.y += 0.5f * gravity * time;
-            // THE TIER: more units pierced, a faster reload ("Game/Tiers").
-            const uint8 pierce = s.tier == 0 ? (uint8)0 : (uint8)glm::clamp(tierPick(m_settings.ballistaTierPierce, s.tier, 0), 0, 255);
-            m_cannonShots.push_back({ muzzle, velocity, s.team, EShotKind::Bolt, 1.0f, pierce });
-            s.store[GoodMunitions] -= 1.0f;
-            ref.cannonReload = gun.interval * tierPick(m_settings.ballistaTierReload, s.tier);
-            ref.cannonSeek = 0.0f; // the next target at once: this one may be dead
-            continue;
-        }
-        // Lowest clear lob. Past a wall it starts higher. None: hold the shot and search again at once.
-        Lob lob;
-        const int highFirst = ref.cannonPastWall ? glm::clamp(m_settings.cannonWallLobSteps, 0, c_attempts - 1) : 0;
-        if (!planLob(muzzle, ref.cannonTargetPos, highFirst, lob) && (highFirst == 0 || !planLob(muzzle, ref.cannonTargetPos, 0, lob)))
-        {
-            ref.cannonSeek = 0.0f;
-            continue;
-        }
-        // THE TIER: a stronger shell (its damage and splash) and a faster reload ("Game/Tiers").
-        m_cannonShots.push_back({ lob.start, lob.velocity, s.team, EShotKind::Shell, s.tierStat(), 0 });
-        s.store[GoodMunitions] -= 1.0f;
-        ref.cannonReload = gun.interval * tierPick(m_settings.cannonTierReload, s.tier);
-    }
+    // Last pass's shots (GameStructureComponent::tickGun) become projectiles; the gun spent its munition and reloads itself.
+    m_gunShotScratch.clear();
+    GameStructureComponent::takeGunShotRequests(m_gunShotScratch);
+    for (const GameStructureComponent::GunShotRequest& shot : m_gunShotScratch)
+        m_cannonShots.push_back({ shot.from, shot.velocity, shot.team, shot.bolt ? EShotKind::Bolt : EShotKind::Shell, shot.power, shot.pierce });
+    // This pass's crew: the walkers at each gun (tickCarriers' count, of the last tick: it runs after this).
+    (void)deltaSec;
+    for (const Ref& ref : m_frame)
+        if (isGunType(ref.type))
+            ref.state->gun.manned = (uint8)glm::min((int)ref.crewAtGun, 255);
 }
 
 // Cannon stand height in the cell of `snappedGround` (Munitions.md): a road piece's top or a walkway deck. False = ground.
@@ -856,8 +677,23 @@ void StructureSystem::tickConstructors(float deltaSec)
 {
     ProfileScope scope("Structures constructors", EProfileCategory::Game);
     // Constructor: invests stone into the nearest in-range blueprint or damaged structure, once its crystal has turned to it.
-    for (Ref& ref : m_frame)
+    // The PICK is a parallel pre-pass (findBuildTarget: a roster scan and lock-free spatial tests, read-only); the investing
+    // stays serial. A target another hut finished this tick takes nothing (investMaterials).
+    m_builderPick.assign(m_frame.size(), -1);
+    Globals::jobSystem.parallelFor(0u, (uint32)m_frame.size(), 64u, JobProfile{ "Builder targets", EProfileCategory::Game },
+        [this](uint32 begin, uint32 end)
     {
+        for (uint32 i = begin; i < end; ++i)
+        {
+            const Ref& ref = m_frame[i];
+            const GameStructureComponent& s = *ref.state;
+            if (ref.type == EStructureType::Constructor && !s.blueprint && s.powered && s.store[2] > 0.0f)
+                m_builderPick[i] = findBuildTarget(ref.entity->pos, m_settings.constructorRange, (uint8)s.team, true, false);
+        }
+    });
+    for (int i = 0; i < (int)m_frame.size(); ++i)
+    {
+        Ref& ref = m_frame[i];
         if (ref.type != EStructureType::Constructor)
             continue;
         GameStructureComponent& s = *ref.state;
@@ -865,7 +701,7 @@ void StructureSystem::tickConstructors(float deltaSec)
         ref.buildTarget = 0;
         if (s.blueprint || !s.powered || s.store[2] <= 0.0f)
             continue;
-        const int target = findBuildTarget(ref.entity->pos, m_settings.constructorRange, (uint8)s.team, true, false);
+        const int target = m_builderPick[i];
         if (target < 0)
             continue;
         const Ref& work = m_frame[target];

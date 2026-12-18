@@ -426,8 +426,13 @@ void StructureSystem::refresh()
     ProfileScope scope("Structures refresh", EProfileCategory::Game);
     // The roster is kept at the spawn and remove seams; only the tuning re-stamps per frame.
     linkHouses();
-    for (const Ref& s : m_frame)
-        stampTuning(s);
+    // Parallel: each stampTuning writes only its own structure's component.
+    Globals::jobSystem.parallelFor(0u, (uint32)m_frame.size(), 64u, JobProfile{ "Structures stamp", EProfileCategory::Game },
+        [this](uint32 begin, uint32 end)
+    {
+        for (uint32 i = begin; i < end; ++i)
+            stampTuning(m_frame[i]);
+    });
 }
 
 void StructureSystem::linkHouses()
@@ -509,6 +514,17 @@ void StructureSystem::stampTuning(const Ref& s)
         c.barracks.spawnPop = (uint8)glm::clamp(m_settings.unitPopulation[c.barracks.unitType], 0, 255);
         c.barracks.popCap = (int)std::round((float)(m_settings.barracksPopulation + (int)c.barracks.houses * m_settings.housePopulation)
             * tierPick(m_settings.tierPopulation, c.tier));
+    }
+    else if (isGunType(s.type))
+    {
+        // A gun ticks in its component (tickGun). Its variant starts zeroed when the kind is first stamped (the union's
+        // zero-initialisation covers only its first member).
+        if (c.machineKind != GameStructureComponent::EMachineKind::Gun)
+        {
+            c.gun = GameStructureComponent::GunData{};
+            c.machineKind = GameStructureComponent::EMachineKind::Gun;
+        }
+        c.gun.ballista = s.type == EStructureType::Ballista ? 1 : 0;
     }
     else
         c.machineKind = s.type == EStructureType::Turret ? GameStructureComponent::EMachineKind::Turret

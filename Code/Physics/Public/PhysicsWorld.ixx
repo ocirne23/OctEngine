@@ -86,7 +86,8 @@ public:
         glm::vec3 normal = glm::vec3(0.0f);
     };
     // ignoreBody skips every shape of that body (a ray between two poses of the same body).
-    // staticOnly ignores dynamic bodies. Main thread, outside the step and body create/destroy.
+    // staticOnly ignores dynamic bodies. ANY THREAD, while no box3d write runs (the step, body create / destroy, the command
+    // drain): read-only queries may run side by side. Debug builds assert the rule (PhysicsQueryScope, Physics CONTEXT.md).
     RayHit castRayClosest(const glm::vec3& origin, const glm::vec3& translation, uint64 maskBits = PhysicsLayers::All,
         const PhysicsBody* ignoreBody = nullptr, bool staticOnly = false) const;
     // True when any shape in maskBits overlaps the axis-aligned box. Same thread rule as castRayClosest.

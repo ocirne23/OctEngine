@@ -119,5 +119,6 @@ private:
 
 export namespace Globals
 {
+OC_INIT_SEG(OC_SEG_SCRIPT_HOST)
     ScriptHost scriptHost;
 }

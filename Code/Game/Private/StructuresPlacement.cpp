@@ -292,7 +292,7 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
         insertCells(m_frame.back());
     invalidateSnowSite(m_frame.back(), /*hide*/ false);
     markLinksDirty();
-    m_carrierPassTimer = 0.0f; // walkers pass at once, so a new blueprint gets its stone without waiting
+    m_carrierPassTimer = glm::min(m_carrierPassTimer, 0.25f); // walkers pass soon (at most 4 passes a second while painting a road)
     if (!built) // blueprints only: a load or join replay spawns built structures silently
         GameSound::post(EGameSound::StructurePlaced, pos, isCableOrCrossing(type) ? 0.5f : 1.0f);
     return (int)m_frame.size() - 1;

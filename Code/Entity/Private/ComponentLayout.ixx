@@ -17,11 +17,12 @@ import :GameUnitComponent;
 import :GameStructureComponent;
 import :GameProjectileComponent;
 import :HumanoidAnimatorComponent;
+import :GameWalkerComponent;
 import :ScriptComponent;
 
 // Aligned size of each component type, and the byte offsets an entity's typeBits give them.
 
-export constexpr uint16 MaxInlineComponentTypes = 14;
+export constexpr uint16 MaxInlineComponentTypes = 15;
 export constexpr uint16 ComponentAlignment = 16;
 
 export using ComponentOffsets = oc::array<uint16, MaxInlineComponentTypes>;
@@ -43,6 +44,7 @@ export constexpr const char* componentTypeName(EComponentID id)
     case EComponentID_GameStructure: return "GameStructure";
     case EComponentID_GameProjectile: return "GameProjectile";
     case EComponentID_HumanoidAnimator: return "HumanoidAnimator";
+    case EComponentID_GameWalker: return "GameWalker";
     case EComponentID_Script: return "Script";
     default:                  return "Unknown";
     }
@@ -66,6 +68,7 @@ export namespace EntityComponentDetail
         alignUp(uint16(sizeof(GameStructureComponent)), ComponentAlignment),
         alignUp(uint16(sizeof(GameProjectileComponent)), ComponentAlignment),
         alignUp(uint16(sizeof(HumanoidAnimatorComponent)), ComponentAlignment),
+        alignUp(uint16(sizeof(GameWalkerComponent)), ComponentAlignment),
         alignUp(uint16(sizeof(ScriptComponent)),  ComponentAlignment),
     };
     static_assert(EComponentID_Scene == 0);
@@ -81,8 +84,9 @@ export namespace EntityComponentDetail
     static_assert(EComponentID_GameStructure == 10);
     static_assert(EComponentID_GameProjectile == 11);
     static_assert(EComponentID_HumanoidAnimator == 12);
-    static_assert(EComponentID_Script == 13);
-    static_assert(MaxInlineComponentTypes == 14); // EntityState.ixx spells the offsets array out
+    static_assert(EComponentID_GameWalker == 13);
+    static_assert(EComponentID_Script == 14);
+    static_assert(MaxInlineComponentTypes == 15); // EntityState.ixx spells the offsets array out
 
     inline constexpr uint16 entityBaseOffset = alignUp(uint16(sizeof(Entity)), ComponentAlignment);
 

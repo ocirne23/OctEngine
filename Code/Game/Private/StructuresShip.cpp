@@ -186,7 +186,7 @@ void StructureSystem::tickShipStructures()
         if (!r.onShip)
             continue;
         r.entity->pos = shipToWorld(r.shipLocal + glm::vec3(0.0f, spawnHeightOf(r.type), 0.0f));
-        r.entity->rot = shipStructureRot(r) * glm::angleAxis(r.cannonAim, glm::vec3(0.0f, 1.0f, 0.0f)); // (a Cannon: its gun's turn)
+        r.entity->rot = shipStructureRot(r) * glm::angleAxis(isGunType(r.type) ? r.state->gun.aim : 0.0f, glm::vec3(0.0f, 1.0f, 0.0f)); // (a gun: its turn)
         if (r.rubbleVisual)
         {
             r.rubbleVisual->pos = shipToWorld(r.shipLocal);

@@ -1,4 +1,5 @@
-# Mage: a worker with a staff from the Mage tower (StructureSystem::tickCarriers moves it and aims for it: no physics
+# Mage: a worker with a staff from the Mage tower (StructureSystem::tickCarriers decides and aims for it, its GameWalker
+# component walks the legs it is handed: no physics
 # body, no unit sim, and nothing can hurt it). It turns a small cone of light on the nearest demon
 # (StructureSystem::publishSearchlights). Global: the game writes its position. Spawned with its feet on the road.
 # SHAPE (a placeholder; uniform scales): a blue robe (the root), a head, a stepped hat, and the STAFF it holds in
@@ -8,6 +9,7 @@ Prefab gameMage
 	Global true
 	Mover true
 	CullMode RootOnly
+	Component GameWalker
 	Component Render
 		ObjectContainer baseshapes
 		Node Pillar2

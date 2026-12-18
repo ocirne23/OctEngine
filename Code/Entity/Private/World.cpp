@@ -1479,6 +1479,11 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
             typeBits |= uint16(1 << EComponentID_HumanoidAnimator);
             tmpl.spawnInfos.emplace_back(oc::move(info));
         }
+    if (findComponentNode(node, "GameWalker") && !m_headless) // (no keys: the game hands it its legs)
+    {
+        typeBits |= uint16(1 << EComponentID_GameWalker);
+        tmpl.spawnInfos.emplace_back(oc::make_shared<GameWalkerComponent::SpawnInfo>());
+    }
 
     if (const AssetNode* scriptNode = findComponentNode(node, "Script"))
     {

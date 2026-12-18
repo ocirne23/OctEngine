@@ -2,8 +2,10 @@ module Particle;
 
 import Core;
 import Core.glm;
+import File;
 import RendererVK;
 import Settings;
+import Threading;
 import :Effect;
 import :System;
 
@@ -98,16 +100,40 @@ void ParticleEffect::burst()
 
 uint16 ParticleSystem::getTexture(const oc::string& path, bool sRGB)
 {
+    uint16 idx = (uint16)PARTICLE_TEX_NONE;
+    tryGetTexture(path, sRGB, idx);
+    return idx;
+}
+
+bool ParticleSystem::tryGetTexture(const oc::string& path, bool sRGB, uint16& out)
+{
+    out = (uint16)PARTICLE_TEX_NONE;
     if (path.empty())
-        return (uint16)PARTICLE_TEX_NONE;
+        return true;
     // Whole-body lock on purpose: a racing double-load would mint an orphan texture slot, which only TextureManager::free
     // (GPU-idle contract) can release.
     const std::lock_guard lock(m_effectMutex);
     if (auto it = m_textureCache.find(path); it != m_textureCache.end())
-        return it->second;
-    const uint16 idx = Globals::rendererVK.loadEffectTexture(path.c_str(), sRGB);
-    m_textureCache.emplace(path, idx);
-    return idx;
+    {
+        out = it->second;
+        return true;
+    }
+    // ON THE MAIN THREAD the disk load runs on a job (no IO on main); the caller gets no texture until it is cached.
+    if (FileSystem::isMainThread())
+    {
+        if (m_textureLoading.insert(path).second)
+            Globals::jobSystem.submit([this, path, sRGB]
+            {
+                const std::lock_guard jobLock(m_effectMutex); // the same whole-body lock as an inline load
+                if (!m_textureCache.count(path))
+                    m_textureCache.emplace(path, Globals::rendererVK.loadEffectTexture(path.c_str(), sRGB));
+                m_textureLoading.erase(path);
+            }, { "Particle texture load", EProfileCategory::Particle }, EJobPriority::Low); // Low: main's helpWait never runs it (disk IO)
+        return false;
+    }
+    out = Globals::rendererVK.loadEffectTexture(path.c_str(), sRGB);
+    m_textureCache.emplace(path, out);
+    return true;
 }
 
 const ParticleEffectDesc* ParticleSystem::getEffectDesc(const oc::string& path)
@@ -255,7 +281,12 @@ void ParticleSystem::updateStreams(float deltaSec)
         const ParticleEmitterDesc& desc = stream.desc->emitters[0];
         if (stream.slots.empty())
         {
-            const uint16 texture = getTexture(desc.texturePath, desc.textureSRGB);
+            uint16 texture = (uint16)PARTICLE_TEX_NONE;
+            if (!tryGetTexture(desc.texturePath, desc.textureSRGB, texture))
+            {
+                stream.lines.clear(); // its texture loads on a job: the slots are made once it is in
+                continue;
+            }
             for (uint32 i = 0; i < StreamSlots; ++i)
             {
                 EmitterInstance slot;
@@ -367,7 +398,9 @@ void ParticleSystem::updatePuffs(Renderer& renderer)
         const ParticleEmitterDesc& desc = stream.desc->emitters[0];
         if (stream.slots.empty())
         {
-            const uint16 texture = getTexture(desc.texturePath, desc.textureSRGB);
+            uint16 texture = (uint16)PARTICLE_TEX_NONE;
+            if (!tryGetTexture(desc.texturePath, desc.textureSRGB, texture))
+                continue; // its texture loads on a job: this frame's puffs are dropped
             for (uint32 i = 0; i < PuffSlots; ++i)
             {
                 EmitterInstance slot;

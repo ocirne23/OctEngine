@@ -160,6 +160,10 @@ private:
     void issueOps();
 
     oc::vector<StreamState> m_states; // indexed by texture idx; numMips == 0 => not streamed
+    // A texture may be uploaded from ANY thread (a spawn job, a particle texture job) while present() runs update():
+    // registerTexture / unregisterTexture / notePinned / update / getStats hold this. m_states is reserved to the
+    // descriptor cap at the first registration and never reallocated, so noteUse stays lock-free.
+    mutable std::mutex m_stateMutex;
 
     std::jthread m_worker;
     std::mutex m_requestMutex;

@@ -45,6 +45,8 @@ static void readTemplateComponents(const EntitySpawnTemplate& tmpl, EntityDocNod
     if (const GameProjectileComponent::SpawnInfo* info = getTemplateSpawnInfo<GameProjectileComponent>(tmpl)) { node.hasGameProjectile = true; node.gameProjectile = *info; }
     if (const HumanoidAnimatorComponent::SpawnInfo* info = getTemplateSpawnInfo<HumanoidAnimatorComponent>(tmpl))
         node.humanoid = oc::make_shared<HumanoidAnimatorComponent::SpawnInfo>(*info);
+    if (getTemplateSpawnInfo<GameWalkerComponent>(tmpl))
+        node.hasGameWalker = true;
     if (const ScriptComponent::SpawnInfo* info = getTemplateSpawnInfo<ScriptComponent>(tmpl))    { node.hasScript = true; node.script = *info; }
 }
 
@@ -137,6 +139,7 @@ static void writeBody(const EntityDocNode& node, AssetNode& out, const oc::strin
     if (node.hasGameStructure)  { writeGameStructureSpawnInfo(node.gameStructure, addComponent(out, "GameStructure")); dropIfEmpty(out); }
     if (node.hasGameProjectile) { writeGameProjectileSpawnInfo(node.gameProjectile, addComponent(out, "GameProjectile")); dropIfEmpty(out); }
     if (node.humanoid)     { writeHumanoidAnimatorSpawnInfo(*node.humanoid, addComponent(out, "HumanoidAnimator")); dropIfEmpty(out); }
+    if (node.hasGameWalker) addComponent(out, "GameWalker");
     if (node.hasScript)    { writeScriptSpawnInfo(node.script, addComponent(out, "Script")); dropIfEmpty(out); }
 }
 

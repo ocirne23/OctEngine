@@ -74,7 +74,7 @@ bars do not explain. One badge, first hit wins:
 | **No food** | a House with no food: it gives one worker only | amber |
 | **No munitions in reach** | a gun under alarm with no crew, and no munition in it, on its way or in a store on its road (`Ref::ammoReachable`): no crew comes. The authority's state: not shown on a client | red |
 | **No crew in flight** | a gun on the ship while the ship is not landed: the deck is no road there and the workers live on the land, so it gets no crew at all | amber |
-| **No road to the workers** | a gun under alarm with no crew, and no House or Beacon of its team on its road (`Ref::homeReachable`, the ~1 s pass) - on a landed ship: no road from the land to an entrance in its rail. Not shown on a client | amber |
+| **No road to the workers** | a gun under alarm with no crew, and no House or Beacon of its team on its road (`Ref::homeReachable`, the readiness slice) - on a landed ship: no road from the land to an entrance in its rail. Not shown on a client | amber |
 | **No free worker** | a gun under alarm with no crew that can get munitions, while its team has no free worker (workers - jobs - walkers on the road <= 0; the urgent needs come before a gun). Not shown on a client | amber |
 | **Pop full** | a barracks whose next unit would exceed its population cap (build houses) | amber |
 

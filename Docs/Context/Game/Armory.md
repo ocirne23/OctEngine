@@ -25,7 +25,7 @@ one Armory, so a base has guards before the first Armory is built. "The Armory" 
 
 ### The alarm, and who goes
 
-* **The alarm.** The ~1 s pass: a living enemy unit within "Range (m)" (60, flat) of a built Armory (`anyEnemyUnit`: the FIRST one the spatial search
+* **The alarm.** The readiness slice (each armory about once a second, `carrierReadySlice`): a living enemy unit within "Range (m)" (60, flat) of a built Armory (`anyEnemyUnit`: the FIRST one the spatial search
   finds stops it - any enemy raises the alarm, however near) sets `Ref::alarm` to "Stand down after (s)" (10; the tick counts it down) and `Ref::threat`
   to that unit's place (some enemy in range, not the nearest). A cannon's crew alarm uses the same search.
 * **Who goes.** `guardWanted`: an alarmed Armory with fewer than "Guards" (10) guards (`Ref::guards`, counted fresh each tick: guarding, or on the way).

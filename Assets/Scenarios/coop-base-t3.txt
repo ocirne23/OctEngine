@@ -1,0 +1,7707 @@
+WaveIndex 99
+WaveTimer 17.538149
+NightIndex 7
+Night false
+TimeOfDay 12.755441
+NightWave 0
+WaveScale 1.1234393
+MatchTime 11037.231
+WaveTrickle
+	Pending 0
+	Origin 8225.576 29.465332 1844.9081
+	Dest 8171.195 27.018066 1789.29
+	Radius 58.482056
+	LastArchetype 2
+	Mix 0 0.471254
+	Mix 4 0.268847
+	Mix 9 0.007423
+	Mix 6 0.004949
+	Mix 7 0.000873
+PlayerPos 8153.693 35.109146 1734.4095
+ShipPos 8186 34.25459 1702
+ShipYaw 0
+ShipLanded true
+ShipTurns 0
+ShipHome 8186 34.25459 1702
+ShipHomeTurns 0
+Structure
+	Id 1
+	Type 30
+	Position 8185 34.75459 1675
+	Ship true
+	Local -1 0 -27
+Structure
+	Id 2
+	Type 30
+	Position 8187 34.75459 1675
+	Ship true
+	Local 1 0 -27
+Structure
+	Id 3
+	Type 30
+	Position 8189 34.75459 1675
+	Ship true
+	Local 3 0 -27
+Structure
+	Id 4
+	Type 30
+	Position 8183 34.75459 1677
+	Ship true
+	Local -3 0 -25
+Structure
+	Id 5
+	Type 30
+	Position 8191 34.75459 1677
+	Ship true
+	Local 5 0 -25
+Structure
+	Id 6
+	Type 30
+	Position 8183 34.75459 1679
+	Ship true
+	Local -3 0 -23
+Structure
+	Id 7
+	Type 30
+	Position 8191 34.75459 1679
+	Ship true
+	Local 5 0 -23
+Structure
+	Id 8
+	Type 30
+	Position 8181 34.75459 1681
+	Ship true
+	Local -5 0 -21
+Structure
+	Id 9
+	Type 30
+	Position 8193 34.75459 1681
+	Ship true
+	Local 7 0 -21
+Structure
+	Id 10
+	Type 30
+	Position 8181 34.75459 1683
+	Ship true
+	Local -5 0 -19
+Structure
+	Id 11
+	Type 30
+	Position 8193 34.75459 1683
+	Ship true
+	Local 7 0 -19
+Structure
+	Id 12
+	Type 30
+	Position 8179 34.75459 1685
+	Ship true
+	Local -7 0 -17
+Structure
+	Id 13
+	Type 30
+	Position 8195 34.75459 1685
+	Ship true
+	Local 9 0 -17
+Structure
+	Id 14
+	Type 30
+	Position 8179 34.75459 1689
+	Ship true
+	Local -7 0 -13
+Structure
+	Id 15
+	Type 30
+	Position 8195 34.75459 1689
+	Ship true
+	Local 9 0 -13
+Structure
+	Id 16
+	Type 30
+	Position 8177 34.75459 1691
+	Ship true
+	Local -9 0 -11
+Structure
+	Id 17
+	Type 30
+	Position 8197 34.75459 1691
+	Ship true
+	Local 11 0 -11
+Structure
+	Id 18
+	Type 30
+	Position 8177 34.75459 1693
+	Ship true
+	Local -9 0 -9
+Structure
+	Id 19
+	Type 30
+	Position 8197 34.75459 1693
+	Ship true
+	Local 11 0 -9
+Structure
+	Id 20
+	Type 30
+	Position 8177 34.75459 1695
+	Ship true
+	Local -9 0 -7
+Structure
+	Id 21
+	Type 30
+	Position 8197 34.75459 1695
+	Ship true
+	Local 11 0 -7
+Structure
+	Id 22
+	Type 30
+	Position 8177 34.75459 1697
+	Ship true
+	Local -9 0 -5
+Structure
+	Id 23
+	Type 30
+	Position 8197 34.75459 1697
+	Ship true
+	Local 11 0 -5
+Structure
+	Id 24
+	Type 30
+	Position 8177 34.75459 1699
+	Ship true
+	Local -9 0 -3
+Structure
+	Id 25
+	Type 30
+	Position 8197 34.75459 1699
+	Ship true
+	Local 11 0 -3
+Structure
+	Id 26
+	Type 30
+	Position 8177 34.75459 1701
+	Ship true
+	Local -9 0 -1
+Structure
+	Id 27
+	Type 30
+	Position 8197 34.75459 1701
+	Ship true
+	Local 11 0 -1
+Structure
+	Id 28
+	Type 30
+	Position 8177 34.75459 1703
+	Ship true
+	Local -9 0 1
+Structure
+	Id 29
+	Type 30
+	Position 8197 34.75459 1703
+	Ship true
+	Local 11 0 1
+Structure
+	Id 30
+	Type 30
+	Position 8177 34.75459 1705
+	Ship true
+	Local -9 0 3
+Structure
+	Id 31
+	Type 30
+	Position 8197 34.75459 1705
+	Ship true
+	Local 11 0 3
+Structure
+	Id 32
+	Type 30
+	Position 8177 34.75459 1711
+	Ship true
+	Local -9 0 9
+Structure
+	Id 33
+	Type 30
+	Position 8197 34.75459 1711
+	Ship true
+	Local 11 0 9
+Structure
+	Id 34
+	Type 30
+	Position 8177 34.75459 1713
+	Ship true
+	Local -9 0 11
+Structure
+	Id 35
+	Type 30
+	Position 8197 34.75459 1713
+	Ship true
+	Local 11 0 11
+Structure
+	Id 36
+	Type 30
+	Position 8179 34.75459 1715
+	Ship true
+	Local -7 0 13
+Structure
+	Id 37
+	Type 30
+	Position 8195 34.75459 1715
+	Ship true
+	Local 9 0 13
+Structure
+	Id 38
+	Type 30
+	Position 8179 34.75459 1717
+	Ship true
+	Local -7 0 15
+Structure
+	Id 39
+	Type 30
+	Position 8195 34.75459 1717
+	Ship true
+	Local 9 0 15
+Structure
+	Id 40
+	Type 30
+	Position 8179 34.75459 1719
+	Ship true
+	Local -7 0 17
+Structure
+	Id 41
+	Type 30
+	Position 8195 34.75459 1719
+	Ship true
+	Local 9 0 17
+Structure
+	Id 42
+	Type 30
+	Position 8179 34.75459 1721
+	Ship true
+	Local -7 0 19
+Structure
+	Id 43
+	Type 30
+	Position 8195 34.75459 1721
+	Ship true
+	Local 9 0 19
+Structure
+	Id 44
+	Type 30
+	Position 8179 34.75459 1723
+	Ship true
+	Local -7 0 21
+Structure
+	Id 45
+	Type 30
+	Position 8195 34.75459 1723
+	Ship true
+	Local 9 0 21
+Structure
+	Id 46
+	Type 30
+	Position 8179 34.75459 1725
+	Ship true
+	Local -7 0 23
+Structure
+	Id 47
+	Type 30
+	Position 8195 34.75459 1725
+	Ship true
+	Local 9 0 23
+Structure
+	Id 48
+	Type 30
+	Position 8181 34.75459 1727
+	Ship true
+	Local -5 0 25
+Structure
+	Id 49
+	Type 30
+	Position 8193 34.75459 1727
+	Ship true
+	Local 7 0 25
+Structure
+	Id 50
+	Type 30
+	Position 8181 34.75459 1729
+	Ship true
+	Local -5 0 27
+Structure
+	Id 51
+	Type 30
+	Position 8183 34.75459 1729
+	Ship true
+	Local -3 0 27
+Structure
+	Id 52
+	Type 30
+	Position 8185 34.75459 1729
+	Ship true
+	Local -1 0 27
+Structure
+	Id 53
+	Type 30
+	Position 8189 34.75459 1729
+	Ship true
+	Local 3 0 27
+Structure
+	Id 54
+	Type 30
+	Position 8191 34.75459 1729
+	Ship true
+	Local 5 0 27
+Structure
+	Id 55
+	Type 30
+	Position 8193 34.75459 1729
+	Ship true
+	Local 7 0 27
+Structure
+	Id 56
+	Type 13
+	Position 8173 32.465332 1713
+	Tier 3
+	Charge 1301.7201
+	Minerals 22.099438
+	OutputFrac 0.99442005
+Structure
+	Id 57
+	Type 22
+	Position 8174 31.548828 1704
+	Tier 3
+	Minerals 73.021576
+Structure
+	Id 58
+	Type 22
+	Position 8174 31.725586 1700
+	Tier 3
+	Minerals 67.147766
+Structure
+	Id 59
+	Type 16
+	Position 8171 29.80957 1705
+Structure
+	Id 60
+	Type 16
+	Position 8171 29.888672 1703
+Structure
+	Id 61
+	Type 16
+	Position 8171 30.115234 1701
+Structure
+	Id 62
+	Type 16
+	Position 8171 30.348633 1699
+Structure
+	Id 63
+	Type 16
+	Position 8171 30.712402 1697
+Structure
+	Id 64
+	Type 16
+	Position 8171 31.106445 1695
+Structure
+	Id 65
+	Type 16
+	Position 8171 31.526367 1693
+Structure
+	Id 66
+	Type 22
+	Position 8174 32.163086 1696
+	Tier 3
+	Minerals 56
+Structure
+	Id 67
+	Type 22
+	Position 8174 32.8208 1692
+	Tier 3
+	Minerals 50.14473
+Structure
+	Id 68
+	Type 20
+	Position 8180 35.75459 1704
+	Ship true
+	Local -6 0 2
+	Tier 3
+	Food 19.35508
+Structure
+	Id 69
+	Type 20
+	Position 8180 35.75459 1700
+	Ship true
+	Local -6 0 -2
+	Tier 3
+	Food 18.528719
+Structure
+	Id 70
+	Type 20
+	Position 8180 35.75459 1696
+	Ship true
+	Local -6 0 -6
+	Tier 3
+	Food 9.602736
+Structure
+	Id 71
+	Type 20
+	Position 8180 35.75459 1692
+	Ship true
+	Local -6 0 -10
+	Tier 3
+	Food 10.372656
+Structure
+	Id 72
+	Type 20
+	Position 8194 35.75459 1704
+	Ship true
+	Local 8 0 2
+	Tier 3
+	Food 11.45323
+Structure
+	Id 73
+	Type 20
+	Position 8194 35.75459 1700
+	Ship true
+	Local 8 0 -2
+	Tier 3
+	Food 11.512578
+Structure
+	Id 74
+	Type 20
+	Position 8194 35.75459 1696
+	Ship true
+	Local 8 0 -6
+	Tier 3
+	Food 12.757867
+Structure
+	Id 75
+	Type 20
+	Position 8194 35.75459 1692
+	Ship true
+	Local 8 0 -10
+	Tier 3
+	Food 7.985318
+Structure
+	Id 76
+	Type 39
+	Position 8200 33.28174 1712
+	Tier 3
+	Food 25
+Structure
+	Id 77
+	Type 39
+	Position 8198 32.899902 1716
+	Tier 3
+	Food 50
+Structure
+	Id 78
+	Type 39
+	Position 8198 32.65918 1720
+	Tier 3
+	Food 54
+Structure
+	Id 79
+	Type 16
+	Position 8203 32.62207 1709
+Structure
+	Id 80
+	Type 16
+	Position 8203 32.510254 1711
+Structure
+	Id 81
+	Type 16
+	Position 8203 32.41748 1713
+Structure
+	Id 82
+	Type 16
+	Position 8203 32.26465 1715
+Structure
+	Id 83
+	Type 16
+	Position 8201 31.921387 1715
+Structure
+	Id 84
+	Type 16
+	Position 8201 31.791016 1717
+Structure
+	Id 85
+	Type 16
+	Position 8201 31.654785 1719
+Structure
+	Id 86
+	Type 16
+	Position 8201 31.499512 1721
+Structure
+	Id 87
+	Type 11
+	Position 8194 37.25459 1712
+	Ship true
+	Local 8 0 10
+	Tier 3
+	Fuel 30
+	Minerals 200
+	Food 274
+Structure
+	Id 88
+	Type 11
+	Position 8180 37.25459 1712
+	Ship true
+	Local -6 0 10
+	Tier 3
+	Minerals 326.9847
+Structure
+	Id 89
+	Type 16
+	Position 8201 31.34375 1723
+Structure
+	Id 90
+	Type 16
+	Position 8201 31.168945 1725
+Structure
+	Id 91
+	Type 16
+	Position 8201 30.986816 1727
+Structure
+	Id 92
+	Type 16
+	Position 8201 30.830078 1729
+Structure
+	Id 93
+	Type 2
+	Position 8198 32.35547 1724
+	Tier 3
+	Fuel 26
+Structure
+	Id 94
+	Type 2
+	Position 8198 32.14258 1728
+	Tier 3
+	Fuel 56
+Structure
+	Id 95
+	Type 2
+	Position 8204 32.669434 1728
+	Tier 3
+	Fuel 102
+Structure
+	Id 96
+	Type 2
+	Position 8204 32.944824 1724
+	Tier 3
+	Fuel 70
+Structure
+	Id 97
+	Type 3
+	Position 8176 31.345215 1718
+	Tier 3
+	Charge 3706.897
+Structure
+	Id 98
+	Type 16
+	Position 8169 29.769043 1707
+Structure
+	Id 99
+	Type 16
+	Position 8169 29.721191 1709
+Structure
+	Id 100
+	Type 16
+	Position 8169 29.735352 1711
+Structure
+	Id 101
+	Type 16
+	Position 8169 29.749023 1713
+Structure
+	Id 102
+	Type 16
+	Position 8169 29.724121 1715
+Structure
+	Id 103
+	Type 16
+	Position 8169 29.682129 1717
+Structure
+	Id 104
+	Type 16
+	Position 8169 29.641113 1719
+Structure
+	Id 105
+	Type 16
+	Position 8169 29.604492 1721
+Structure
+	Id 106
+	Type 16
+	Position 8169 29.567383 1723
+Structure
+	Id 107
+	Type 16
+	Position 8169 29.488281 1725
+Structure
+	Id 108
+	Type 1
+	Position 8166 31.278809 1716
+	Tier 3
+	Fuel 7.7717614
+Structure
+	Id 109
+	Type 1
+	Position 8166 31.27295 1720
+	Tier 3
+	Fuel 15.287644
+Structure
+	Id 110
+	Type 1
+	Position 8166 31.088867 1724
+	Tier 3
+Structure
+	Id 111
+	Type 16
+	Position 8167 29.694336 1713
+Structure
+	Id 112
+	Type 16
+	Position 8165 29.586426 1713
+Structure
+	Id 113
+	Type 16
+	Position 8163 29.47705 1713
+Structure
+	Id 114
+	Type 16
+	Position 8161 29.400879 1713
+Structure
+	Id 117
+	Type 16
+	Position 8159 29.368164 1713
+Structure
+	Id 118
+	Type 16
+	Position 8157 29.33496 1713
+Structure
+	Id 119
+	Type 1
+	Position 8162 31.11377 1716
+	Tier 3
+	Fuel 11.758142
+Structure
+	Id 120
+	Type 1
+	Position 8162 31.143066 1720
+	Tier 3
+Structure
+	Id 121
+	Type 1
+	Position 8162 30.959473 1724
+	Tier 3
+Structure
+	Id 122
+	Type 16
+	Position 8159 29.35254 1715
+Structure
+	Id 123
+	Type 16
+	Position 8159 29.378418 1717
+Structure
+	Id 124
+	Type 16
+	Position 8159 29.393555 1719
+Structure
+	Id 125
+	Type 16
+	Position 8159 29.36377 1721
+Structure
+	Id 126
+	Type 16
+	Position 8159 29.334473 1723
+Structure
+	Id 127
+	Type 16
+	Position 8159 29.231445 1725
+Structure
+	Id 128
+	Type 9
+	Position 8167 30.228027 1743
+	Tier 3
+	Shield 400
+Structure
+	Id 129
+	Type 9
+	Position 8165 30.08789 1743
+	Tier 3
+	Shield 400
+Structure
+	Id 130
+	Type 9
+	Position 8163 29.84961 1741
+	Tier 3
+	Shield 400
+Structure
+	Id 131
+	Type 9
+	Position 8161 29.788086 1741
+	Tier 3
+	Shield 400
+Structure
+	Id 133
+	Type 9
+	Position 8157 29.685059 1739
+	Tier 3
+	Shield 400
+Structure
+	Id 134
+	Type 9
+	Position 8155 29.692383 1737
+	Tier 3
+	Shield 400
+Structure
+	Id 135
+	Type 9
+	Position 8153 29.677734 1737
+	Tier 3
+	Shield 400
+Structure
+	Id 136
+	Type 9
+	Position 8151 29.73291 1735
+	Tier 3
+	Shield 400
+Structure
+	Id 140
+	Type 9
+	Position 8149 29.805664 1733
+	Tier 3
+	Shield 400
+Structure
+	Id 141
+	Type 9
+	Position 8147 29.888672 1731
+	Tier 3
+	Shield 400
+Structure
+	Id 142
+	Type 9
+	Position 8145 29.962402 1729
+	Tier 3
+Structure
+	Id 143
+	Type 9
+	Position 8145 30.0625 1727
+	Tier 3
+Structure
+	Id 144
+	Type 9
+	Position 8143 30.184082 1725
+	Tier 3
+Structure
+	Id 146
+	Type 9
+	Position 8141 30.524414 1721
+	Tier 3
+	Shield 400
+Structure
+	Id 147
+	Type 9
+	Position 8141 30.73877 1719
+	Tier 3
+	Shield 400
+Structure
+	Id 151
+	Type 27
+	Position 8157 30.341211 1737
+	Tier 3
+Structure
+	Id 152
+	Type 27
+	Position 8157 30.39541 1735
+	Tier 3
+Structure
+	Id 153
+	Type 27
+	Position 8155 30.388086 1735
+	Tier 3
+Structure
+	Id 154
+	Type 27
+	Position 8153 30.381739 1735
+	Tier 3
+Structure
+	Id 155
+	Type 20
+	Position 8184 35.75459 1704
+	Ship true
+	Local -2 0 2
+	Tier 3
+	Food 9.797668
+Structure
+	Id 156
+	Type 20
+	Position 8184 35.75459 1700
+	Ship true
+	Local -2 0 -2
+	Tier 3
+	Food 13.277009
+Structure
+	Id 157
+	Type 20
+	Position 8184 35.75459 1696
+	Ship true
+	Local -2 0 -6
+	Tier 3
+	Food 13.877416
+Structure
+	Id 158
+	Type 20
+	Position 8184 35.75459 1692
+	Ship true
+	Local -2 0 -10
+	Tier 3
+	Food 13.811764
+Structure
+	Id 159
+	Type 20
+	Position 8190 35.75459 1704
+	Ship true
+	Local 4 0 2
+	Tier 3
+	Food 14.122664
+Structure
+	Id 160
+	Type 20
+	Position 8190 35.75459 1700
+	Ship true
+	Local 4 0 -2
+	Tier 3
+	Food 12.569217
+Structure
+	Id 161
+	Type 20
+	Position 8190 35.75459 1696
+	Ship true
+	Local 4 0 -6
+	Tier 3
+	Food 12.868319
+Structure
+	Id 162
+	Type 20
+	Position 8190 35.75459 1692
+	Ship true
+	Local 4 0 -10
+	Tier 3
+	Food 13.39736
+Structure
+	Id 163
+	Type 16
+	Position 8159 29.09668 1727
+Structure
+	Id 164
+	Type 16
+	Position 8159 28.95996 1729
+Structure
+	Id 165
+	Type 16
+	Position 8159 28.811523 1731
+Structure
+	Id 166
+	Type 27
+	Position 8153 30.464258 1733
+	Tier 3
+Structure
+	Id 167
+	Type 27
+	Position 8151 30.45791 1733
+	Tier 3
+Structure
+	Id 168
+	Type 27
+	Position 8151 30.567286 1731
+	Tier 3
+Structure
+	Id 169
+	Type 27
+	Position 8149 30.552149 1731
+	Tier 3
+Structure
+	Id 170
+	Type 27
+	Position 8149 30.652246 1729
+	Tier 3
+Structure
+	Id 171
+	Type 27
+	Position 8147 30.627344 1729
+	Tier 3
+Structure
+	Id 172
+	Type 27
+	Position 8147 30.74795 1727
+	Tier 3
+Structure
+	Id 173
+	Type 27
+	Position 8147 30.876368 1725
+	Tier 3
+Structure
+	Id 174
+	Type 27
+	Position 8145 30.865137 1725
+	Tier 3
+Structure
+	Id 175
+	Type 27
+	Position 8145 31.007227 1723
+	Tier 3
+Structure
+	Id 176
+	Type 27
+	Position 8145 31.17129 1721
+	Tier 3
+Structure
+	Id 177
+	Type 27
+	Position 8143 31.20791 1721
+	Tier 3
+Structure
+	Id 178
+	Type 27
+	Position 8143 31.405176 1719
+	Tier 3
+Structure
+	Id 179
+	Type 22
+	Position 8180 35.895996 1678
+	Tier 3
+	Minerals 31.688591
+Structure
+	Id 180
+	Type 16
+	Position 8175 32.833496 1687
+Structure
+	Id 181
+	Type 16
+	Position 8175 33.438477 1685
+Structure
+	Id 182
+	Type 16
+	Position 8175 33.922363 1683
+Structure
+	Id 183
+	Type 16
+	Position 8175 34.118652 1681
+Structure
+	Id 184
+	Type 16
+	Position 8175 34.31543 1679
+Structure
+	Id 185
+	Type 16
+	Position 8177 34.452637 1679
+Structure
+	Id 186
+	Type 22
+	Position 8178 35.34424 1682
+	Tier 3
+	Minerals 90.7963
+Structure
+	Id 189
+	Type 28
+	Position 8190 36.25459 1682
+	Ship true
+	Local 4 0 -20
+	Tier 3
+Structure
+	Id 190
+	Type 28
+	Position 8156 30.318848 1732
+	Tier 3
+Structure
+	Id 193
+	Type 37
+	Position 8185 38.00459 1677
+	Ship true
+	Local -1 0 -25
+	Tier 3
+Structure
+	Id 195
+	Type 37
+	Position 8189 38.00459 1677
+	Ship true
+	Local 3 0 -25
+	Tier 3
+Structure
+	Id 201
+	Type 26
+	Position 8156 31.065918 1716
+	Tier 3
+	Charge 30
+Structure
+	Id 204
+	Type 29
+	Position 8184 36.25459 1682
+	Ship true
+	Local -2 0 -20
+	Tier 3
+Structure
+	Id 205
+	Type 37
+	Position 8183 38.00459 1685
+	Ship true
+	Local -3 0 -17
+	Tier 3
+Structure
+	Id 206
+	Type 37
+	Position 8185 38.00459 1685
+	Ship true
+	Local -1 0 -17
+	Tier 3
+Structure
+	Id 207
+	Type 37
+	Position 8189 38.00459 1685
+	Ship true
+	Local 3 0 -17
+	Tier 3
+Structure
+	Id 208
+	Type 37
+	Position 8191 38.00459 1685
+	Ship true
+	Local 5 0 -17
+	Tier 3
+Structure
+	Id 209
+	Type 12
+	Position 8181 36.00459 1689
+	Ship true
+	Local -5 0 -13
+	Tier 3
+	Minerals 57.605537
+Structure
+	Id 210
+	Type 12
+	Position 8193 36.00459 1689
+	Ship true
+	Local 7 0 -13
+	Tier 3
+	Minerals 92.372765
+Structure
+	Id 211
+	Type 12
+	Position 8183 36.00459 1727
+	Ship true
+	Local -3 0 25
+	Tier 3
+	Minerals 57.98327
+Structure
+	Id 212
+	Type 12
+	Position 8191 36.00459 1727
+	Ship true
+	Local 5 0 25
+	Tier 3
+	Minerals 50
+Structure
+	Id 213
+	Type 16
+	Position 8171 32.018066 1691
+Structure
+	Id 214
+	Type 16
+	Position 8171 32.506836 1689
+Structure
+	Id 215
+	Type 16
+	Position 8173 32.38379 1689
+Structure
+	Id 216
+	Type 16
+	Position 8175 32.251953 1689
+Structure
+	Id 217
+	Type 9
+	Position 8141 30.927246 1717
+	Tier 3
+	Shield 400
+Structure
+	Id 218
+	Type 9
+	Position 8141 31.035645 1715
+	Tier 3
+	Shield 400
+Structure
+	Id 219
+	Type 9
+	Position 8141 31.142578 1713
+	Tier 3
+	Shield 400
+Structure
+	Id 220
+	Type 9
+	Position 8141 31.177734 1711
+	Tier 3
+	Shield 400
+Structure
+	Id 221
+	Type 9
+	Position 8141 31.200195 1709
+	Tier 3
+	Shield 400
+Structure
+	Id 222
+	Type 9
+	Position 8141 31.160156 1707
+	Tier 3
+	Shield 400
+Structure
+	Id 223
+	Type 9
+	Position 8143 31.333008 1705
+	Tier 3
+	Shield 400
+Structure
+	Id 224
+	Type 9
+	Position 8143 31.333008 1703
+	Tier 3
+	Shield 400
+Structure
+	Id 225
+	Type 9
+	Position 8145 31.599121 1701
+	Tier 3
+	Shield 400
+Structure
+	Id 226
+	Type 9
+	Position 8145 31.69043 1699
+	Tier 3
+Structure
+	Id 227
+	Type 9
+	Position 8147 32.030273 1697
+	Tier 3
+Structure
+	Id 228
+	Type 9
+	Position 8147 32.11963 1695
+	Tier 3
+Structure
+	Id 229
+	Type 9
+	Position 8149 32.424316 1693
+	Tier 3
+Structure
+	Id 230
+	Type 9
+	Position 8149 32.35742 1691
+	Tier 3
+Structure
+	Id 231
+	Type 9
+	Position 8151 32.614746 1689
+	Tier 3
+Structure
+	Id 232
+	Type 9
+	Position 8153 32.80664 1687
+	Tier 3
+Structure
+	Id 233
+	Type 9
+	Position 8155 33.148926 1685
+	Tier 3
+Structure
+	Id 234
+	Type 9
+	Position 8157 33.648438 1685
+	Tier 3
+Structure
+	Id 235
+	Type 9
+	Position 8159 33.822266 1683
+	Tier 3
+	Shield 400
+Structure
+	Id 236
+	Type 9
+	Position 8161 34.166504 1683
+	Tier 3
+	Shield 400
+Structure
+	Id 237
+	Type 9
+	Position 8163 34.347656 1681
+	Tier 3
+	Shield 400
+Structure
+	Id 238
+	Type 9
+	Position 8165 34.543945 1681
+	Tier 3
+	Shield 400
+Structure
+	Id 239
+	Type 9
+	Position 8167 34.742188 1681
+	Tier 3
+	Shield 400
+Structure
+	Id 240
+	Type 9
+	Position 8169 34.944336 1681
+	Tier 3
+	Shield 400
+Structure
+	Id 241
+	Type 9
+	Position 8171 35.075195 1679
+	Tier 3
+	Shield 400
+Structure
+	Id 242
+	Type 9
+	Position 8171 34.856934 1677
+	Tier 3
+	Shield 400
+Structure
+	Id 243
+	Type 9
+	Position 8173 34.79834 1675
+	Tier 3
+	Shield 400
+Structure
+	Id 244
+	Type 9
+	Position 8175 34.493652 1673
+	Tier 3
+	Shield 400
+Structure
+	Id 245
+	Type 9
+	Position 8175 34.055176 1671
+	Tier 3
+	Shield 400
+Structure
+	Id 246
+	Type 9
+	Position 8177 33.742676 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 247
+	Type 9
+	Position 8179 33.819824 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 248
+	Type 9
+	Position 8181 33.93701 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 249
+	Type 9
+	Position 8183 34.055176 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 250
+	Type 9
+	Position 8185 34.188965 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 251
+	Type 9
+	Position 8187 34.32373 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 252
+	Type 9
+	Position 8191 35.09961 1671
+	Tier 3
+	Shield 400
+Structure
+	Id 253
+	Type 9
+	Position 8189 34.835938 1671
+	Tier 3
+	Shield 400
+Structure
+	Id 254
+	Type 9
+	Position 8193 35.17578 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 255
+	Type 9
+	Position 8195 35.53662 1667
+	Tier 3
+	Shield 400
+Structure
+	Id 256
+	Type 9
+	Position 8197 35.69043 1665
+	Tier 3
+	Shield 400
+Structure
+	Id 257
+	Type 9
+	Position 8199 36.04248 1665
+	Tier 3
+	Shield 400
+Structure
+	Id 258
+	Type 9
+	Position 8201 36.385742 1665
+	Tier 3
+	Shield 400
+Structure
+	Id 259
+	Type 9
+	Position 8203 37.333496 1667
+	Tier 3
+	Shield 400
+Structure
+	Id 260
+	Type 9
+	Position 8205 37.887695 1667
+	Tier 3
+	Shield 400
+Structure
+	Id 261
+	Type 9
+	Position 8207 38.978027 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 262
+	Type 9
+	Position 8209 39.657227 1671
+	Tier 3
+	Shield 400
+Structure
+	Id 263
+	Type 9
+	Position 8211 39.930176 1673
+	Tier 3
+	Shield 400
+Structure
+	Id 264
+	Type 9
+	Position 8213 39.46582 1675
+	Tier 3
+	Shield 400
+Structure
+	Id 265
+	Type 9
+	Position 8213 38.86377 1677
+	Tier 3
+	Shield 400
+Structure
+	Id 266
+	Type 9
+	Position 8215 38.354004 1679
+	Tier 3
+	Shield 400
+Structure
+	Id 267
+	Type 9
+	Position 8215 37.817383 1681
+	Tier 3
+	Shield 400
+Structure
+	Id 268
+	Type 9
+	Position 8215 37.376953 1683
+	Tier 3
+Structure
+	Id 269
+	Type 9
+	Position 8215 37.367188 1685
+	Tier 3
+Structure
+	Id 270
+	Type 9
+	Position 8215 37.367676 1687
+	Tier 3
+Structure
+	Id 271
+	Type 9
+	Position 8215 37.38037 1689
+	Tier 3
+	Shield 400
+Structure
+	Id 272
+	Type 9
+	Position 8215 37.7417 1691
+	Tier 3
+	Shield 400
+Structure
+	Id 273
+	Type 9
+	Position 8213 37.601074 1693
+	Tier 3
+	Shield 400
+Structure
+	Id 274
+	Type 9
+	Position 8213 37.932617 1695
+	Tier 3
+	Shield 400
+Structure
+	Id 275
+	Type 9
+	Position 8211 37.228516 1697
+	Tier 3
+	Shield 400
+Structure
+	Id 276
+	Type 9
+	Position 8211 37.13867 1699
+	Tier 3
+	Shield 400
+Structure
+	Id 281
+	Type 12
+	Position 8153 31.036133 1711
+	Tier 3
+	Minerals 62.84089
+Structure
+	Id 282
+	Type 16
+	Position 8155 29.401855 1713
+Structure
+	Id 283
+	Type 16
+	Position 8153 29.47168 1713
+Structure
+	Id 284
+	Type 16
+	Position 8151 29.561523 1713
+Structure
+	Id 285
+	Type 27
+	Position 8213 37.71328 1687
+	Tier 3
+Structure
+	Id 288
+	Type 16
+	Position 8199 33.071777 1687
+Structure
+	Id 289
+	Type 16
+	Position 8201 33.39746 1687
+Structure
+	Id 290
+	Type 16
+	Position 8203 33.722656 1687
+Structure
+	Id 291
+	Type 16
+	Position 8205 34.069824 1687
+Structure
+	Id 292
+	Type 16
+	Position 8207 34.433105 1687
+Structure
+	Id 294
+	Type 16
+	Position 8199 33.41162 1685
+Structure
+	Id 295
+	Type 16
+	Position 8199 33.848145 1683
+Structure
+	Id 296
+	Type 16
+	Position 8199 34.507812 1681
+Structure
+	Id 297
+	Type 16
+	Position 8199 35.160645 1679
+Structure
+	Id 298
+	Type 16
+	Position 8199 35.66504 1677
+Structure
+	Id 299
+	Type 16
+	Position 8199 36.152344 1675
+Structure
+	Id 300
+	Type 16
+	Position 8199 36.446777 1673
+Structure
+	Id 301
+	Type 27
+	Position 8199 38.09707 1671
+	Tier 3
+Structure
+	Id 302
+	Type 27
+	Position 8199 37.899803 1669
+	Tier 3
+Structure
+	Id 303
+	Type 27
+	Position 8199 37.459373 1667
+	Tier 3
+Structure
+	Id 304
+	Type 27
+	Position 8197 36.97451 1667
+	Tier 3
+Structure
+	Id 305
+	Type 27
+	Position 8197 37.331444 1669
+	Tier 3
+Structure
+	Id 306
+	Type 27
+	Position 8195 36.72207 1669
+	Tier 3
+Structure
+	Id 307
+	Type 27
+	Position 8201 38.452538 1669
+	Tier 3
+Structure
+	Id 308
+	Type 27
+	Position 8201 37.938377 1667
+	Tier 3
+Structure
+	Id 309
+	Type 27
+	Position 8203 38.99111 1669
+	Tier 3
+Structure
+	Id 310
+	Type 27
+	Position 8205 39.50625 1669
+	Tier 3
+Structure
+	Id 311
+	Type 27
+	Position 8205 39.67666 1671
+	Tier 3
+Structure
+	Id 313
+	Type 27
+	Position 8207 40.291893 1673
+	Tier 3
+Structure
+	Id 315
+	Type 27
+	Position 8209 40.109276 1675
+	Tier 3
+Structure
+	Id 317
+	Type 27
+	Position 8211 39.68789 1677
+	Tier 3
+Structure
+	Id 318
+	Type 27
+	Position 8211 39.072655 1679
+	Tier 3
+Structure
+	Id 319
+	Type 27
+	Position 8213 39.17666 1679
+	Tier 3
+Structure
+	Id 320
+	Type 27
+	Position 8213 38.55117 1681
+	Tier 3
+Structure
+	Id 321
+	Type 27
+	Position 8213 37.945213 1683
+	Tier 3
+Structure
+	Id 322
+	Type 27
+	Position 8213 37.736717 1685
+	Tier 3
+Structure
+	Id 323
+	Type 27
+	Position 8213 37.783592 1689
+	Tier 3
+Structure
+	Id 324
+	Type 27
+	Position 8213 38.262596 1691
+	Tier 3
+Structure
+	Id 325
+	Type 27
+	Position 8211 37.63418 1691
+	Tier 3
+Structure
+	Id 326
+	Type 27
+	Position 8211 38.03408 1693
+	Tier 3
+Structure
+	Id 327
+	Type 27
+	Position 8211 38.17861 1695
+	Tier 3
+Structure
+	Id 329
+	Type 27
+	Position 8209 37.393456 1695
+	Tier 3
+Structure
+	Id 338
+	Type 27
+	Position 8211 38.313866 1681
+	Tier 3
+Structure
+	Id 339
+	Type 27
+	Position 8211 37.593163 1683
+	Tier 3
+Structure
+	Id 340
+	Type 27
+	Position 8211 37.30654 1685
+	Tier 3
+Structure
+	Id 341
+	Type 27
+	Position 8211 37.237694 1689
+	Tier 3
+Structure
+	Id 342
+	Type 27
+	Position 8209 36.751854 1687
+	Tier 3
+Structure
+	Id 343
+	Type 27
+	Position 8211 37.222557 1687
+	Tier 3
+Structure
+	Id 344
+	Type 20
+	Position 8202 34.674316 1684
+	Tier 3
+	Food 17.499842
+Structure
+	Id 345
+	Type 20
+	Position 8206 35.30957 1684
+	Tier 3
+	Food 14.663285
+Structure
+	Id 346
+	Type 20
+	Position 8202 35.61963 1680
+	Tier 3
+	Food 16.819523
+Structure
+	Id 348
+	Type 20
+	Position 8196 34.64795 1680
+	Tier 3
+	Food 15.104387
+Structure
+	Id 349
+	Type 20
+	Position 8196 35.800293 1676
+	Tier 3
+	Food 16.107918
+Structure
+	Id 350
+	Type 28
+	Position 8202 38.20703 1672
+	Tier 3
+Structure
+	Id 351
+	Type 27
+	Position 8193 36.3832 1671
+	Tier 3
+Structure
+	Id 352
+	Type 27
+	Position 8193 36.6249 1673
+	Tier 3
+Structure
+	Id 355
+	Type 27
+	Position 8187 35.875877 1673
+	Tier 3
+Structure
+	Id 356
+	Type 27
+	Position 8185 35.805077 1673
+	Tier 3
+Structure
+	Id 357
+	Type 27
+	Position 8185 35.377342 1671
+	Tier 3
+Structure
+	Id 359
+	Type 27
+	Position 8183 35.277245 1671
+	Tier 3
+Structure
+	Id 360
+	Type 27
+	Position 8181 35.1708 1671
+	Tier 3
+Structure
+	Id 361
+	Type 27
+	Position 8179 35.056053 1671
+	Tier 3
+Structure
+	Id 362
+	Type 27
+	Position 8177 34.94326 1671
+	Tier 3
+Structure
+	Id 363
+	Type 27
+	Position 8177 35.42324 1673
+	Tier 3
+Structure
+	Id 364
+	Type 27
+	Position 8177 35.790916 1675
+	Tier 3
+Structure
+	Id 365
+	Type 27
+	Position 8175 35.678123 1675
+	Tier 3
+Structure
+	Id 366
+	Type 27
+	Position 8175 35.96914 1677
+	Tier 3
+Structure
+	Id 367
+	Type 27
+	Position 8173 35.830956 1677
+	Tier 3
+Structure
+	Id 368
+	Type 27
+	Position 8173 36.02529 1679
+	Tier 3
+Structure
+	Id 369
+	Type 27
+	Position 8173 35.912987 1681
+	Tier 3
+Structure
+	Id 370
+	Type 27
+	Position 8171 35.808983 1681
+	Tier 3
+Structure
+	Id 371
+	Type 27
+	Position 8171 35.776756 1683
+	Tier 3
+Structure
+	Id 375
+	Type 27
+	Position 8163 35.265038 1683
+	Tier 3
+Structure
+	Id 376
+	Type 27
+	Position 8163 35.154198 1685
+	Tier 3
+Structure
+	Id 377
+	Type 27
+	Position 8161 34.97207 1685
+	Tier 3
+Structure
+	Id 378
+	Type 27
+	Position 8159 34.72988 1685
+	Tier 3
+Structure
+	Id 379
+	Type 27
+	Position 8159 34.657616 1687
+	Tier 3
+Structure
+	Id 380
+	Type 27
+	Position 8157 34.490135 1687
+	Tier 3
+Structure
+	Id 381
+	Type 27
+	Position 8155 34.09365 1687
+	Tier 3
+Structure
+	Id 382
+	Type 27
+	Position 8155 34.109276 1689
+	Tier 3
+Structure
+	Id 383
+	Type 27
+	Position 8153 33.76748 1689
+	Tier 3
+Structure
+	Id 384
+	Type 27
+	Position 8153 33.689354 1691
+	Tier 3
+Structure
+	Id 385
+	Type 27
+	Position 8151 33.419823 1691
+	Tier 3
+Structure
+	Id 387
+	Type 27
+	Position 8151 33.310936 1695
+	Tier 3
+Structure
+	Id 388
+	Type 27
+	Position 8149 33.09951 1695
+	Tier 3
+Structure
+	Id 389
+	Type 27
+	Position 8149 32.973045 1697
+	Tier 3
+Structure
+	Id 390
+	Type 27
+	Position 8149 32.839745 1699
+	Tier 3
+Structure
+	Id 391
+	Type 27
+	Position 8147 32.69326 1699
+	Tier 3
+Structure
+	Id 392
+	Type 27
+	Position 8147 32.573143 1701
+	Tier 3
+Structure
+	Id 393
+	Type 27
+	Position 8147 32.452538 1703
+	Tier 3
+Structure
+	Id 394
+	Type 27
+	Position 8145 32.249413 1703
+	Tier 3
+Structure
+	Id 395
+	Type 27
+	Position 8145 32.1791 1705
+	Tier 3
+Structure
+	Id 396
+	Type 27
+	Position 8145 32.120995 1707
+	Tier 3
+Structure
+	Id 397
+	Type 27
+	Position 8143 32.032127 1707
+	Tier 3
+Structure
+	Id 398
+	Type 27
+	Position 8143 32.017967 1709
+	Tier 3
+Structure
+	Id 402
+	Type 27
+	Position 8143 31.551172 1717
+	Tier 3
+Structure
+	Id 403
+	Type 27
+	Position 8161 30.405176 1737
+	Tier 3
+Structure
+	Id 406
+	Type 27
+	Position 8165 30.507715 1739
+	Tier 3
+Structure
+	Id 408
+	Type 27
+	Position 8167 30.787012 1741
+	Tier 3
+Structure
+	Id 409
+	Type 9
+	Position 8169 30.35254 1743
+	Tier 3
+	Shield 400
+Structure
+	Id 416
+	Type 27
+	Position 8169 30.903711 1741
+	Tier 3
+Structure
+	Id 423
+	Type 0
+	Position 8203 32.293457 1721
+	Tier 3
+	Charge 50
+	OutputFrac 0.99442005
+Structure
+	Id 424
+	Type 0
+	Position 8191 31.150879 1741
+	Tier 3
+	Charge 50
+	OutputFrac 0.99442005
+Structure
+	Id 425
+	Type 9
+	Position 8171 30.617676 1745
+	Tier 3
+	Shield 400
+Structure
+	Id 426
+	Type 9
+	Position 8171 30.638672 1747
+	Tier 3
+	Shield 400
+Structure
+	Id 427
+	Type 9
+	Position 8173 30.407227 1749
+	Tier 3
+	Shield 400
+Structure
+	Id 428
+	Type 9
+	Position 8173 30.106445 1751
+	Tier 3
+	Shield 400
+Structure
+	Id 429
+	Type 9
+	Position 8175 29.72168 1753
+	Tier 3
+	Shield 400
+Structure
+	Id 430
+	Type 9
+	Position 8177 29.49414 1755
+	Tier 3
+	Shield 400
+Structure
+	Id 431
+	Type 9
+	Position 8179 29.358398 1757
+	Tier 3
+	Shield 400
+Structure
+	Id 433
+	Type 9
+	Position 8183 29.512207 1761
+	Tier 3
+	Shield 400
+Structure
+	Id 435
+	Type 9
+	Position 8185 29.67627 1761
+	Tier 3
+Structure
+	Id 436
+	Type 9
+	Position 8187 29.841309 1761
+	Tier 3
+Structure
+	Id 437
+	Type 9
+	Position 8189 30.1333 1761
+	Tier 3
+Structure
+	Id 438
+	Type 9
+	Position 8191 30.494629 1761
+	Tier 3
+Structure
+	Id 439
+	Type 9
+	Position 8193 30.859863 1761
+	Tier 3
+Structure
+	Id 440
+	Type 9
+	Position 8195 31.223633 1761
+	Tier 3
+Structure
+	Id 441
+	Type 9
+	Position 8197 31.584473 1761
+	Tier 3
+Structure
+	Id 442
+	Type 9
+	Position 8199 31.96875 1761
+	Tier 3
+	Shield 400
+Structure
+	Id 443
+	Type 9
+	Position 8201 32.484375 1759
+	Tier 3
+	Shield 400
+Structure
+	Id 444
+	Type 9
+	Position 8203 33.080566 1757
+	Tier 3
+	Shield 400
+Structure
+	Id 445
+	Type 9
+	Position 8205 33.768066 1755
+	Tier 3
+	Shield 400
+Structure
+	Id 446
+	Type 9
+	Position 8207 34.285156 1753
+	Tier 3
+	Shield 400
+Structure
+	Id 447
+	Type 9
+	Position 8209 34.434082 1751
+	Tier 3
+	Shield 400
+Structure
+	Id 448
+	Type 9
+	Position 8209 34.140137 1749
+	Tier 3
+	Shield 400
+Structure
+	Id 449
+	Type 9
+	Position 8211 33.981445 1747
+	Tier 3
+	Shield 400
+Structure
+	Id 450
+	Type 9
+	Position 8211 33.565918 1745
+	Tier 3
+	Shield 400
+Structure
+	Id 451
+	Type 9
+	Position 8213 33.382324 1743
+	Tier 3
+Structure
+	Id 452
+	Type 9
+	Position 8213 33.17041 1741
+	Tier 3
+Structure
+	Id 453
+	Type 9
+	Position 8215 33.382324 1739
+	Tier 3
+Structure
+	Id 454
+	Type 9
+	Position 8215 33.425293 1737
+	Tier 3
+	Shield 400
+Structure
+	Id 455
+	Type 9
+	Position 8217 34.02002 1735
+	Tier 3
+	Shield 400
+Structure
+	Id 456
+	Type 9
+	Position 8219 34.70703 1733
+	Tier 3
+	Shield 400
+Structure
+	Id 457
+	Type 9
+	Position 8221 35.73828 1731
+	Tier 3
+	Shield 400
+Structure
+	Id 458
+	Type 9
+	Position 8221 36.396973 1729
+	Tier 3
+	Shield 400
+Structure
+	Id 459
+	Type 9
+	Position 8223 37.63672 1727
+	Tier 3
+	Shield 400
+Structure
+	Id 460
+	Type 9
+	Position 8223 37.97168 1725
+	Tier 3
+	Shield 400
+Structure
+	Id 461
+	Type 9
+	Position 8223 38.223633 1723
+	Tier 3
+	Shield 400
+Structure
+	Id 462
+	Type 9
+	Position 8223 38.018066 1721
+	Tier 3
+	Shield 400
+Structure
+	Id 463
+	Type 9
+	Position 8223 37.90918 1719
+	Tier 3
+	Shield 400
+Structure
+	Id 464
+	Type 9
+	Position 8223 37.92334 1717
+	Tier 3
+	Shield 400
+Structure
+	Id 465
+	Type 9
+	Position 8223 38.07959 1715
+	Tier 3
+	Shield 400
+Structure
+	Id 466
+	Type 9
+	Position 8223 38.236816 1713
+	Tier 3
+	Shield 400
+Structure
+	Id 467
+	Type 9
+	Position 8221 38.07959 1711
+	Tier 3
+Structure
+	Id 468
+	Type 9
+	Position 8221 38.54834 1709
+	Tier 3
+Structure
+	Id 469
+	Type 9
+	Position 8219 38.428223 1707
+	Tier 3
+	Shield 400
+Structure
+	Id 470
+	Type 9
+	Position 8217 38.271484 1705
+	Tier 3
+	Shield 400
+Structure
+	Id 471
+	Type 9
+	Position 8215 38.11377 1703
+	Tier 3
+	Shield 400
+Structure
+	Id 472
+	Type 9
+	Position 8213 37.714844 1701
+	Tier 3
+	Shield 400
+Structure
+	Id 473
+	Type 27
+	Position 8209 37.194725 1701
+	Tier 3
+Structure
+	Id 475
+	Type 27
+	Position 8211 37.7958 1703
+	Tier 3
+Structure
+	Id 476
+	Type 27
+	Position 8213 38.520897 1703
+	Tier 3
+Structure
+	Id 477
+	Type 27
+	Position 8213 38.1625 1705
+	Tier 3
+Structure
+	Id 478
+	Type 27
+	Position 8215 38.77285 1705
+	Tier 3
+Structure
+	Id 479
+	Type 27
+	Position 8215 38.338768 1707
+	Tier 3
+Structure
+	Id 480
+	Type 27
+	Position 8217 38.927147 1707
+	Tier 3
+Structure
+	Id 481
+	Type 12
+	Position 8203 33.20215 1719
+	Tier 3
+	Minerals 89.37305
+Structure
+	Id 482
+	Type 12
+	Position 8199 32.054688 1731
+	Tier 3
+	Minerals 90
+Structure
+	Id 483
+	Type 16
+	Position 8201 30.797852 1731
+Structure
+	Id 484
+	Type 16
+	Position 8185 29.791504 1735
+Structure
+	Id 485
+	Type 16
+	Position 8185 29.85791 1737
+Structure
+	Id 486
+	Type 16
+	Position 8185 29.932129 1739
+Structure
+	Id 487
+	Type 16
+	Position 8183 29.799316 1739
+Structure
+	Id 488
+	Type 16
+	Position 8183 29.894043 1741
+Structure
+	Id 489
+	Type 16
+	Position 8183 29.98877 1743
+Structure
+	Id 490
+	Type 16
+	Position 8183 29.85791 1745
+Structure
+	Id 491
+	Type 16
+	Position 8183 29.631348 1747
+Structure
+	Id 492
+	Type 16
+	Position 8183 29.387207 1749
+Structure
+	Id 493
+	Type 16
+	Position 8183 29.053223 1751
+Structure
+	Id 494
+	Type 12
+	Position 8185 31.124512 1747
+	Tier 3
+	Minerals 50
+Structure
+	Id 495
+	Type 27
+	Position 8171 31.019434 1741
+	Tier 3
+Structure
+	Id 496
+	Type 27
+	Position 8171 31.208399 1743
+	Tier 3
+Structure
+	Id 497
+	Type 27
+	Position 8173 31.286524 1743
+	Tier 3
+Structure
+	Id 498
+	Type 27
+	Position 8173 31.314356 1745
+	Tier 3
+Structure
+	Id 499
+	Type 27
+	Position 8173 31.281641 1747
+	Tier 3
+Structure
+	Id 500
+	Type 27
+	Position 8175 31.231348 1747
+	Tier 3
+Structure
+	Id 501
+	Type 27
+	Position 8175 31.100977 1749
+	Tier 3
+Structure
+	Id 502
+	Type 27
+	Position 8175 30.797754 1751
+	Tier 3
+Structure
+	Id 503
+	Type 27
+	Position 8177 30.705957 1751
+	Tier 3
+Structure
+	Id 504
+	Type 27
+	Position 8177 30.39834 1753
+	Tier 3
+Structure
+	Id 505
+	Type 27
+	Position 8179 30.42373 1753
+	Tier 3
+Structure
+	Id 507
+	Type 27
+	Position 8181 30.264551 1755
+	Tier 3
+Structure
+	Id 510
+	Type 27
+	Position 8183 30.269434 1757
+	Tier 3
+Structure
+	Id 511
+	Type 27
+	Position 8183 30.387598 1755
+	Tier 3
+Structure
+	Id 512
+	Type 27
+	Position 8183 30.57168 1753
+	Tier 3
+Structure
+	Id 513
+	Type 27
+	Position 8185 30.345118 1759
+	Tier 3
+Structure
+	Id 514
+	Type 27
+	Position 8187 30.526758 1759
+	Tier 3
+Structure
+	Id 515
+	Type 27
+	Position 8189 30.922754 1759
+	Tier 3
+Structure
+	Id 516
+	Type 27
+	Position 8191 31.319727 1759
+	Tier 3
+Structure
+	Id 517
+	Type 27
+	Position 8193 31.7167 1759
+	Tier 3
+Structure
+	Id 518
+	Type 27
+	Position 8195 32.103905 1759
+	Tier 3
+Structure
+	Id 519
+	Type 27
+	Position 8197 32.490623 1759
+	Tier 3
+Structure
+	Id 520
+	Type 27
+	Position 8199 32.91738 1759
+	Tier 3
+Structure
+	Id 521
+	Type 27
+	Position 8199 33.113182 1757
+	Tier 3
+Structure
+	Id 522
+	Type 27
+	Position 8201 33.556053 1757
+	Tier 3
+Structure
+	Id 523
+	Type 27
+	Position 8201 33.774315 1755
+	Tier 3
+Structure
+	Id 525
+	Type 27
+	Position 8203 34.354393 1753
+	Tier 3
+Structure
+	Id 527
+	Type 27
+	Position 8205 34.63369 1751
+	Tier 3
+Structure
+	Id 529
+	Type 27
+	Position 8207 34.72988 1749
+	Tier 3
+Structure
+	Id 530
+	Type 27
+	Position 8207 34.455956 1747
+	Tier 3
+Structure
+	Id 531
+	Type 27
+	Position 8209 34.66738 1747
+	Tier 3
+Structure
+	Id 532
+	Type 27
+	Position 8209 34.29824 1745
+	Tier 3
+Structure
+	Id 533
+	Type 27
+	Position 8209 33.954002 1743
+	Tier 3
+Structure
+	Id 534
+	Type 27
+	Position 8211 34.029686 1743
+	Tier 3
+Structure
+	Id 535
+	Type 27
+	Position 8211 33.796288 1741
+	Tier 3
+Structure
+	Id 536
+	Type 27
+	Position 8211 33.5624 1739
+	Tier 3
+Structure
+	Id 537
+	Type 27
+	Position 8213 33.8124 1739
+	Tier 3
+Structure
+	Id 538
+	Type 27
+	Position 8213 33.90957 1737
+	Tier 3
+Structure
+	Id 539
+	Type 27
+	Position 8213 34.053123 1735
+	Tier 3
+Structure
+	Id 540
+	Type 27
+	Position 8215 34.4999 1735
+	Tier 3
+Structure
+	Id 541
+	Type 27
+	Position 8217 38.475487 1709
+	Tier 3
+Structure
+	Id 542
+	Type 27
+	Position 8219 39.07412 1709
+	Tier 3
+Structure
+	Id 543
+	Type 27
+	Position 8219 38.620995 1711
+	Tier 3
+Structure
+	Id 544
+	Type 27
+	Position 8219 38.14248 1713
+	Tier 3
+Structure
+	Id 545
+	Type 27
+	Position 8221 38.705956 1713
+	Tier 3
+Structure
+	Id 546
+	Type 27
+	Position 8221 38.44912 1715
+	Tier 3
+Structure
+	Id 547
+	Type 27
+	Position 8221 38.24453 1717
+	Tier 3
+Structure
+	Id 548
+	Type 27
+	Position 8221 38.137596 1719
+	Tier 3
+Structure
+	Id 549
+	Type 27
+	Position 8221 38.322166 1721
+	Tier 3
+Structure
+	Id 556
+	Type 27
+	Position 8215 34.793846 1733
+	Tier 3
+Structure
+	Id 557
+	Type 27
+	Position 8217 35.317284 1733
+	Tier 3
+Structure
+	Id 558
+	Type 27
+	Position 8217 35.825096 1731
+	Tier 3
+Structure
+	Id 559
+	Type 27
+	Position 8219 36.373924 1731
+	Tier 3
+Structure
+	Id 560
+	Type 27
+	Position 8219 36.984764 1729
+	Tier 3
+Structure
+	Id 561
+	Type 27
+	Position 8219 37.290916 1727
+	Tier 3
+Structure
+	Id 562
+	Type 22
+	Position 8204 32.621582 1732
+	Tier 3
+	Minerals 56
+Structure
+	Id 563
+	Type 16
+	Position 8201 30.76709 1733
+Structure
+	Id 564
+	Type 16
+	Position 8201 30.904297 1735
+Structure
+	Id 565
+	Type 22
+	Position 8198 32.15039 1734
+	Tier 3
+	Minerals 68
+Structure
+	Id 566
+	Type 20
+	Position 8202 36.89795 1676
+	Tier 3
+	Food 14.666088
+Structure
+	Id 567
+	Type 26
+	Position 8206 36.839844 1680
+	Tier 3
+	Charge 30
+Structure
+	Id 568
+	Type 26
+	Position 8214 34.87549 1722
+	Tier 3
+	Charge 30
+Structure
+	Id 569
+	Type 25
+	Position 8197 31.643066 1731
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 570
+	Type 28
+	Position 8180 30.47705 1750
+	Tier 3
+Structure
+	Id 571
+	Type 26
+	Position 8190 31.276855 1750
+	Tier 3
+	Charge 30
+Structure
+	Id 572
+	Type 26
+	Position 8168 33.598633 1690
+	Tier 3
+	Charge 30
+Structure
+	Id 573
+	Type 28
+	Position 8148 31.483887 1710
+	Tier 3
+Structure
+	Id 574
+	Type 27
+	Position 8145 31.724512 1713
+	Tier 3
+Structure
+	Id 575
+	Type 27
+	Position 8145 31.883692 1711
+	Tier 3
+Structure
+	Id 576
+	Type 27
+	Position 8145 32.043358 1709
+	Tier 3
+Structure
+	Id 577
+	Type 27
+	Position 8147 31.636621 1713
+	Tier 3
+Structure
+	Id 578
+	Type 27
+	Position 8145 31.590235 1715
+	Tier 3
+Structure
+	Id 579
+	Type 27
+	Position 8145 31.466211 1717
+	Tier 3
+Structure
+	Id 580
+	Type 27
+	Position 8145 31.334864 1719
+	Tier 3
+Structure
+	Id 581
+	Type 16
+	Position 8149 29.673828 1713
+Structure
+	Id 582
+	Type 16
+	Position 8201 31.114258 1737
+Structure
+	Id 583
+	Type 16
+	Position 8201 31.354492 1739
+Structure
+	Id 584
+	Type 16
+	Position 8201 31.680176 1741
+Structure
+	Id 585
+	Type 16
+	Position 8201 32.00586 1743
+Structure
+	Id 586
+	Type 16
+	Position 8201 32.13379 1745
+Structure
+	Id 587
+	Type 16
+	Position 8201 32.197266 1749
+Structure
+	Id 588
+	Type 16
+	Position 8201 32.143555 1751
+Structure
+	Id 589
+	Type 27
+	Position 8201 33.939842 1753
+	Tier 3
+Structure
+	Id 590
+	Type 28
+	Position 8198 32.69287 1752
+	Tier 3
+Structure
+	Id 591
+	Type 16
+	Position 8203 32.762695 1707
+Structure
+	Id 592
+	Type 16
+	Position 8205 33.3584 1707
+Structure
+	Id 593
+	Type 16
+	Position 8207 33.950684 1707
+Structure
+	Id 594
+	Type 16
+	Position 8209 34.645508 1707
+Structure
+	Id 595
+	Type 16
+	Position 8211 35.318848 1707
+Structure
+	Id 596
+	Type 16
+	Position 8213 35.92578 1707
+Structure
+	Id 597
+	Type 28
+	Position 8214 36.470215 1710
+	Tier 3
+Structure
+	Id 598
+	Type 28
+	Position 8206 35.47705 1690
+	Tier 3
+Structure
+	Id 599
+	Type 20
+	Position 8152 30.606445 1716
+	Tier 3
+	Food 14.384118
+Structure
+	Id 600
+	Type 20
+	Position 8152 30.512207 1720
+	Tier 3
+	Food 14.254481
+Structure
+	Id 601
+	Type 20
+	Position 8152 30.275879 1724
+	Tier 3
+	Food 18.769846
+Structure
+	Id 602
+	Type 16
+	Position 8149 29.554688 1715
+Structure
+	Id 603
+	Type 16
+	Position 8149 29.47754 1717
+Structure
+	Id 604
+	Type 16
+	Position 8149 29.395508 1719
+Structure
+	Id 605
+	Type 16
+	Position 8149 29.296387 1721
+Structure
+	Id 606
+	Type 16
+	Position 8149 29.197266 1723
+Structure
+	Id 607
+	Type 20
+	Position 8156 30.51709 1720
+	Tier 3
+	Food 18.635328
+Structure
+	Id 608
+	Type 20
+	Position 8156 30.3208 1724
+	Tier 3
+	Food 12.288807
+Structure
+	Id 609
+	Type 27
+	Position 8149 30.782618 1727
+	Tier 3
+Structure
+	Id 610
+	Type 27
+	Position 8151 30.67666 1729
+	Tier 3
+Structure
+	Id 611
+	Type 27
+	Position 8153 30.581446 1731
+	Tier 3
+Structure
+	Id 612
+	Type 27
+	Position 8153 30.698633 1729
+	Tier 3
+Structure
+	Id 614
+	Type 27
+	Position 8163 30.453516 1737
+	Tier 3
+Structure
+	Id 615
+	Type 27
+	Position 8165 30.516016 1737
+	Tier 3
+Structure
+	Id 616
+	Type 27
+	Position 8167 30.584375 1739
+	Tier 3
+Structure
+	Id 617
+	Type 16
+	Position 8169 31.650879 1693
+Structure
+	Id 618
+	Type 16
+	Position 8167 31.766602 1693
+Structure
+	Id 619
+	Type 16
+	Position 8165 31.83789 1693
+Structure
+	Id 620
+	Type 16
+	Position 8163 31.910645 1693
+Structure
+	Id 621
+	Type 16
+	Position 8161 31.976074 1693
+Structure
+	Id 622
+	Type 16
+	Position 8161 32.37793 1691
+Structure
+	Id 623
+	Type 16
+	Position 8161 32.77832 1689
+Structure
+	Id 625
+	Type 27
+	Position 8161 34.825096 1687
+	Tier 3
+Structure
+	Id 626
+	Type 27
+	Position 8157 34.432518 1689
+	Tier 3
+Structure
+	Id 627
+	Type 27
+	Position 8165 35.263084 1685
+	Tier 3
+Structure
+	Id 628
+	Type 27
+	Position 8167 35.367577 1685
+	Tier 3
+Structure
+	Id 629
+	Type 27
+	Position 8169 35.38418 1685
+	Tier 3
+Structure
+	Id 630
+	Type 28
+	Position 8158 33.59082 1692
+	Tier 3
+Structure
+	Id 631
+	Type 27
+	Position 8155 33.94326 1691
+	Tier 3
+Structure
+	Id 632
+	Type 27
+	Position 8153 33.614647 1693
+	Tier 3
+Structure
+	Id 633
+	Type 27
+	Position 8153 33.458397 1695
+	Tier 3
+Structure
+	Id 634
+	Type 27
+	Position 8151 33.152733 1697
+	Tier 3
+Structure
+	Id 636
+	Type 27
+	Position 8149 32.683983 1701
+	Tier 3
+Structure
+	Id 638
+	Type 27
+	Position 8147 32.32949 1705
+	Tier 3
+Structure
+	Id 640
+	Type 20
+	Position 8164 33.301758 1690
+	Tier 3
+	Food 9.7184
+Structure
+	Id 641
+	Type 20
+	Position 8172 33.859375 1686
+	Tier 3
+	Food 14.761655
+Structure
+	Id 642
+	Type 32
+	Position 8184 35.75459 1712
+	Ship true
+	Local -2 0 10
+	Tier 3
+	Charge 30
+	Minerals 39.55523
+	Munitions 50
+Structure
+	Id 643
+	Type 32
+	Position 8190 35.75459 1712
+	Ship true
+	Local 4 0 10
+	Tier 3
+	Charge 30
+	Minerals 39.331303
+	Munitions 50
+Structure
+	Id 644
+	Type 31
+	Position 8179 35.354588 1717
+	Ship true
+	Local -7 0 15
+	ShipTurn 2
+	Facing -0.99999964 0 -3.5762787e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 645
+	Type 31
+	Position 8179 35.354588 1721
+	Ship true
+	Local -7 0 19
+	ShipTurn 2
+	Facing -0.99999964 0 -3.5762787e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 646
+	Type 31
+	Position 8179 35.354588 1725
+	Ship true
+	Local -7 0 23
+	ShipTurn 3
+	Facing -0.7071062 0 0.707106
+	Tier 3
+	Munitions 10
+Structure
+	Id 647
+	Type 31
+	Position 8181 35.354588 1729
+	Ship true
+	Local -5 0 27
+	ShipTurn 3
+	Facing -0.7071062 0 0.707106
+	Tier 3
+	Munitions 9.658343
+Structure
+	Id 648
+	Type 31
+	Position 8185 35.354588 1729
+	Ship true
+	Local -1 0 27
+	ShipTurn 4
+	Facing 1.774835e-07 0 0.99999905
+	Tier 3
+	Munitions 9.377581
+Structure
+	Id 649
+	Type 31
+	Position 8189 35.354588 1729
+	Ship true
+	Local 3 0 27
+	ShipTurn 4
+	Facing 1.6660928e-07 0 0.9999993
+	Tier 3
+	Munitions 9.283712
+Structure
+	Id 650
+	Type 31
+	Position 8193 35.354588 1729
+	Ship true
+	Local 7 0 27
+	ShipTurn 5
+	Facing 0.7071066 0 0.70710623
+	Tier 3
+	Munitions 10
+Structure
+	Id 651
+	Type 31
+	Position 8195 35.354588 1725
+	Ship true
+	Local 9 0 23
+	ShipTurn 5
+	Facing 0.70710653 0 0.707106
+	Tier 3
+	Munitions 10
+Structure
+	Id 652
+	Type 31
+	Position 8195 35.354588 1721
+	Ship true
+	Local 9 0 19
+	ShipTurn 6
+	Facing 0.9999998 0 -3.5762787e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 653
+	Type 31
+	Position 8195 35.354588 1717
+	Ship true
+	Local 9 0 15
+	ShipTurn 6
+	Facing 0.9999997 0 -5.364418e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 654
+	Type 20
+	Position 8200 33.098633 1704
+	Tier 3
+	Food 10.937485
+Structure
+	Id 655
+	Type 20
+	Position 8200 33.38672 1700
+	Tier 3
+	Food 12.838934
+Structure
+	Id 656
+	Type 20
+	Position 8200 33.649902 1696
+	Tier 3
+	Food 10.95467
+Structure
+	Id 657
+	Type 20
+	Position 8200 33.658203 1692
+	Tier 3
+	Food 15.714812
+Structure
+	Id 658
+	Type 16
+	Position 8203 33.51367 1691
+Structure
+	Id 659
+	Type 16
+	Position 8203 33.54004 1693
+Structure
+	Id 660
+	Type 16
+	Position 8203 33.53711 1695
+Structure
+	Id 661
+	Type 16
+	Position 8203 33.269043 1701
+Structure
+	Id 662
+	Type 16
+	Position 8203 33.06543 1703
+Structure
+	Id 663
+	Type 16
+	Position 8203 32.90674 1705
+Structure
+	Id 664
+	Type 12
+	Position 8197 34.276367 1685
+	Tier 3
+	Minerals 70
+Structure
+	Id 665
+	Type 12
+	Position 8197 34.603516 1683
+	Tier 3
+	Minerals 99.47183
+Structure
+	Id 666
+	Type 33
+	Position 8189 35.00459 1727
+	Ship true
+	Local 3 0 25
+	Tier 3
+	Munitions 149.25511
+Structure
+	Id 667
+	Type 33
+	Position 8185 35.00459 1727
+	Ship true
+	Local -1 0 25
+	Tier 3
+	Munitions 149.17805
+Structure
+	Id 669
+	Type 31
+	Position 8177 35.354588 1695
+	Ship true
+	Local -9 0 -7
+	ShipTurn 2
+	Facing -0.99999964 0 -3.5762787e-07
+	Tier 3
+	Munitions 9.800015
+Structure
+	Id 670
+	Type 31
+	Position 8177 35.354588 1699
+	Ship true
+	Local -9 0 -3
+	ShipTurn 2
+	Facing -0.9999998 0 -1.7881393e-07
+	Tier 3
+	Munitions 9.016672
+Structure
+	Id 671
+	Type 31
+	Position 8177 35.354588 1703
+	Ship true
+	Local -9 0 1
+	ShipTurn 2
+	Facing -0.9999997 0 -1.7881393e-07
+	Tier 3
+	Munitions 9.277793
+Structure
+	Id 672
+	Type 31
+	Position 8177 35.354588 1711
+	Ship true
+	Local -9 0 9
+	ShipTurn 2
+	Facing -0.9999998 0 -1.7881393e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 673
+	Type 31
+	Position 8177 35.354588 1691
+	Ship true
+	Local -9 0 -11
+	ShipTurn 1
+	Facing -0.7071066 0 -0.7071068
+	Tier 3
+	Munitions 9.724954
+Structure
+	Id 674
+	Type 31
+	Position 8197 35.354588 1691
+	Ship true
+	Local 11 0 -11
+	ShipTurn 7
+	Facing 0.7071063 0 -0.7071072
+	Tier 3
+	Munitions 9.446594
+Structure
+	Id 675
+	Type 31
+	Position 8197 35.354588 1695
+	Ship true
+	Local 11 0 -7
+	ShipTurn 6
+	Facing 0.9999998 0 -3.5762787e-07
+	Tier 3
+	Munitions 9.875002
+Structure
+	Id 676
+	Type 31
+	Position 8197 35.354588 1699
+	Ship true
+	Local 11 0 -3
+	ShipTurn 6
+	Facing 0.9999998 0 -3.5762787e-07
+	Tier 3
+	Munitions 9.874993
+Structure
+	Id 677
+	Type 31
+	Position 8197 35.354588 1703
+	Ship true
+	Local 11 0 1
+	ShipTurn 6
+	Facing 0.9999998 0 -3.5762787e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 678
+	Type 31
+	Position 8197 35.354588 1713
+	Ship true
+	Local 11 0 11
+	ShipTurn 6
+	Facing 0.99999994 0 -1.7881393e-07
+	Tier 3
+	Munitions 10
+Structure
+	Id 679
+	Type 31
+	Position 8179 35.354588 1685
+	Ship true
+	Local -7 0 -17
+	ShipTurn 1
+	Facing -0.7071064 0 -0.70710695
+	Tier 3
+	Munitions 10
+Structure
+	Id 680
+	Type 31
+	Position 8195 35.354588 1685
+	Ship true
+	Local 9 0 -17
+	ShipTurn 7
+	Facing 0.70710635 0 -0.7071072
+	Tier 3
+	Munitions 10
+Structure
+	Id 681
+	Type 31
+	Position 8191 35.354588 1677
+	Ship true
+	Local 5 0 -25
+	ShipTurn 7
+	Facing 0.7071063 0 -0.7071072
+	Tier 3
+	Munitions 9.118441
+Structure
+	Id 682
+	Type 31
+	Position 8183 35.354588 1677
+	Ship true
+	Local -3 0 -25
+	ShipTurn 1
+	Facing -0.7071065 0 -0.7071069
+	Tier 3
+	Munitions 10
+Structure
+	Id 683
+	Type 31
+	Position 8185 35.354588 1675
+	Ship true
+	Local -1 0 -27
+	Facing -0 0 -1
+	Tier 3
+	Munitions 10
+Structure
+	Id 684
+	Type 31
+	Position 8187 35.354588 1675
+	Ship true
+	Local 1 0 -27
+	Facing -0 0 -1
+	Tier 3
+	Munitions 9.725016
+Structure
+	Id 685
+	Type 31
+	Position 8189 35.354588 1675
+	Ship true
+	Local 3 0 -27
+	Facing -0 0 -1
+	Tier 3
+	Munitions 10
+Structure
+	Id 687
+	Type 25
+	Position 8183 35.75459 1689
+	Ship true
+	Local -3 0 -13
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 688
+	Type 31
+	Position 8181 35.354588 1681
+	Ship true
+	Local -5 0 -21
+	ShipTurn 1
+	Facing -0.70710653 0 -0.7071069
+	Tier 3
+	Munitions 9.533216
+Structure
+	Id 689
+	Type 31
+	Position 8193 35.354588 1681
+	Ship true
+	Local 7 0 -21
+	ShipTurn 7
+	Facing 0.7071063 0 -0.7071072
+	Tier 3
+	Munitions 10
+Structure
+	Id 690
+	Type 33
+	Position 8185 35.00459 1689
+	Ship true
+	Local -1 0 -13
+	Tier 3
+	Munitions 149.15868
+Structure
+	Id 691
+	Type 33
+	Position 8189 35.00459 1689
+	Ship true
+	Local 3 0 -13
+	Tier 3
+	Munitions 149.66003
+Structure
+	Id 692
+	Type 1
+	Position 8162 30.67334 1728
+	Tier 3
+Structure
+	Id 693
+	Type 1
+	Position 8166 30.795898 1728
+	Tier 3
+Structure
+	Id 694
+	Type 16
+	Position 8169 29.390625 1727
+Structure
+	Id 695
+	Type 16
+	Position 8169 29.282227 1729
+Structure
+	Id 696
+	Type 3
+	Position 8172 31.349121 1718
+	Tier 3
+	Charge 3706.9138
+Structure
+	Id 697
+	Type 25
+	Position 8147 30.805664 1715
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 698
+	Type 34
+	Position 8143 31.228516 1715
+	Tier 3
+	Charge 200
+Structure
+	Id 699
+	Type 35
+	Position 8143 31.35791 1713
+	Tier 3
+	Charge 200
+Structure
+	Id 700
+	Type 36
+	Position 8143 31.487793 1711
+	Tier 3
+	Charge 200
+Structure
+	Id 701
+	Type 27
+	Position 8147 31.005274 1723
+	Tier 3
+Structure
+	Id 703
+	Type 27
+	Position 8147 31.265528 1719
+	Tier 3
+Structure
+	Id 705
+	Type 27
+	Position 8149 30.920801 1725
+	Tier 3
+Structure
+	Id 706
+	Type 20
+	Position 8156 30.050781 1728
+	Tier 3
+	Food 12.470945
+Structure
+	Id 707
+	Type 34
+	Position 8165 30.196777 1741
+	Tier 3
+	Charge 200
+Structure
+	Id 708
+	Type 35
+	Position 8163 30.04541 1739
+	Tier 3
+	Charge 200
+Structure
+	Id 709
+	Type 36
+	Position 8161 30.006836 1739
+	Tier 3
+	Charge 200
+Structure
+	Id 710
+	Type 27
+	Position 8181 30.450586 1753
+	Tier 3
+Structure
+	Id 711
+	Type 34
+	Position 8179 29.771484 1755
+	Tier 3
+	Charge 200
+Structure
+	Id 712
+	Type 35
+	Position 8181 29.691406 1757
+	Tier 3
+	Charge 200
+Structure
+	Id 713
+	Type 36
+	Position 8183 29.75 1759
+	Tier 3
+	Charge 200
+Structure
+	Id 715
+	Type 27
+	Position 8187 30.64004 1757
+	Tier 3
+Structure
+	Id 716
+	Type 27
+	Position 8189 31.059961 1757
+	Tier 3
+Structure
+	Id 718
+	Type 27
+	Position 8193 31.891504 1757
+	Tier 3
+Structure
+	Id 719
+	Type 27
+	Position 8195 32.285057 1757
+	Tier 3
+Structure
+	Id 721
+	Type 27
+	Position 8199 33.32119 1755
+	Tier 3
+Structure
+	Id 722
+	Type 34
+	Position 8203 33.554688 1755
+	Tier 3
+	Charge 200
+Structure
+	Id 723
+	Type 35
+	Position 8205 34.177734 1753
+	Tier 3
+	Charge 200
+Structure
+	Id 724
+	Type 36
+	Position 8207 34.36328 1751
+	Tier 3
+	Charge 200
+Structure
+	Id 725
+	Type 27
+	Position 8203 34.327538 1751
+	Tier 3
+Structure
+	Id 727
+	Type 27
+	Position 8207 34.17324 1745
+	Tier 3
+Structure
+	Id 728
+	Type 27
+	Position 8213 34.27334 1733
+	Tier 3
+Structure
+	Id 729
+	Type 25
+	Position 8181 30.611816 1747
+	Tier 3
+	Charge 65.92219
+Structure
+	Id 730
+	Type 27
+	Position 8219 37.544334 1725
+	Tier 3
+Structure
+	Id 732
+	Type 27
+	Position 8219 37.563377 1721
+	Tier 3
+Structure
+	Id 734
+	Type 27
+	Position 8219 37.60195 1717
+	Tier 3
+Structure
+	Id 736
+	Type 34
+	Position 8221 37.694824 1723
+	Tier 3
+	Charge 200
+Structure
+	Id 737
+	Type 35
+	Position 8221 37.469727 1725
+	Tier 3
+	Charge 200
+Structure
+	Id 738
+	Type 36
+	Position 8221 37.177734 1727
+	Tier 3
+	Charge 200
+Structure
+	Id 739
+	Type 27
+	Position 8207 36.393944 1701
+	Tier 3
+Structure
+	Id 740
+	Type 27
+	Position 8207 36.57949 1699
+	Tier 3
+Structure
+	Id 742
+	Type 27
+	Position 8207 36.594627 1695
+	Tier 3
+Structure
+	Id 744
+	Type 34
+	Position 8209 36.67334 1697
+	Tier 3
+	Charge 200
+Structure
+	Id 745
+	Type 35
+	Position 8209 36.571777 1699
+	Tier 3
+	Charge 200
+Structure
+	Id 746
+	Type 36
+	Position 8211 37.175293 1701
+	Tier 3
+	Charge 200
+Structure
+	Id 747
+	Type 27
+	Position 8205 39.850487 1673
+	Tier 3
+Structure
+	Id 748
+	Type 27
+	Position 8207 39.907127 1675
+	Tier 3
+Structure
+	Id 749
+	Type 27
+	Position 8209 39.512108 1677
+	Tier 3
+Structure
+	Id 750
+	Type 34
+	Position 8207 39.501953 1671
+	Tier 3
+	Charge 200
+Structure
+	Id 751
+	Type 35
+	Position 8209 39.967773 1673
+	Tier 3
+	Charge 200
+Structure
+	Id 752
+	Type 36
+	Position 8211 39.578125 1675
+	Tier 3
+	Charge 200
+Structure
+	Id 753
+	Type 34
+	Position 8187 34.885254 1671
+	Tier 3
+	Charge 200
+Structure
+	Id 754
+	Type 35
+	Position 8189 35.453613 1673
+	Tier 3
+	Charge 200
+Structure
+	Id 755
+	Type 36
+	Position 8191 35.663086 1673
+	Tier 3
+	Charge 200
+Structure
+	Id 756
+	Type 27
+	Position 8195 36.942284 1671
+	Tier 3
+Structure
+	Id 758
+	Type 27
+	Position 8195 37.15078 1673
+	Tier 3
+Structure
+	Id 759
+	Type 27
+	Position 8193 36.541893 1675
+	Tier 3
+Structure
+	Id 760
+	Type 27
+	Position 8191 36.254784 1675
+	Tier 3
+Structure
+	Id 761
+	Type 27
+	Position 8183 35.742577 1673
+	Tier 3
+Structure
+	Id 762
+	Type 27
+	Position 8181 35.654686 1673
+	Tier 3
+Structure
+	Id 763
+	Type 27
+	Position 8179 35.53945 1673
+	Tier 3
+Structure
+	Id 764
+	Type 34
+	Position 8169 35.242188 1683
+	Tier 3
+	Charge 200
+Structure
+	Id 765
+	Type 35
+	Position 8167 35.11133 1683
+	Tier 3
+	Charge 200
+Structure
+	Id 766
+	Type 36
+	Position 8165 34.934082 1683
+	Tier 3
+	Charge 200
+Structure
+	Id 767
+	Type 25
+	Position 8205 37.78662 1677
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 768
+	Type 25
+	Position 8211 36.40088 1705
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 769
+	Type 34
+	Position 8151 32.933105 1693
+	Tier 3
+	Charge 200
+Structure
+	Id 770
+	Type 1
+	Position 8172 31.263184 1722
+	Tier 3
+Structure
+	Id 771
+	Type 1
+	Position 8172 31.121094 1726
+	Tier 3
+	Fuel 8.79651
+Structure
+	Id 772
+	Type 1
+	Position 8162 30.377441 1732
+	Tier 3
+	Fuel 22.174753
+Structure
+	Id 773
+	Type 1
+	Position 8166 30.469238 1732
+	Tier 3
+	Fuel 2.408078
+Structure
+	Id 774
+	Type 16
+	Position 8169 29.125488 1731
+Structure
+	Id 775
+	Type 20
+	Position 8192 35.75459 1718
+	Ship true
+	Local 6 0 16
+	Tier 3
+	Food 8.779099
+Structure
+	Id 776
+	Type 20
+	Position 8188 35.75459 1718
+	Ship true
+	Local 2 0 16
+	Tier 3
+	Food 9.660232
+Structure
+	Id 777
+	Type 20
+	Position 8182 35.75459 1718
+	Ship true
+	Local -4 0 16
+	Tier 3
+	Food 13.930455
+Structure
+	Id 778
+	Type 20
+	Position 8182 35.75459 1722
+	Ship true
+	Local -4 0 20
+	Tier 3
+	Food 11.663202
+Structure
+	Id 779
+	Type 20
+	Position 8188 35.75459 1722
+	Ship true
+	Local 2 0 20
+	Tier 3
+	Food 13.930725
+Structure
+	Id 780
+	Type 20
+	Position 8192 35.75459 1722
+	Ship true
+	Local 6 0 20
+	Tier 3
+	Food 9.479473
+Structure
+	Id 781
+	Type 0
+	Position 8195 33.571777 1683
+	Tier 3
+	Charge 50
+	OutputFrac 0.99442005
+Structure
+	Id 782
+	Type 32
+	Position 8168 31.837402 1696
+	Tier 3
+	Charge 30
+	Minerals 41.431526
+	Munitions 50
+Structure
+	Id 783
+	Type 32
+	Position 8184 30.75879 1732
+	Tier 3
+	Charge 30
+	Minerals 39.658142
+	Munitions 50
+Structure
+	Id 784
+	Type 7
+	Position 8144 29.410156 1756
+	Tier 3
+	Charge 150
+	OutputFrac 0.99442005
+Structure
+	Id 785
+	Type 25
+	Position 8157 29.680176 1741
+	Tier 3
+	Charge 65.939095
+Structure
+	Id 786
+	Type 16
+	Position 8159 28.662598 1733
+Structure
+	Id 787
+	Type 16
+	Position 8159 28.578613 1735
+Structure
+	Id 788
+	Type 16
+	Position 8159 28.52295 1737
+Structure
+	Id 790
+	Type 16
+	Position 8159 28.525879 1741
+Structure
+	Id 791
+	Type 24
+	Position 8159 29.717773 1739
+	Tier 3
+	Shield 400
+Structure
+	Id 792
+	Type 16
+	Position 8159 28.564941 1743
+Structure
+	Id 793
+	Type 16
+	Position 8159 28.55127 1745
+Structure
+	Id 794
+	Type 16
+	Position 8159 28.515137 1747
+Structure
+	Id 795
+	Type 16
+	Position 8159 28.445312 1749
+Structure
+	Id 796
+	Type 16
+	Position 8159 28.2417 1751
+Structure
+	Id 797
+	Type 16
+	Position 8157 28.085938 1751
+Structure
+	Id 798
+	Type 16
+	Position 8155 28.057129 1751
+Structure
+	Id 799
+	Type 16
+	Position 8153 28.035156 1751
+Structure
+	Id 800
+	Type 16
+	Position 8151 28.063965 1751
+Structure
+	Id 801
+	Type 16
+	Position 8149 28.155273 1751
+Structure
+	Id 802
+	Type 16
+	Position 8147 28.246582 1751
+Structure
+	Id 803
+	Type 16
+	Position 8145 28.179688 1751
+Structure
+	Id 804
+	Type 16
+	Position 8145 28.064941 1753
+Structure
+	Id 805
+	Type 11
+	Position 8146 30.950195 1748
+	Tier 3
+	Fuel 70.0589
+	Minerals 3000
+	Food 2990
+	Priority 1
+Structure
+	Id 806
+	Type 9
+	Position 8135 26.708008 1791
+	Tier 3
+Structure
+	Id 807
+	Type 9
+	Position 8133 26.584473 1791
+	Tier 3
+Structure
+	Id 808
+	Type 9
+	Position 8131 26.501953 1791
+	Tier 3
+Structure
+	Id 809
+	Type 9
+	Position 8129 26.589355 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 810
+	Type 9
+	Position 8127 26.54248 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 811
+	Type 9
+	Position 8125 26.57129 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 812
+	Type 9
+	Position 8123 26.779785 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 813
+	Type 9
+	Position 8121 26.814453 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 814
+	Type 9
+	Position 8119 27.083008 1785
+	Tier 3
+	Shield 400
+Structure
+	Id 819
+	Type 9
+	Position 8119 27.202637 1783
+	Tier 3
+	Shield 400
+Structure
+	Id 820
+	Type 9
+	Position 8117 27.392578 1781
+	Tier 3
+	Shield 400
+Structure
+	Id 821
+	Type 9
+	Position 8115 27.529297 1779
+	Tier 3
+	Shield 400
+Structure
+	Id 822
+	Type 9
+	Position 8113 27.625 1777
+	Tier 3
+	Shield 400
+Structure
+	Id 823
+	Type 9
+	Position 8113 27.69629 1775
+	Tier 3
+Structure
+	Id 824
+	Type 9
+	Position 8111 27.751953 1773
+	Tier 3
+Structure
+	Id 825
+	Type 9
+	Position 8111 27.770508 1771
+	Tier 3
+Structure
+	Id 829
+	Type 9
+	Position 8107 27.885742 1767
+	Tier 3
+	Shield 400
+Structure
+	Id 830
+	Type 9
+	Position 8107 27.9917 1765
+	Tier 3
+	Shield 400
+Structure
+	Id 831
+	Type 9
+	Position 8107 28.098633 1763
+	Tier 3
+	Shield 400
+Structure
+	Id 832
+	Type 9
+	Position 8107 28.263184 1761
+	Tier 3
+	Shield 400
+Structure
+	Id 833
+	Type 9
+	Position 8107 28.442871 1759
+	Tier 3
+	Shield 400
+Structure
+	Id 834
+	Type 9
+	Position 8107 28.601074 1757
+	Tier 3
+	Shield 400
+Structure
+	Id 835
+	Type 9
+	Position 8107 28.713867 1755
+	Tier 3
+	Shield 400
+Structure
+	Id 836
+	Type 9
+	Position 8107 28.825195 1753
+	Tier 3
+	Shield 400
+Structure
+	Id 837
+	Type 9
+	Position 8107 28.8833 1751
+	Tier 3
+	Shield 400
+Structure
+	Id 838
+	Type 9
+	Position 8107 28.922363 1749
+	Tier 3
+	Shield 400
+Structure
+	Id 839
+	Type 9
+	Position 8109 28.980957 1747
+	Tier 3
+	Shield 400
+Structure
+	Id 840
+	Type 9
+	Position 8109 29.044434 1745
+	Tier 3
+	Shield 400
+Structure
+	Id 841
+	Type 9
+	Position 8109 29.108398 1743
+	Tier 3
+	Shield 400
+Structure
+	Id 842
+	Type 9
+	Position 8109 29.240723 1741
+	Tier 3
+Structure
+	Id 843
+	Type 9
+	Position 8111 29.449219 1739
+	Tier 3
+Structure
+	Id 844
+	Type 9
+	Position 8111 29.563965 1737
+	Tier 3
+	Shield 400
+Structure
+	Id 845
+	Type 9
+	Position 8113 29.659668 1735
+	Tier 3
+	Shield 400
+Structure
+	Id 846
+	Type 9
+	Position 8115 29.774902 1733
+	Tier 3
+	Shield 400
+Structure
+	Id 847
+	Type 9
+	Position 8117 29.878906 1731
+	Tier 3
+	Shield 400
+Structure
+	Id 848
+	Type 9
+	Position 8119 29.979004 1729
+	Tier 3
+	Shield 400
+Structure
+	Id 849
+	Type 9
+	Position 8121 30.097656 1727
+	Tier 3
+	Shield 400
+Structure
+	Id 850
+	Type 9
+	Position 8123 30.249023 1725
+	Tier 3
+	Shield 400
+Structure
+	Id 851
+	Type 9
+	Position 8125 30.441895 1723
+	Tier 3
+	Shield 400
+Structure
+	Id 852
+	Type 9
+	Position 8127 30.569336 1723
+	Tier 3
+	Shield 400
+Structure
+	Id 853
+	Type 9
+	Position 8129 30.669434 1723
+	Tier 3
+Structure
+	Id 854
+	Type 9
+	Position 8131 30.750977 1723
+	Tier 3
+Structure
+	Id 855
+	Type 9
+	Position 8133 30.66455 1723
+	Tier 3
+Structure
+	Id 856
+	Type 9
+	Position 8135 30.661133 1721
+	Tier 3
+	Shield 400
+Structure
+	Id 857
+	Type 9
+	Position 8137 30.588379 1721
+	Tier 3
+	Shield 400
+Structure
+	Id 858
+	Type 9
+	Position 8139 30.555664 1721
+	Tier 3
+	Shield 400
+Structure
+	Id 860
+	Type 12
+	Position 8127 29.193848 1757
+	Tier 3
+	Minerals 53.608185
+Structure
+	Id 861
+	Type 12
+	Position 8135 28.047852 1773
+	Tier 3
+	Minerals 52.510853
+Structure
+	Id 862
+	Type 12
+	Position 8153 28.004395 1775
+	Tier 3
+	Minerals 91.75487
+Structure
+	Id 863
+	Type 12
+	Position 8165 28.835938 1763
+	Tier 3
+	Minerals 86.57761
+Structure
+	Id 864
+	Type 16
+	Position 8155 26.61621 1775
+Structure
+	Id 865
+	Type 16
+	Position 8157 26.574219 1775
+Structure
+	Id 866
+	Type 16
+	Position 8159 26.626465 1775
+Structure
+	Id 867
+	Type 16
+	Position 8161 26.67871 1775
+Structure
+	Id 869
+	Type 16
+	Position 8161 28.396484 1751
+Structure
+	Id 870
+	Type 16
+	Position 8161 28.148438 1753
+Structure
+	Id 871
+	Type 16
+	Position 8161 27.980469 1755
+Structure
+	Id 872
+	Type 16
+	Position 8161 27.847656 1757
+Structure
+	Id 873
+	Type 16
+	Position 8161 27.704102 1759
+Structure
+	Id 874
+	Type 16
+	Position 8161 27.518555 1761
+Structure
+	Id 875
+	Type 16
+	Position 8161 27.333008 1763
+Structure
+	Id 876
+	Type 16
+	Position 8161 27.218262 1765
+Structure
+	Id 877
+	Type 16
+	Position 8161 27.134277 1767
+Structure
+	Id 878
+	Type 16
+	Position 8161 27.044922 1769
+Structure
+	Id 879
+	Type 16
+	Position 8161 26.936035 1771
+Structure
+	Id 880
+	Type 16
+	Position 8161 26.828125 1773
+Structure
+	Id 881
+	Type 16
+	Position 8163 27.36914 1763
+Structure
+	Id 882
+	Type 16
+	Position 8143 28.10498 1751
+Structure
+	Id 883
+	Type 16
+	Position 8141 28.030762 1751
+Structure
+	Id 889
+	Type 16
+	Position 8139 27.95752 1751
+Structure
+	Id 890
+	Type 16
+	Position 8137 27.88379 1751
+Structure
+	Id 891
+	Type 16
+	Position 8135 27.85254 1751
+Structure
+	Id 892
+	Type 16
+	Position 8133 27.824219 1751
+Structure
+	Id 893
+	Type 16
+	Position 8131 27.830566 1751
+Structure
+	Id 895
+	Type 16
+	Position 8131 27.768066 1753
+Structure
+	Id 896
+	Type 16
+	Position 8131 27.712402 1755
+Structure
+	Id 897
+	Type 16
+	Position 8131 27.660156 1757
+Structure
+	Id 905
+	Type 16
+	Position 8131 27.59961 1759
+Structure
+	Id 906
+	Type 16
+	Position 8131 27.507812 1761
+Structure
+	Id 907
+	Type 16
+	Position 8131 27.416016 1763
+Structure
+	Id 908
+	Type 16
+	Position 8131 27.355957 1765
+Structure
+	Id 909
+	Type 16
+	Position 8131 27.30957 1767
+Structure
+	Id 910
+	Type 16
+	Position 8131 27.224121 1769
+Structure
+	Id 911
+	Type 16
+	Position 8131 26.984375 1771
+Structure
+	Id 912
+	Type 16
+	Position 8131 26.744629 1773
+Structure
+	Id 913
+	Type 16
+	Position 8133 26.690918 1773
+Structure
+	Id 914
+	Type 9
+	Position 8137 26.831055 1791
+	Tier 3
+Structure
+	Id 915
+	Type 9
+	Position 8139 26.891602 1791
+	Tier 3
+Structure
+	Id 916
+	Type 9
+	Position 8141 26.903809 1791
+	Tier 3
+Structure
+	Id 917
+	Type 9
+	Position 8143 26.850098 1791
+	Tier 3
+Structure
+	Id 918
+	Type 9
+	Position 8145 26.786133 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 919
+	Type 9
+	Position 8147 26.757812 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 920
+	Type 9
+	Position 8149 26.783203 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 921
+	Type 9
+	Position 8151 26.831055 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 922
+	Type 9
+	Position 8153 26.88623 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 923
+	Type 9
+	Position 8155 27.13086 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 924
+	Type 9
+	Position 8157 27.296875 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 925
+	Type 9
+	Position 8159 27.57959 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 926
+	Type 9
+	Position 8161 27.786133 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 927
+	Type 9
+	Position 8163 27.99414 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 928
+	Type 9
+	Position 8165 28.270508 1785
+	Tier 3
+	Shield 400
+Structure
+	Id 929
+	Type 9
+	Position 8167 28.645996 1783
+	Tier 3
+	Shield 400
+Structure
+	Id 930
+	Type 9
+	Position 8169 28.940918 1781
+	Tier 3
+Structure
+	Id 931
+	Type 9
+	Position 8169 28.79541 1779
+	Tier 3
+	Shield 400
+Structure
+	Id 932
+	Type 9
+	Position 8171 29.236328 1779
+	Tier 3
+Structure
+	Id 933
+	Type 9
+	Position 8171 29.012695 1777
+	Tier 3
+	Shield 400
+Structure
+	Id 934
+	Type 9
+	Position 8173 29.0708 1775
+	Tier 3
+	Shield 400
+Structure
+	Id 935
+	Type 9
+	Position 8175 29.143066 1773
+	Tier 3
+	Shield 400
+Structure
+	Id 936
+	Type 9
+	Position 8175 29.020996 1771
+	Tier 3
+	Shield 400
+Structure
+	Id 937
+	Type 9
+	Position 8177 29.092773 1769
+	Tier 3
+	Shield 400
+Structure
+	Id 938
+	Type 9
+	Position 8177 29.087402 1767
+	Tier 3
+	Shield 400
+Structure
+	Id 939
+	Type 9
+	Position 8179 29.265137 1767
+	Tier 3
+	Shield 400
+Structure
+	Id 940
+	Type 9
+	Position 8179 29.221191 1765
+	Tier 3
+	Shield 400
+Structure
+	Id 941
+	Type 9
+	Position 8181 29.385742 1763
+	Tier 3
+	Shield 400
+Structure
+	Id 942
+	Type 9
+	Position 8181 29.388672 1761
+	Tier 3
+	Shield 400
+Structure
+	Id 943
+	Type 31
+	Position 8143 36.194027 1721
+	Facing -1 0 -0.00021213293
+	Tier 3
+	Munitions 10
+Structure
+	Id 944
+	Type 31
+	Position 8185 35.27586 1759
+	Facing 1.3281433e-06 0 0.99944544
+	Tier 3
+	Munitions 9.095215
+Structure
+	Id 945
+	Type 39
+	Position 8156 29.868652 1748
+	Tier 3
+Structure
+	Id 948
+	Type 39
+	Position 8164 29.182617 1760
+	Tier 3
+	Food 98
+Structure
+	Id 949
+	Type 2
+	Position 8164 29.563965 1756
+	Tier 3
+	Fuel 4
+Structure
+	Id 950
+	Type 3
+	Position 8140 29.47998 1754
+	Tier 3
+	Charge 3706.8914
+Structure
+	Id 951
+	Type 27
+	Position 8141 31.028711 1723
+	Tier 3
+Structure
+	Id 952
+	Type 27
+	Position 8139 31.069727 1723
+	Tier 3
+Structure
+	Id 953
+	Type 27
+	Position 8137 31.110743 1723
+	Tier 3
+Structure
+	Id 954
+	Type 27
+	Position 8135 31.24795 1723
+	Tier 3
+Structure
+	Id 955
+	Type 27
+	Position 8135 31.098536 1725
+	Tier 3
+Structure
+	Id 956
+	Type 27
+	Position 8133 31.266016 1725
+	Tier 3
+Structure
+	Id 957
+	Type 27
+	Position 8131 31.320215 1725
+	Tier 3
+Structure
+	Id 958
+	Type 27
+	Position 8129 31.238184 1725
+	Tier 3
+Structure
+	Id 959
+	Type 27
+	Position 8127 31.156641 1725
+	Tier 3
+Structure
+	Id 960
+	Type 27
+	Position 8125 31.045801 1725
+	Tier 3
+Structure
+	Id 961
+	Type 27
+	Position 8125 30.93545 1727
+	Tier 3
+Structure
+	Id 963
+	Type 27
+	Position 8123 30.770899 1729
+	Tier 3
+Structure
+	Id 965
+	Type 27
+	Position 8121 30.652735 1731
+	Tier 3
+Structure
+	Id 967
+	Type 27
+	Position 8119 30.54922 1733
+	Tier 3
+Structure
+	Id 968
+	Type 27
+	Position 8117 30.502344 1733
+	Tier 3
+Structure
+	Id 969
+	Type 27
+	Position 8117 30.436426 1735
+	Tier 3
+Structure
+	Id 970
+	Type 27
+	Position 8115 30.373926 1735
+	Tier 3
+Structure
+	Id 971
+	Type 27
+	Position 8115 30.307032 1737
+	Tier 3
+Structure
+	Id 972
+	Type 27
+	Position 8113 30.259668 1737
+	Tier 3
+Structure
+	Id 973
+	Type 27
+	Position 8113 30.19082 1739
+	Tier 3
+Structure
+	Id 974
+	Type 27
+	Position 8113 30.04922 1741
+	Tier 3
+Structure
+	Id 975
+	Type 27
+	Position 8111 30.002344 1741
+	Tier 3
+Structure
+	Id 976
+	Type 27
+	Position 8111 29.85879 1743
+	Tier 3
+Structure
+	Id 977
+	Type 27
+	Position 8111 29.755762 1745
+	Tier 3
+Structure
+	Id 978
+	Type 27
+	Position 8111 29.669336 1747
+	Tier 3
+Structure
+	Id 979
+	Type 27
+	Position 8111 29.584864 1749
+	Tier 3
+Structure
+	Id 980
+	Type 27
+	Position 8109 29.561914 1749
+	Tier 3
+Structure
+	Id 981
+	Type 27
+	Position 8109 29.50625 1751
+	Tier 3
+Structure
+	Id 982
+	Type 27
+	Position 8109 29.451075 1753
+	Tier 3
+Structure
+	Id 986
+	Type 27
+	Position 8109 28.93545 1761
+	Tier 3
+Structure
+	Id 987
+	Type 27
+	Position 8109 28.753809 1763
+	Tier 3
+Structure
+	Id 988
+	Type 27
+	Position 8109 28.624903 1765
+	Tier 3
+Structure
+	Id 989
+	Type 27
+	Position 8111 28.483301 1767
+	Tier 3
+Structure
+	Id 991
+	Type 27
+	Position 8113 28.442774 1769
+	Tier 3
+Structure
+	Id 992
+	Type 27
+	Position 8113 28.416407 1771
+	Tier 3
+Structure
+	Id 993
+	Type 27
+	Position 8113 28.390528 1773
+	Tier 3
+Structure
+	Id 994
+	Type 27
+	Position 8115 28.441797 1773
+	Tier 3
+Structure
+	Id 995
+	Type 27
+	Position 8115 28.357813 1775
+	Tier 3
+Structure
+	Id 996
+	Type 27
+	Position 8115 28.263086 1777
+	Tier 3
+Structure
+	Id 997
+	Type 27
+	Position 8117 28.262598 1777
+	Tier 3
+Structure
+	Id 998
+	Type 27
+	Position 8117 28.148829 1779
+	Tier 3
+Structure
+	Id 999
+	Type 27
+	Position 8119 28.160059 1779
+	Tier 3
+Structure
+	Id 1000
+	Type 27
+	Position 8119 28.030176 1781
+	Tier 3
+Structure
+	Id 1001
+	Type 27
+	Position 8121 28.001856 1781
+	Tier 3
+Structure
+	Id 1005
+	Type 27
+	Position 8125 27.681543 1785
+	Tier 3
+Structure
+	Id 1006
+	Type 27
+	Position 8125 27.465235 1787
+	Tier 3
+Structure
+	Id 1007
+	Type 27
+	Position 8127 27.45498 1787
+	Tier 3
+Structure
+	Id 1008
+	Type 27
+	Position 8129 27.50625 1787
+	Tier 3
+Structure
+	Id 1009
+	Type 27
+	Position 8131 27.555079 1787
+	Tier 3
+Structure
+	Id 1010
+	Type 27
+	Position 8131 27.406641 1789
+	Tier 3
+Structure
+	Id 1011
+	Type 27
+	Position 8133 27.510157 1789
+	Tier 3
+Structure
+	Id 1012
+	Type 27
+	Position 8135 27.622461 1789
+	Tier 3
+Structure
+	Id 1013
+	Type 27
+	Position 8137 27.72793 1789
+	Tier 3
+Structure
+	Id 1014
+	Type 27
+	Position 8139 27.686914 1789
+	Tier 3
+Structure
+	Id 1015
+	Type 27
+	Position 8141 27.646387 1789
+	Tier 3
+Structure
+	Id 1016
+	Type 27
+	Position 8143 27.590723 1789
+	Tier 3
+Structure
+	Id 1017
+	Type 27
+	Position 8145 27.521875 1789
+	Tier 3
+Structure
+	Id 1019
+	Type 27
+	Position 8149 27.512598 1789
+	Tier 3
+Structure
+	Id 1020
+	Type 27
+	Position 8151 27.564844 1789
+	Tier 3
+Structure
+	Id 1022
+	Type 27
+	Position 8153 27.761133 1787
+	Tier 3
+Structure
+	Id 1025
+	Type 27
+	Position 8157 28.077051 1785
+	Tier 3
+Structure
+	Id 1026
+	Type 27
+	Position 8159 28.293848 1785
+	Tier 3
+Structure
+	Id 1027
+	Type 27
+	Position 8161 28.510645 1785
+	Tier 3
+Structure
+	Id 1028
+	Type 27
+	Position 8161 28.48623 1783
+	Tier 3
+Structure
+	Id 1029
+	Type 27
+	Position 8163 28.77627 1783
+	Tier 3
+Structure
+	Id 1030
+	Type 27
+	Position 8165 29.125391 1783
+	Tier 3
+Structure
+	Id 1031
+	Type 27
+	Position 8163 28.771387 1785
+	Tier 3
+Structure
+	Id 1032
+	Type 27
+	Position 8165 28.99209 1781
+	Tier 3
+Structure
+	Id 1033
+	Type 27
+	Position 8167 29.36172 1781
+	Tier 3
+Structure
+	Id 1034
+	Type 27
+	Position 8167 29.232325 1779
+	Tier 3
+Structure
+	Id 1035
+	Type 27
+	Position 8167 29.110743 1777
+	Tier 3
+Structure
+	Id 1036
+	Type 27
+	Position 8169 29.510157 1777
+	Tier 3
+Structure
+	Id 1037
+	Type 27
+	Position 8169 29.329004 1775
+	Tier 3
+Structure
+	Id 1038
+	Type 27
+	Position 8171 29.646387 1775
+	Tier 3
+Structure
+	Id 1039
+	Type 27
+	Position 8171 29.441309 1773
+	Tier 3
+Structure
+	Id 1040
+	Type 27
+	Position 8173 29.680079 1773
+	Tier 3
+Structure
+	Id 1042
+	Type 27
+	Position 8173 29.46963 1769
+	Tier 3
+Structure
+	Id 1045
+	Type 27
+	Position 8177 29.73623 1765
+	Tier 3
+Structure
+	Id 1046
+	Type 27
+	Position 8175 29.635645 1765
+	Tier 3
+Structure
+	Id 1047
+	Type 27
+	Position 8177 29.737696 1763
+	Tier 3
+Structure
+	Id 1048
+	Type 27
+	Position 8179 29.900293 1763
+	Tier 3
+Structure
+	Id 1049
+	Type 27
+	Position 8179 29.922754 1761
+	Tier 3
+Structure
+	Id 1050
+	Type 27
+	Position 8179 29.945704 1759
+	Tier 3
+Structure
+	Id 1051
+	Type 27
+	Position 8181 30.043848 1759
+	Tier 3
+Structure
+	Id 1052
+	Type 27
+	Position 8143 31.010157 1723
+	Tier 3
+Structure
+	Id 1062
+	Type 16
+	Position 8129 27.6333 1759
+Structure
+	Id 1063
+	Type 16
+	Position 8127 27.666992 1759
+Structure
+	Id 1064
+	Type 16
+	Position 8125 27.644531 1759
+Structure
+	Id 1065
+	Type 16
+	Position 8123 27.619629 1759
+Structure
+	Id 1066
+	Type 16
+	Position 8121 27.546875 1759
+Structure
+	Id 1067
+	Type 16
+	Position 8119 27.416992 1759
+Structure
+	Id 1068
+	Type 16
+	Position 8117 27.287598 1759
+Structure
+	Id 1069
+	Type 16
+	Position 8115 27.265137 1759
+Structure
+	Id 1071
+	Type 27
+	Position 8111 29.099024 1759
+	Tier 3
+Structure
+	Id 1072
+	Type 27
+	Position 8113 29.099024 1759
+	Tier 3
+Structure
+	Id 1073
+	Type 16
+	Position 8131 26.560059 1775
+Structure
+	Id 1074
+	Type 16
+	Position 8131 26.398926 1777
+Structure
+	Id 1075
+	Type 16
+	Position 8131 26.242676 1779
+Structure
+	Id 1076
+	Type 16
+	Position 8131 26.112793 1781
+Structure
+	Id 1077
+	Type 27
+	Position 8131 27.695215 1785
+	Tier 3
+Structure
+	Id 1078
+	Type 27
+	Position 8131 27.831446 1783
+	Tier 3
+Structure
+	Id 1079
+	Type 16
+	Position 8161 26.509766 1777
+Structure
+	Id 1080
+	Type 16
+	Position 8161 26.396973 1779
+Structure
+	Id 1081
+	Type 27
+	Position 8161 28.366114 1781
+	Tier 3
+Structure
+	Id 1082
+	Type 11
+	Position 8128 30.137695 1762
+	Tier 3
+	Minerals 309.76776
+	Food 451.8047
+Structure
+	Id 1084
+	Type 28
+	Position 8112 29.063477 1756
+	Tier 3
+Structure
+	Id 1085
+	Type 28
+	Position 8128 27.48291 1784
+	Tier 3
+Structure
+	Id 1087
+	Type 28
+	Position 8164 28.253906 1778
+	Tier 3
+Structure
+	Id 1093
+	Type 16
+	Position 8149 28.283691 1749
+Structure
+	Id 1094
+	Type 16
+	Position 8149 28.304688 1747
+Structure
+	Id 1095
+	Type 16
+	Position 8149 28.298828 1745
+Structure
+	Id 1096
+	Type 16
+	Position 8149 28.30371 1743
+Structure
+	Id 1097
+	Type 16
+	Position 8149 28.333008 1741
+Structure
+	Id 1098
+	Type 16
+	Position 8149 28.362793 1739
+Structure
+	Id 1099
+	Type 20
+	Position 8156 29.551758 1744
+	Tier 3
+	Food 11.74885
+Structure
+	Id 1100
+	Type 20
+	Position 8152 29.336914 1748
+	Tier 3
+	Food 10.752861
+Structure
+	Id 1101
+	Type 20
+	Position 8152 29.50879 1744
+	Tier 3
+	Food 15.742429
+Structure
+	Id 1102
+	Type 20
+	Position 8152 29.583008 1740
+	Tier 3
+	Food 10.781534
+Structure
+	Id 1103
+	Type 20
+	Position 8146 29.476562 1744
+	Tier 3
+	Food 9.705267
+Structure
+	Id 1104
+	Type 20
+	Position 8146 29.515625 1740
+	Tier 3
+	Food 12.79955
+Structure
+	Id 1105
+	Type 20
+	Position 8146 29.624512 1736
+	Tier 3
+	Food 13.231356
+Structure
+	Id 1106
+	Type 16
+	Position 8149 28.433594 1737
+Structure
+	Id 1107
+	Type 16
+	Position 8149 28.514648 1735
+Structure
+	Id 1108
+	Type 39
+	Position 8128 29.049805 1766
+	Tier 3
+	Food 78
+Structure
+	Id 1109
+	Type 39
+	Position 8128 28.648926 1770
+	Tier 3
+	Food 43
+Structure
+	Id 1110
+	Type 22
+	Position 8134 29.41748 1754
+	Tier 3
+	Minerals 45.99372
+Structure
+	Id 1111
+	Type 22
+	Position 8134 29.260742 1758
+	Tier 3
+	Minerals 23.81215
+Structure
+	Id 1112
+	Type 22
+	Position 8134 29.000488 1762
+	Tier 3
+	Minerals 4.4839783
+Structure
+	Id 1119
+	Type 39
+	Position 8134 28.456543 1770
+	Tier 3
+	Food 13
+Structure
+	Id 1120
+	Type 39
+	Position 8134 28.766113 1766
+	Tier 3
+	Food 10
+Structure
+	Id 1121
+	Type 20
+	Position 8162 29.847168 1744
+	Tier 3
+	Food 12.506673
+Structure
+	Id 1122
+	Type 20
+	Position 8162 29.692383 1748
+	Tier 3
+	Food 11.639951
+Structure
+	Id 1123
+	Type 16
+	Position 8163 28.583008 1751
+Structure
+	Id 1127
+	Type 20
+	Position 8142 29.283691 1748
+	Tier 3
+	Food 19.486168
+Structure
+	Id 1128
+	Type 20
+	Position 8142 29.3833 1744
+	Tier 3
+	Food 12.119921
+Structure
+	Id 1129
+	Type 20
+	Position 8142 29.48584 1740
+	Tier 3
+	Food 12.7535925
+Structure
+	Id 1130
+	Type 20
+	Position 8142 29.615723 1736
+	Tier 3
+	Food 13.159279
+Structure
+	Id 1131
+	Type 20
+	Position 8142 29.683105 1732
+	Tier 3
+	Food 9.779936
+Structure
+	Id 1132
+	Type 20
+	Position 8142 29.921387 1728
+	Tier 3
+	Food 12.829485
+Structure
+	Id 1133
+	Type 16
+	Position 8139 28.891602 1727
+Structure
+	Id 1134
+	Type 16
+	Position 8139 28.73291 1729
+Structure
+	Id 1135
+	Type 16
+	Position 8139 28.57666 1731
+Structure
+	Id 1136
+	Type 16
+	Position 8139 28.421387 1733
+Structure
+	Id 1137
+	Type 16
+	Position 8139 28.36621 1735
+Structure
+	Id 1138
+	Type 16
+	Position 8139 28.358887 1737
+Structure
+	Id 1139
+	Type 16
+	Position 8139 28.33789 1739
+Structure
+	Id 1140
+	Type 16
+	Position 8139 28.265137 1741
+Structure
+	Id 1141
+	Type 16
+	Position 8139 28.192383 1743
+Structure
+	Id 1142
+	Type 16
+	Position 8139 28.1333 1745
+Structure
+	Id 1143
+	Type 16
+	Position 8139 28.080078 1747
+Structure
+	Id 1144
+	Type 16
+	Position 8139 28.023926 1749
+Structure
+	Id 1149
+	Type 5
+	Position 8136 28.120117 1748
+	Tier 3
+Structure
+	Id 1150
+	Type 5
+	Position 8132 28.093262 1748
+	Tier 3
+Structure
+	Id 1151
+	Type 5
+	Position 8136 28.282715 1744
+	Tier 3
+Structure
+	Id 1152
+	Type 5
+	Position 8132 28.265137 1744
+	Tier 3
+Structure
+	Id 1153
+	Type 5
+	Position 8136 28.44629 1740
+	Tier 3
+Structure
+	Id 1154
+	Type 5
+	Position 8132 28.429688 1740
+	Tier 3
+Structure
+	Id 1155
+	Type 5
+	Position 8128 28.495117 1738
+	Tier 3
+Structure
+	Id 1156
+	Type 5
+	Position 8128 28.684082 1734
+	Tier 3
+Structure
+	Id 1157
+	Type 5
+	Position 8124 28.534668 1738
+	Tier 3
+Structure
+	Id 1158
+	Type 5
+	Position 8124 28.742676 1734
+	Tier 3
+Structure
+	Id 1159
+	Type 5
+	Position 8120 28.60791 1738
+	Tier 3
+Structure
+	Id 1160
+	Type 27
+	Position 8139 30.899805 1725
+	Tier 3
+Structure
+	Id 1161
+	Type 26
+	Position 8120 28.11914 1776
+	Tier 3
+	Charge 30
+Structure
+	Id 1162
+	Type 26
+	Position 8116 29.618652 1744
+	Tier 3
+	Charge 30
+Structure
+	Id 1164
+	Type 26
+	Position 8144 27.617676 1784
+	Tier 3
+	Charge 30
+Structure
+	Id 1165
+	Type 26
+	Position 8168 28.810547 1770
+	Tier 3
+	Charge 30
+Structure
+	Id 1166
+	Type 5
+	Position 8166 29.203125 1746
+	Tier 3
+Structure
+	Id 1167
+	Type 5
+	Position 8170 29.138184 1750
+	Tier 3
+Structure
+	Id 1168
+	Type 5
+	Position 8166 28.814941 1750
+	Tier 3
+Structure
+	Id 1169
+	Type 5
+	Position 8168 28.529297 1754
+	Tier 3
+Structure
+	Id 1170
+	Type 5
+	Position 8172 28.598145 1754
+	Tier 3
+Structure
+	Id 1171
+	Type 5
+	Position 8176 28.218262 1758
+	Tier 3
+Structure
+	Id 1172
+	Type 5
+	Position 8172 28.192871 1758
+	Tier 3
+Structure
+	Id 1173
+	Type 5
+	Position 8168 28.084473 1758
+	Tier 3
+Structure
+	Id 1176
+	Type 5
+	Position 8172 27.842285 1762
+	Tier 3
+Structure
+	Id 1177
+	Type 5
+	Position 8168 27.666992 1762
+	Tier 3
+Structure
+	Id 1178
+	Type 5
+	Position 8164 27.328613 1766
+	Tier 3
+Structure
+	Id 1179
+	Type 5
+	Position 8168 27.413574 1766
+	Tier 3
+Structure
+	Id 1180
+	Type 5
+	Position 8164 27.13916 1770
+	Tier 3
+Structure
+	Id 1183
+	Type 38
+	Position 8125 32.49676 1787
+	Facing -0.70699924 0 0.7059573
+	Tier 3
+	Munitions 10
+Structure
+	Id 1185
+	Type 27
+	Position 8147 27.459375 1789
+	Tier 3
+Structure
+	Id 1186
+	Type 31
+	Position 8159 33.28838 1785
+	Facing 2.469146e-06 0 0.9978372
+	Tier 3
+	Munitions 10
+Structure
+	Id 1187
+	Type 33
+	Position 8163 27.05957 1781
+	Tier 3
+	Munitions 149.29466
+Structure
+	Id 1188
+	Type 25
+	Position 8141 28.89502 1757
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 1189
+	Type 32
+	Position 8124 28.632324 1762
+	Tier 3
+	Charge 30
+	Minerals 41.396408
+	Munitions 50
+Structure
+	Id 1190
+	Type 32
+	Position 8120 28.382324 1762
+	Tier 3
+	Charge 30
+	Minerals 27.055876
+	Munitions 50
+Structure
+	Id 1191
+	Type 33
+	Position 8137 29.490234 1725
+	Tier 3
+	Munitions 149.40158
+Structure
+	Id 1192
+	Type 33
+	Position 8115 27.815918 1757
+	Tier 3
+	Munitions 149.613
+Structure
+	Id 1193
+	Type 33
+	Position 8129 26.578125 1781
+	Tier 3
+	Munitions 149.24733
+Structure
+	Id 1194
+	Type 27
+	Position 8177 29.792383 1761
+	Tier 3
+Structure
+	Id 1196
+	Type 27
+	Position 8173 29.54043 1765
+	Tier 3
+Structure
+	Id 1197
+	Type 27
+	Position 8173 29.48916 1767
+	Tier 3
+Structure
+	Id 1199
+	Type 27
+	Position 8171 29.373926 1771
+	Tier 3
+Structure
+	Id 1200
+	Type 27
+	Position 8169 29.194239 1773
+	Tier 3
+Structure
+	Id 1202
+	Type 27
+	Position 8159 28.274317 1783
+	Tier 3
+Structure
+	Id 1204
+	Type 27
+	Position 8155 27.952051 1785
+	Tier 3
+Structure
+	Id 1205
+	Type 27
+	Position 8153 27.83291 1785
+	Tier 3
+Structure
+	Id 1207
+	Type 27
+	Position 8149 27.638086 1787
+	Tier 3
+Structure
+	Id 1208
+	Type 27
+	Position 8147 27.61123 1787
+	Tier 3
+Structure
+	Id 1210
+	Type 27
+	Position 8143 27.704004 1787
+	Tier 3
+Structure
+	Id 1211
+	Type 27
+	Position 8141 27.735254 1787
+	Tier 3
+Structure
+	Id 1214
+	Type 27
+	Position 8123 27.83047 1783
+	Tier 3
+Structure
+	Id 1218
+	Type 27
+	Position 8111 29.50918 1751
+	Tier 3
+Structure
+	Id 1219
+	Type 27
+	Position 8111 29.433008 1753
+	Tier 3
+Structure
+	Id 1220
+	Type 27
+	Position 8113 29.907618 1743
+	Tier 3
+Structure
+	Id 1221
+	Type 27
+	Position 8115 30.225 1739
+	Tier 3
+Structure
+	Id 1222
+	Type 27
+	Position 8117 30.353418 1737
+	Tier 3
+Structure
+	Id 1223
+	Type 27
+	Position 8119 30.472559 1735
+	Tier 3
+Structure
+	Id 1224
+	Type 27
+	Position 8121 30.59707 1733
+	Tier 3
+Structure
+	Id 1225
+	Type 27
+	Position 8123 30.683985 1731
+	Tier 3
+Structure
+	Id 1226
+	Type 27
+	Position 8125 30.820704 1729
+	Tier 3
+Structure
+	Id 1227
+	Type 27
+	Position 8113 29.785547 1745
+	Tier 3
+Structure
+	Id 1228
+	Type 27
+	Position 8109 28.51797 1767
+	Tier 3
+Structure
+	Id 1229
+	Type 27
+	Position 8111 28.39541 1769
+	Tier 3
+Structure
+	Id 1230
+	Type 9
+	Position 8109 27.809082 1769
+	Tier 3
+	Shield 400
+Structure
+	Id 1231
+	Type 27
+	Position 8111 28.911036 1761
+	Tier 3
+Structure
+	Id 1232
+	Type 38
+	Position 8141 32.66665 1789
+	Facing 2.8158754e-06 0 0.99827397
+	Tier 3
+	Munitions 9.927876
+Structure
+	Id 1233
+	Type 38
+	Position 8167 34.275852 1781
+	Facing 0.70716196 0 0.7057563
+	Tier 3
+	Munitions 9.900293
+Structure
+	Id 1234
+	Type 38
+	Position 8179 34.868324 1763
+	Facing 0.7072173 0 0.70628095
+	Tier 3
+	Munitions 10
+Structure
+	Id 1235
+	Type 38
+	Position 8111 33.423126 1769
+	Facing -0.7070061 0 0.70616865
+	Tier 3
+	Munitions 10
+Structure
+	Id 1238
+	Type 38
+	Position 8111 34.989227 1741
+	Facing -0.70685685 0 -0.7072996
+	Tier 3
+	Munitions 10
+Structure
+	Id 1239
+	Type 38
+	Position 8125 36.031624 1725
+	Facing -0.70693403 0 -0.70724034
+	Tier 3
+	Munitions 10
+Structure
+	Id 1240
+	Type 31
+	Position 8147 32.50963 1789
+	Facing -7.5463554e-06 0 0.99819386
+	Tier 3
+	Munitions 9.367502
+Structure
+	Id 1241
+	Type 31
+	Position 8117 33.159008 1779
+	Facing -0.7071684 0 0.7058804
+	Tier 3
+	Munitions 10
+Structure
+	Id 1242
+	Type 31
+	Position 8109 34.404125 1753
+	Facing -0.9996864 0 -0.0009253621
+	Tier 3
+	Munitions 10
+Structure
+	Id 1243
+	Type 31
+	Position 8117 35.49311 1733
+	Facing -0.70680594 0 -0.70738727
+	Tier 3
+	Munitions 10
+Structure
+	Id 1244
+	Type 31
+	Position 8173 34.563797 1773
+	Facing 0.70715404 0 0.7057805
+	Tier 3
+	Munitions 10
+Structure
+	Id 1245
+	Type 34
+	Position 8173 29.087402 1771
+	Tier 3
+	Charge 200
+Structure
+	Id 1246
+	Type 35
+	Position 8175 29.192871 1769
+	Tier 3
+	Charge 200
+Structure
+	Id 1247
+	Type 36
+	Position 8175 29.192383 1767
+	Tier 3
+	Charge 200
+Structure
+	Id 1248
+	Type 34
+	Position 8153 27.214355 1789
+	Tier 3
+	Charge 200
+Structure
+	Id 1249
+	Type 35
+	Position 8155 27.46582 1787
+	Tier 3
+	Charge 200
+Structure
+	Id 1250
+	Type 36
+	Position 8157 27.636719 1787
+	Tier 3
+	Charge 200
+Structure
+	Id 1251
+	Type 34
+	Position 8121 27.373535 1783
+	Tier 3
+	Charge 200
+Structure
+	Id 1252
+	Type 35
+	Position 8121 27.219238 1785
+	Tier 3
+	Charge 200
+Structure
+	Id 1253
+	Type 36
+	Position 8123 27.216797 1785
+	Tier 3
+	Charge 200
+Structure
+	Id 1254
+	Type 34
+	Position 8109 28.942383 1755
+	Tier 3
+	Charge 200
+Structure
+	Id 1255
+	Type 35
+	Position 8109 28.832031 1757
+	Tier 3
+	Charge 200
+Structure
+	Id 1256
+	Type 36
+	Position 8109 28.670898 1759
+	Tier 3
+	Charge 200
+Structure
+	Id 1257
+	Type 38
+	Position 8109 33.938095 1761
+	Facing -0.99963784 0 -0.0007356405
+	Tier 3
+	Munitions 10
+Structure
+	Id 1258
+	Type 34
+	Position 8119 30.194824 1731
+	Tier 3
+	Charge 200
+Structure
+	Id 1259
+	Type 35
+	Position 8121 30.298828 1729
+	Tier 3
+	Charge 200
+Structure
+	Id 1260
+	Type 36
+	Position 8123 30.432129 1727
+	Tier 3
+	Charge 200
+Structure
+	Id 1261
+	Type 25
+	Position 8115 28.29004 1761
+	Tier 3
+	Charge 65.90009
+Structure
+	Id 1262
+	Type 25
+	Position 8167 28.291504 1773
+	Tier 3
+	Charge 65.92771
+Structure
+	Id 1263
+	Type 33
+	Position 8209 35.06299 1689
+	Tier 3
+	Munitions 149.25511
+Structure
+	Id 1264
+	Type 33
+	Position 8197 35.98828 1673
+	Tier 3
+	Munitions 149.05338
+Structure
+	Id 1265
+	Type 33
+	Position 8209 34.93506 1705
+	Tier 3
+	Munitions 149.35872
+Structure
+	Id 1266
+	Type 33
+	Position 8203 32.833984 1749
+	Tier 3
+	Munitions 149.64131
+Structure
+	Id 1267
+	Type 33
+	Position 8203 32.770996 1747
+	Tier 3
+	Munitions 149.93295
+Structure
+	Id 1268
+	Type 33
+	Position 8161 29.069336 1735
+	Tier 3
+	Munitions 149.87584
+Structure
+	Id 1269
+	Type 38
+	Position 8191 36.351902 1759
+	Facing -4.424635e-06 0 0.9996686
+	Tier 3
+	Munitions 10
+Structure
+	Id 1270
+	Type 38
+	Position 8203 39.208046 1753
+	Facing 0.70726013 0 0.7066798
+	Tier 3
+	Munitions 10
+Structure
+	Id 1271
+	Type 38
+	Position 8217 40.38524 1733
+	Facing 0.7071611 0 0.70644593
+	Tier 3
+	Munitions 9.367732
+Structure
+	Id 1272
+	Type 38
+	Position 8221 43.916035 1715
+	Facing 0.9997255 0 -0.0005360842
+	Tier 3
+	Munitions 10
+Structure
+	Id 1273
+	Type 38
+	Position 8213 43.08061 1703
+	Facing 0.9995946 0 -0.00079494715
+	Tier 3
+	Munitions 10
+Structure
+	Id 1274
+	Type 38
+	Position 8213 42.6054 1687
+	Facing 0.99965835 0 -0.00090026855
+	Tier 3
+	Munitions 10
+Structure
+	Id 1275
+	Type 38
+	Position 8213 44.07195 1679
+	Facing 0.7063871 0 -0.7076874
+	Tier 3
+	Munitions 10
+Structure
+	Id 1277
+	Type 38
+	Position 8193 41.50282 1671
+	Facing 1.3412116e-06 0 -1
+	Tier 3
+	Munitions 10
+Structure
+	Id 1278
+	Type 38
+	Position 8181 40.285557 1671
+	Facing -2.5676889e-06 0 -1
+	Tier 3
+	Munitions 9.0743065
+Structure
+	Id 1279
+	Type 38
+	Position 8163 40.269844 1683
+	Facing -2.0300631e-06 0 -1
+	Tier 3
+	Munitions 10
+Structure
+	Id 1280
+	Type 38
+	Position 8149 38.107674 1695
+	Facing -0.70682466 0 -0.70725703
+	Tier 3
+	Munitions 10
+Structure
+	Id 1281
+	Type 38
+	Position 8143 36.96638 1709
+	Facing -0.7068927 0 -0.70726275
+	Tier 3
+	Munitions 10
+Structure
+	Id 1286
+	Type 27
+	Position 8115 30.083399 1741
+	Tier 3
+Structure
+	Id 1287
+	Type 27
+	Position 8113 29.671778 1747
+	Tier 3
+Structure
+	Id 1289
+	Type 31
+	Position 8209 39.284363 1745
+	Facing 0.7071624 0 0.7067435
+	Tier 3
+	Munitions 10
+Structure
+	Id 1290
+	Type 31
+	Position 8215 39.497864 1735
+	Facing 0.7072185 0 0.70655143
+	Tier 3
+	Munitions 9.696968
+Structure
+	Id 1291
+	Type 31
+	Position 8221 43.58642 1719
+	Facing 0.9996297 0 -0.0006507039
+	Tier 3
+	Munitions 10
+Structure
+	Id 1292
+	Type 31
+	Position 8215 43.611313 1705
+	Facing 0.70669633 0 -0.7074207
+	Tier 3
+	Munitions 10
+Structure
+	Id 1293
+	Type 31
+	Position 8213 42.706818 1689
+	Facing 0.9996169 0 -0.00071287155
+	Tier 3
+	Munitions 10
+Structure
+	Id 1294
+	Type 31
+	Position 8211 44.659527 1677
+	Facing 0.7059924 0 -0.7080824
+	Tier 3
+	Munitions 10
+Structure
+	Id 1295
+	Type 31
+	Position 8201 42.982567 1667
+	Facing 0.7061527 0 -0.708001
+	Tier 3
+	Munitions 10
+Structure
+	Id 1296
+	Type 31
+	Position 8185 40.362255 1671
+	Facing 8.25704e-07 0 -1
+	Tier 3
+	Munitions 10
+Structure
+	Id 1297
+	Type 31
+	Position 8173 40.857704 1677
+	Facing -0.7066467 0 -0.7073499
+	Tier 3
+	Munitions 10
+Structure
+	Id 1298
+	Type 31
+	Position 8151 38.358303 1691
+	Facing -0.7067086 0 -0.70731705
+	Tier 3
+	Munitions 10
+Structure
+	Id 1299
+	Type 31
+	Position 8143 37.060112 1707
+	Facing -0.7069286 0 -0.70722246
+	Tier 3
+	Munitions 10
+Structure
+	Id 1301
+	Type 3
+	Position 8148 29.62793 1754
+	Tier 3
+	Charge 3706.8801
+Structure
+	Id 1302
+	Type 32
+	Position 8164 27.895996 1774
+	Tier 3
+	Charge 30
+	Minerals 26.58957
+	Munitions 50
+Structure
+	Id 1303
+	Type 32
+	Position 8124 28.843262 1756
+	Tier 3
+	Charge 30
+	Minerals 31.49292
+	Munitions 50
+Structure
+	Id 1304
+	Type 33
+	Position 8151 30.123047 1711
+	Tier 3
+	Munitions 149.09433
+Structure
+	Id 1305
+	Type 33
+	Position 8159 32.996094 1689
+	Tier 3
+	Munitions 149.17804
+Structure
+	Id 1306
+	Type 33
+	Position 8173 34.27881 1683
+	Tier 3
+	Munitions 149.80505
+Structure
+	Id 1307
+	Type 16
+	Position 8203 33.487305 1689
+Structure
+	Id 1308
+	Type 38
+	Position 8205 44.541237 1669
+	Facing 0.70640326 0 -0.70771766
+	Tier 3
+	Munitions 9.305902
+Structure
+	Id 1309
+	Type 16
+	Position 8201 32.175293 1747
+Structure
+	Id 1310
+	Type 5
+	Position 8176 29.72461 1722
+	Tier 3
+Structure
+	Id 1311
+	Type 5
+	Position 8176 29.62793 1726
+	Tier 3
+Structure
+	Id 1312
+	Type 5
+	Position 8178 29.532227 1730
+	Tier 3
+Structure
+	Id 1313
+	Type 33
+	Position 8163 28.60791 1753
+	Tier 3
+	Munitions 149.80504
+Structure
+	Id 1315
+	Type 28
+	Position 8136 30.39502 1728
+	Tier 3
+Structure
+	Id 1317
+	Type 5
+	Position 8132 28.564453 1736
+	Tier 3
+Structure
+	Id 1318
+	Type 5
+	Position 8132 28.662598 1732
+	Tier 3
+Structure
+	Id 1320
+	Type 25
+	Position 8135 29.567871 1737
+	Tier 3
+	Charge 65.977425
+Structure
+	Id 1321
+	Type 12
+	Position 8137 29.796875 1737
+	Tier 3
+	Minerals 58.548134
+Structure
+	Id 1322
+	Type 5
+	Position 8128 29.015137 1730
+	Tier 3
+Structure
+	Id 1323
+	Type 5
+	Position 8132 29.140625 1728
+	Tier 3
+Structure
+	Id 1324
+	Type 5
+	Position 8136 28.553223 1732
+	Tier 3
+Structure
+	Id 1325
+	Type 12
+	Position 8137 29.756348 1735
+	Tier 3
+	Minerals 89.35823
+Structure
+	Id 1326
+	Type 12
+	Position 8117 28.615723 1761
+	Tier 3
+	Minerals 50
+Structure
+	Id 1327
+	Type 12
+	Position 8129 27.712402 1779
+	Tier 3
+	Minerals 60
+Structure
+	Id 1328
+	Type 12
+	Position 8159 28.225586 1773
+	Tier 3
+	Minerals 82.595825
+Structure
+	Id 1329
+	Type 27
+	Position 8127 31.01797 1727
+	Tier 3
+Structure
+	Id 1331
+	Type 33
+	Position 8179 35.00459 1707
+	Ship true
+	Local -7 0 5
+	Tier 3
+	Munitions 149.43532
+Structure
+	Id 1332
+	Type 33
+	Position 8181 35.00459 1707
+	Ship true
+	Local -5 0 5
+	Tier 3
+	Munitions 149.41185
+Structure
+	Id 1333
+	Type 33
+	Position 8183 35.00459 1707
+	Ship true
+	Local -3 0 5
+	Tier 3
+	Munitions 149.69797
+Structure
+	Id 1334
+	Type 33
+	Position 8185 35.00459 1707
+	Ship true
+	Local -1 0 5
+	Tier 3
+	Munitions 149.64131
+Structure
+	Id 1335
+	Type 33
+	Position 8189 35.00459 1707
+	Ship true
+	Local 3 0 5
+	Tier 3
+	Munitions 149.15523
+Structure
+	Id 1336
+	Type 33
+	Position 8191 35.00459 1707
+	Ship true
+	Local 5 0 5
+	Tier 3
+	Munitions 150
+Structure
+	Id 1337
+	Type 33
+	Position 8193 35.00459 1707
+	Ship true
+	Local 7 0 5
+	Tier 3
+	Munitions 149.55202
+Structure
+	Id 1338
+	Type 33
+	Position 8195 35.00459 1707
+	Ship true
+	Local 9 0 5
+	Tier 3
+	Munitions 149.71428
+Structure
+	Id 1339
+	Type 37
+	Position 8163 36.46289 1687
+	Tier 3
+Structure
+	Id 1340
+	Type 37
+	Position 8165 36.453125 1687
+	Tier 3
+Structure
+	Id 1341
+	Type 37
+	Position 8155 35.27588 1693
+	Tier 3
+Structure
+	Id 1342
+	Type 37
+	Position 8147 33.75293 1707
+	Tier 3
+Structure
+	Id 1343
+	Type 37
+	Position 8125 32.269043 1731
+	Tier 3
+Structure
+	Id 1344
+	Type 37
+	Position 8121 32.095703 1735
+	Tier 3
+Structure
+	Id 1345
+	Type 37
+	Position 8117 31.825684 1739
+	Tier 3
+Structure
+	Id 1346
+	Type 37
+	Position 8113 31.15039 1749
+	Tier 3
+Structure
+	Id 1347
+	Type 37
+	Position 8113 30.074707 1767
+	Tier 3
+Structure
+	Id 1348
+	Type 37
+	Position 8117 29.96875 1775
+	Tier 3
+Structure
+	Id 1349
+	Type 37
+	Position 8121 29.73877 1779
+	Tier 3
+Structure
+	Id 1350
+	Type 37
+	Position 8115 30.089844 1771
+	Tier 3
+Structure
+	Id 1351
+	Type 37
+	Position 8133 29.1792 1787
+	Tier 3
+Structure
+	Id 1352
+	Type 37
+	Position 8139 29.360352 1787
+	Tier 3
+Structure
+	Id 1353
+	Type 37
+	Position 8145 29.206055 1787
+	Tier 3
+Structure
+	Id 1354
+	Type 37
+	Position 8151 29.243652 1787
+	Tier 3
+Structure
+	Id 1355
+	Type 37
+	Position 8157 29.654297 1783
+	Tier 3
+Structure
+	Id 1356
+	Type 37
+	Position 8167 30.543945 1775
+	Tier 3
+Structure
+	Id 1357
+	Type 37
+	Position 8171 30.881348 1769
+	Tier 3
+Structure
+	Id 1358
+	Type 37
+	Position 8171 30.902344 1767
+	Tier 3
+Structure
+	Id 1359
+	Type 37
+	Position 8175 31.2583 1763
+	Tier 3
+Structure
+	Id 1360
+	Type 37
+	Position 8185 31.954102 1757
+	Tier 3
+Structure
+	Id 1361
+	Type 37
+	Position 8191 32.850586 1757
+	Tier 3
+Structure
+	Id 1362
+	Type 37
+	Position 8197 34.041504 1757
+	Tier 3
+Structure
+	Id 1363
+	Type 37
+	Position 8205 36.001465 1749
+	Tier 3
+Structure
+	Id 1364
+	Type 37
+	Position 8209 35.131836 1741
+	Tier 3
+Structure
+	Id 1365
+	Type 37
+	Position 8213 35.839844 1731
+	Tier 3
+Structure
+	Id 1366
+	Type 37
+	Position 8219 38.893555 1723
+	Tier 3
+Structure
+	Id 1367
+	Type 37
+	Position 8219 38.72754 1719
+	Tier 3
+Structure
+	Id 1368
+	Type 37
+	Position 8219 39.08838 1715
+	Tier 3
+Structure
+	Id 1369
+	Type 37
+	Position 8209 38.171387 1703
+	Tier 3
+Structure
+	Id 1370
+	Type 37
+	Position 8207 37.949707 1697
+	Tier 3
+Structure
+	Id 1371
+	Type 37
+	Position 8209 38.465332 1693
+	Tier 3
+Structure
+	Id 1372
+	Type 37
+	Position 8209 38.287598 1685
+	Tier 3
+Structure
+	Id 1373
+	Type 37
+	Position 8209 39.23877 1681
+	Tier 3
+Structure
+	Id 1374
+	Type 37
+	Position 8207 40.503418 1677
+	Tier 3
+Structure
+	Id 1375
+	Type 37
+	Position 8205 40.620117 1675
+	Tier 3
+Structure
+	Id 1376
+	Type 37
+	Position 8197 38.79004 1671
+	Tier 3
+Structure
+	Id 1377
+	Type 37
+	Position 8193 37.73633 1677
+	Tier 3
+Structure
+	Id 1378
+	Type 37
+	Position 8177 37.54883 1677
+	Tier 3
+Structure
+	Id 1379
+	Type 37
+	Position 8169 36.31787 1687
+	Tier 3
+Structure
+	Id 1380
+	Type 37
+	Position 8151 34.483887 1699
+	Tier 3
+Structure
+	Id 1381
+	Type 37
+	Position 8149 34.071777 1703
+	Tier 3
+Structure
+	Id 1382
+	Type 37
+	Position 8147 32.96045 1717
+	Tier 3
+Structure
+	Id 1383
+	Type 37
+	Position 8147 32.723633 1721
+	Tier 3
+Structure
+	Id 1384
+	Type 37
+	Position 8129 32.646484 1727
+	Tier 3
+Structure
+	Id 1385
+	Type 3
+	Position 8152 29.562988 1754
+	Tier 3
+	Charge 3706.8801
+Structure
+	Id 1386
+	Type 3
+	Position 8156 29.532227 1754
+	Tier 3
+	Charge 3706.897
+Structure
+	Id 1387
+	Type 3
+	Position 8168 31.802246 1700
+	Tier 3
+	Charge 3706.8801
+Structure
+	Id 1388
+	Type 25
+	Position 8167 30.89502 1711
+	Tier 3
+	Charge 65.93357
+Structure
+	Id 1389
+	Type 38
+	Position 8207 45.250717 1673
+	Facing 0.706925 0 -0.70718163
+	Tier 3
+	Munitions 9.231211
+Structure
+	Id 1390
+	Type 31
+	Position 8135 36.212547 1723
+	Facing -0.7070668 0 -0.7071235
+	Tier 3
+	Munitions 9.083096
+Structure
+	Id 1391
+	Type 38
+	Position 8139 36.041664 1723
+	Facing -0.70703214 0 -0.7071376
+	Tier 3
+	Munitions 9.226177
+Structure
+	Id 1392
+	Type 38
+	Position 8143 36.52541 1717
+	Facing -0.99995536 0 -4.3213367e-05
+	Tier 3
+	Munitions 9.504781
+Structure
+	Id 1393
+	Type 31
+	Position 8131 32.437042 1789
+	Facing -5.8969068e-08 0 0.99898183
+	Tier 3
+	Munitions 9.516596
+Structure
+	Id 1394
+	Type 33
+	Position 8217 36.27832 1711
+	Tier 3
+	Munitions 149.13388
+Structure
+	Id 1395
+	Type 33
+	Position 8171 27.996094 1765
+	Tier 3
+	Munitions 149.613
+Structure
+	Id 1396
+	Type 33
+	Position 8141 26.426758 1785
+	Tier 3
+	Munitions 149.43532
+Structure
+	Id 1397
+	Type 33
+	Position 8117 27.077148 1773
+	Tier 3
+	Munitions 149.44025
+Structure
+	Id 1398
+	Type 33
+	Position 8117 28.68457 1741
+	Tier 3
+	Munitions 149.05339
+Structure
+	Id 1399
+	Type 38
+	Position 8109 34.556717 1749
+	Facing -0.9997304 0 -0.00026977062
+	Tier 3
+	Munitions 10
+Structure
+	Id 1400
+	Type 38
+	Position 8115 33.264133 1777
+	Facing -0.70677966 0 0.70632434
+	Tier 3
+	Munitions 10
+Structure
+	Id 1401
+	Type 38
+	Position 8151 32.56299 1789
+	Facing 5.6867407e-07 0 0.99836195
+	Tier 3
+	Munitions 10
+Structure
+	Id 1402
+	Type 31
+	Position 8201 38.48751 1757
+	Facing 0.706965 0 0.70676374
+	Tier 3
+	Munitions 10
+Structure
+	Id 1403
+	Type 38
+	Position 8211 38.83766 1741
+	Facing 0.7069787 0 0.7067965
+	Tier 3
+	Munitions 10
+Structure
+	Id 1404
+	Type 38
+	Position 8219 43.927635 1709
+	Facing 0.70689607 0 -0.7071942
+	Tier 3
+	Munitions 10
+Structure
+	Id 1405
+	Type 38
+	Position 8171 40.785675 1681
+	Facing -0.7068475 0 -0.707214
+	Tier 3
+	Munitions 10
+Structure
+	Id 1406
+	Type 38
+	Position 8155 39.156937 1687
+	Facing -0.7068383 0 -0.70721745
+	Tier 3
+	Munitions 10
+Structure
+	Id 1407
+	Type 31
+	Position 8113 33.398727 1773
+	Facing -0.7067343 0 0.7062087
+	Tier 3
+	Munitions 10
+Structure
+	Id 1408
+	Type 9
+	Position 8111 27.69629 1775
+	Tier 3
+Structure
+	Id 1409
+	Type 9
+	Position 8113 27.577637 1779
+	Tier 3
+	Shield 400
+Structure
+	Id 1410
+	Type 9
+	Position 8115 27.458496 1781
+	Tier 3
+	Shield 400
+Structure
+	Id 1411
+	Type 9
+	Position 8117 27.288086 1783
+	Tier 3
+	Shield 400
+Structure
+	Id 1412
+	Type 9
+	Position 8119 26.963867 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 1413
+	Type 9
+	Position 8123 26.638672 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 1414
+	Type 9
+	Position 8129 26.422852 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 1415
+	Type 9
+	Position 8109 27.79834 1771
+	Tier 3
+Structure
+	Id 1416
+	Type 9
+	Position 8107 27.842773 1769
+	Tier 3
+	Shield 400
+Structure
+	Id 1417
+	Type 9
+	Position 8155 27.028809 1791
+	Tier 3
+	Shield 400
+Structure
+	Id 1418
+	Type 9
+	Position 8159 27.488281 1789
+	Tier 3
+	Shield 400
+Structure
+	Id 1419
+	Type 9
+	Position 8165 28.158691 1787
+	Tier 3
+	Shield 400
+Structure
+	Id 1420
+	Type 9
+	Position 8167 28.518066 1785
+	Tier 3
+	Shield 400
+Structure
+	Id 1421
+	Type 9
+	Position 8169 29.066895 1783
+	Tier 3
+Structure
+	Id 1422
+	Type 9
+	Position 8173 29.375 1777
+	Tier 3
+	Shield 400
+Structure
+	Id 1423
+	Type 9
+	Position 8175 29.319336 1775
+	Tier 3
+	Shield 400
+Structure
+	Id 1424
+	Type 9
+	Position 8177 29.205078 1771
+	Tier 3
+	Shield 400
+Structure
+	Id 1425
+	Type 9
+	Position 8181 29.40332 1765
+	Tier 3
+	Shield 400
+Structure
+	Id 1426
+	Type 9
+	Position 8201 32.368164 1761
+	Tier 3
+	Shield 400
+Structure
+	Id 1427
+	Type 9
+	Position 8203 32.912598 1759
+	Tier 3
+	Shield 400
+Structure
+	Id 1428
+	Type 9
+	Position 8205 33.5791 1757
+	Tier 3
+	Shield 400
+Structure
+	Id 1429
+	Type 9
+	Position 8207 34.23584 1755
+	Tier 3
+	Shield 400
+Structure
+	Id 1430
+	Type 12
+	Position 8199 33.183594 1749
+	Tier 3
+	Minerals 88.61
+Structure
+	Id 1431
+	Type 9
+	Position 8209 34.712402 1753
+	Tier 3
+	Shield 400
+Structure
+	Id 1432
+	Type 9
+	Position 8211 34.396484 1749
+	Tier 3
+	Shield 400
+Structure
+	Id 1433
+	Type 9
+	Position 8213 33.66162 1745
+	Tier 3
+	Shield 400
+Structure
+	Id 1434
+	Type 9
+	Position 8215 33.472656 1741
+	Tier 3
+Structure
+	Id 1435
+	Type 9
+	Position 8217 33.77588 1737
+	Tier 3
+Structure
+	Id 1436
+	Type 9
+	Position 8219 34.362305 1735
+	Tier 3
+	Shield 400
+Structure
+	Id 1437
+	Type 9
+	Position 8221 35.092285 1733
+	Tier 3
+	Shield 400
+Structure
+	Id 1438
+	Type 9
+	Position 8223 36.97998 1729
+	Tier 3
+	Shield 400
+Structure
+	Id 1439
+	Type 9
+	Position 8223 38.643066 1711
+	Tier 3
+Structure
+	Id 1440
+	Type 9
+	Position 8221 39.01953 1707
+	Tier 3
+Structure
+	Id 1441
+	Type 9
+	Position 8219 38.87451 1705
+	Tier 3
+	Shield 400
+Structure
+	Id 1442
+	Type 9
+	Position 8217 38.726562 1703
+	Tier 3
+	Shield 400
+Structure
+	Id 1443
+	Type 9
+	Position 8215 38.402832 1701
+	Tier 3
+	Shield 400
+Structure
+	Id 1444
+	Type 9
+	Position 8213 37.95703 1699
+	Tier 3
+	Shield 400
+Structure
+	Id 1445
+	Type 9
+	Position 8213 37.984863 1697
+	Tier 3
+	Shield 400
+Structure
+	Id 1446
+	Type 9
+	Position 8215 38.249023 1693
+	Tier 3
+	Shield 400
+Structure
+	Id 1447
+	Type 9
+	Position 8215 38.904785 1677
+	Tier 3
+	Shield 400
+Structure
+	Id 1448
+	Type 9
+	Position 8213 40.021973 1673
+	Tier 3
+	Shield 400
+Structure
+	Id 1449
+	Type 9
+	Position 8211 40.01367 1671
+	Tier 3
+	Shield 400
+Structure
+	Id 1450
+	Type 9
+	Position 8209 39.464844 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 1451
+	Type 9
+	Position 8207 38.4375 1667
+	Tier 3
+	Shield 400
+Structure
+	Id 1452
+	Type 9
+	Position 8203 36.759277 1665
+	Tier 3
+	Shield 400
+Structure
+	Id 1453
+	Type 9
+	Position 8195 35.342285 1665
+	Tier 3
+	Shield 400
+Structure
+	Id 1454
+	Type 9
+	Position 8193 35.083008 1667
+	Tier 3
+	Shield 400
+Structure
+	Id 1455
+	Type 9
+	Position 8191 34.853027 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 1456
+	Type 9
+	Position 8189 34.552246 1669
+	Tier 3
+	Shield 400
+Structure
+	Id 1457
+	Type 9
+	Position 8175 33.71826 1669
+	Tier 3
+Structure
+	Id 1458
+	Type 9
+	Position 8173 34.426758 1673
+	Tier 3
+	Shield 400
+Structure
+	Id 1459
+	Type 9
+	Position 8171 34.63623 1675
+	Tier 3
+	Shield 400
+Structure
+	Id 1460
+	Type 9
+	Position 8169 34.839844 1679
+	Tier 3
+	Shield 400
+Structure
+	Id 1461
+	Type 9
+	Position 8161 33.961426 1681
+	Tier 3
+	Shield 400
+Structure
+	Id 1462
+	Type 9
+	Position 8157 33.422363 1683
+	Tier 3
+	Shield 400
+Structure
+	Id 1463
+	Type 9
+	Position 8153 32.649902 1685
+	Tier 3
+Structure
+	Id 1464
+	Type 9
+	Position 8151 32.458008 1687
+	Tier 3
+Structure
+	Id 1465
+	Type 9
+	Position 8149 32.26709 1689
+	Tier 3
+Structure
+	Id 1466
+	Type 9
+	Position 8147 32.157715 1693
+	Tier 3
+Structure
+	Id 1467
+	Type 9
+	Position 8145 31.774902 1697
+	Tier 3
+Structure
+	Id 1468
+	Type 9
+	Position 8143 31.382324 1701
+	Tier 3
+	Shield 400
+Structure
+	Id 1469
+	Type 9
+	Position 8141 31.118164 1705
+	Tier 3
+	Shield 400
+Structure
+	Id 1470
+	Type 9
+	Position 8133 30.877441 1719
+	Tier 3
+Structure
+	Id 1471
+	Type 9
+	Position 8123 30.314453 1723
+	Tier 3
+	Shield 400
+Structure
+	Id 1472
+	Type 9
+	Position 8121 30.14746 1725
+	Tier 3
+	Shield 400
+Structure
+	Id 1473
+	Type 9
+	Position 8119 30.012207 1727
+	Tier 3
+	Shield 400
+Structure
+	Id 1474
+	Type 9
+	Position 8117 29.901367 1729
+	Tier 3
+	Shield 400
+Structure
+	Id 1475
+	Type 9
+	Position 8115 29.798828 1731
+	Tier 3
+	Shield 400
+Structure
+	Id 1476
+	Type 9
+	Position 8113 29.702637 1733
+	Tier 3
+	Shield 400
+Structure
+	Id 1477
+	Type 9
+	Position 8111 29.61621 1735
+	Tier 3
+	Shield 400
+Structure
+	Id 1478
+	Type 9
+	Position 8109 29.390137 1739
+	Tier 3
+Structure
+	Id 1479
+	Type 9
+	Position 8107 28.963867 1747
+	Tier 3
+	Shield 400
+Structure
+	Id 1480
+	Type 29
+	Position 8118 29.067383 1756
+	Tier 3
+Structure
+	Id 1481
+	Type 29
+	Position 8158 27.870605 1780
+	Tier 3
+Structure
+	Id 1482
+	Type 29
+	Position 8164 32.61133 1696
+	Tier 3
+Structure
+	Id 1484
+	Type 29
+	Position 8210 35.444824 1710
+	Tier 3
+Structure
+	Id 1485
+	Type 10
+	Position 8124 27.803223 1780
+	Tier 3
+	Charge 0.5
+Area 0 0 4102 851 1 1 44
+Area 0 0 4103 851 1 1 65
+Area 0 0 4109 851 1 1 84
+Area 0 0 4102 852 1 1 26
+Area 0 0 4103 852 1 1 45
+Area 0 0 4102 854 2 1 38
+Area 0 0 4102 855 1 1 12
+Area 0 0 4103 855 1 1 60
+Area 0 0 4102 856 1 1 26
+Area 0 0 4103 856 1 1 15
+Area 0 0 4104 856 1 1 21
+Area 0 0 4105 856 1 1 40
+Area 0 0 4106 856 1 1 56
+Area 0 0 4107 856 1 1 68
+Area 0 0 4108 856 1 1 74
+Area 0 0 4102 857 1 1 27
+Area 0 0 4103 857 1 1 32
+Area 0 0 4104 857 1 1 39
+Area 0 0 4105 857 1 1 52
+Area 0 0 4106 857 1 1 55
+Area 0 0 4107 857 1 1 74
+Area 0 0 4108 857 1 1 72
+Area 0 0 4101 858 1 1 22
+Area 0 0 4102 858 1 1 13
+Area 0 0 4103 858 1 1 31
+Area 0 0 4104 858 1 1 36
+Area 0 0 4105 858 1 1 24
+Area 0 0 4106 858 1 1 55
+Area 0 0 4107 858 1 1 77
+Area 0 0 4108 858 1 1 90
+Area 0 0 4102 859 1 1 28
+Area 0 0 4103 859 1 1 33
+Area 0 0 4104 859 1 1 36
+Area 0 0 4105 859 1 1 41
+Area 0 0 4106 859 1 1 43
+Area 0 0 4107 859 1 1 98
+Area 0 0 4108 859 1 1 75
+Area 0 0 4102 860 1 1 25
+Area 0 0 4103 860 1 1 32
+Area 0 0 4059 870 6 2 0
+Area 0 0 4063 871 1 2 0
+Area 0 0 4064 871 1 1 116
+Area 0 0 4064 872 1 1 111
+Area 0 0 4056 875 1 2 0
+Area 0 0 4056 876 1 1 118
+Area 0 0 4068 876 1 1 104
+Area 0 0 4071 876 1 2 0
+Area 0 0 4079 876 1 1 56
+Area 0 0 4057 877 1 1 116
+Area 0 0 4064 877 1 1 80
+Area 0 0 4079 877 1 1 29
+Area 0 0 4064 878 1 1 56
+Area 0 0 4068 878 1 1 103
+Area 0 0 4069 878 1 1 79
+Area 0 0 4078 878 1 1 72
+Area 0 0 4079 878 1 1 44
+Area 0 0 4068 879 1 1 53
+Area 0 0 4069 879 1 1 67
+Area 0 0 4070 879 1 2 0
+Area 0 0 4071 879 1 1 59
+Area 0 0 4072 879 1 1 49
+Area 0 0 4079 879 1 1 64
+Area 0 0 4068 880 1 1 20
+Area 0 0 4069 880 1 1 59
+Area 0 0 4070 880 1 1 77
+Area 0 0 4071 880 1 1 73
+Area 0 0 4072 880 1 1 91
+Area 0 0 4073 880 1 1 31
+Area 0 0 4079 880 1 1 43
+Area 0 0 4068 881 2 1 18
+Area 0 0 4070 881 1 1 45
+Area 0 0 4071 881 1 1 73
+Area 0 0 4072 881 1 1 96
+Area 0 0 4073 881 1 1 71
+Area 0 0 4074 881 1 1 50
+Area 0 0 4078 881 1 1 58
+Area 0 0 4079 881 1 1 76
+Area 0 0 4059 882 1 1 71
+Area 0 0 4060 882 1 1 41
+Area 0 0 4061 882 1 1 14
+Area 0 0 4062 882 1 1 18
+Area 0 0 4068 882 1 1 16
+Area 0 0 4069 882 1 1 15
+Area 0 0 4070 882 1 1 42
+Area 0 0 4071 882 1 1 66
+Area 0 0 4072 882 1 1 78
+Area 0 0 4073 882 1 1 93
+Area 0 0 4074 882 1 1 101
+Area 0 0 4075 882 1 1 73
+Area 0 0 4076 882 1 1 85
+Area 0 0 4077 882 1 1 63
+Area 0 0 4078 882 1 1 95
+Area 0 0 4079 882 1 1 41
+Area 0 0 4059 883 1 1 46
+Area 0 0 4060 883 1 1 24
+Area 0 0 4061 883 1 1 19
+Area 0 0 4062 883 1 1 5
+Area 0 0 4068 883 1 1 15
+Area 0 0 4069 883 1 1 36
+Area 0 0 4070 883 1 1 41
+Area 0 0 4071 883 1 1 65
+Area 0 0 4072 883 1 1 77
+Area 0 0 4073 883 2 2 0
+Area 0 0 4075 883 1 1 120
+Area 0 0 4076 883 1 1 76
+Area 0 0 4077 883 1 1 55
+Area 0 0 4078 883 1 1 54
+Area 0 0 4079 883 1 1 60
+Area 0 0 4057 884 1 1 87
+Area 0 0 4058 884 1 1 79
+Area 0 0 4059 884 1 1 54
+Area 0 0 4060 884 1 1 43
+Area 0 0 4061 884 1 1 26
+Area 0 0 4062 884 1 1 68
+Area 0 0 4068 884 2 1 16
+Area 0 0 4070 884 1 1 43
+Area 0 0 4071 884 1 1 68
+Area 0 0 4072 884 1 1 82
+Area 0 0 4073 884 1 1 99
+Area 0 0 4074 884 1 1 119
+Area 0 0 4075 884 1 2 0
+Area 0 0 4076 884 1 1 109
+Area 0 0 4077 884 1 1 78
+Area 0 0 4078 884 1 1 55
+Area 0 0 4079 884 1 1 48
+Area 0 0 4058 885 1 1 86
+Area 0 0 4059 885 1 1 96
+Area 0 0 4060 885 1 1 44
+Area 0 0 4061 885 1 1 10
+Area 0 0 4062 885 1 1 17
+Area 0 0 4068 885 1 1 15
+Area 0 0 4069 885 1 1 10
+Area 0 0 4070 885 1 1 49
+Area 0 0 4071 885 1 1 68
+Area 0 0 4072 885 1 1 72
+Area 0 0 4073 885 1 1 105
+Area 0 0 4074 885 1 1 101
+Area 0 0 4075 885 1 1 100
+Area 0 0 4076 885 1 1 97
+Area 0 0 4077 885 1 1 104
+Area 0 0 4078 885 1 1 116
+Area 0 0 4079 885 1 1 92
+Area 0 0 4059 886 1 1 81
+Area 0 0 4060 886 1 1 45
+Area 0 0 4061 886 1 1 39
+Area 0 0 4062 886 1 1 52
+Area 0 0 4063 886 1 1 18
+Area 0 0 4064 886 1 1 43
+Area 0 0 4068 886 1 1 28
+Area 0 0 4069 886 1 1 20
+Area 0 0 4070 886 1 1 57
+Area 0 0 4071 886 1 1 72
+Area 0 0 4072 886 1 1 88
+Area 0 0 4073 886 2 1 102
+Area 0 0 4075 886 1 1 119
+Area 0 0 4076 886 1 1 95
+Area 0 0 4077 886 1 1 111
+Area 0 0 4078 886 1 2 0
+Area 0 0 4061 887 1 1 45
+Area 0 0 4062 887 1 1 20
+Area 0 0 4063 887 1 1 15
+Area 0 0 4064 887 1 1 23
+Area 0 0 4066 887 1 1 39
+Area 0 0 4067 887 1 1 22
+Area 0 0 4068 887 1 1 39
+Area 0 0 4069 887 1 1 42
+Area 0 0 4070 887 1 1 59
+Area 0 0 4071 887 1 1 80
+Area 0 0 4072 887 1 1 92
+Area 0 0 4073 887 1 1 110
+Area 0 0 4061 888 1 1 70
+Area 0 0 4062 888 1 1 58
+Area 0 0 4063 888 1 1 40
+Area 0 0 4064 888 1 1 43
+Area 0 0 4066 888 1 1 46
+Area 0 0 4070 888 1 1 73
+Area 0 0 4071 888 1 1 107
+Area 0 0 4072 888 1 1 91
+Area 0 0 4073 888 1 1 103
+Area 0 0 4063 889 1 1 86
+Area 0 0 4063 890 1 1 85
+Area 0 0 4062 891 1 1 97
+Area 1 0 4085 828 1 1 63
+Area 1 0 4086 828 1 1 65
+Area 1 0 4087 828 1 1 59
+Area 1 0 4088 828 1 1 55
+Area 1 0 4084 829 1 1 49
+Area 1 0 4085 829 1 1 60
+Area 1 0 4086 829 1 1 53
+Area 1 0 4087 829 1 1 50
+Area 1 0 4088 829 1 1 59
+Area 1 0 4089 829 1 1 46
+Area 1 0 4092 829 1 1 47
+Area 1 0 4093 829 1 1 55
+Area 1 0 4094 829 2 1 53
+Area 1 0 4083 830 1 1 54
+Area 1 0 4084 830 2 1 47
+Area 1 0 4086 830 1 1 43
+Area 1 0 4087 830 1 1 53
+Area 1 0 4088 830 1 1 50
+Area 1 0 4089 830 1 1 42
+Area 1 0 4091 830 1 1 38
+Area 1 0 4092 830 1 1 50
+Area 1 0 4093 830 1 1 42
+Area 1 0 4094 830 1 1 45
+Area 1 0 4095 830 1 1 53
+Area 1 0 4083 831 1 1 45
+Area 1 0 4084 831 1 1 47
+Area 1 0 4085 831 1 1 38
+Area 1 0 4086 831 1 1 39
+Area 1 0 4087 831 1 1 45
+Area 1 0 4088 831 1 1 31
+Area 1 0 4089 831 1 1 23
+Area 1 0 4090 831 1 1 20
+Area 1 0 4091 831 1 1 16
+Area 1 0 4092 831 1 1 52
+Area 1 0 4093 831 1 1 65
+Area 1 0 4094 831 1 1 73
+Area 1 0 4095 831 1 1 68
+Area 1 0 4096 831 1 1 65
+Area 1 0 4083 832 1 1 43
+Area 1 0 4084 832 1 1 37
+Area 1 0 4085 832 1 1 22
+Area 1 0 4086 832 1 1 20
+Area 1 0 4087 832 1 1 11
+Area 1 0 4088 832 1 1 17
+Area 1 0 4089 832 1 1 12
+Area 1 0 4090 832 1 1 15
+Area 1 0 4091 832 1 1 24
+Area 1 0 4092 832 1 1 17
+Area 1 0 4093 832 1 1 31
+Area 1 0 4094 832 1 1 74
+Area 1 0 4095 832 1 1 60
+Area 1 0 4096 832 1 1 73
+Area 1 0 4084 833 1 1 24
+Area 1 0 4085 833 1 0 0
+Area 1 0 4086 833 1 1 3
+Area 1 0 4087 833 3 0 0
+Area 1 0 4091 833 2 0 0
+Area 1 0 4093 833 1 1 5
+Area 1 0 4094 833 1 1 21
+Area 1 0 4095 833 1 1 60
+Area 1 0 4084 834 1 1 0
+Area 1 0 4085 834 2 0 0
+Area 1 0 4078 847 1 1 31
+Area 1 0 4079 847 1 1 12
+Area 1 0 4080 847 1 1 4
+Area 1 0 4077 848 1 1 17
+Area 1 0 4078 848 1 1 26
+Area 1 0 4079 848 1 1 10
+Area 1 0 4080 848 1 1 7
+Area 1 0 4077 849 1 1 18
+Area 1 0 4078 849 1 1 14
+Area 1 0 4079 849 1 1 12
+Area 1 0 4080 849 3 0 0
+Area 1 0 4076 850 1 1 33
+Area 1 0 4077 850 1 1 31
+Area 1 0 4078 850 1 1 28
+Area 1 0 4079 850 1 1 20
+Area 1 0 4080 850 3 0 0
+Area 1 0 4076 851 1 1 38
+Area 1 0 4077 851 1 1 25
+Area 1 0 4078 851 1 1 17
+Area 1 0 4079 851 1 1 11
+Area 1 0 4080 851 4 0 0
+Area 1 0 4084 851 1 1 3
+Area 1 0 4076 852 1 1 36
+Area 1 0 4077 852 1 1 38
+Area 1 0 4078 852 1 1 21
+Area 1 0 4079 852 1 1 27
+Area 1 0 4080 852 1 1 15
+Area 1 0 4081 852 1 1 13
+Area 1 0 4082 852 3 0 0
+Area 1 0 4076 853 1 1 40
+Area 1 0 4077 853 1 1 38
+Area 1 0 4078 853 1 1 23
+Area 1 0 4079 853 1 1 14
+Area 1 0 4080 853 1 1 20
+Area 1 0 4081 853 3 0 0
+Area 1 0 4077 854 1 1 36
+Area 1 0 4078 854 1 1 38
+Area 1 0 4079 854 1 1 26
+Area 1 0 4080 854 1 1 23
+Area 1 0 4081 854 1 1 17
+Area 1 0 4082 854 1 1 16
+Area 1 0 4083 854 1 0 0
+Area 1 0 4078 855 1 1 31
+Area 1 0 4079 855 1 1 25
+Area 1 0 4080 855 1 1 29
+Area 1 0 4081 855 1 1 22
+Area 1 0 4082 855 1 1 5
+Area 1 0 4104 860 1 1 22
+Area 1 0 4105 860 1 1 28
+Area 1 0 4108 860 1 1 47
+Area 1 0 4103 861 1 1 5
+Area 1 0 4104 861 1 1 32
+Area 1 0 4105 861 1 1 31
+Area 1 0 4108 861 1 1 36
+Area 1 0 4103 862 1 0 0
+Area 1 0 4104 862 1 1 5
+Area 1 0 4105 862 1 1 15
+Area 1 0 4106 862 1 1 14
+Area 1 0 4107 862 1 1 29
+Area 1 0 4108 862 1 1 33
+Area 1 0 4103 863 2 0 0
+Area 1 0 4105 863 1 1 13
+Area 1 0 4106 863 2 1 24
+Area 1 0 4108 863 1 1 32
+Area 1 0 4103 864 2 0 0
+Area 1 0 4105 864 1 1 13
+Area 1 0 4106 864 1 1 7
+Area 1 0 4107 864 1 1 12
+Area 1 0 4108 864 1 1 28
+Area 1 0 4103 865 2 0 0
+Area 1 0 4105 865 1 1 3
+Area 1 0 4107 865 1 1 23
+Area 1 0 4104 866 2 0 0
+Area 1 0 4059 871 1 1 68
+Area 1 0 4060 871 1 1 51
+Area 1 0 4061 871 1 1 17
+Area 1 0 4062 871 1 1 27
+Area 1 0 4059 872 1 1 36
+Area 1 0 4060 872 1 1 32
+Area 1 0 4061 872 1 1 16
+Area 1 0 4062 872 1 1 10
+Area 1 0 4063 872 1 0 0
+Area 1 0 4057 873 1 1 54
+Area 1 0 4058 873 1 1 39
+Area 1 0 4059 873 1 1 36
+Area 1 0 4060 873 1 1 16
+Area 1 0 4061 873 1 1 25
+Area 1 0 4062 873 1 1 5
+Area 1 0 4063 873 1 0 0
+Area 1 0 4064 873 1 1 6
+Area 1 0 4057 874 1 1 53
+Area 1 0 4058 874 1 1 37
+Area 1 0 4059 874 1 1 18
+Area 1 0 4060 874 1 1 11
+Area 1 0 4061 874 1 1 24
+Area 1 0 4062 874 1 1 9
+Area 1 0 4063 874 1 1 5
+Area 1 0 4064 874 1 1 3
+Area 1 0 4057 875 1 1 40
+Area 1 0 4058 875 1 1 34
+Area 1 0 4059 875 1 1 14
+Area 1 0 4060 875 1 1 9
+Area 1 0 4061 875 3 0 0
+Area 1 0 4064 875 1 1 1
+Area 1 0 4057 876 1 1 39
+Area 1 0 4058 876 1 1 30
+Area 1 0 4059 876 1 1 13
+Area 1 0 4060 876 1 1 6
+Area 1 0 4061 876 1 0 0
+Area 1 0 4062 876 1 1 120
+Area 1 0 4063 876 1 1 117
+Area 1 0 4064 876 1 0 0
+Area 1 0 4060 877 1 0 0
+Area 1 0 4063 877 1 1 118
+Area 1 0 4060 878 1 0 0
+Area 1 0 4056 880 1 1 58
+Area 1 0 4055 881 1 1 61
+Area 1 0 4056 881 1 1 58
+Area 1 0 4057 881 1 1 37
+Area 1 0 4058 881 1 1 16
+Area 1 0 4055 882 1 1 61
+Area 1 0 4056 882 1 1 59
+Area 1 0 4057 882 1 1 40
+Area 1 0 4058 882 1 1 18
+Area 1 0 4057 883 1 1 46
+Area 1 0 4058 883 1 1 35
+Area 1 0 4067 888 1 0 0
+Area 1 0 4068 888 2 1 13
+Area 1 0 4066 889 1 1 15
+Area 1 0 4068 889 1 1 32
+Area 1 0 4069 889 1 1 37
+Area 1 0 4070 889 1 1 40
+Area 1 0 4066 890 1 1 42
+Area 1 0 4067 890 1 1 49
+Area 1 0 4068 890 1 1 52
+Area 1 0 4069 890 1 1 55
+Area 1 0 4070 890 1 1 56
+Area 1 0 4066 891 1 1 61
+Area 1 0 4067 891 1 1 64
+Area 1 0 4068 891 1 1 62
+Area 1 0 4069 891 2 1 64
+Area 1 0 4066 892 1 1 65
+Area 1 0 4067 892 2 1 66
+Area 1 0 4069 892 1 1 65
+Area 1 0 4067 893 1 1 68
+Area 1 0 4068 893 1 1 70
+Area 2 0 4044 832 1 0 0
+Area 2 0 4042 833 3 0 0
+Area 2 0 4046 833 1 0 0
+Area 2 0 4042 834 3 0 0
+Area 2 0 4046 834 1 0 0
+Area 2 0 4041 835 4 0 0
+Area 2 0 4046 835 1 0 0
+Area 2 0 4042 836 4 0 0
+Area 2 0 4049 837 2 0 0
+Area 2 0 4048 838 5 0 0
+Area 2 0 4047 839 6 0 0
+Area 2 0 4047 840 6 0 0
+Area 2 0 4048 841 5 0 0
+Area 2 0 4048 842 4 0 0
+Area 2 0 4128 852 3 0 0
+Area 2 0 4127 853 5 0 0
+Area 2 0 4062 854 3 0 0
+Area 2 0 4127 854 1 1 109
+Area 2 0 4128 854 5 0 0
+Area 2 0 4061 855 5 0 0
+Area 2 0 4127 855 1 1 104
+Area 2 0 4128 855 5 0 0
+Area 2 0 4061 856 5 0 0
+Area 2 0 4127 856 1 1 102
+Area 2 0 4128 856 4 0 0
+Area 2 0 4060 857 6 0 0
+Area 2 0 4128 857 3 0 0
+Area 2 0 4061 858 5 0 0
+Area 2 0 4062 859 3 0 0
+Area 2 0 4086 864 1 1 62
+Area 2 0 4087 864 1 1 52
+Area 2 0 4085 865 1 1 73
+Area 2 0 4086 865 1 1 65
+Area 2 0 4087 865 1 1 58
+Area 2 0 4084 866 1 1 82
+Area 2 0 4085 866 1 1 75
+Area 2 0 4086 866 1 1 64
+Area 2 0 4087 866 1 1 58
+Area 2 0 4088 866 1 1 49
+Area 2 0 4089 866 1 1 37
+Area 2 0 4094 866 2 0 0
+Area 2 0 4103 866 1 1 119
+Area 2 0 4084 867 1 1 72
+Area 2 0 4085 867 1 1 76
+Area 2 0 4086 867 1 1 68
+Area 2 0 4087 867 1 1 61
+Area 2 0 4088 867 1 1 49
+Area 2 0 4089 867 1 1 48
+Area 2 0 4091 867 1 1 26
+Area 2 0 4094 867 3 0 0
+Area 2 0 4101 867 4 0 0
+Area 2 0 4084 868 1 1 58
+Area 2 0 4085 868 1 1 64
+Area 2 0 4086 868 1 1 69
+Area 2 0 4087 868 1 1 61
+Area 2 0 4088 868 1 1 60
+Area 2 0 4089 868 1 1 44
+Area 2 0 4090 868 1 1 39
+Area 2 0 4091 868 1 1 28
+Area 2 0 4093 868 1 1 14
+Area 2 0 4094 868 1 1 13
+Area 2 0 4095 868 1 1 6
+Area 2 0 4096 868 1 0 0
+Area 2 0 4099 868 1 0 0
+Area 2 0 4101 868 3 0 0
+Area 2 0 4104 868 1 1 3
+Area 2 0 4043 869 1 0 0
+Area 2 0 4085 869 1 1 49
+Area 2 0 4086 869 1 1 52
+Area 2 0 4087 869 1 1 59
+Area 2 0 4088 869 1 1 60
+Area 2 0 4090 869 1 1 40
+Area 2 0 4093 869 1 1 18
+Area 2 0 4094 869 1 1 14
+Area 2 0 4095 869 1 1 16
+Area 2 0 4096 869 1 1 6
+Area 2 0 4097 869 3 0 0
+Area 2 0 4101 869 1 1 3
+Area 2 0 4102 869 2 1 4
+Area 2 0 4104 869 1 1 6
+Area 2 0 4041 870 5 0 0
+Area 2 0 4092 870 1 1 36
+Area 2 0 4093 870 1 1 33
+Area 2 0 4094 870 1 1 27
+Area 2 0 4096 870 1 1 13
+Area 2 0 4097 870 2 1 11
+Area 2 0 4099 870 1 1 9
+Area 2 0 4101 870 1 1 7
+Area 2 0 4102 870 1 1 17
+Area 2 0 4041 871 5 0 0
+Area 2 0 4092 871 1 1 40
+Area 2 0 4093 871 2 1 36
+Area 2 0 4095 871 1 1 35
+Area 2 0 4096 871 1 1 27
+Area 2 0 4097 871 1 1 14
+Area 2 0 4098 871 1 1 16
+Area 2 0 4099 871 1 1 13
+Area 2 0 4101 871 1 1 13
+Area 2 0 4102 871 1 1 22
+Area 2 0 4103 871 1 1 14
+Area 2 0 4040 872 6 0 0
+Area 2 0 4092 872 1 1 48
+Area 2 0 4093 872 1 1 46
+Area 2 0 4094 872 1 1 37
+Area 2 0 4096 872 1 1 36
+Area 2 0 4097 872 1 1 33
+Area 2 0 4098 872 1 1 31
+Area 2 0 4099 872 1 1 24
+Area 2 0 4101 872 1 1 14
+Area 2 0 4102 872 1 1 25
+Area 2 0 4041 873 5 0 0
+Area 2 0 4097 873 1 1 39
+Area 2 0 4098 873 1 1 38
+Area 2 0 4099 873 1 1 35
+Area 2 0 4102 873 1 1 35
+Area 2 0 4114 873 1 1 109
+Area 2 0 4115 873 1 1 106
+Area 2 0 4116 873 2 0 0
+Area 2 0 4041 874 5 0 0
+Area 2 0 4093 874 1 1 58
+Area 2 0 4096 874 1 1 46
+Area 2 0 4113 874 2 0 0
+Area 2 0 4115 874 1 1 114
+Area 2 0 4116 874 3 0 0
+Area 2 0 4092 875 1 1 64
+Area 2 0 4093 875 1 1 66
+Area 2 0 4096 875 1 1 51
+Area 2 0 4097 875 1 1 49
+Area 2 0 4113 875 1 0 0
+Area 2 0 4114 875 1 1 103
+Area 2 0 4115 875 1 1 107
+Area 2 0 4116 875 2 0 0
+Area 2 0 4118 875 1 1 16
+Area 2 0 4092 876 1 1 70
+Area 2 0 4093 876 1 1 68
+Area 2 0 4094 876 1 1 73
+Area 2 0 4095 876 1 1 63
+Area 2 0 4096 876 1 1 61
+Area 2 0 4097 876 1 1 60
+Area 2 0 4114 876 1 1 106
+Area 2 0 4115 876 2 0 0
+Area 2 0 4117 876 1 1 16
+Area 2 0 4118 876 1 1 20
+Area 2 0 4092 877 1 1 69
+Area 2 0 4093 877 1 1 82
+Area 2 0 4094 877 1 1 78
+Area 2 0 4095 877 1 1 76
+Area 2 0 4096 877 1 1 73
+Area 2 0 4097 877 1 1 64
+Area 2 0 4114 877 1 1 115
+Area 2 0 4115 877 2 0 0
+Area 2 0 4117 877 1 1 20
+Area 2 0 4118 877 1 1 58
+Area 2 0 4073 878 1 1 46
+Area 2 0 4074 878 1 1 37
+Area 2 0 4075 878 1 1 26
+Area 2 0 4076 878 1 1 9
+Area 2 0 4077 878 1 1 2
+Area 2 0 4115 878 1 0 0
+Area 2 0 4116 878 1 1 18
+Area 2 0 4117 878 1 1 57
+Area 2 0 4073 879 1 1 47
+Area 2 0 4074 879 1 1 39
+Area 2 0 4075 879 1 1 28
+Area 2 0 4076 879 1 1 19
+Area 2 0 4077 879 1 1 3
+Area 2 0 4078 879 1 0 0
+Area 2 0 4074 880 1 1 42
+Area 2 0 4075 880 1 1 36
+Area 2 0 4076 880 1 1 22
+Area 2 0 4077 880 2 0 0
+Area 2 0 4113 880 1 0 0
+Area 2 0 4114 880 1 1 18
+Area 2 0 4115 880 1 1 60
+Area 2 0 4116 880 1 1 92
+Area 2 0 4075 881 1 1 17
+Area 2 0 4076 881 1 1 25
+Area 2 0 4077 881 1 1 17
+Area 2 0 4112 881 1 1 17
+Area 2 0 4113 881 1 1 19
+Area 2 0 4114 881 1 1 60
+Area 2 0 4115 881 1 1 92
+Area 2 0 4116 881 1 1 93
+Area 2 0 4117 881 1 1 95
+Area 2 0 4112 882 1 1 60
+Area 2 0 4113 882 1 1 87
+Area 2 0 4114 882 1 1 92
+Area 2 0 4115 882 1 1 94
+Area 2 0 4116 882 1 1 97
+Area 2 0 4117 882 1 1 99
+Area 2 0 4112 883 1 1 90
+Area 2 0 4113 883 1 1 93
+Area 2 0 4114 883 1 1 96
+Area 2 0 4115 883 1 1 99
+Area 2 0 4116 883 1 1 100
+Area 2 0 4117 883 1 1 103
+Area 2 0 4112 884 1 1 94
+Area 2 0 4113 884 1 1 96
+Area 2 0 4114 884 1 1 100
+Area 2 0 4115 884 1 1 102
+Area 2 0 4116 884 1 1 103
+Area 2 0 4114 885 1 1 102
+Area 2 0 4115 885 1 1 109
+Area 2 0 4074 887 1 1 89
+Area 2 0 4075 887 1 1 95
+Area 2 0 4074 888 1 1 83
+Area 2 0 4075 888 1 1 109
+Area 2 0 4076 888 1 1 94
+Area 2 0 4072 889 2 0 0
+Area 2 0 4074 889 1 1 120
+Area 2 0 4075 889 1 1 93
+Area 2 0 4076 889 1 1 115
+Area 2 0 4077 889 1 1 98
+Area 2 0 4072 890 1 1 1
+Area 2 0 4073 890 3 0 0
+Area 2 0 4076 890 1 1 116
+Area 2 0 4077 890 1 1 94
+Area 2 0 4073 891 1 1 86
+Area 2 0 4074 891 1 1 1
+Area 2 0 4075 891 2 0 0
+Area 2 0 4073 892 2 0 0
+Area 2 0 4075 892 1 1 16

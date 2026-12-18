@@ -209,8 +209,8 @@ through), the rest of the hull in the ground. REFUSED (red ghost; the HUD counte
    bank go level; within 3 cm and 0.002 rad it is LANDED, exactly on the pose. Tried a pure 1.5/s approach, dropped because its tail took
    seconds, and until LANDED the deck's buildings are out of the world ("No road", no workers).
 
-At the join / leave edge the deck's buildings re-check their badges at once and the walkers' ~1 s pass runs at once (as it also does when
-any structure is placed). Landed, it holds there (velocity 0) whoever is at the helm. It passes through what is in the way (kinematic).
+At the join / leave edge the deck's buildings re-check their badges at once and the walkers' ~1 s dispatch runs at once (after a placement:
+within 0.25 s; the readiness slice catches up within a second). Landed, it holds there (velocity 0) whoever is at the helm. It passes through what is in the way (kinematic).
 
 **The start, a load:** `landAt()`: landed at once, no settle.
 

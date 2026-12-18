@@ -108,7 +108,8 @@ new ones (a Field bare, a Mine or Timber tile full) until the next **GAh** for t
 `tickGatherers`, authority, before the carriers; `m_gatherers`. A built harvest building with a tile of its area in reach has
 `workersNeeded` ("Workers: lumberyard, quarry, farm", 4) x the team's staffing workers out (rounded). They are part of the team's
 JOBS (see Workers in [Economy.md](Economy.md)); each is a `carrier.pre` entity of its own, like a carrier: no body, nothing hurts
-it, not in a save, the authority's only.
+it, not in a save, the authority's only. **A leg** (`walk`) is the ground sampled every 2 m from its start to its end, once, by rays on
+main (`Gatherer::leg`); its `GameWalkerComponent` walks that polyline in the entity pass, as for the carriers ([Carriers.md](Carriers.md)).
 
 ### A worker's trip
 

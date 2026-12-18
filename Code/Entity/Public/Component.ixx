@@ -16,6 +16,7 @@ export import :GameProjectileComponent;
 export import :BoneModel;
 export import :SceneAnimatorComponent; // PARKED: no component id / type bit
 export import :HumanoidAnimatorComponent;
+export import :GameWalkerComponent;
 export import :ScriptComponent;
 
 import Core;

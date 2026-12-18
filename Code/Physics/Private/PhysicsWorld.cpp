@@ -127,7 +127,9 @@ void PhysicsWorldState::shutdown()
     m_initialized = false;
 }
 
-// Fires the buffered contact/sensor events of the last step. End events may reference destroyed shapes, so they are validated.
+// Fires the buffered contact/sensor events of the last step. EVERY event is validated: the game update runs between the
+// step and this drain and may destroy bodies (a structure dying, a tier collider rebuilt), so a begin event may name a
+// destroyed shape too, not only an end event.
 static void drainContactEvents(b3WorldId world, const oc::function<void(const PhysicsWorld::ContactEvent&)>& contactCallback)
 {
     auto userDataOf = [](b3ShapeId shape) { return b3Body_GetUserData(b3Shape_GetBody(shape)); };
@@ -136,6 +138,8 @@ static void drainContactEvents(b3WorldId world, const oc::function<void(const Ph
     for (int i = 0; i < contacts.beginCount; ++i)
     {
         const b3ContactBeginTouchEvent& e = contacts.beginEvents[i];
+        if (!b3Shape_IsValid(e.shapeIdA) || !b3Shape_IsValid(e.shapeIdB))
+            continue;
         contactCallback({ userDataOf(e.shapeIdA), userDataOf(e.shapeIdB), true, false, packContactId(e.contactId) });
     }
     for (int i = 0; i < contacts.endCount; ++i)
@@ -150,6 +154,8 @@ static void drainContactEvents(b3WorldId world, const oc::function<void(const Ph
     for (int i = 0; i < sensors.beginCount; ++i)
     {
         const b3SensorBeginTouchEvent& e = sensors.beginEvents[i];
+        if (!b3Shape_IsValid(e.sensorShapeId) || !b3Shape_IsValid(e.visitorShapeId))
+            continue;
         contactCallback({ userDataOf(e.sensorShapeId), userDataOf(e.visitorShapeId), true, true, 0 });
     }
     for (int i = 0; i < sensors.endCount; ++i)
@@ -192,6 +198,7 @@ void PhysicsWorldState::stepSimulation(double deltaSec)
     if (m_accumulator >= step)
     {
         ProfileScope profileScope("Physics step", EProfileCategory::Physics);
+        assertNoPhysicsQueries();
         b3World_Step(world, step, settings.subSteps);
         ++m_stepCount;
         m_accumulator = oc::min(m_accumulator - step, step);
@@ -237,6 +244,8 @@ void PhysicsWorldState::applyQueuedCommands()
         const std::lock_guard<std::mutex> lock(m_commandMutex);
         m_commandScratch.swap(m_commands); // box3d runs outside the lock
     }
+    if (!m_commandScratch.empty())
+        assertNoPhysicsQueries();
 
     for (const BodyCommand& command : m_commandScratch)
     {
@@ -345,6 +354,7 @@ PhysicsBody PhysicsWorld::createBody(const PhysicsBodyDesc& desc, oc::span<const
     }
 
     std::unique_lock lock(g_bodyLifecycleMutex); // parallel spawn jobs - see Convert.ixx
+    assertNoPhysicsQueries();
     const b3BodyId body = b3CreateBody(oc::bitCast<b3WorldId>(m_worldHandle), &bodyDef);
     if (B3_IS_NULL(body))
     {
@@ -560,6 +570,7 @@ PhysicsWorld::RayHit PhysicsWorld::castRayClosest(const glm::vec3& origin, const
     RayHit outHit;
     if (!m_initialized)
         return outHit;
+    [[maybe_unused]] const PhysicsQueryScope queryScope;
     b3QueryFilter filter = b3DefaultQueryFilter();
     filter.categoryBits = PhysicsLayers::All; // maskBits alone decides what the ray sees
     filter.maskBits = maskBits;
@@ -583,6 +594,7 @@ bool PhysicsWorld::overlapBoxAny(const glm::vec3& center, const glm::vec3& halfE
 {
     if (!m_initialized)
         return false;
+    [[maybe_unused]] const PhysicsQueryScope queryScope;
     b3QueryFilter filter = b3DefaultQueryFilter();
     filter.categoryBits = PhysicsLayers::All;
     filter.maskBits = maskBits;

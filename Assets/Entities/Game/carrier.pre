@@ -1,5 +1,6 @@
-# Carrier: the walker that takes wood and stone over the road (StructureSystem::tickCarriers moves it: no
-# physics body, no unit sim). Global: the game writes its position, and only an entity the pass visits shows it.
+# Carrier: the walker that takes wood and stone over the road (StructureSystem::tickCarriers decides; its GameWalker
+# component walks the leg the game hands it, in the entity pass: no physics body, no unit sim). The harvest workers
+# (tickGatherers) are carriers too. Global: the pass visits it every frame wherever it is.
 # Spawned with its feet on the road.
 # SHAPE (a placeholder; uniform scales): a tunic (the root), a head, and the LOAD it holds in FRONT of its body
 # (-Z: an entity's forward is -Z). The load is the SECOND child: tickCarriers shows it only while the walker
@@ -11,6 +12,7 @@ Prefab gameCarrier
 	Global true
 	Mover true
 	CullMode RootOnly
+	Component GameWalker
 	Component Render
 		ObjectContainer baseshapes
 		Node Pillar2

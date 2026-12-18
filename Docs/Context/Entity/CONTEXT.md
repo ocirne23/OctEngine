@@ -112,16 +112,16 @@ The snow site map's rays do not see a mover (a passing unit is no roof; see
 
 ### Component bits and layout
 
-`typeBits` masks 14 types in this fixed order:
+`typeBits` masks 15 types in this fixed order:
 
 ```
 Scene(0) Render(1) Animator(2) Physics(3) Audio(4) Particle(5) Force(6) Light(7)
-Network(8) GameUnit(9) GameStructure(10) GameProjectile(11) HumanoidAnimator(12) Script(13)
+Network(8) GameUnit(9) GameStructure(10) GameProjectile(11) HumanoidAnimator(12) GameWalker(13) Script(14)
 ```
 
 **Script is LAST so every other component is available when it spawns.**
 `getComponent<T>` / `hasComponent<T>` compute byte offsets from compile-time sizes;
-`MaxInlineComponentTypes` is 14 and `ComponentAlignment` 16.
+`MaxInlineComponentTypes` is 15 and `ComponentAlignment` 16 (`typeBits` is 16 bits: one more type fits).
 
 Each type is a partition under `Code/Entity/Private/Components/` — struct plus `get*SpawnInfo` /
 `write*SpawnInfo` in the `.ixx`, bodies in the same-named `.cpp`. `Code/Entity/Public/Component.ixx` re-exports them all

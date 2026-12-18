@@ -559,12 +559,22 @@ void StructureSystem::tickGatherers(float deltaSec)
         const float rangeSq = gatherRangeOf(ref) * gatherRangeOf(ref); // (the building's tier)
         const auto tileIt = g.state == Gather_Home ? m_areas.end() : m_areas.find(g.tile);
         const bool tileHeld = tileIt != m_areas.end() && tileIt->second.claim == g.id;
+        // A new leg: the ground sampled every 2 m along it, ONCE (the rays, on main); its walker component walks the polyline.
         const auto walk = [&](const glm::vec3& from, const glm::vec3& to, uint8 state)
         {
+            constexpr float c_sampleStep = 2.0f;
             g.from = from;
             g.to = to;
             g.along = 0.0f;
             g.state = state;
+            const int samples = glm::max((int)std::ceil(glm::length(glm::vec2(to.x - from.x, to.z - from.z)) / c_sampleStep), 1);
+            g.leg.resize((size_t)samples + 1);
+            for (int i = 0; i <= samples; ++i)
+            {
+                glm::vec3 p = glm::mix(from, to, (float)i / (float)samples);
+                p.y = groundHeightAt(p.x, p.z, p.y, /*coarse*/ true);
+                g.leg[(size_t)i] = p;
+            }
         };
 
         if (g.state == Gather_Home)
@@ -674,24 +684,31 @@ void StructureSystem::tickGatherers(float deltaSec)
             continue;
         }
 
-        const glm::vec3 span = g.to - g.from;
-        const float length = glm::max(glm::length(glm::vec2(span.x, span.z)), 1e-3f);
-        g.along = glm::min(g.along + speed * deltaSec, length);
-        const float t = g.along / length;
-        glm::vec3 pos = g.from + span * t;
-        pos.y = groundHeightAt(pos.x, pos.z, pos.y, /*coarse*/ true);
-        if (g.entity)
+        // THE STEP is the walker component's (the parallel entity pass), as for the carriers: last pass's step while the leg is
+        // unchanged, then the leg handed for this pass. Without the component the gatherer walks here.
+        bool arrived = false;
+        if (GameWalkerComponent* walker = g.entity ? getComponent<GameWalkerComponent>(g.entity.get()) : nullptr)
         {
-            constexpr float c_footRadius = 0.3f;
-            if (const float moved = glm::distance(glm::vec3(g.entity->pos), pos); moved > 0.0f && moved < 6.0f)
-                Globals::rendererVK.addSnowTrack(g.entity->pos, pos, c_footRadius);
-            g.entity->pos = pos;
-            if (span.x * span.x + span.z * span.z > 1e-6f) // an entity's forward is -Z
-                g.entity->rot = glm::angleAxis(std::atan2(-span.x, -span.z), glm::vec3(0.0f, 1.0f, 0.0f));
+            float along = 0.0f;
+            bool reached = false;
+            if (walker->takeStep(g.along, along, reached))
+            {
+                g.along = along;
+                arrived = reached;
+            }
+            if (!arrived)
+                walker->handLeg(g.leg.data(), (uint32)g.leg.size(), g.along, speed);
+        }
+        else
+        {
+            glm::vec3 pos, dir;
+            g.along += speed * deltaSec;
+            arrived = GameWalkerComponent::walkLeg(g.leg.data(), (uint32)g.leg.size(), g.to, g.along, pos, dir);
+        }
+        if (g.entity)
             if (const SceneComponent* scene = getComponent<SceneComponent>(g.entity.get()); scene && scene->children.size() > 1)
                 scene->children[1]->setEnabled(g.load > 0.0f); // the load in its hands
-        }
-        if (g.along < length)
+        if (!arrived)
             continue;
         if (g.state == Gather_Out)
         {

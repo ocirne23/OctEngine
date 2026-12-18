@@ -34,7 +34,8 @@ from its store (the internal buffer, fed over its light link like any consumer).
 **Who does what:**
 
 * `GameStructureComponent::update` (`EMachineKind::Searchlight`) AIMS: nearest enemy by flat
-  distance, the yaw turns at "Searchlight turn speed (deg/s)", `lit` = a target and a paying store. It runs on a
+  distance, the yaw turns at "Searchlight turn speed (deg/s)", `lit` = a target and a paying store. The target scan (a
+  sphere query) runs every 0.2 s (`SearchlightData::scanLeft`); between scans the cone turns to the last scan's aim. It runs on a
   client too (aim only, from the mirrored units and the mirrored store), so nothing of it is on the wire.
 * **The lamp head shows the aim, lit or not:** searchlight.pre's `Head` (a dark lamp housing, a glowing lens face on
   its +X front and the lamp crystal seated in the lens, its point out) is turned to the yaw every frame by

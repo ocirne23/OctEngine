@@ -45,7 +45,7 @@ create/destroy runs concurrently from parallel spawn jobs:
 |---|---|
 | `createEffectInstance` | Builds the whole instance UNLOCKED — `getTexture` and the renderer slot API lock internally — and takes the mutex only for the id mint plus the `m_effects` push. |
 | `getEffectDesc` | Double-checked: the `.pfx` file load runs outside the lock. A rare same-path race loads twice and the second `emplace` yields, costing only the extra IO. |
-| `getTexture` | **Whole-body lock on purpose.** A racing double-load would mint an orphan texture slot that cannot be freed without `TextureManager::free`'s GPU-idle contract. |
+| `getTexture` / `tryGetTexture` | **Whole-body lock on purpose.** A racing double-load would mint an orphan texture slot that cannot be freed without `TextureManager::free`'s GPU-idle contract. Off the main thread an uncached texture loads inline. **On the MAIN thread** (no disk IO there: File's main-thread IO assert) it loads on a job ("Particle texture load", the same lock, one job per path: `m_textureLoading`; at LOW priority, because the main thread's `helpWait` runs High and Normal jobs inline and a Normal one would do the disk IO on main after all), and `tryGetTexture` is false until it is cached: a stream or a puff stream makes its slots only then; `getTexture` gives `PARTICLE_TEX_NONE` meanwhile (a one-shot effect or decal spawned from main on the first frame of a new texture has none). |
 | `setEmitting` | Locked — it is called at component spawn, which may run on a spawn job while another job's `createEffect` grows `m_effects` under `findEffect`. |
 
 Descs are held as `shared_ptr<const>` by each instance, so `invalidateEffect` cannot dangle a live

@@ -7,6 +7,7 @@ import Entity;
 import Physics;
 import RendererVK;
 import Spatial;
+import Threading;
 import :Structures;
 
 namespace
@@ -667,9 +668,10 @@ int StructureSystem::roadSearchBest(int fromStructure, glm::ivec2 fromCell, cons
     oc::vector<glm::vec3>& outPath, int maxSteps) const
 {
     ensureRoadGraph();
-    assert(m_roadSearchDepth < 2);
-    RoadSearchScratch& scratch = m_roadScratch[m_roadSearchDepth++];
-    struct DepthScope { int& depth; ~DepthScope() { --depth; } } depthScope{ m_roadSearchDepth };
+    RoadSearchContext& context = t_roadContext ? *t_roadContext : m_roadContext; // a parallel job's own, else main's
+    assert(context.depth < 2);
+    RoadSearchScratch& scratch = context.scratch[context.depth++];
+    struct DepthScope { int& depth; ~DepthScope() { --depth; } } depthScope{ context.depth };
     if (scratch.stamp.size() < m_roadNodes.size())
         scratch.stamp.resize(m_roadNodes.size(), 0u);
     if (++scratch.gen == 0) // wrapped: no stale mark may match
@@ -781,37 +783,89 @@ int StructureSystem::findRoadTarget(int sourceIdx, int fromStructure, glm::ivec2
     }, outPath);
 }
 
-// The nearest storage but the source (of the two nearest by road steps).
+const StructureSystem::NearField& StructureSystem::nearField(uint8 team, int good) const
+{
+    ensureRoadGraph();
+    NearField& field = m_nearFields[team][good];
+    if (field.tick == m_carrierTick && field.graph == m_roadGraphVersion)
+        return field;
+    field.tick = m_carrierTick;
+    field.graph = m_roadGraphVersion;
+    const size_t n = m_roadNodes.size();
+    for (int k = 0; k < 2; ++k)
+    {
+        field.source[k].assign(n, -1);
+        field.steps[k].assign(n, INT_MAX);
+    }
+    // Seeds: the road cells round every storage of the team that can send a load of the good (steps 0, as roadSearch).
+    field.open.clear();
+    for (int i = 0; i < (int)m_frame.size(); ++i)
+    {
+        const Ref& r = m_frame[i];
+        bool consumersOnly = false;
+        if (r.state->team != team || r.state->blueprint || transportRoleOf(r.type, good) != ETransportRole::Storage
+            || !carrierSendGood(i, good, consumersOnly))
+            continue;
+        forEachFootprintCell(r.type, r.entity->pos, r.entity->rot, [&](int cx, int cz)
+        {
+            for (const glm::ivec2& d : c_neighbours)
+                if (!railEdgeBetween(cx, cz, cx + d.x, cz + d.y))
+                    if (const auto it = m_roadNodeAt.find(cellKey(cx + d.x, cz + d.y)); it != m_roadNodeAt.end())
+                        field.open.push_back({ it->second, i, 0 });
+        });
+    }
+    // Breadth first: a node settles at most two DISTINCT storages, the nearest first (unit steps, FIFO order).
+    for (size_t q = 0; q < field.open.size() && (int)q < c_maxRoadCells * 8; ++q)
+    {
+        const NearField::Open o = field.open[q]; // a copy: the pushes below grow the vector
+        int& s0 = field.source[0][(size_t)o.node];
+        if (s0 == o.source || field.source[1][(size_t)o.node] == o.source)
+            continue;
+        if (s0 < 0)
+        {
+            s0 = o.source;
+            field.steps[0][(size_t)o.node] = o.steps;
+        }
+        else if (field.source[1][(size_t)o.node] < 0)
+        {
+            field.source[1][(size_t)o.node] = o.source;
+            field.steps[1][(size_t)o.node] = o.steps;
+        }
+        else
+            continue;
+        for (const int next : m_roadNodes[(size_t)o.node].next)
+            if (next >= 0 && field.source[1][(size_t)next] < 0)
+                field.open.push_back({ next, o.source, o.steps + 1 });
+    }
+    return field;
+}
+
+// Another storage than the source within maxSteps of the consumer by road (the near-storage field).
 bool StructureSystem::nearerStorage(int consumerIdx, int sourceIdx, int good, int maxSteps) const
 {
-    if (m_nearStores.size() < m_frame.size() * GameStructureComponent::NumStores)
-        m_nearStores.resize(m_frame.size() * GameStructureComponent::NumStores);
-    NearStores& near = m_nearStores[(size_t)consumerIdx * GameStructureComponent::NumStores + good];
-    if (near.tick != m_carrierTick)
+    const Ref& consumer = m_frame[consumerIdx];
+    if (consumer.state->team >= GameMaxTeams)
+        return false;
+    const NearField& field = nearField((uint8)consumer.state->team, good);
+    bool nearer = false;
+    forEachFootprintCell(consumer.type, consumer.entity->pos, consumer.entity->rot, [&](int cx, int cz)
     {
-        near = NearStores{};
-        near.tick = m_carrierTick;
-        const uint32 team = m_frame[consumerIdx].state->team;
-        int count = 0;
-        oc::vector<glm::vec3> path;
-        roadSearchBest(consumerIdx, glm::ivec2(0), [&](int index, int steps) -> float
+        for (const glm::ivec2& d : c_neighbours)
         {
-            if (count == 2 || index == consumerIdx || index == near.index[0])
-                return -1.0f;
-            const Ref& r = m_frame[index];
-            bool consumersOnly = false;
-            if (r.state->team != team || r.state->blueprint || transportRoleOf(r.type, good) != ETransportRole::Storage
-                || !carrierSendGood(index, good, consumersOnly))
-                return -1.0f;
-            near.index[count] = index;
-            near.steps[count] = steps;
-            return ++count == 2 ? (float)steps : -1.0f;
-        }, path);
-    }
-    for (int k = 0; k < 2; ++k)
-        if (near.index[k] >= 0 && near.index[k] != sourceIdx)
-            return near.steps[k] <= maxSteps;
-    return false;
+            if (nearer || railEdgeBetween(cx, cz, cx + d.x, cz + d.y))
+                continue;
+            const auto it = m_roadNodeAt.find(cellKey(cx + d.x, cz + d.y));
+            if (it == m_roadNodeAt.end())
+                continue;
+            for (int k = 0; k < 2; ++k)
+            {
+                const int s = field.source[k][(size_t)it->second];
+                if (s >= 0 && s != sourceIdx && field.steps[k][(size_t)it->second] + 1 <= maxSteps) // +1: the step onto the store
+                    nearer = true;
+            }
+        }
+    });
+    return nearer;
 }
 
 bool StructureSystem::carrierSendGood(int index, int good, bool& consumersOnly) const
@@ -853,110 +907,227 @@ float StructureSystem::carrierJobCost(int index, uint8 team) const
     return -1.0f;
 }
 
-// The ~1 s house pass: buildings with a load to send; Houses and the Beacon send out their free workers, or call them back.
-void StructureSystem::carrierHousePass()
+void StructureSystem::carrierReadySlice(float deltaSec)
 {
-    bool guardsWanted[GameMaxTeams] = {};
-    bool crewsWanted[GameMaxTeams] = {};
-    oc::vector<glm::vec3> scratch;
-    for (int i = 0; i < (int)m_frame.size(); ++i)
+    const int n = (int)m_frame.size();
+    if (n == 0)
+        return;
+    ProfileScope scope("Carrier readiness", EProfileCategory::Game);
+    // The team-wide gates: a scan over the roster ONCE A CYCLE (they only gate the searches; a new blueprint waits a cycle at most).
+    bool (&blueprintWaits)[GameMaxTeams] = m_readyBlueprintWaits;
+    bool (&repairWaits)[GameMaxTeams] = m_readyRepairWaits;
+    int (&storages)[GameMaxTeams][GameStructureComponent::NumStores] = m_readyStorages;
+    const auto refreshGates = [&]
+    {
+        for (int t = 0; t < GameMaxTeams; ++t)
+        {
+            blueprintWaits[t] = repairWaits[t] = false;
+            for (int& count : storages[t])
+                count = 0;
+        }
+        for (const Ref& ref : m_frame)
+            if (ref.state->team < GameMaxTeams)
+            {
+                blueprintWaits[ref.state->team] |= blueprintNeed(ref) > 0.01f;
+                repairWaits[ref.state->team] |= repairNeed(ref) > 0.25f;
+                if (!ref.state->blueprint)
+                    for (int good = 1; good <= GoodLast; ++good)
+                        storages[ref.state->team][good] += ref.state->capacity[good] > 0.0f && transportRoleOf(ref.type, good) == ETransportRole::Storage ? 1 : 0;
+            }
+    };
+    if (m_readyCursor == 0) // the first cycle (later ones refresh at the wrap below)
+        refreshGates();
+    // 1. SERIAL: the slice's structures (round the roster), their flags reset, and the lazily built state the checks read: the
+    //    road graph and the near-storage fields of the goods the slice's storages send.
+    const int count = glm::clamp((int)std::ceil((float)n * deltaSec / c_passSeconds), 1, n);
+    m_readySlice.clear();
+    for (int k = 0; k < count; ++k)
+    {
+        if (m_readyCursor >= n) // a whole cycle done: its build finds gate the next cycle's repairs
+        {
+            m_readyCursor = 0;
+            for (int t = 0; t < GameMaxTeams; ++t)
+            {
+                m_buildFoundLast[t] = m_buildFoundCycle[t];
+                m_buildFoundCycle[t] = false;
+            }
+            refreshGates();
+        }
+        const int i = m_readyCursor++;
+        Ref& ref = m_frame[i];
+        ref.sendReady = ref.buildReady = ref.repairReady = ref.transportReady = ref.transportUrgent = false;
+        if (ref.state->team >= GameMaxTeams)
+            continue;
+        m_readySlice.push_back(i);
+        for (int good = 1; good <= GoodLast; ++good)
+            if (bool consumersOnly = false; !ref.state->blueprint && carrierSendGood(i, good, consumersOnly) && consumersOnly)
+                nearField((uint8)ref.state->team, good);
+    }
+    ensureRoadGraph();
+    // 2. THE TASKS: one per SEARCH (a gun's or an armory's checks, a send or a cart search per good), so a storage's ten
+    //    searches spread over the workers. Phase A, then phase B (build and repair: only where nothing was sent, as before).
+    oc::vector<ReadyTask>& tasks = m_readyTasks;
+    const auto runTasks = [&]
+    {
+        // PARALLEL, High (the main thread waits on it): each task searches with its own context (roadSearchBest takes it
+        // through the pinned t_roadContext: a search never waits) and writes only its task, or a gun's / armory's own flags.
+        const uint32 count = (uint32)tasks.size();
+        if (m_readyContexts.size() < count)
+            m_readyContexts.resize(count);
+        Globals::jobSystem.parallelFor(0u, count, 1u, JobProfile{ "Carrier readiness checks", EProfileCategory::Game },
+            [this](uint32 begin, uint32 end)
+        {
+            for (uint32 t = begin; t < end; ++t)
+            {
+                RoadSearchContext& context = m_readyContexts[t];
+                const ThreadLocalScope pin;
+                t_roadContext = &context;
+                runReadyTask(m_readyTasks[t], context.path);
+                t_roadContext = nullptr;
+            }
+        }, EJobPriority::High);
+    };
+    // Phase A: the guns, the armories, the sends and the carts.
+    tasks.clear();
+    for (const int i : m_readySlice)
     {
         Ref& ref = m_frame[i];
-        if (isGunType(ref.type) && !ref.state->blueprint && ref.state->team < GameMaxTeams && (!ref.onShip || m_shipJoined))
+        const uint8 team = (uint8)ref.state->team;
+        if (isGunType(ref.type) && !ref.state->blueprint && (!ref.onShip || m_shipJoined))
         {
-            if (anyEnemyUnit(ref.entity->pos, m_settings.cannonCallRange, ref.state->team))
-                ref.alarm = glm::max(m_settings.cannonStandDown, c_passSeconds * 1.5f);
-            ref.ammoReachable = false;
-            if (ref.alarm > 0.0f)
-            {
-                ref.ammoReachable = ref.state->store[GoodMunitions] + ref.goodsIncoming[GoodMunitions] >= 1.0f || ref.crewFetching > 0
-                    || crewAmmoSource(i, glm::ivec2(0), (uint8)ref.state->team, scratch) >= 0;
-            }
-            crewsWanted[ref.state->team] |= crewWanted(i, (uint8)ref.state->team);
-            ref.homeReachable = true;
-            if (ref.alarm > 0.0f && ref.crew == 0)
-                ref.homeReachable = roadSearch(i, glm::ivec2(0), [&](int index)
-                {
-                    const Ref& home = m_frame[index];
-                    return (home.type == EStructureType::House || home.type == EStructureType::Base) && !home.state->blueprint
-                        && home.state->team == ref.state->team ? 2 : 0;
-                }, scratch) >= 0;
+            tasks.push_back({ i, ReadyTask::Gun, 0 });
             continue;
         }
-        if (!armsGuards(ref.type) || ref.state->blueprint || ref.state->team >= GameMaxTeams)
+        if (armsGuards(ref.type) && !ref.state->blueprint)
+            tasks.push_back({ i, ReadyTask::Armory, 0 });
+        if (isCableOrCrossing(ref.type) || ref.state->blueprint)
             continue;
+        // A load to send: a producer's needs no search; a storage's needs a hungry consumer on its road (one search per good).
+        for (int good = 1; good <= GoodLast && !ref.sendReady; ++good)
+            if (bool consumersOnly = false; carrierSendGood(i, good, consumersOnly) && !consumersOnly)
+                ref.sendReady = true;
+        if (!ref.sendReady)
+            for (int good = 1; good <= GoodLast; ++good)
+                if (bool consumersOnly = false; carrierSendGood(i, good, consumersOnly))
+                    tasks.push_back({ i, ReadyTask::Send, (uint8)good });
+        for (int good = 1; good <= GoodLast; ++good)
+            if (ref.state->capacity[good] > 0.0f
+                && (isHarvestGood(ref.type, good) ? storages[team][good] >= 1
+                    : storages[team][good] >= 2 && transportRoleOf(ref.type, good) == ETransportRole::Storage
+                        && ref.state->store[good] >= glm::max(m_settings.carrierCartLoad, 1.0f) * 0.2f))
+                tasks.push_back({ i, ReadyTask::Cart, (uint8)good });
+    }
+    runTasks();
+    // SERIAL: a send found on any good; the cart of the FIRST good that has a taker (the tasks are in good order).
+    for (const ReadyTask& t : tasks)
+    {
+        Ref& ref = m_frame[t.index];
+        if (t.kind == ReadyTask::Send && t.found)
+            ref.sendReady = true;
+        else if (t.kind == ReadyTask::Cart && t.found && !ref.transportReady)
+        {
+            ref.transportReady = true;
+            ref.transportUrgent = t.urgent;
+        }
+    }
+    // Phase B: build and repair work, only where nothing is to be sent. Repair waits while the team has build work (this
+    // cycle so far or the last; this slice's finds merge below).
+    tasks.clear();
+    for (const int i : m_readySlice)
+    {
+        const Ref& ref = m_frame[i];
+        const uint8 team = (uint8)ref.state->team;
+        if (ref.sendReady || isCableOrCrossing(ref.type) || ref.state->blueprint || isGunType(ref.type) || !carrierHoldsStone(i))
+            continue;
+        if (blueprintWaits[team])
+            tasks.push_back({ i, ReadyTask::Build, 2 });
+        if (repairWaits[team] && !m_buildFoundCycle[team] && !m_buildFoundLast[team])
+            tasks.push_back({ i, ReadyTask::Repair, 2 });
+    }
+    runTasks();
+    // 3. SERIAL: the build and repair finds; the build work found gates the repairs (this cycle and the next).
+    for (const ReadyTask& t : tasks)
+    {
+        Ref& ref = m_frame[t.index];
+        if (t.kind == ReadyTask::Build && t.found)
+        {
+            ref.buildReady = true;
+            m_buildFoundCycle[ref.state->team] = true;
+        }
+        else if (t.kind == ReadyTask::Repair && t.found)
+            ref.repairReady = true;
+    }
+}
+
+void StructureSystem::runReadyTask(ReadyTask& task, oc::vector<glm::vec3>& scratch)
+{
+    const int i = task.index;
+    Ref& ref = m_frame[i];
+    const uint8 team = (uint8)ref.state->team;
+    switch (task.kind)
+    {
+    case ReadyTask::Gun: // its alarm, whether it has munitions in reach, whether a crew could come
+        if (anyEnemyUnit(ref.entity->pos, m_settings.cannonCallRange, team))
+            ref.alarm = glm::max(m_settings.cannonStandDown, c_passSeconds * 1.5f);
+        ref.ammoReachable = false;
+        if (ref.alarm > 0.0f)
+            ref.ammoReachable = ref.state->store[GoodMunitions] + ref.goodsIncoming[GoodMunitions] >= 1.0f || ref.crewFetching > 0
+                || crewAmmoSource(i, glm::ivec2(0), team, scratch) >= 0;
+        ref.homeReachable = true;
+        if (ref.alarm > 0.0f && ref.crew == 0)
+            ref.homeReachable = roadSearch(i, glm::ivec2(0), [&](int index)
+            {
+                const Ref& home = m_frame[index];
+                return (home.type == EStructureType::House || home.type == EStructureType::Base) && !home.state->blueprint
+                    && home.state->team == team ? 2 : 0;
+            }, scratch) >= 0;
+        break;
+    case ReadyTask::Armory: // its alarm
+    {
         glm::vec3 threat;
-        if (anyEnemyUnit(ref.entity->pos, m_settings.armoryRange, ref.state->team, &threat))
+        if (anyEnemyUnit(ref.entity->pos, m_settings.armoryRange, team, &threat))
         {
             ref.alarm = glm::max(m_settings.armoryStandDown, c_passSeconds * 1.5f);
             ref.threat = threat;
         }
-        guardsWanted[ref.state->team] |= guardWanted(i, (uint8)ref.state->team);
+        break;
     }
+    case ReadyTask::Send:
+        task.found = findRoadTarget(i, i, glm::ivec2(0), task.good, true, CarrierWork_Goods, scratch) >= 0;
+        break;
+    case ReadyTask::Cart:
+        if (const int target = findRoadTarget(i, i, glm::ivec2(0), task.good, false, CarrierWork_Transport, scratch); target >= 0)
+        {
+            const Ref& to = m_frame[target];
+            const float gap = ref.state->store[task.good] / ref.state->capacity[task.good]
+                - (to.state->store[task.good] + to.goodsIncoming[task.good]) / glm::max(to.state->capacity[task.good], 1e-3f);
+            task.found = true;
+            task.urgent = gap >= m_settings.cartUrgentFillGap;
+        }
+        break;
+    case ReadyTask::Build:
+        task.found = findRoadTarget(i, i, glm::ivec2(0), 2, false, CarrierWork_Build, scratch) >= 0;
+        break;
+    case ReadyTask::Repair:
+        task.found = findRoadTarget(i, i, glm::ivec2(0), 2, false, CarrierWork_Repair, scratch) >= 0;
+        break;
+    }
+}
 
-    bool blueprintWaits[GameMaxTeams] = {};
-    bool repairWaits[GameMaxTeams] = {};
-    for (const Ref& ref : m_frame)
-        if (ref.state->team < GameMaxTeams)
-        {
-            blueprintWaits[ref.state->team] |= blueprintNeed(ref) > 0.01f;
-            repairWaits[ref.state->team] |= repairNeed(ref) > 0.25f;
-        }
-    bool buildFound[GameMaxTeams] = {};
+void StructureSystem::carrierDispatch()
+{
+    ProfileScope scope("Carrier dispatch", EProfileCategory::Game);
+    bool guardsWanted[GameMaxTeams] = {};
+    bool crewsWanted[GameMaxTeams] = {};
     for (int i = 0; i < (int)m_frame.size(); ++i)
     {
-        Ref& ref = m_frame[i];
-        ref.sendReady = false;
-        ref.buildReady = false;
-        ref.repairReady = false;
-        ref.transportReady = false;
-        ref.transportUrgent = false;
-        if (isCableOrCrossing(ref.type) || ref.state->blueprint)
-            continue;
-        for (int good = 1; good <= GoodLast && !ref.sendReady; ++good)
-        {
-            bool consumersOnly = false;
-            if (carrierSendGood(i, good, consumersOnly))
-                ref.sendReady = !consumersOnly || findRoadTarget(i, i, glm::ivec2(0), good, true, CarrierWork_Goods, scratch) >= 0;
-        }
-        if (!ref.sendReady && ref.state->team < GameMaxTeams && blueprintWaits[ref.state->team] && carrierHoldsStone(i))
-        {
-            ref.buildReady = findRoadTarget(i, i, glm::ivec2(0), 2, false, CarrierWork_Build, scratch) >= 0;
-            buildFound[ref.state->team] |= ref.buildReady;
-        }
-    }
-    // Repair work comes last: only while the team has no build work on any road.
-    for (int i = 0; i < (int)m_frame.size(); ++i)
-    {
-        Ref& ref = m_frame[i];
-        if (isCableOrCrossing(ref.type) || ref.state->blueprint || ref.sendReady || ref.state->team >= GameMaxTeams
-            || !repairWaits[ref.state->team] || buildFound[ref.state->team] || !carrierHoldsStone(i))
-            continue;
-        ref.repairReady = findRoadTarget(i, i, glm::ivec2(0), 2, false, CarrierWork_Repair, scratch) >= 0;
-    }
-    int storages[GameMaxTeams][GameStructureComponent::NumStores] = {};
-    for (const Ref& ref : m_frame)
-        if (!ref.state->blueprint && ref.state->team < GameMaxTeams)
-            for (int good = 1; good <= GoodLast; ++good)
-                storages[ref.state->team][good] += ref.state->capacity[good] > 0.0f && transportRoleOf(ref.type, good) == ETransportRole::Storage ? 1 : 0;
-    for (int i = 0; i < (int)m_frame.size(); ++i)
-    {
-        Ref& ref = m_frame[i];
+        const Ref& ref = m_frame[i];
         if (ref.state->blueprint || ref.state->team >= GameMaxTeams)
             continue;
-        for (int good = 1; good <= GoodLast && !ref.transportReady; ++good)
-            if (ref.state->capacity[good] > 0.0f
-                && (isHarvestGood(ref.type, good) ? storages[ref.state->team][good] >= 1
-                    : storages[ref.state->team][good] >= 2 && transportRoleOf(ref.type, good) == ETransportRole::Storage
-                        && ref.state->store[good] >= glm::max(m_settings.carrierCartLoad, 1.0f) * 0.2f))
-                if (const int target = findRoadTarget(i, i, glm::ivec2(0), good, false, CarrierWork_Transport, scratch); target >= 0)
-                {
-                    const Ref& to = m_frame[target];
-                    const float gap = ref.state->store[good] / ref.state->capacity[good]
-                        - (to.state->store[good] + to.goodsIncoming[good]) / glm::max(to.state->capacity[good], 1e-3f);
-                    ref.transportReady = true;
-                    ref.transportUrgent = gap >= m_settings.cartUrgentFillGap;
-                }
+        if (isGunType(ref.type) && (!ref.onShip || m_shipJoined))
+            crewsWanted[ref.state->team] |= crewWanted(i, (uint8)ref.state->team);
+        else if (armsGuards(ref.type))
+            guardsWanted[ref.state->team] |= guardWanted(i, (uint8)ref.state->team);
     }
 
     bool urgent[GameMaxTeams][GameStructureComponent::NumStores] = {};
@@ -976,78 +1147,139 @@ void StructureSystem::carrierHousePass()
                 return true;
         return false;
     };
-    int freeLeft[GameMaxTeams];
+    // THE TEAM'S WORKERS (a pool: which house a worker lives in does not matter). Free = workers - jobs; the walkers past
+    // it are DISMISSED (the waiting ones first), and below it the open jobs get one.
+    constexpr int c_maxSpawnsPerPass = 32;
+    int walking[GameMaxTeams] = {};
+    for (const Walker& w : m_walkers)
+        if (!w.dismissed && w.team < GameMaxTeams)
+            ++walking[w.team];
     for (int t = 0; t < GameMaxTeams; ++t)
-        freeLeft[t] = glm::max(m_workers[t] - m_jobs[t], 0);
-    for (int i = 0; i < (int)m_frame.size(); ++i)
     {
-        Ref& ref = m_frame[i];
-        if ((ref.type != EStructureType::House && ref.type != EStructureType::Base) || ref.state->blueprint || ref.state->team >= GameMaxTeams)
-            continue;
-        const uint8 team = (uint8)ref.state->team;
-        const uint32 homeId = ref.state->structureId;
-        const int housed = glm::max(ref.type == EStructureType::Base ? m_settings.baseWorkers : houseWorkersOf(ref), 0);
-        const int allowed = touchesRoad(i) ? glm::min(housed, freeLeft[team]) : 0;
-        int active = 0;
-        for (const Walker& w : m_walkers)
-            active += w.homeId == homeId && !w.dismissed ? 1 : 0;
-        for (int pass = 0; pass < 2 && active > allowed; ++pass)
+        int over = walking[t] - glm::max(m_workers[t] - m_jobs[t], 0);
+        for (int pass = 0; pass < 2 && over > 0; ++pass)
             for (Walker& w : m_walkers)
-                if (active > allowed && w.homeId == homeId && !w.dismissed && (pass == 1 || w.state == Walker_Waiting))
+                if (over > 0 && w.team == t && !w.dismissed && (pass == 1 || w.state == Walker_Waiting))
                 {
                     w.dismissed = true;
-                    --active;
+                    --walking[t];
+                    --over;
                 }
-        freeLeft[team] = glm::max(freeLeft[team] - (int)ref.homeWalkers, 0);
-        if (active >= allowed || freeLeft[team] <= 0)
-            continue;
-        Walker w;
-        int job = houseHungry(ref) ? roadSearch(i, glm::ivec2(0), [&](int index)
-        {
-            const Ref& from = m_frame[index];
-            return !from.state->blueprint && from.state->team == team && from.state->capacity[GoodFood] > 0.0f && from.state->store[GoodFood] >= 1.0f
-                && transportRoleOf(from.type, GoodFood) != ETransportRole::Consumer ? 2 : 0;
-        }, w.path) : -1;
-        if (job < 0 || w.path.empty())
-            job = hungry[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return feedJob(index, team) ? 2 : 0; }, w.path) : -1;
-        const bool feeder = job >= 0 && !w.path.empty();
-        if (!feeder)
-            job = crewsWanted[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return crewWanted(index, team) ? 2 : 0; }, w.path) : -1;
-        const bool crew = !feeder && job >= 0 && !w.path.empty();
-        if (!feeder && !crew)
-            job = guardsWanted[team] ? roadSearch(i, glm::ivec2(0), [&](int index) { return guardWanted(index, team) ? 2 : 0; }, w.path) : -1;
-        const bool guard = !feeder && !crew && job >= 0 && !w.path.empty();
-        if (!feeder && !guard && !crew)
-            job = roadSearchBest(i, glm::ivec2(0), [&](int index, int steps) -> float
-            {
-                const float cost = carrierJobCost(index, team);
-                return cost < 0.0f ? -1.0f : (float)steps + cost;
-            }, w.path);
-        if (job < 0 || w.path.empty())
-            continue;
-        w.entity = Globals::world.spawnAssetFile(c_carrierPrefab, Transform(w.path.front()), true);
-        if (!w.entity)
-            continue;
-        Globals::world.addRootEntity(w.entity);
-        w.homeId = homeId;
-        w.team = team;
-        w.mage = guard && m_frame[job].type == EStructureType::MageTower;
-        w.jobId = m_frame[job].state->structureId;
-        w.state = guard ? Walker_GuardToArmory : crew ? Walker_CrewToCannon : Walker_ToJob;
-        if (guard)
-            ++m_frame[job].guards;
-        else if (crew)
-            ++m_frame[job].crew;
-        else
-        {
-            ++m_frame[job].walkers;
-            ++m_frame[job].walkersIdle;
-        }
-        ++ref.homeWalkers;
-        ++m_carrierCount[team];
-        --freeLeft[team];
-        m_walkers.push_back(oc::move(w));
     }
+    // The open jobs, most urgent first: a load for a hungry house, a gun's crew, a guard, then the cheapest carrier job.
+    enum : uint8 { Job_Feed, Job_Crew, Job_Guard, Job_Carry };
+    using Candidate = DispatchCandidate;
+    oc::vector<Candidate>& candidates = m_dispatchCandidates;
+    const auto stillWanted = [&](const Candidate& c, uint8 team)
+    {
+        switch (c.kind)
+        {
+        case Job_Feed:  return feedJob(c.index, team);
+        case Job_Crew:  return crewWanted(c.index, team);
+        case Job_Guard: return guardWanted(c.index, team);
+        default:        return carrierJobCost(c.index, team) >= 0.0f;
+        }
+    };
+    oc::vector<glm::vec3> path;
+    for (int t = 0; t < GameMaxTeams; ++t)
+    {
+        int free = glm::max(m_workers[t] - m_jobs[t], 0) - walking[t];
+        if (free <= 0)
+            continue;
+        const uint8 team = (uint8)t;
+        candidates.clear();
+        for (int i = 0; i < (int)m_frame.size(); ++i)
+        {
+            const Ref& ref = m_frame[i];
+            if (ref.state->team != team || ref.state->blueprint)
+                continue;
+            if (hungry[team] && feedJob(i, team))
+                candidates.push_back({ Job_Feed, 0.0f, i });
+            else if (crewsWanted[team] && isGunType(ref.type) && crewWanted(i, team))
+                candidates.push_back({ Job_Crew, 0.0f, i });
+            else if (guardsWanted[team] && armsGuards(ref.type) && guardWanted(i, team))
+                candidates.push_back({ Job_Guard, 0.0f, i });
+            else if (const float cost = carrierJobCost(i, team); cost >= 0.0f)
+                candidates.push_back({ Job_Carry, cost, i });
+        }
+        oc::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
+        {
+            return a.kind != b.kind ? a.kind < b.kind : a.cost < b.cost;
+        });
+        int spawned = 0;
+        for (const Candidate& c : candidates)
+        {
+            if (free <= 0 || spawned >= c_maxSpawnsPerPass)
+                break;
+            if (!stillWanted(c, team))
+                continue;
+            // ONE search from the job to the nearest House or Beacon on its road: the workers walk out of it.
+            const int home = roadSearch(c.index, glm::ivec2(0), [&](int index)
+            {
+                const Ref& h = m_frame[index];
+                return (h.type == EStructureType::House || h.type == EStructureType::Base) && !h.state->blueprint && h.state->team == team ? 2 : 0;
+            }, path);
+            if (home < 0 || path.empty())
+                continue;
+            oc::reverse(path.begin(), path.end());
+            // As many as the job still wants (a guard post takes several), on the same path.
+            while (free > 0 && spawned < c_maxSpawnsPerPass && stillWanted(c, team))
+            {
+                Walker w;
+                w.path = path;
+                w.entity = Globals::world.spawnAssetFile(c_carrierPrefab, Transform(w.path.front()), true);
+                if (!w.entity)
+                    break;
+                Globals::world.addRootEntity(w.entity);
+                Ref& job = m_frame[c.index];
+                w.homeId = m_frame[home].state->structureId;
+                w.team = team;
+                w.mage = c.kind == Job_Guard && job.type == EStructureType::MageTower;
+                w.jobId = job.state->structureId;
+                w.state = c.kind == Job_Guard ? Walker_GuardToArmory : c.kind == Job_Crew ? Walker_CrewToCannon : Walker_ToJob;
+                if (c.kind == Job_Guard)
+                    ++job.guards;
+                else if (c.kind == Job_Crew)
+                    ++job.crew;
+                else
+                {
+                    ++job.walkers;
+                    ++job.walkersIdle;
+                }
+                ++m_frame[home].homeWalkers;
+                ++m_carrierCount[team];
+                --free;
+                ++spawned;
+                m_walkers.push_back(oc::move(w));
+            }
+        }
+    }
+}
+
+StructureSystem::GuardAim StructureSystem::planGuardShot(const Walker& w, const glm::vec3& here, glm::ivec2 hereCell, uint8 team) const
+{
+    GuardAim shot;
+    const glm::vec3 eyes = here + glm::vec3(0.0f, 1.3f, 0.0f);
+    const float reach = (w.mage ? m_settings.mageRange : m_settings.guardRange) * watchPostRangeAt(hereCell.x, hereCell.y);
+    // The line of fire at REAL HEIGHTS: from a high place (a deck, a tower top, the ship's rail) over the walls under the eyes
+    // only (sightClear); from the road, a clear line.
+    shot.victim = nearestEnemyUnit(here, reach, team, shot.victimPos, &eyes, &shot.entity, /*overLowWalls*/ guardDeckAt(hereCell.x, hereCell.y));
+    if (!shot.victim || w.mage)
+        return shot;
+    // An arrow: aimed where the victim will be (its flat velocity x the flight), over a wall in the way (the arc's rays).
+    shot.aim = shot.victimPos + glm::vec3(0.0f, 0.9f * shot.victim->bodyRadius, 0.0f);
+    if (const PhysicsComponent* pc = shot.entity ? getComponent<PhysicsComponent>(shot.entity) : nullptr; pc && pc->body.isValid())
+    {
+        const glm::vec3 vel = pc->body.getLinearVelocity();
+        shot.aim += glm::vec3(vel.x, 0.0f, vel.z) * arrowFlightTime(eyes, shot.victimPos);
+    }
+    shot.arc = arrowArc(eyes, shot.aim);
+    return shot;
+}
+
+bool StructureSystem::walkerStep(const Walker& w, const glm::vec3& here, float distance, glm::vec3& outPos, glm::vec3& outDir)
+{
+    return GameWalkerComponent::walkLeg(w.path.data(), (uint32)w.path.size(), here, distance, outPos, outDir);
 }
 
 // Arrow arc height at the middle: the lowest of a few whose path is clear of static geometry; the steepest if none.
@@ -1160,11 +1392,12 @@ void StructureSystem::tickCarriers(float deltaSec)
     }
     if (!m_settings.carriers)
         return;
+    carrierReadySlice(deltaSec);
     m_carrierPassTimer -= deltaSec;
     if (m_carrierPassTimer <= 0.0f)
     {
         m_carrierPassTimer = c_passSeconds;
-        carrierHousePass();
+        carrierDispatch();
     }
     bool guardsWanted[GameMaxTeams] = {};
     bool crewsWanted[GameMaxTeams] = {};
@@ -1208,6 +1441,30 @@ void StructureSystem::tickCarriers(float deltaSec)
 
     const float loadSize = glm::max(m_settings.carrierLoad, 1.0f);
     const float speed = glm::max(m_settings.carrierSpeed, 0.1f);
+    // THE GUARD SHOTS (parallel): every guard due to shoot this tick plans its shot (the target search's sight rays, the
+    // arrow's arc rays); the serial loop's guarding branch takes it. (The walking is the walker component's: the entity pass.)
+    Globals::jobSystem.parallelFor(0u, (uint32)m_walkers.size(), 32u, JobProfile{ "Guard shot plans", EProfileCategory::Game },
+        [&](uint32 begin, uint32 end)
+    {
+        for (uint32 k = begin; k < end; ++k)
+        {
+            Walker& w = m_walkers[k];
+            w.shotPlanned = false;
+            // A guard due to shoot this tick: its shot (the target search's sight rays, the arrow's arc rays).
+            if (w.state == Walker_Guarding && !w.dismissed && w.wait - deltaSec <= 0.0f && w.entity)
+            {
+                const int job = structureIndexById(w.jobId);
+                const int home = structureIndexById(w.homeId); // (the serial loop's team: its home's)
+                if (job >= 0 && home >= 0 && m_frame[job].alarm > 0.0f)
+                {
+                    const glm::vec3 here = w.entity->pos;
+                    const glm::ivec2 hereCell = w.path.empty() ? cellOf(here) : cellOf(w.path.back());
+                    w.plannedShot = planGuardShot(w, here, hereCell, (uint8)m_frame[home].state->team);
+                    w.shotPlanned = true;
+                }
+            }
+        }
+    });
     for (size_t k = 0; k < m_walkers.size(); ++k)
     {
         Walker& w = m_walkers[k];
@@ -1420,14 +1677,13 @@ void StructureSystem::tickCarriers(float deltaSec)
             if (w.wait > 0.0f)
                 continue;
             w.wait = glm::max(w.mage ? m_settings.mageFireInterval : m_settings.guardInterval, 0.1f);
-            glm::vec3 victimPos;
-            Entity* victimEntity = nullptr;
+            // The shot: the parallel pre-pass's, else planned here.
+            const GuardAim shot = w.shotPlanned ? w.plannedShot : planGuardShot(w, here, hereCell, team);
+            w.shotPlanned = false;
             const glm::vec3 eyes = here + glm::vec3(0.0f, 1.3f, 0.0f);
-            const float reach = (w.mage ? m_settings.mageRange : m_settings.guardRange) * watchPostRangeAt(hereCell.x, hereCell.y);
-            // The line of fire at REAL HEIGHTS: from a high place (a deck, a tower top, the ship's rail) over the walls under
-            // the eyes only (sightClear); from the road, a clear line.
-            if (GameUnitComponent* victim = nearestEnemyUnit(here, reach, team, victimPos, &eyes, &victimEntity,
-                /*overLowWalls*/ guardDeckAt(hereCell.x, hereCell.y)))
+            const glm::vec3 victimPos = shot.victimPos;
+            Entity* victimEntity = shot.entity;
+            if (GameUnitComponent* victim = shot.victim)
             {
                 const glm::vec3 d = victimPos - here;
                 if (w.mage)
@@ -1445,13 +1701,8 @@ void StructureSystem::tickCarriers(float deltaSec)
                 }
                 else
                 {
-                    glm::vec3 aim = victimPos + glm::vec3(0.0f, 0.9f * victim->bodyRadius, 0.0f);
-                    if (const PhysicsComponent* pc = victimEntity ? getComponent<PhysicsComponent>(victimEntity) : nullptr; pc && pc->body.isValid())
-                    {
-                        const glm::vec3 vel = pc->body.getLinearVelocity();
-                        aim += glm::vec3(vel.x, 0.0f, vel.z) * arrowFlightTime(eyes, victimPos);
-                    }
-                    const float arc = arrowArc(eyes, aim);
+                    const glm::vec3 aim = shot.aim;
+                    const float arc = shot.arc;
                     m_arrowHits.push_back({ EntityPtr(victimEntity), m_settings.guardDamage, arrowFlightTime(eyes, aim, arc) });
                     const auto unit01 = [](uint32 h)
                     {
@@ -1731,31 +1982,30 @@ void StructureSystem::tickCarriers(float deltaSec)
             continue;
         }
 
-        w.along += speed * deltaSec;
-        float left = w.along;
-        glm::vec3 pos = w.path.empty() ? here : w.path.back(), dir(0.0f);
-        bool arrived = true;
-        for (size_t p = 1; p < w.path.size(); ++p)
+        // THE STEP is the walker component's (GameWalkerComponent, the parallel entity pass): last pass's step is taken while
+        // the leg is unchanged (`along` as handed), then the leg is handed for this pass. Arriving is so seen a tick later.
+        // A walker without the component walks here.
+        bool arrived = false;
+        if (GameWalkerComponent* walker = w.entity ? getComponent<GameWalkerComponent>(w.entity.get()) : nullptr)
         {
-            const glm::vec3 seg = w.path[p] - w.path[p - 1];
-            const float len = glm::length(seg);
-            if (left < len)
+            float along = 0.0f;
+            bool reached = false;
+            if (walker->takeStep(w.along, along, reached))
             {
-                pos = w.path[p - 1] + seg * (left / glm::max(len, 1e-4f));
-                dir = seg;
-                arrived = false;
-                break;
+                w.along = along;
+                arrived = reached;
             }
-            left -= len;
+            if (!arrived)
+                walker->handLeg(w.path.data(), (uint32)w.path.size(), w.along, speed);
+        }
+        else
+        {
+            glm::vec3 pos, dir;
+            arrived = walkerStep(w, here, w.along + speed * deltaSec, pos, dir);
+            w.along += speed * deltaSec;
         }
         if (w.entity)
         {
-            constexpr float c_footRadius = 0.3f;
-            if (const float moved = glm::distance(w.entity->pos, pos); moved > 0.0f && moved < 6.0f)
-                Globals::rendererVK.addSnowTrack(w.entity->pos, pos, c_footRadius);
-            w.entity->pos = pos;
-            if (dir.x * dir.x + dir.z * dir.z > 1e-6f) // an entity's forward is -Z
-                w.entity->rot = glm::angleAxis(std::atan2(-dir.x, -dir.z), glm::vec3(0.0f, 1.0f, 0.0f));
             if (const SceneComponent* scene = w.guard ? nullptr : getComponent<SceneComponent>(w.entity.get()))
             {
                 constexpr size_t c_ammoChild = 7;

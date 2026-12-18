@@ -76,9 +76,39 @@ export struct GameStructureComponent
     {
         float yaw;  // the cone's heading (rad; direction = cos, 0, sin)
         uint8 lit;  // an enemy is in range and the store pays
+        // The target scan runs every c_searchlightScan s (a sphere query); between scans the cone turns to the last aim.
+        uint8 seen;          // the last scan found an enemy
+        float scanLeft;      // s to the next scan
+        float aimX, aimZ;    // the last scan's direction to the nearest enemy (flat)
     };
-    enum class EMachineKind : uint8 { None, Barracks, Turret, Medic, Searchlight };
+    // A CANNON or a BALLISTA (EMachineKind::Gun): the target search, the turn and the shot run in update (the parallel pass);
+    // the shot goes out through takeGunShotRequests. aim: the turn about +Y (rad, within the arc) from the placed facing.
+    struct GunData
+    {
+        float aim;          // the entity's rotation is the facing x this turn
+        float aimGoal;      // where the turn goes (the target's bearing; a mirror's: the synced byte)
+        float reload;       // s to the next shot
+        float seek;         // s to the next target search
+        float targetX, targetY, targetZ; // the shell's landing place (the last search)
+        uint8 hasTarget;
+        uint8 pastWall;     // the target stands behind a wall: the shell starts at a higher lob
+        uint8 manned;       // game-stamped each tick: the crew at the gun (0 = it holds)
+        uint8 ballista;     // game-stamped: a Ballista (else a Cannon)
+    };
+    enum class EMachineKind : uint8 { None, Barracks, Turret, Medic, Searchlight, Gun };
     EMachineKind machineKind = EMachineKind::None;
+
+    struct GunShotRequest // a gun fired this pass: the game spawns the projectile
+    {
+        glm::vec3 from{ 0.0f }, velocity{ 0.0f };
+        uint8 team = 0;
+        uint8 bolt = 0;     // a Ballista's bolt (else a Cannon's shell)
+        float power = 1.0f; // a shell's damage and splash x (the tier)
+        uint8 pierce = 0;   // a bolt's units (the tier; 0 = the prefab's)
+    };
+    static void takeGunShotRequests(oc::vector<GunShotRequest>& out);
+    // The turn toward aimGoal at "Turn rate (deg/s)" (the pass on the authority, the game's mirror on a client).
+    static void turnGun(Entity& entity, GunData& gun, float deltaSec);
 
     struct TurretFireRequest // a strike that already landed
     {
@@ -113,11 +143,13 @@ export struct GameStructureComponent
         SearchlightData searchlight;
         EmitterData emitter;
         WallData wall;
+        GunData gun;
     };
 
     void spawn(Entity& entity, const SpawnInfo& info, const Transform& base);
     void destroy(Entity& entity, const SpawnInfo& info) {}
     void update(Entity& entity, float deltaSec);
+    void tickGun(Entity& entity, float deltaSec);
     // Atomic; no-op while invulnerable. Returns the Retaliate share to send back to the attacker (0 elsewhere).
     float damage(float amount, bool retaliate = true);
     void fieldDrain(float amount) { damage(amount, /*retaliate*/ false); } // a field has no biter

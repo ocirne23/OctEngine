@@ -32,7 +32,8 @@ export enum EComponentID : uint16
     EComponentID_GameStructure = 10,
     EComponentID_GameProjectile = 11,
     EComponentID_HumanoidAnimator = 12,
-    EComponentID_Script   = 13, // keep last: every other component is available on spawn
+    EComponentID_GameWalker = 13,
+    EComponentID_Script   = 14, // keep last: every other component is available on spawn
 };
 
 // The entity: one cache line, its components in the same allocation (Component.ixx). pos / scale / rot are public in EntityState.

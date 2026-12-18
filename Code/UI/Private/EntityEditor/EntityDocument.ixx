@@ -31,6 +31,7 @@ export struct EntityDocNode
     bool hasGameUnit = false;
     bool hasGameStructure = false;
     bool hasGameProjectile = false;
+    bool hasGameWalker = false; // carried through, no keys
     bool hasScript = false;
 
     RenderComponent::SpawnInfo render;

@@ -97,6 +97,11 @@ static void writeEntityBody(Entity* entity, AssetNode& node, const oc::string& t
             if (const HumanoidAnimatorComponent::SpawnInfo* hi = getHumanoidAnimatorSpawnInfo(entity))
                 writeHumanoidAnimatorSpawnInfo(*hi, comp);
         }
+        else if (id == EComponentID_GameWalker)
+        {
+            if (const GameWalkerComponent::SpawnInfo* wi = getGameWalkerSpawnInfo(entity))
+                writeGameWalkerSpawnInfo(*wi, comp);
+        }
         else if (id == EComponentID_Network)
         {
             if (const NetworkComponent::SpawnInfo* ni = getNetworkSpawnInfo(entity))

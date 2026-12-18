@@ -51,7 +51,8 @@ void PhysicsComponent::suspendBody()
 {
     if (!body.isValid() || suspended)
         return;
-    body.setEnabled(false);
+    // Queued, not direct: this runs in the parallel entity pass, which makes no box3d write (ray queries run beside it).
+    Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::SetEnabled, glm::vec3(0.0f));
     suspended = true;
     occluder.reset(); // an invisible entity must not occlude either
 }
@@ -188,7 +189,7 @@ void PhysicsComponent::update(Entity& entity, const Transform& parentWorld)
 
     if (suspended)
     {
-        body.setEnabled(true);
+        Globals::physics.queueBodyCommand(body, PhysicsWorld::EBodyCommand::SetEnabled, glm::vec3(1.0f)); // queued: see suspendBody
         suspended = false;
         // Re-bake the occluder at the body's pose, with the scale spawn() baked into the shape.
         const SpawnInfo* info = bodyType == EPhysicsBodyType::Static ? getPhysicsSpawnInfo(&entity) : nullptr;

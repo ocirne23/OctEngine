@@ -3,7 +3,7 @@
 The walkers that carry goods along the Road: who becomes a carrier, how it picks a job, loads on foot, carts between stores, build and
 repair work by workers, the urgent needs (hungry Houses, empty guns), and the road search and its cost.
 
-**Code:** `Code/Game/Private/Carriers.cpp` (`tickCarriers`, `carrierHousePass`, `carrierJobCost`, `findRoadTarget`), `Code/Game/Private/Structures.ixx`.
+**Code:** `Code/Game/Private/Carriers.cpp` (`tickCarriers`, `carrierReadySlice`, `carrierDispatch`, `carrierJobCost`, `findRoadTarget`), `Code/Game/Private/Structures.ixx`.
 Prefab `carrier.pre`, road `cableConveyor.pre`. Tweaks: "Game/Carriers"; buffers in "Game/Economy".
 
 **See also:** [Economy.md](Economy.md) (workers, food), [Areas.md](Areas.md) (the harvest workers and their cart rule),
@@ -40,7 +40,7 @@ holds over a long road, for the price of workers.
 Every tick, a walker whose road cell is no road any more (destroyed to rubble, removed) moves to a road cell NEXT to it. A standing one
 (waiting, working, guarding, crewing) stands there. A walking one is put on that cell and finds a new way to where it was going (its
 job, its target, its home; a guard: a new post; a crew: its gun or its munitions); with no way there it goes home. With no road cell
-next to it the walker is removed, and its house sends a worker again at the next pass.
+next to it the walker is removed, and the dispatch sends a worker again at its next pass.
 
 ## The walker
 
@@ -78,11 +78,45 @@ A walker takes the job of the LOWEST cost = the road cells it walks there + the 
 So a nearer minor job wins over a load more than 12 cells farther away. `roadSearchBest` is the search: breadth first, it stops once the
 walk alone passes the best cost (`roadSearch`'s 2 / 1 goals run on it too).
 
-### The ~1 s pass (`carrierHousePass`)
+### The readiness slice and the ~1 s dispatch
 
-It derives `sendReady` (a storage: only with a hungry consumer on its road), then every house sends ONE worker per pass while a job wants
-one and the team has a free worker. When production takes the worker (free < walkers), the house DISMISSES walkers, the waiting ones
-first: a dismissed walker goes home when it is next idle.
+**The readiness slice** (`carrierReadySlice`, every frame) checks a SHARE of the roster - `ceil(roster x frame time / 1 s)` structures,
+round the roster - so each structure is checked about once a second WITHOUT a one-frame spike (each check is a road search). Three
+steps: SERIAL - pick the slice, reset its flags, build what the checks read lazily (the road graph, the near-storage fields of the goods
+the slice's storages send); PARALLEL - ONE TASK PER SEARCH (`ReadyTask`, `runReadyTask`; a `parallelFor` of grain 1 at HIGH
+priority, "Carrier readiness checks": the main thread waits on it), each task searching with its own `RoadSearchContext`
+(`m_readyContexts`, installed in the pinned `thread_local` `t_roadContext` that `roadSearchBest` takes first; a search never waits).
+Phase A: a gun's checks, an armory's alarm, a storage's send search per good (a producer's load needs none), a cart search per good;
+then serially a send found on any good, and the cart of the FIRST good with a taker. Phase B: build and repair, only where nothing is
+to be sent; then serially the finds, and the build finds merge into `m_buildFoundCycle`. Its team gates (blueprint and repair work
+waiting, the storages per good) are one roster scan when a cycle starts, not every frame. It sets a
+gun's and an armory's alarm, a gun's `ammoReachable` / `homeReachable`, and `sendReady` (a storage: only with a hungry consumer on its
+road), `buildReady`, `repairReady` (only while the team found no build work in this cycle or the last) and `transportReady`.
+
+**The dispatch** (`carrierDispatch`, ~1 s, and within 0.25 s after a placement; at once on a ship join / leave). **The team's workers
+are ONE POOL**: which House a worker lives in does not matter, only the count. Free = workers - jobs (`updateStaffing`):
+* **Too many on the road** (production took workers): the team DISMISSES the extra walkers, the waiting ones first; a dismissed walker
+  goes home when it is next idle.
+* **Free workers left:** one scan of the roster lists the team's open jobs, most urgent first - a food holder while a house is hungry
+  (`feedJob`), a gun's crew (`crewWanted`), a guard (`guardWanted`), then the carrier jobs by `carrierJobCost`. Each job gets ONE road
+  search, FROM THE JOB to the nearest House or Beacon of the team, and its workers walk that path out of that house (as many as the job
+  still wants: a guard post takes several). At most 32 a pass per team. The cost is one search per job served, not five per house.
+
+### What runs off the serial loop
+
+* **The walking is the walker's component's** (`GameWalkerComponent`, the parallel ENTITY PASS; [Entity GameComponents.md](../Entity/GameComponents.md)):
+  the serial loop's movement block takes last pass's step while `along` is as handed, acts on an arrival, and hands the leg for this
+  pass (`handLeg`). The load visuals stay serial. A walker so sees its arrival a tick after it happens. The gatherers walk the same way
+  ([Areas.md](Areas.md)).
+* **The guns** are their structure components' (`GameStructureComponent::tickGun`, the entity pass): `tickCannons` only stamps each gun's
+  crew and turns last pass's `GunShotRequest`s into `cannonShots` ([Munitions.md](Munitions.md)).
+* **The guard shots** (parallel, "Guard shot plans", before the serial loop): every guard due to shoot this tick plans its shot
+  (`planGuardShot` into `Walker::plannedShot`: the target search with its sight rays, the arrow's lead and arc rays); the guarding branch
+  takes it (`shotPlanned`), and the arrow, the hit and the seed stay serial.
+* `refresh`'s `stampTuning` ("Structures stamp"), the Builder's huts' picks ("Builder targets") and the rubble and upgrade-site enemy
+  checks ("Structures rubble checks") are `parallelFor`s. A ray in them is legal: Physics CONTEXT.md, the query thread rule.
+
+Decisions, spawns and removals stay serial.
 
 ### Waiting at the pickup
 
@@ -114,9 +148,9 @@ house (`hungryHouse`).
 * **Food goes before the alarm:** while the team has a hungry house, that first walker does not leave for an Armory or a Cannon, and a new
   walker from a House or the Beacon goes first to a building that holds food and has no walker (`feedJob`), then to a guard post or a gun.
   (Without this the alarm took every walker, the houses ran empty, and each gave one worker.)
-* **A house's own worker:** a hungry House's own new walker (a new House is empty, so it has one) goes FIRST to the nearest building that
-  holds food, whoever waits there (the pass, before `feedJob`), and takes food HOME from it whatever its place in line (`tickCarriers`, the
-  waiting branch: a path from the pickup to its home, a load as big as the home's room).
+* **A house's own worker:** a walker whose own House is hungry takes food HOME from its pickup whatever its place in line (`tickCarriers`,
+  the waiting branch: a path from the pickup to its home, a load as big as the home's room). The dispatch sends no worker to its own house
+  first: a worker's house is only where it walks out.
 
 ### Wood: Hearths too
 
@@ -142,8 +176,11 @@ at most). The result is also the walking path (cell centres). Same team, built.
   and that storehouse's own carriers feed the consumers farther on (a consumer first, whatever the distance, sent every load past a near
   storehouse to a far one).
 * **A STORAGE feeds a consumer only from the NEAREST store**: a consumer counts for a storage's load only when no other storage of the team
-  that holds a load of the good is 2 or more road cells nearer to it (`nearerStorage`: the two nearest such storages of each consumer and
-  good, ONE search out from the consumer per tick, `m_nearStores`; the first of them that is not the source decides) - so a consumer is fed
+  that holds a load of the good is 2 or more road cells nearer to it (`nearerStorage`, a lookup at the road cells round the consumer into
+  the NEAR-STORAGE FIELD, `nearField`: per team and good, built at most once a tick, ONE breadth-first search from EVERY storage that can
+  send a load, keeping the two nearest distinct storages and their steps at each road node; any storage but the source within the steps
+  decides. Tried one search out from each consumer instead, dropped because a storage's check nested a full search per consumer: 22 ms
+  frames) - so a consumer is fed
   from the store next to it, not from whichever store's walker looks first.
 * **A taker counts only when the WHOLE load fits** (`carrierAccepts`): the load the source would send against the taker's room, less what
   other walkers already carry to it (`Ref::goodsIncoming`, counted fresh each tick, every good) - a hearth that misses one wood is no target
@@ -222,8 +259,8 @@ roster indices of the structures in that neighbour cell (none across a ship's ra
 * It is built again on the first search after the LAYOUT changed: `m_layoutVersion`, bumped by every `markLinksDirty` (placed, removed, built,
   rubble, the ship's deck and gangways) and at the end of a network rebuild (the walkways' deck or stairs heights). A blueprint a walker
   finishes marks the layout, so it is road for the walker's next search at once.
-* `roadSearchBest` walks the links with a visited stamp per node (`RoadSearchScratch`, one per search depth: `nearerStorage`'s search runs
-  inside `findRoadTarget`'s), so a search does no hash lookup and no allocation per cell.
+* `roadSearchBest` walks the links with a visited stamp per node (`RoadSearchScratch`, one per search depth), so a search does no hash
+  lookup and no allocation per cell.
 * `guardPost` still walks `roadAt` (a guard's own search, seldom).
 
 ## Known gaps

@@ -24,6 +24,22 @@ export b3BodyId toBodyId(uint64 handle) { return oc::bitCast<b3BodyId>(handle); 
 // (PhysicsWorld::createBody, PhysicsBody::destroy). Namespace scope: /Zc:threadSafeInit- (see CLAUDE.md).
 std::mutex g_bodyLifecycleMutex;
 
+// THE QUERY TRIPWIRE (debug only). A box3d query (castRayClosest, overlapBoxAny) only reads the broadphase, so it may run on
+// any thread - but never beside a box3d WRITE. Each query counts itself in flight; the step, body create / destroy, a teleport
+// and the command drain assert that none is. Release builds count nothing.
+oc::atomic<int> g_queriesInFlight{ 0 };
+export struct PhysicsQueryScope
+{
+#ifndef NDEBUG
+    PhysicsQueryScope() { g_queriesInFlight.fetch_add(1, oc::memory_order_relaxed); }
+    ~PhysicsQueryScope() { g_queriesInFlight.fetch_sub(1, oc::memory_order_relaxed); }
+#endif
+};
+export inline void assertNoPhysicsQueries()
+{
+    assert(g_queriesInFlight.load(oc::memory_order_relaxed) == 0 && "a box3d write beside a query in flight (Physics CONTEXT.md)");
+}
+
 // world0 is dropped: it is always this process's one physics world, re-supplied in getContactPoint.
 // Valid until the next world step recycles the contact.
 export int64 packContactId(b3ContactId id)

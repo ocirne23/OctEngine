@@ -72,7 +72,9 @@ physics.dispatchContactEvents(callback);           // main.cpp
 index and can touch renderer state (light/sun thunks) — so `update()` itself touches neither, and the
 main loop overlaps it with the "Spatial cull" and "Begin frame" jobs. It no-ops unless a step ran
 since the last dispatch (`m_lastDispatchedStep`): the buffers still hold the OLD events, and refiring
-would duplicate them.
+would duplicate them. **Every event is validated** (`b3Shape_IsValid` on both shapes, begin and end, contact and sensor): the
+game update runs between the step and the dispatch and may destroy a body (a structure dying, a tier collider rebuilt), so a BEGIN
+event can name a destroyed shape too.
 
 **`willStep(dt)`** predicts whether the coming `update(dt)` takes a step (accumulator reaches a step,
 sim live). Main publishes it to `JobSystem::setFrameHasPhysicsStep` at the frame top, so work that
@@ -87,7 +89,9 @@ can wait a frame keeps off the step's worker load — see "The frame's physics s
 | `createCollisionMesh(vertices, indices)` | Shared triangle BVH. **Standalone: does not need the world and may be built before `initialize()`** — which is what lets tile builds run on jobs. |
 | `staticBody()` | A shapeless static body owned by the world, for anchoring joints to the world itself. |
 | `createDistance/Revolute/Spherical/WeldJoint` | Anchors and axes are WORLD space; local frames derive from the bodies' current poses, **so create joints after the bodies are at their intended placement**. |
-| `castRayClosest(origin, translation, mask, ignoreBody, staticOnly)` | See below. |
+| `castRayClosest(origin, translation, mask, ignoreBody, staticOnly)` | See below. **The query thread rule:** a query only READS the broadphase, so it may run on ANY thread, side by side with other queries, **while no box3d write runs** - not the step, not a body create / destroy, not the command drain. In practice: on main, in a `parallelFor` that main starts between those writes (the game tick's pre-passes, Game/Carriers.md), and
+IN THE PARALLEL ENTITY PASS (a gun's targeting, `GameStructureComponent::tickGun`): the pass makes no box3d write of its own - a
+disabled entity's body is suspended and resumed through the command queue (`PhysicsComponent::suspendBody` / `update`), never directly. Debug builds assert it: each query counts itself in flight (`PhysicsQueryScope`, `Code/Physics/Private/Convert.ixx`) and every writer asserts none is (`assertNoPhysicsQueries`). |
 | `overlapBoxAny(center, halfExtents, mask)` | True when any shape in `mask` overlaps the axis-aligned box (`b3World_OverlapShape`, the box as an 8-point proxy). The co-op placement's tree / rock test (layer "Vegetation"). Same thread rule as the ray. |
 | `getContactPoint(contactId, ...)` | Resolves a `ContactEvent::contactId` to its first manifold point. Valid only before the next `update()`. False if the contact is stale or has no manifold point (a purely speculative contact). |
 | `getStepCount()` / `getInterpolationAlpha()` / `getStepHz()` | `getStepHz` exists for code that must pace itself in **whole steps** — the network claim stream does. |

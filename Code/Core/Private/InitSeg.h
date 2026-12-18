@@ -12,6 +12,10 @@
 // Settings: read by global constructors and by destructors, so it sits after the XCA bootstrap and before every engine global.
 #define OC_SEG_SETTINGS            ".CRT$XCA3"
 
+// The script host: its dtor frees the script DLLs (so after ~World: script components call into them) and uses FileSystem's
+// plain-XCU globals (so before them).
+#define OC_SEG_SCRIPT_HOST ".CRT$XCU05"
+
 // ---- RendererVK internals: instance, device, renderer, data managers. Teardown runs managers first, instance last ----
 #define OC_SEG_VK_INSTANCE ".CRT$XCU1"
 #define OC_SEG_VK_DEVICE   ".CRT$XCU2"

@@ -88,7 +88,7 @@ void StructureSystem::mirrorStructureState(uint32 id, float healthFrac, float ch
     else if (isBarracksType(ref.type)) // the output byte carries the barracks' population instead
         s.barracks.population = (int)glm::round(outputFrac * 255.0f);
     else if (isGunType(ref.type)) // the output byte carries a gun's turn
-        ref.cannonAimGoal = (outputFrac - 0.5f) * glm::two_pi<float>();
+        s.gun.aimGoal = (outputFrac - 0.5f) * glm::two_pi<float>();
     s.powered = powered;
 }
 

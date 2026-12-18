@@ -106,6 +106,10 @@ void TextureStreamer::workerRun(std::stop_token stopToken)
 
 void TextureStreamer::registerTexture(uint16 texIdx, StreamedTextureMeta&& meta, uint64 residentBytes)
 {
+    const std::lock_guard lock(m_stateMutex);
+    if (m_states.capacity() == 0)
+        m_states.reserve(Globals::textureManager.getDescriptorCap()); // never reallocated from here on (noteUse reads lock-free)
+    assert(texIdx < m_states.capacity());
     if (texIdx >= m_states.size())
         m_states.resize(texIdx + 1);
 
@@ -135,11 +139,13 @@ void TextureStreamer::registerTexture(uint16 texIdx, StreamedTextureMeta&& meta,
 
 void TextureStreamer::notePinned(uint64 allocatedBytes)
 {
+    const std::lock_guard lock(m_stateMutex);
     m_pinnedBytes += allocatedBytes;
 }
 
 void TextureStreamer::unregisterTexture(uint16 texIdx, uint64 allocatedBytes)
 {
+    const std::lock_guard lock(m_stateMutex);
     if (texIdx < m_states.size() && m_states[texIdx].numMips != 0)
     {
         StreamState& state = m_states[texIdx];
@@ -358,6 +364,7 @@ void TextureStreamer::issueOps()
 
 void TextureStreamer::update()
 {
+    const std::lock_guard stateLock(m_stateMutex); // an upload on a job registers into m_states meanwhile
     {
         oc::deque<StreamCompletion>& completions = m_completionScratch;
         {
@@ -504,6 +511,7 @@ void TextureStreamer::queueDescriptorWrite(uint16 texIdx)
 
 TextureStreamer::StreamerStats TextureStreamer::getStats() const
 {
+    const std::lock_guard lock(m_stateMutex);
     StreamerStats stats;
     stats.budgetBytes = (uint64)m_settings.budgetMB * 1024ull * 1024ull;
     stats.residentBytes = m_residentBytes;
