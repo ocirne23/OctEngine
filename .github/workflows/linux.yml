@@ -3,10 +3,20 @@
 # the commit (about 100 MB), not the assets. See Docs/Context/Linux/CONTEXT.md (Packaging).
 name: Linux (Nix)
 
+# Runs only when a file the build reads changes: Linux/nix/source.nix (less Assets/Shaders, which the build only lists) plus
+# this file. Keep the two lists the same.
 on:
   push:
     branches: [main]
+    paths: &build-inputs
+      - 'Code/**'
+      - 'Dependencies/**'
+      - 'Linux/**'
+      - 'CMakeLists.txt'
+      - 'Assets/Scripts/**.dsl'
+      - '.github/workflows/linux.yml'
   pull_request:
+    paths: *build-inputs
   workflow_dispatch:
 
 jobs:

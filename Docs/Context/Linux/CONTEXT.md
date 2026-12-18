@@ -269,4 +269,7 @@ until `nix-collect-garbage`. No file the build reads is in LFS, so the pointers 
   ```
 * The package builds the `App` target only, `RelWithDebInfo`, with the debug sections stripped (`strip -S`).
 * **CI**: `.github/workflows/linux.yml` runs `nix flake check ./Linux` on a checkout without LFS (the clean-commit case:
-  the small copy). With no binary cache, every run builds the libc++ libraries and SDL3 from source.
+  the small copy). With no binary cache, every run builds the libc++ libraries and SDL3 from source. A push or pull request
+  starts a run only when it changes a build input: `Code/`, `Dependencies/`, `Linux/`, `CMakeLists.txt`, the `.dsl` files in
+  `Assets/Scripts/`, or the workflow file. A shader change starts no run: the shaders compile at run time. A new input in
+  `Linux/nix/source.nix` also goes in the workflow's `paths` list.
