@@ -12,6 +12,7 @@
 #               windows on the upper floors and two ember chimneys on the hip roof.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameGenerator
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -30,6 +31,7 @@ Prefab gameGenerator
 	Component Scene
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Base
@@ -257,6 +259,7 @@ Prefab gameGenerator
 								Color 0.2 0.19 0.18
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -604,6 +607,7 @@ Prefab gameGenerator
 								Color 0.2 0.19 0.18
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

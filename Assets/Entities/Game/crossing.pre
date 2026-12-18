@@ -6,6 +6,7 @@
 # collider is a low 3-cell box in LOCAL space, rotated with the entity. Walk-through like cables
 # (Layer Cable, collides only with Projectile). Spawned origin 0.25 above ground.
 Prefab gameCrossing
+	Static true
 	Component Render
 		ObjectContainer baseshapes
 		Node CubeHalf

@@ -14,7 +14,7 @@ void SceneComponent::spawn(Entity& entity, const SpawnInfo& info, const Transfor
 {
     for (const SpawnInfo::ChildSpawnInfo& child : info.children)
     {
-        if (!child.tmpl)
+        if (!child.tmpl || child.baked)
             continue;
         EntityPtr childEntity = EntityState::create(*child.tmpl, child.localTransform, 0, treeCursor, &entity);
         if (!child.name.empty())

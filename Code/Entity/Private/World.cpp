@@ -1080,7 +1080,7 @@ oc::shared_ptr<HumanoidAnimatorComponent::SpawnInfo> WorldState::buildHumanoidAn
     return info;
 }
 
-oc::shared_ptr<SceneComponent::SpawnInfo> WorldState::buildSceneSpawnInfo(const AssetNode& sceneNode)
+oc::shared_ptr<SceneComponent::SpawnInfo> WorldState::buildSceneSpawnInfo(const AssetNode& sceneNode, oc::vector<const AssetNode*>* outSources)
 {
     auto info = oc::make_shared<SceneComponent::SpawnInfo>();
 
@@ -1102,6 +1102,8 @@ oc::shared_ptr<SceneComponent::SpawnInfo> WorldState::buildSceneSpawnInfo(const 
         if (const AssetNode* n = child.find("Name")) ci.name = n->asString();
         if (const AssetNode* n = child.find("Enabled")) ci.enabled = n->asBool();
         info->children.push_back(oc::move(ci));
+        if (outSources)
+            outSources->push_back(&child);
     }
     return info;
 }
@@ -1270,6 +1272,7 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
     if (const AssetNode* n = node.find("Enabled")) tmpl.enabled = n->asBool();
     if (const AssetNode* n = node.find("Global")) tmpl.global = n->asBool();
     if (const AssetNode* n = node.find("Mover")) tmpl.mover = n->asBool();
+    if (const AssetNode* n = node.find("Static")) tmpl.isStatic = n->asBool();
     if (const AssetNode* n = node.find("CullMode"))
     {
         const oc::string& mode = n->asString();
@@ -1280,12 +1283,14 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
 
     uint16 typeBits = 0;
 
-    static_assert(EComponentID_Scene == 0);
+    static_assert(EComponentID_Scene == 0 && EComponentID_Render == 1); // the static bake's Render goes right after the Scene
+    oc::shared_ptr<SceneComponent::SpawnInfo> sceneInfo;
+    oc::vector<const AssetNode*> childSources;
     if (const AssetNode* sceneNode = findComponentNode(node, "Scene"))
-        if (oc::shared_ptr<SceneComponent::SpawnInfo> info = buildSceneSpawnInfo(*sceneNode))
+        if ((sceneInfo = buildSceneSpawnInfo(*sceneNode, &childSources)))
         {
             typeBits |= uint16(1 << EComponentID_Scene);
-            tmpl.spawnInfos.emplace_back(oc::move(info));
+            tmpl.spawnInfos.emplace_back(sceneInfo);
         }
 
     const AssetNode* physicsNode = findComponentNode(node, "Physics");
@@ -1312,6 +1317,22 @@ void WorldState::buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl)
             renderNodePath = info->nodePath;
             typeBits |= uint16(1 << EComponentID_Render);
             tmpl.spawnInfos.emplace_back(oc::move(info));
+        }
+    }
+    if (tmpl.isStatic && !m_headless)
+    {
+        RenderComponent::SpawnInfo* own = (typeBits & (1 << EComponentID_Render))
+            ? static_cast<RenderComponent::SpawnInfo*>(tmpl.spawnInfos.back().get()) : nullptr;
+        if (oc::shared_ptr<StaticBake> bake = buildStaticBake(tmpl.displayName, own, sceneInfo.get(), childSources))
+        {
+            if (!own) // a group with no Render of its own draws through one made for the bake (no container: nothing to write)
+            {
+                auto info = oc::make_shared<RenderComponent::SpawnInfo>();
+                own = info.get();
+                typeBits |= uint16(1 << EComponentID_Render);
+                tmpl.spawnInfos.emplace_back(oc::move(info));
+            }
+            own->bake = oc::move(bake);
         }
     }
 

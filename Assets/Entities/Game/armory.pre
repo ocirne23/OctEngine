@@ -13,6 +13,7 @@
 #               flag with a gold knob.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameArmory
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -40,6 +41,7 @@ Prefab gameArmory
 				Scale 1.95
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Walls
@@ -270,6 +272,7 @@ Prefab gameArmory
 								Scale 0.45
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -669,6 +672,7 @@ Prefab gameArmory
 						Scale 0.25
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

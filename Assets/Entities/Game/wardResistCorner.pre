@@ -1,6 +1,7 @@
 # A RESIST WARD's barrier at the outer corner of two open sides of a wall segment: the post that joins the two panes
 # (Models/wards.obj `ResistCorner`, modelled at the +X +Z corner). Render-only, like wardResistPane.pre.
 Prefab gameWardResistCorner
+	Static true
 	Component Render
 		ObjectContainer wards
 		Node ResistCorner

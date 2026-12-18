@@ -312,7 +312,7 @@ static uint32 getTreeAllocSize(const EntitySpawnTemplate& tmpl)
     {
         const auto* info = static_cast<const SceneComponent::SpawnInfo*>(tmpl.spawnInfos[0].get());
         for (const SceneComponent::SpawnInfo::ChildSpawnInfo& child : info->children)
-            if (child.tmpl)
+            if (child.tmpl && !child.baked)
                 size += getTreeAllocSize(*child.tmpl);
     }
     oc::atomic_ref<uint32>(tmpl.treeAllocSize).store(size, oc::memory_order_relaxed);
@@ -331,7 +331,7 @@ static uint32 getTreeNetworkCount(const EntitySpawnTemplate& tmpl)
     {
         const auto* info = static_cast<const SceneComponent::SpawnInfo*>(tmpl.spawnInfos[0].get());
         for (const SceneComponent::SpawnInfo::ChildSpawnInfo& child : info->children)
-            if (child.tmpl)
+            if (child.tmpl && !child.baked)
                 count += getTreeNetworkCount(*child.tmpl);
     }
     oc::atomic_ref<uint32>(tmpl.treeNetworkCount).store(count, oc::memory_order_relaxed);

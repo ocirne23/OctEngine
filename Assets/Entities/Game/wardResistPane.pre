@@ -2,6 +2,7 @@
 # for the +X side). Render-only; the game spawns it at the segment's origin, turned to the side
 # (StructureSystem::updateWardLooks). wardResistCorner.pre closes the outer corners.
 Prefab gameWardResistPane
+	Static true
 	Component Render
 		ObjectContainer wards
 		Node ResistPane

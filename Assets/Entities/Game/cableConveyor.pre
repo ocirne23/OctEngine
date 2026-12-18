@@ -7,6 +7,7 @@
 # crossing each get their shape, and two neighbour cells' strips meet in one joint on the cell edge. The strips are
 # centred meshes moved to +-0.83: no rotation is authored.
 Prefab gameCableConveyor
+	Static true
 	Component Render
 		ObjectContainer roads
 		Node RoadHub
@@ -26,6 +27,7 @@ Prefab gameCableConveyor
 	Component Scene
 		Entity
 			Name ArmPX
+			Static true
 			Enabled false
 			Position 0.83 -0.24 0
 			Component Render
@@ -36,6 +38,7 @@ Prefab gameCableConveyor
 				Scale 1
 		Entity
 			Name ArmNX
+			Static true
 			Enabled false
 			Position -0.83 -0.24 0
 			Component Render
@@ -46,6 +49,7 @@ Prefab gameCableConveyor
 				Scale 1
 		Entity
 			Name ArmPZ
+			Static true
 			Enabled false
 			Position 0 -0.24 0.83
 			Component Render
@@ -56,6 +60,7 @@ Prefab gameCableConveyor
 				Scale 1
 		Entity
 			Name ArmNZ
+			Static true
 			Enabled false
 			Position 0 -0.24 -0.83
 			Component Render

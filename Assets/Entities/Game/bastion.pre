@@ -13,6 +13,7 @@
 #               (gold joints and caps, glowing crystals) joined by bronze lintels.
 # The child pieces are render-only.
 Prefab gameBastion
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -47,6 +48,7 @@ Prefab gameBastion
 				Scale 1.25
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Step
@@ -255,6 +257,7 @@ Prefab gameBastion
 						Scale 1.1
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -509,6 +512,7 @@ Prefab gameBastion
 						Scale 0.11
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

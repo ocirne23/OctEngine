@@ -14,6 +14,7 @@
 #   Tier3Only - a dark stone base, three rows of arrow slits between string courses, a corbel band, a coping, capped
 #               corner posts and a red flag on one post.
 Prefab gameWatchPost
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -51,6 +52,7 @@ Prefab gameWatchPost
 				Scale 1.06
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Step
@@ -241,6 +243,7 @@ Prefab gameWatchPost
 						Scale 0.18
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -441,6 +444,7 @@ Prefab gameWatchPost
 						Scale 0.21
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

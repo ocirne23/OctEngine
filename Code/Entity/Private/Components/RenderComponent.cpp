@@ -10,6 +10,12 @@ import Spatial;
 
 void RenderComponent::spawn(Entity& entity, const SpawnInfo& info, const Transform& base)
 {
+    if (info.bake)
+    {
+        localTransform = Transform(); // the bake's geometry carries the own Render's placement
+        node = Globals::rendererVK.spawnMeshNode(info.bake->mesh, info.bake->material.index(), RendererVKLayout::EPipelineIndex::LitOpaque, base);
+        return;
+    }
     if (!info.container)
         return;
     localTransform = info.localTransform;

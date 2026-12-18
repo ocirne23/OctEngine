@@ -2,6 +2,7 @@
 # tier and tilt (StructureSystem::updateWalkway). The collider is ONE SOLID BOX from the deck top (-0.1) down to 0.5 m
 # under the ground, 4 m under it. Also the deck under a tier 3 walkway's stairs.
 Prefab gameWalkwayDeck2
+	Static true
 	Component Render
 		ObjectContainer walkway
 		Node WalkwayDeck

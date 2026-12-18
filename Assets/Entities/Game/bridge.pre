@@ -6,6 +6,7 @@
 # SHAPE: planks, and a PIER under the middle (three render-only pieces, 1.2 m wide, down to 11 m under the deck; it
 # is in the ground on land). Scale is uniform, so the pier is stacked pieces, not one stretched one.
 Prefab gameBridge
+	Static true
 	Component Render
 		ObjectContainer baseshapes
 		Node CubeQuarter

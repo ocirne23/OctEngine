@@ -12,6 +12,7 @@ static void readTemplateComponents(const EntitySpawnTemplate& tmpl, EntityDocNod
 {
     node.global = tmpl.global;
     node.mover = tmpl.mover;
+    node.isStatic = tmpl.isStatic;
     node.cullMode = tmpl.cullMode;
     node.enabled = tmpl.enabled;
 
@@ -32,7 +33,13 @@ static void readTemplateComponents(const EntitySpawnTemplate& tmpl, EntityDocNod
             node.children.push_back(oc::move(childNode));
         }
     }
-    if (const RenderComponent::SpawnInfo* info = getTemplateSpawnInfo<RenderComponent>(tmpl))    { node.hasRender = true; node.render = *info; }
+    // A static group with no Render of its own has one made for its bake (no container): not the author's.
+    if (const RenderComponent::SpawnInfo* info = getTemplateSpawnInfo<RenderComponent>(tmpl); info && !info->containerName.empty())
+    {
+        node.hasRender = true;
+        node.render = *info;
+        node.render.bake = nullptr;
+    }
     if (const AnimatorComponent::SpawnInfo* info = getTemplateSpawnInfo<AnimatorComponent>(tmpl)) { node.hasAnimator = true; node.animator = *info; }
     if (const PhysicsComponent::SpawnInfo* info = getTemplateSpawnInfo<PhysicsComponent>(tmpl))  { node.hasPhysics = true; node.physics = *info; }
     if (const AudioComponent::SpawnInfo* info = getTemplateSpawnInfo<AudioComponent>(tmpl))      { node.hasAudio = true; node.audio = *info; }
@@ -74,6 +81,8 @@ static void writeOverrides(const EntityDocNode& node, AssetNode& out, const oc::
         out.set("Global", true);
     if (node.mover)
         out.set("Mover", true);
+    if (node.isStatic)
+        out.set("Static", true);
     if (node.cullMode == EEntityCullMode::RootOnly)
         out.set("CullMode", "RootOnly");
     else if (node.cullMode == EEntityCullMode::None)

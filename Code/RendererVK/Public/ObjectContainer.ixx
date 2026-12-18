@@ -57,6 +57,8 @@ public:
     // All node paths in this container (for the Entity Editor's picker).
     oc::vector<oc::string> getNodePaths() const;
     void getRootTransformForIdx(NodeSpawnIdx idx, Transform& transform);
+    // True when every mesh instance a spawn of idx makes draws on `pipeline` (false for a node with none).
+    bool drawsOnlyOn(NodeSpawnIdx idx, RendererVKLayout::EPipelineIndex pipeline) const;
 
     // ---- Spawning ----
 

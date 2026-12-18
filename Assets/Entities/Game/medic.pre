@@ -13,6 +13,7 @@
 #               crystals, a gold eave band, gold window and door frames, the green crosses on gold plaques.
 # The child pieces are render-only.
 Prefab gameMedicStation
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -77,6 +78,7 @@ Prefab gameMedicStation
 				Scale 0.3
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -344,6 +346,7 @@ Prefab gameMedicStation
 								Scale 0.17
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -788,6 +791,7 @@ Prefab gameMedicStation
 								Scale 0.1
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

@@ -13,6 +13,7 @@
 #               a hoist dormer on the front roof with a hanging log, a chimney and a stack of sawn planks.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameLumberyard
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -81,6 +82,7 @@ Prefab gameLumberyard
 				Scale 0.28
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Shed
@@ -262,6 +264,7 @@ Prefab gameLumberyard
 						Scale 0.3
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -658,6 +661,7 @@ Prefab gameLumberyard
 								Color 0.28 0.19 0.11
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

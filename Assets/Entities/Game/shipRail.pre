@@ -6,6 +6,7 @@
 # tile's sill plate: a structure needs a mesh of its own, the units find what to bite by it. Mover: it flies with the
 # ship, so it is no shelter for the snow.
 Prefab gameShipRail
+	Static true
 	Global true
 	Mover true
 	Component Render
@@ -19,6 +20,7 @@ Prefab gameShipRail
 	Component Scene
 		Entity
 			Name ArmPX
+			Static true
 			Enabled false
 			Position 0.8 0 0
 			Component Render
@@ -29,6 +31,7 @@ Prefab gameShipRail
 				Scale 1
 		Entity
 			Name ArmNX
+			Static true
 			Enabled false
 			Position -0.8 0 0
 			Component Render
@@ -39,6 +42,7 @@ Prefab gameShipRail
 				Scale 1
 		Entity
 			Name ArmPZ
+			Static true
 			Enabled false
 			Position 0 0 0.8
 			Component Render
@@ -49,6 +53,7 @@ Prefab gameShipRail
 				Scale 1
 		Entity
 			Name ArmNZ
+			Static true
 			Enabled false
 			Position 0 0 -0.8
 			Component Render

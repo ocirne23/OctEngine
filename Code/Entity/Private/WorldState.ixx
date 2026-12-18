@@ -61,7 +61,12 @@ protected:
     oc::shared_ptr<const EntitySpawnTemplate> buildInlineTemplate(const AssetNode& node);
     oc::shared_ptr<const EntitySpawnTemplate> buildFileTemplate(const oc::string& path);
     void buildTemplate(const AssetNode& node, EntitySpawnTemplate& tmpl);
-    oc::shared_ptr<SceneComponent::SpawnInfo> buildSceneSpawnInfo(const AssetNode& sceneNode);
+    // outSources (optional): each child's source node, parallel to the info's children.
+    oc::shared_ptr<SceneComponent::SpawnInfo> buildSceneSpawnInfo(const AssetNode& sceneNode, oc::vector<const AssetNode*>* outSources = nullptr);
+    // `Static true` (StaticBake.cpp): own (may be null) and every foldable child subtree as one mesh. Marks the folded children baked.
+    // Null = nothing to bake, or the own Render cannot be baked (warned).
+    oc::shared_ptr<StaticBake> buildStaticBake(const oc::string& ownerName, const RenderComponent::SpawnInfo* own,
+        SceneComponent::SpawnInfo* scene, oc::span<const AssetNode* const> childSources);
     oc::shared_ptr<SceneAnimatorComponent::SpawnInfo> buildSceneAnimatorSpawnInfo(const AssetNode& node, const oc::string& ownerName);
     oc::shared_ptr<HumanoidAnimatorComponent::SpawnInfo> buildHumanoidAnimatorSpawnInfo(const AssetNode& node, const oc::string& ownerName); // null = the setup does not fit
     void appendSceneAnimBones(const AssetNode& node, int32 parent, BoneModelRig& rig, const oc::string& ownerName);

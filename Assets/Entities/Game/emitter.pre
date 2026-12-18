@@ -13,6 +13,7 @@
 #               crystals) joined by bronze lintels.
 # The child pieces are render-only.
 Prefab gameEmitter
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -48,6 +49,7 @@ Prefab gameEmitter
 				Scale 0.6
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Step
@@ -217,6 +219,7 @@ Prefab gameEmitter
 						Scale 0.08
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -423,6 +426,7 @@ Prefab gameEmitter
 						Scale 0.055
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

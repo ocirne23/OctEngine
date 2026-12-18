@@ -14,6 +14,7 @@ export struct EntityDocNode
     bool enabled = true;
     bool global = false; // root only
     bool mover = false;  // "Mover true": the game moves it (no snow shelter); kept through a save
+    bool isStatic = false; // "Static true": its plain render pieces draw as one baked mesh; kept through a save
     EEntityCullMode cullMode = EEntityCullMode::PerEntity;
 
     // Non-empty: a `Prefab <name>` reference. Its components and children are read-only, kept for the preview. Unpacking clears this.

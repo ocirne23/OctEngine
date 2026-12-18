@@ -5,6 +5,7 @@
 # 1.4 m THICK under the walk surface, so it fills the wedge under the stairs (at 45 degrees that is ~2 m straight
 # down: the deck's height); its low end goes into the ground and its high end into the deck's solid box.
 Prefab gameWalkwayStairs
+	Static true
 	Component Render
 		ObjectContainer walkway
 		Node WalkwayStairs

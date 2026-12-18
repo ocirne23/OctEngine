@@ -19,6 +19,7 @@
 # The stone stream starts at the crystal's point (keep the `Head` height and the crystal's length in step with
 # c_crystalHeight / c_crystalTip in StructureSystem::drawBuilderStreams, Game/Private/StructuresEconomy.cpp).
 Prefab gameConstructor
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -65,6 +66,7 @@ Prefab gameConstructor
 				Scale 0.42
 		Entity
 			Name Head
+			Static true
 			Position 0 1.5 0
 			Component Scene
 				Entity
@@ -89,6 +91,7 @@ Prefab gameConstructor
 						Scale 0.09
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -237,6 +240,7 @@ Prefab gameConstructor
 								Scale 0.05
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -526,6 +530,7 @@ Prefab gameConstructor
 								Scale 0.08
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

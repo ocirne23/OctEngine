@@ -14,6 +14,7 @@ struct CollisionSource
     {
         oc::string name;
         oc::vector<glm::vec3> vertices;
+        oc::vector<glm::vec3> normals; // for the static bake (appendRenderGeometry); empty when the source has none
         oc::vector<uint32> indices;
     };
     struct Node
@@ -133,6 +134,8 @@ void CollisionCache::captureSource(const oc::string& containerName, const IScene
         CollisionSource::Mesh& outMesh = source->meshes[i];
         outMesh.name = mesh->getName();
         outMesh.vertices.assign(mesh->getVertices(), mesh->getVertices() + mesh->getNumVertices());
+        if (mesh->getNormals())
+            outMesh.normals.assign(mesh->getNormals(), mesh->getNormals() + mesh->getNumVertices());
         outMesh.indices.assign(mesh->getIndices(), mesh->getIndices() + mesh->getNumIndices());
         if (isCollisionName(outMesh.name))
             source->proxiedNames.insert(outMesh.name.substr(COLLISION_MESH_PREFIX.size()));
@@ -148,6 +151,65 @@ oc::vector<glm::vec3> CollisionCache::buildHullPoints(const oc::string& containe
     if (it == m_sources.end())
         return {};
     return buildCollisionGeometry(*it->second, containerName, nodePath).vertices;
+}
+
+// "Lod<N>_<name>" with N > 0: a level the GPU cull picks, never drawn as its own instance.
+static bool isHigherLodName(oc::string_view name)
+{
+    if (!name.starts_with("Lod"))
+        return false;
+    size_t i = 3;
+    uint32 level = 0;
+    while (i < name.size() && name[i] >= '0' && name[i] <= '9')
+        level = level * 10 + uint32(name[i++] - '0');
+    return i > 3 && i < name.size() && name[i] == '_' && level > 0;
+}
+
+// What a render spawn of the node draws: no Col_ proxies, no LOD levels above 0. Same transform rules as appendNodeGeometry.
+static void appendRenderNodeGeometry(const CollisionSource& source, const CollisionSource::Node& node, const glm::mat4& parentTransform,
+    bool skipOwnTransform, CollisionCache::RenderGeometry& out)
+{
+    if (isCollisionName(node.name))
+        return;
+    const glm::mat4 transform = skipOwnTransform ? parentTransform : parentTransform * node.localTransform;
+    const glm::mat3 normalTransform = glm::mat3(transform);
+    for (uint32 meshIdx : node.meshIndices)
+    {
+        const CollisionSource::Mesh& mesh = source.meshes[meshIdx];
+        if (isCollisionName(mesh.name) || isHigherLodName(mesh.name) || mesh.normals.size() != mesh.vertices.size())
+            continue;
+        const uint32 baseVertex = uint32(out.positions.size());
+        for (size_t v = 0; v < mesh.vertices.size(); ++v)
+        {
+            out.positions.push_back(glm::vec3(transform * glm::vec4(mesh.vertices[v], 1.0f)));
+            const glm::vec3 n = normalTransform * mesh.normals[v];
+            const float length = glm::length(n);
+            out.normals.push_back(length > 1e-12f ? n / length : glm::vec3(0.0f, 1.0f, 0.0f));
+        }
+        for (uint32 index : mesh.indices)
+            out.indices.push_back(baseVertex + index);
+    }
+    for (const CollisionSource::Node& child : node.children)
+        appendRenderNodeGeometry(source, child, transform, false, out);
+}
+
+bool CollisionCache::appendRenderGeometry(const oc::string& containerName, const oc::string& nodePath, const glm::mat4& transform,
+    RenderGeometry& out) const
+{
+    const auto it = m_sources.find(containerName);
+    if (it == m_sources.end())
+        return false;
+    const CollisionSource& source = *it->second;
+    const CollisionSource::Node* startNode = &source.root;
+    if (!nodePath.empty() && nodePath != "ROOT")
+    {
+        startNode = findNodeByName(source.root, nodePath.substr(nodePath.find_last_of('/') + 1));
+        if (!startNode)
+            return false;
+    }
+    const size_t before = out.indices.size();
+    appendRenderNodeGeometry(source, *startNode, transform, startNode != &source.root, out);
+    return out.indices.size() > before;
 }
 
 oc::shared_ptr<PhysicsMesh> CollisionCache::getOrBuildMesh(const oc::string& containerName, const oc::string& nodePath)

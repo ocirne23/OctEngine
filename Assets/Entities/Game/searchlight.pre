@@ -22,6 +22,7 @@
 #   Tier3Only - a larger base with gold trims, a thicker sleeve with braces and a gold band, a gold ring on the upper mast,
 #               four taller corner lamps with gold plates, and four small warm crystals on the upper step.
 Prefab gameSearchlight
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -69,6 +70,7 @@ Prefab gameSearchlight
 				Scale 0.5
 		Entity
 			Name Head
+			Static true
 			Position 0 3.4 0
 			Component Scene
 				Entity
@@ -133,6 +135,7 @@ Prefab gameSearchlight
 				Scale 0.2
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Base1
@@ -292,6 +295,7 @@ Prefab gameSearchlight
 						Scale 0.12
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -528,6 +532,7 @@ Prefab gameSearchlight
 						Scale 0.1
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

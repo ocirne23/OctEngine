@@ -2,6 +2,7 @@
 # (Models/wards.obj `AbsorbPane`, modelled for the +X side). Render-only; shown while the segment's shield holds
 # (StructureSystem::updateWardLooks).
 Prefab gameWardAbsorbPane
+	Static true
 	Component Render
 		ObjectContainer wards
 		Node AbsorbPane

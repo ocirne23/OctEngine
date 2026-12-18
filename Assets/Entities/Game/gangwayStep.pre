@@ -2,6 +2,7 @@
 # at the origin, 2 m wide, turned so its X runs out from the deck. The stairs' collider is one sloped box the system
 # makes itself.
 Prefab gameGangwayStep
+	Static true
 	Global true
 	Component Render
 		ObjectContainer shipRail

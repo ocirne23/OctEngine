@@ -14,6 +14,7 @@
 #               hall (the upper one jettied), gold rails and bands, glowing lancets on both storeys, a taller hip roof.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameBattery
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -33,6 +34,7 @@ Prefab gameBattery
 	Component Scene
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -281,6 +283,7 @@ Prefab gameBattery
 						Scale 1.6
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -536,6 +539,7 @@ Prefab gameBattery
 						Scale 0.1
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

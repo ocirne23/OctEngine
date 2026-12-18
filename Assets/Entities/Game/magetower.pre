@@ -14,6 +14,7 @@
 #               crystals, a taller hall roof, a gallery with a gold rail round the tower, violet banners by the door.
 # The child pieces are render-only.
 Prefab gameMageTower
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -86,6 +87,7 @@ Prefab gameMageTower
 				Scale 0.3
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -339,6 +341,7 @@ Prefab gameMageTower
 								Scale 0.07
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -671,6 +674,7 @@ Prefab gameMageTower
 								Scale 0.12
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

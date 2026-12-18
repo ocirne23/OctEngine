@@ -16,6 +16,7 @@
 #               and caps, glowing blue crystals).
 # The child pieces are render-only.
 Prefab gameTurret
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -65,6 +66,7 @@ Prefab gameTurret
 				Scale 0.4
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Shaft
@@ -263,6 +265,7 @@ Prefab gameTurret
 						Scale 0.14
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -462,6 +465,7 @@ Prefab gameTurret
 						Scale 0.14
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

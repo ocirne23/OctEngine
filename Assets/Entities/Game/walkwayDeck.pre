@@ -4,6 +4,7 @@
 # from the deck top (-0.1) down to 0.5 m under the ground (the deck is 2 m over it; the extra 0.5 m covers a sloped
 # cell): players and units stand on it, and nothing gets under it (a body that walked into the scaffold got stuck).
 Prefab gameWalkwayDeck
+	Static true
 	Component Render
 		ObjectContainer walkway
 		Node WalkwayDeck

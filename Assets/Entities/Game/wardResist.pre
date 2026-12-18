@@ -18,6 +18,7 @@
 #   Tier3Only - a dark stone base with a step, two rows of glowing windows, two glowing bands, string and corbel
 #               courses, a coping, and stone corner blocks with glowing gems on them.
 Prefab gameWardResist
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -38,6 +39,7 @@ Prefab gameWardResist
 	Component Scene
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -179,6 +181,7 @@ Prefab gameWardResist
 						Scale 0.45
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -340,6 +343,7 @@ Prefab gameWardResist
 						Scale 0.45
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

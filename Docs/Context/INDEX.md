@@ -82,6 +82,7 @@ file is referenced as a backticked repo path.
 | ↳ [Spawning](Entity/Spawning.md) | Parallel spawning and destruction, the lock per resource, event safety |
 | ↳ [SimLod](Entity/SimLod.md) | **SIM LOD**: focus, the visit set, tiers, the delta, dormant / wake edges |
 | ↳ [Components](Entity/Components.md) | The component table, the bone-model animators (HumanoidAnimator grammar), Light |
+| ↳ [StaticBake](Entity/StaticBake.md) | **`Static true`**: a prefab subtree's plain render pieces as one baked mesh with a palette material; what folds, what stays an entity |
 | ↳ [GameComponents](Entity/GameComponents.md) | `GameUnit` / `GameStructure` / `GameProjectile`: tick, look, all authoring keys |
 | ↳ [Multiplayer](Entity/Multiplayer.md) | **Multiplayer**: ownership, roles, the wire protocol, snapshots, the spawn stream, claims, validation, correction, ownership transfer, events, session |
 | ↳ [WireFormat](Entity/WireFormat.md) | The byte layouts of every NetworkManager channel and message, flow control, redundancy, the smallest-three rule |

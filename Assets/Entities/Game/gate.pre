@@ -12,6 +12,7 @@
 #   Tier3Only - a taller opening (more wood over `Upper`, three straps), a dark portcullis housing, a two-storey
 #               gatehouse with corner turret piers, arrow slits, a heavy coping and four corner merlons.
 Prefab gameGate
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -60,6 +61,7 @@ Prefab gameGate
 				Scale 1
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name PostA
@@ -160,6 +162,7 @@ Prefab gameGate
 						Scale 0.2
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -322,6 +325,7 @@ Prefab gameGate
 						Color 0.1 0.09 0.08
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

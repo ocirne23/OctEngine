@@ -87,6 +87,8 @@ void PropertiesPanel::render(Entity* selected)
 			ImGui::SameLine(100.0f);
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::TextWrapped("%s", (info && info->container) ? info->container->getFilePath().c_str() : "<none>");
+			if (info && info->bake)
+				ImGui::Text("Static bake: %u pieces in one mesh", info->bake->pieces);
 
 			ImGui::AlignTextToFramePadding();
 			ImGui::Text("Node");

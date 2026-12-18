@@ -2,6 +2,7 @@
 # puts on the building's ground point while the building is rubble (StructureSystem::setRubble). Its origin is on the
 # ground.
 Prefab gameRubble2
+	Static true
 	Component Render
 		ObjectContainer rubble
 		Node Rubble2

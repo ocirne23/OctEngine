@@ -737,6 +737,19 @@ void ObjectContainerState::initializeNodes(const ISceneData& sceneData, TempInit
     m_baseMeshInstanceOffsetsIdx = Globals::rendererVK.addMeshInstanceOffsets(m_meshInstanceOffsets);
 }
 
+bool ObjectContainer::drawsOnlyOn(NodeSpawnIdx idx, RendererVKLayout::EPipelineIndex pipeline) const
+{
+    if (idx >= m_nodeMeshRanges.size())
+        return false;
+    const NodeMeshRange& range = m_nodeMeshRanges[idx];
+    if (range.numNodes == 0 || range.numNodes == UINT16_MAX)
+        return false;
+    for (uint32 i = 0; i < range.numNodes; ++i)
+        if (m_nodeInfos[range.startIdx + i].pipelineIdx != (uint16)pipeline)
+            return false;
+    return true;
+}
+
 RenderNode ObjectContainer::spawnNodeForIdx(NodeSpawnIdx idx, const Transform& transform)
 {
     assert(idx < m_nodeMeshRanges.size() && "Invalid NodeSpawnIdx");

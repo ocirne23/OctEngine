@@ -19,6 +19,7 @@
 # The child pieces are render-only.
 # Its bubble light: on in PvP; in the co-op sandbox the Beacon's beam carries it (GameMatch::tickBeacon turns it off).
 Prefab gameBase
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -79,6 +80,7 @@ Prefab gameBase
 				Scale 3.03
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Step
@@ -350,6 +352,7 @@ Prefab gameBase
 										Scale 0.12
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -785,6 +788,7 @@ Prefab gameBase
 										Scale 0.15
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

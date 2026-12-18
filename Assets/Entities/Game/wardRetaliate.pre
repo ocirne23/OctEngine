@@ -3,6 +3,7 @@
 # bites, paid from its light store (Wards.cpp). Spawned origin 1.75 above ground; the crystal at 2.65 over it, + 2 m per
 # tier (Light.cpp's beamHeightOf).
 Prefab gameWardRetaliate
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -23,6 +24,7 @@ Prefab gameWardRetaliate
 	Component Scene
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -164,6 +166,7 @@ Prefab gameWardRetaliate
 						Scale 0.45
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -325,6 +328,7 @@ Prefab gameWardRetaliate
 						Scale 0.45
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

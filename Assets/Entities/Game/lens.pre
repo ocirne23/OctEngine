@@ -12,6 +12,7 @@
 #   Tier3Only - a wider plinth, a gold-banded column with buttresses, a bronze capital with a gold trim, a gold cup and
 #               four small crystals, and four tapered corner spires with gold caps and glowing crystals.
 Prefab gameLens
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -40,6 +41,7 @@ Prefab gameLens
 				Scale 0.5
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Plinth
@@ -182,6 +184,7 @@ Prefab gameLens
 						Scale 0.05
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -370,6 +373,7 @@ Prefab gameLens
 						Scale 0.06
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

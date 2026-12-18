@@ -20,6 +20,7 @@ the script glue.
 | Batch spawn / destroy on workers (`spawnBatch`, `releaseBatch`), which lock protects what, script event safety at destroy | [Spawning.md](Spawning.md) |
 | SIM LOD: the tweaks, focus + zones, the visit set, tiers, per-entity kinds, unstamped visits, force-bubble and buoyancy gates, the delta, dormant and wake edges, known gaps, the selection job | [SimLod.md](SimLod.md) |
 | The component table, the bone models (HumanoidAnimator, the parked SceneAnimator), Light | [Components.md](Components.md) |
+| `Static true`: what folds into one baked mesh, the palette, what stays an entity, the editor and the writers | [StaticBake.md](StaticBake.md) |
 | The Game components (unit, structure, projectile): the unit's tick, model, colour and eyes, sound cues, authoring keys, structure stores and the transport | [GameComponents.md](GameComponents.md) |
 | Multiplayer: ownership model, state layout, roles + thread contract, headless server, snapshots, spawn stream, claims, validation, client correction, remote-owned entities, teleport contract, transfer / steal / arbitration, events, session, testing, player control | [Multiplayer.md](Multiplayer.md) |
 | The byte layout of every network message (channels, Snapshot / Spawn / Claim / Event records) | [WireFormat.md](WireFormat.md) |
@@ -109,6 +110,11 @@ ship (`spawnShipStructure`, its rubble).
 
 The snow site map's rays do not see a mover (a passing unit is no roof; see
 [RendererVK SnowShelter.md](../RendererVK/SnowShelter.md)); every other ray does.
+
+### Static groups (`Static true`)
+
+Not a flag either: `EntitySpawnTemplate::isStatic`. The entity's own Render and every child subtree of plain, lit, solid-colour render
+pieces draw as ONE baked mesh; those children are never spawned. The rules are in [StaticBake.md](StaticBake.md).
 
 ### Component bits and layout
 

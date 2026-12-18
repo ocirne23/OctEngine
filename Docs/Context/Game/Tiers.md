@@ -82,7 +82,9 @@ The per-instance capacities are the component's (`capacity[]`): the mirror (GSt 
 
 **The prefab carries the tier's parts** (`applyTierLook`, at spawn, on every tier change and after rubble): a child named **`Tier2` / `Tier3`**
 shows from that tier on, one named **`Tier1Only` / `Tier2Only` / `Tier3Only`** at that tier only (authored `Enabled false`); nothing shows on
-rubble.
+rubble. **Each group is `Static true`** and so is the root ([Entity StaticBake.md](../Entity/StaticBake.md)): a group draws as one baked
+mesh, and the root's own Render with the loose pieces under it as another. A group stays its own entity (`Static` is never folded into
+an ancestor), so `applyTierLook` still finds it by name.
 
 **A TIER IS A WHOLE BODY, not an add-on.** The root's own Render (a plain box: the blueprint and rubble tint's colour) cannot be hidden, so
 `Tier1Only` / `Tier2Only` / `Tier3Only` each hold that tier's complete building, made slightly larger than the root's box so they ENCLOSE

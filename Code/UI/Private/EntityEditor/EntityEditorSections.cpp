@@ -337,6 +337,8 @@ void EntityEditor::renderIdentity(EntityDocNode& node)
 	edited |= fieldCheck("Enabled", node.enabled, "Off: the entity spawns disabled, its subtree does not update and its bodies are suspended");
 	if (isRoot)
 		edited |= fieldCheck("Global", node.global, "The World visits this root every frame instead of finding it through the spatial index.\nFor a root whose children spread across the world.");
+	edited |= fieldCheck("Static", node.isStatic, "Its own Render and every child subtree of plain, lit, solid-colour render pieces draw as ONE baked mesh.\n"
+		"Those children are not spawned as entities. A child marked Static, or with another component, stays an entity.");
 
 	if (!node.isReference())
 	{

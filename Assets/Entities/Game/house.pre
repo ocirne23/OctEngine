@@ -12,6 +12,7 @@
 #               (+Z) and two chimneys.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameHouse
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -30,6 +31,7 @@ Prefab gameHouse
 	Component Scene
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Walls
@@ -251,6 +253,7 @@ Prefab gameHouse
 								Color 0.32 0.21 0.12
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -635,6 +638,7 @@ Prefab gameHouse
 								Color 0.32 0.21 0.12
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

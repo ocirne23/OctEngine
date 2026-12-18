@@ -143,6 +143,7 @@ export struct EntitySpawnTemplate
     bool global = false;              // root spawns with EEntityFlag_Global ("Global true" in the .pre)
     EEntityCullMode cullMode = EEntityCullMode::PerEntity; // "CullMode" in the .pre
     bool mover = false;               // "Mover true" in the .pre
+    bool isStatic = false;            // "Static true" in the .pre: its plain render pieces draw as one baked mesh (RenderComponent's StaticBake)
     // Lazy caches (benign race: every writer stores the same value; state stored last). treeCullBoundsState: 0 = uncomputed, 1 = no render node, 2 = valid.
     mutable Sphere treeCullBounds{ glm::vec3(0.0f), 0.0f };
     mutable uint32 treeCullBoundsState = 0;

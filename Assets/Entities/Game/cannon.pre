@@ -16,6 +16,7 @@
 # gold ring round the mouth, gold trims on the shield with a glowing rune gem on each half, gold hub caps.
 # (The muzzle's place is tickCannons' c_muzzleOut / c_muzzleHeight: keep them in step.)
 Prefab gameCannon
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -154,6 +155,7 @@ Prefab gameCannon
 				Scale 0.15
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Band
@@ -226,6 +228,7 @@ Prefab gameCannon
 						Scale 0.09
 		Entity
 			Name Tier2
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -368,6 +371,7 @@ Prefab gameCannon
 						Scale 0.35
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -402,6 +406,7 @@ Prefab gameCannon
 						Scale 0.275
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

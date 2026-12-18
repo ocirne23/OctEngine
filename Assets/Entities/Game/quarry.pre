@@ -14,6 +14,7 @@
 #               banners, a taller crane and one more block.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameQuarry
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -32,6 +33,7 @@ Prefab gameQuarry
 	Component Scene
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Hut
@@ -261,6 +263,7 @@ Prefab gameQuarry
 						Scale 0.3
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -714,6 +717,7 @@ Prefab gameQuarry
 						Scale 0.32
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

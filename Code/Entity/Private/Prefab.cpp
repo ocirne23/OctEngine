@@ -19,6 +19,8 @@ static void writeOverrides(Entity* entity, AssetNode& node, const oc::string& to
         node.set("Global", true);
     if (const EntitySpawnTemplate* tmpl = entity->getSpawnTemplate(); tmpl && tmpl->mover)
         node.set("Mover", true);
+    if (const EntitySpawnTemplate* tmpl = entity->getSpawnTemplate(); tmpl && tmpl->isStatic)
+        node.set("Static", true);
     if (entity->getCullMode() == EEntityCullMode::RootOnly)
         node.set("CullMode", "RootOnly");
     else if (entity->getCullMode() == EEntityCullMode::None)
@@ -113,9 +115,15 @@ static void writeEntityBody(Entity* entity, AssetNode& node, const oc::string& t
                 writeScriptSpawnInfo(*si, comp);
         }
         else if (id == EComponentID_Scene)
+        {
             if (SceneComponent* sc = getComponent<SceneComponent>(entity))
                 for (const EntityPtr& child : sc->children)
                     writeSceneChild(child, comp);
+            // A static bake's folded children are no entities: written back as authored.
+            if (const RenderComponent::SpawnInfo* si = getRenderSpawnInfo(entity); si && si->bake)
+                for (const AssetNode& folded : si->bake->foldedSources)
+                    comp.children.push_back(folded);
+        }
 
         // Scene and Network are written even when empty: Scene allows children, Network is presence only.
         if (comp.children.empty() && id != EComponentID_Scene && id != EComponentID_Network)

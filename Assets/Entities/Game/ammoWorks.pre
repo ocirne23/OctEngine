@@ -13,6 +13,7 @@
 #               turret on the ridge with a glowing crystal under a spire.
 # The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameAmmoWorks
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -98,6 +99,7 @@ Prefab gameAmmoWorks
 				Scale 0.8
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Walls
@@ -317,6 +319,7 @@ Prefab gameAmmoWorks
 								Color 0.22 0.22 0.25
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -732,6 +735,7 @@ Prefab gameAmmoWorks
 								Color 0.22 0.22 0.25
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

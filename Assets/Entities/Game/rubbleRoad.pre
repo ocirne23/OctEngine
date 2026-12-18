@@ -2,6 +2,7 @@
 # entity the game puts on the piece's ground point while it is rubble (StructureSystem::setRubble). Its origin is on
 # the ground.
 Prefab gameRubbleRoad
+	Static true
 	Component Render
 		ObjectContainer rubbleRoad
 		Node RubbleRoad

@@ -14,6 +14,7 @@
 # stock, iron arm caps, a wooden shield (mantlet) with iron straps standing on the turntable in front of the post, iron
 # bolts on the turntable and the base. Tier3Only - the same in gold on a steel shield with a glowing rune gem.
 Prefab gameBallista
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -121,6 +122,7 @@ Prefab gameBallista
 				Scale 0.221
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name PivotPlate
@@ -220,6 +222,7 @@ Prefab gameBallista
 						Scale 0.22
 		Entity
 			Name Tier2
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -234,6 +237,7 @@ Prefab gameBallista
 						Scale 0.7
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -416,6 +420,7 @@ Prefab gameBallista
 						Scale 0.035
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

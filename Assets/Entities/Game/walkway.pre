@@ -5,6 +5,7 @@
 # (Layer Cable), from the ground to the deck. What a body stands on is a second entity the game adds when the piece
 # is built (StructureSystem::updateWalkway): walkwayDeck.pre, or walkwayStairs.pre next to a plain road piece.
 Prefab gameWalkway
+	Static true
 	Component Render
 		ObjectContainer walkway
 		Node WalkwayFoot

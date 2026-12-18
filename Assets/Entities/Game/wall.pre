@@ -11,6 +11,7 @@
 #   Tier3Only - a fortress wall: a dark stone base, corner piers, two string courses, a red banner on each face, arrow
 #               slits under a stepped heavy coping, four corner merlons (0.48 m).
 Prefab gameWall
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -38,6 +39,7 @@ Prefab gameWall
 				Scale 1
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Foot
@@ -148,6 +150,7 @@ Prefab gameWall
 						Color 0.1 0.09 0.08
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -268,6 +271,7 @@ Prefab gameWall
 						Color 0.1 0.09 0.08
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

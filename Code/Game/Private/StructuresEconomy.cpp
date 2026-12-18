@@ -93,9 +93,11 @@ void StructureSystem::applyStructureTint(const Ref& s)
             color = mediumHue(crossingMediumOf(s.type));
     }
     const auto material = RenderMaterial::getOrCreateSolidColor(color);
-    rc->node.setMaterialOverride(material);
-    // Child pieces (the whole tree) take the tint too. A building's children keep their own colour once built.
+    // A building's pieces keep their own colours once built; a static bake's own colours are its palette material.
     const bool ownColors = !isCableOrCrossing(s.type) && !s.state->blueprint;
+    const RenderComponent::SpawnInfo* rootInfo = getRenderSpawnInfo(s.entity);
+    rc->node.setMaterialOverride(ownColors && rootInfo && rootInfo->bake ? rootInfo->bake->material.index() : material);
+    // Child pieces (the whole tree) take the tint too.
     const auto tintChildren = [&](const auto& self, Entity* parent) -> void
     {
         const SceneComponent* sc = getComponent<SceneComponent>(parent);
@@ -106,8 +108,13 @@ void StructureSystem::applyStructureTint(const Ref& s)
             if (RenderComponent* crc = getComponent<RenderComponent>(child.get()); crc && crc->node.isValid())
             {
                 const RenderComponent::SpawnInfo* info = getRenderSpawnInfo(child.get());
-                const bool own = ownColors && info && info->color.x >= 0.0f;
-                crc->node.setMaterialOverride(own ? RenderMaterial::getOrCreateSolidColor(info->color, info->emissive) : material);
+                if (ownColors && info && info->bake)
+                    crc->node.setMaterialOverride(info->bake->material.index());
+                else
+                {
+                    const bool own = ownColors && info && info->color.x >= 0.0f;
+                    crc->node.setMaterialOverride(own ? RenderMaterial::getOrCreateSolidColor(info->color, info->emissive) : material);
+                }
             }
             self(self, child.get());
         }

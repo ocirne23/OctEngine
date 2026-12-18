@@ -13,6 +13,7 @@
 #               the crystal, and four corner obelisks with gold caps and glowing crystals.
 # The child pieces are render-only. A facet arm is a group turned round Y; its facet tilts 20 degrees about the arm's Z.
 Prefab gameSolar
+	Static true
 	Global true
 	Component Render
 		ObjectContainer baseshapes
@@ -51,6 +52,7 @@ Prefab gameSolar
 				Scale 0.15
 		Entity
 			Name Tier1Only
+			Static true
 			Component Scene
 				Entity
 					Name Rim
@@ -173,6 +175,7 @@ Prefab gameSolar
 						Scale 0.1
 		Entity
 			Name Tier2Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity
@@ -417,6 +420,7 @@ Prefab gameSolar
 						Scale 0.08
 		Entity
 			Name Tier3Only
+			Static true
 			Enabled false
 			Component Scene
 				Entity

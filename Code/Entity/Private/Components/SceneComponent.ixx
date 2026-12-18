@@ -18,6 +18,7 @@ export struct SceneComponent
             Transform localTransform;                  // placement composed onto the parent's spawn transform
             oc::string name;                          // name override, empty = use the template's
             bool enabled = true;                       // reference-site "Enabled false"
+            bool baked = false;                        // folded into this entity's static bake: drawn by it, never spawned
         };
         oc::vector<ChildSpawnInfo> children;
     };
