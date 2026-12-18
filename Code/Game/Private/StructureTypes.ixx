@@ -86,6 +86,16 @@ export constexpr bool isPlaceableType(EStructureType t)
 {
     return (int)t < (int)EStructureType::Count && t != EStructureType::ShipRail;
 }
+// THE TIERS (Tiers.cpp): a building that upgrades twice. Every placeable building, the Walkway among the road pieces; not the
+// Road, the Bridge, the crossings, the old cables, the Fuel tank (off the hotbar) or the areas.
+export constexpr int MaxTier = 2; // the tier index: 0 = tier 1 .. 2 = tier 3
+export constexpr bool isTierType(EStructureType t)
+{
+    return isPlaceableType(t) && (int)t < (int)EStructureType::AreaField && t != EStructureType::CablePower
+        && t != EStructureType::CablePipe && t != EStructureType::CableConveyor && t != EStructureType::Bridge
+        && t != EStructureType::CrossingPower && t != EStructureType::CrossingPipe && t != EStructureType::CrossingConveyor
+        && t != EStructureType::FuelTank;
+}
 // Built and repaired by the walkers: everything placeable plus the ship's rail.
 export constexpr bool isRepairableType(EStructureType t)
 {

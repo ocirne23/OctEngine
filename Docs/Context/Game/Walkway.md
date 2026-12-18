@@ -5,7 +5,8 @@ raised deck behind a wall with stairs, how its deck tilts over uneven ground, it
 
 **Code:** `Code/Game/Private/StructuresNetwork.cpp` (`solveWalkwayDecks`, `updateWalkway`, `updateArms`), `Code/Game/Private/StructuresPlacement.cpp`
 (`groundFit`), `Code/Game/Private/StructureTypes.ixx` (`standsOnWater`), `Code/Game/Private/MatchInput.cpp` (`roadPieceAt`). Prefabs `bridge.pre`, `gate.pre`, `walkway.pre`,
-`walkwayDeck.pre`, `walkwayStairs.pre`, `walkwayLegs.pre`; `Models/walkway.obj`.
+`walkwayDeck.pre` (`2`, `3`: the tiers), `walkwayStairs.pre`, `walkwayLegs.pre` (`2`, `3`), `walkwayLadder.pre`; `Models/walkway.obj`. The ladder
+lift: `Code/Game/Private/Match.cpp` (`tickLadderLift`).
 
 **See also:** [Construction.md](Construction.md) (the placement tests), [Transport.md](Transport.md) (the Bridge and the Walkway are cable
 pieces: networks, cells), [Carriers.md](Carriers.md) (what is road), [Armory.md](Armory.md) (guards on a deck), [Wards.md](Wards.md) (a
@@ -69,11 +70,26 @@ line of it does not close a base off - and a body in the cell refuses the placem
 * **Two entities.** The structure (`walkway.pre`) is the sills on the ground plus a projectile-only collider (`Layer Cable`) from the ground
   to the deck. What a body stands on is `Ref::walkPiece`, a root entity of its own that `updateWalkway` (from `updateArms`, so on every
   `rebuildNetworks`, on every instance) spawns for a BUILT piece: a blueprint has none.
-* **Deck or stairs** (`Ref::walkDir`): `walkwayDeck.pre` by default. `walkwayStairs.pre` when a PLAIN road piece (a Road or a Bridge,
-  blueprint included) is a neighbour AND the stairs continue the walkway's line (a Walkway on the opposite side) or the piece has no Walkway
-  neighbour. So a walkway's END at a road goes down to the ground, and a walkway that runs ALONG a road keeps its deck.
-* **The stairs** are one box from the deck's height at the far cell edge to the ground at the road's edge (45°), spawned at the middle of the
-  slope with a yaw toward the road and a pitch - a structure's own collider cannot be pitched, which is why the piece is a second entity.
+* **The LEVEL** (`walkLevelAt`): a road piece on the ground is level 0, a walkway is its tier + 1 (its deck `TierStep`, 2 m, higher per tier:
+  2 / 4 / 6 m; [Tiers.md](Tiers.md)).
+* **Deck or stairs** (`Ref::walkDir`, `walkwayModeOf`): the deck by default. STAIRS toward a neighbour road piece ONE level lower (a Road or a
+  Bridge for a tier 1 walkway, a walkway of the tier below; blueprints included) when the stairs continue the walkway's line (a walkway of
+  its own level on the opposite side) or it has no neighbour of its own level. So a walkway's END at a road goes down to the ground, a
+  walkway that runs ALONG a road keeps its deck, and a tier 2 run steps down onto a tier 1 run.
+* **The stairs** are one box from the deck's height at the far cell edge to one level lower at the neighbour's edge (45°), spawned at the
+  middle of the slope (one level under the tier's deck) with a yaw toward the lower side and a pitch - a structure's own collider cannot be
+  pitched, which is why the piece is a second entity. **High stairs (tier 2 and 3) stand on a deck of the level below**
+  (`Ref::walkSupport` / `walkSupportLegs`: that tier's deck and legs prefabs, flat), so nothing gets under them.
+* **LADDERS** (`walkwayLaddersOf`, `Ref::walkLadders`): a DECK gets a ladder on every side whose road piece is TWO or more levels lower (a
+  tier 2 deck next to a road, a tier 3 deck next to a tier 1 one): `walkwayLadder.pre` 2 m segments against the deck's side
+  (`Ref::ladderPieces`), from the lower cell's walk height up to the deck's edge (`ladderEnds`). `rebuildNetworks` lists them
+  (`m_ladders`, `m_ladderEdges`) for the road graph (a ladder JOINS two cells: `roadStepOpen`, [Carriers.md](Carriers.md)) and for the player.
+* **THE PLAYER on a ladder** (`GameMatch::tickLadderLift`): within 0.9 m of a ladder at its foot, WALKING toward the deck (the keys' wish,
+  `GamePlayer::moveWish`: a body against the side does not move), or on the deck at its top walking toward the edge, the player is carried to
+  the other end and 0.7 m on (seated, the keys off): up or down first, then across, at 3 m/s; 0.6 s before the next one.
+* **The tier's pieces** (`updateWalkway`): the deck `walkwayDeck.pre` / `walkwayDeck2.pre` / `walkwayDeck3.pre` (the box down to 0.5 m under
+  the ground from 2 / 4 / 6 m), the legs `walkwayLegs.pre` / `walkwayLegs2.pre` / `walkwayLegs3.pre` (one, two or three legs stacked per
+  corner). The pieces are spawned again when the mode, the tilt, the tier (`walkTierShown`) or the ladders change.
 * **Carriers:** `roadAt` gives a stairs cell the height of the middle of the slope, so a walker goes up between the road cell and the deck
   cell (its straight path is up to 0.5 m off the board at the two cell edges).
 
@@ -83,8 +99,11 @@ On uneven ground every walkway's deck is 2 m over its own cell's centre, so a ru
 centre height and a slope along X and Z), solved for all decks at once by 8 Jacobi relaxation steps (the same result on every instance,
 whatever the roster order).
 
+* **The heights are the tier's:** a deck's plane starts at its origin + `tierLift`, and a neighbour of another level (more than 1.2 m away) is
+  a step, not met: stairs or a ladder join them.
 * **Each step's edge aims:** an edge shared with a neighbour DECK aims at the middle of the two planes' heights there, an edge at a neighbour
-  STAIRS' top or a built tower top (a ward's or the Watch post's) at that height (a HARD edge: they do not move), every other edge at the deck's own height; a neighbour
+  STAIRS' top or a built WARD's top at that height (a HARD edge: they do not move; not the Watch post's - it is no road, so a deck keeps its
+  own height next to it), every other edge at the deck's own height; a neighbour
   more than 1.2 m higher or lower is a real step and is not met.
 * **Each deck then fits its plane:** the centre is the mean of its axes' middles (an axis with a hard edge weighs 4x, one with no neighbour
   nothing), and an axis' slope comes from its hard edge when it has one (that edge is then exact), else from its two edges.

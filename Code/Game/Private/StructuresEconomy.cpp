@@ -118,12 +118,13 @@ void StructureSystem::applyStructureTint(const Ref& s)
 // Rubble is not built up with a living enemy within the rubble safe radius (a player may, byPlayer). See Construction.md.
 bool StructureSystem::rubbleBlocked(const Ref& s, bool byPlayer) const
 {
-    if (!s.state->rubble)
+    // RUBBLE, and an UPGRADE SITE: no stone goes in while an enemy is near (the same safe radius).
+    if (!s.state->rubble && !(s.state->upgrading && !s.state->blueprint))
         return false;
-    // A body on the pile blocks it too: nothing moves a body out of a building.
     if (!byPlayer && m_settings.rubbleSafeRadius > 0.0f && s.rubbleUnsafe)
         return true;
-    return actorInFootprint(s.type, s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type), 0.0f));
+    // A body on the pile blocks it too: nothing moves a body out of a building.
+    return s.state->rubble && actorInFootprint(s.type, s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type), 0.0f));
 }
 
 void StructureSystem::refreshRubbleSafety(float deltaSec)
@@ -137,7 +138,7 @@ void StructureSystem::refreshRubbleSafety(float deltaSec)
     const float radius = m_settings.rubbleSafeRadius;
     for (const Ref& s : m_frame)
     {
-        if (!s.state->rubble || radius <= 0.0f)
+        if ((!s.state->rubble && !s.state->upgrading) || radius <= 0.0f)
         {
             s.rubbleUnsafe = false;
             continue;
@@ -167,6 +168,8 @@ float StructureSystem::investMaterials(const Ref& s, float amount, float repairH
     // Health is the progress (Construction.md).
     if (amount <= 0.0f || !isRepairableType(s.type))
         return 0.0f;
+    if (s.state->upgrading && !s.state->blueprint) // an UPGRADE SITE: the stone goes into the next tier (Tiers.cpp)
+        return payUpgrade(s, amount);
     const float healthMax = glm::max(s.state->healthMax, 1e-3f);
     const float materialsPerHp = glm::max(m_settings.costs[(int)s.type], 0.01f) / healthMax;
     // A repair is also capped at repairHealCap health/s, not by price alone.
@@ -234,7 +237,7 @@ int StructureSystem::findBuildTarget(const glm::vec3& pos, float radius, uint8 t
         // Types that take no materials are skipped: as the nearest they would stall the hut.
         if (s.state->team != team || !isRepairableType(s.type))
             continue;
-        const bool wantsMaterials = s.state->blueprint
+        const bool wantsMaterials = s.state->blueprint || s.state->upgrading // (an upgrade site, Tiers.cpp)
             || (includeRepairs && s.state->health < s.state->healthMax - 1e-3f);
         if (!wantsMaterials)
             continue;
@@ -266,10 +269,9 @@ void StructureSystem::updateStaffing()
         if (ref.alarm > 0.0f && isGunType(ref.type) && ref.ammoReachable && (!ref.onShip || m_shipJoined))
             defence[ref.state->team] += glm::max(m_settings.cannonCrew, 1);
         else if (ref.alarm > 0.0f && (ref.type == EStructureType::Armory || ref.type == EStructureType::Base || ref.type == EStructureType::MageTower))
-            defence[ref.state->team] += ref.guardHold > 0.0f ? (int)ref.guards
-                : glm::max(ref.type == EStructureType::MageTower ? m_settings.mageCount : m_settings.armoryGuards, 0);
+            defence[ref.state->team] += ref.guardHold > 0.0f ? (int)ref.guards : glm::max(guardsOf(ref), 0);
         if (isHarvestType(ref.type))
-            harvestJobs[ref.state->team] += glm::max(workersNeeded(ref.type), 0);
+            harvestJobs[ref.state->team] += glm::max(workersNeededOf(ref), 0);
         if (ref.type == EStructureType::AmmoStore)
         {
             ammo[ref.state->team] += ref.state->store[GoodMunitions];
@@ -286,7 +288,7 @@ void StructureSystem::updateStaffing()
             m_workers[ref.state->team] += glm::max(m_settings.baseWorkers, 0);
         else if (ref.type == EStructureType::House)
             m_workers[ref.state->team] += glm::max(houseWorkersOf(ref), 0);
-        m_jobs[ref.state->team] += glm::max(workersNeeded(ref.type), 0);
+        m_jobs[ref.state->team] += glm::max(workersNeededOf(ref), 0);
     }
     for (int t = 0; t < GameMaxTeams; ++t)
     {
@@ -327,8 +329,8 @@ void StructureSystem::tickProduction(float deltaSec)
             continue;
         }
 
-        // ---- income ----
-        const float staff = staffing(s.team < GameMaxTeams ? (uint8)s.team : (uint8)0);
+        // ---- income ---- (x the tier's "Production": the Stoneworks, the Ammo works, the Hearth - and what they burn)
+        const float staff = staffing(s.team < GameMaxTeams ? (uint8)s.team : (uint8)0) * tierPick(m_settings.tierOutput, s.tier);
         if (ref.type == EStructureType::Fabricator && s.powered) // powered: it paid its wood last tick
             s.store[2] = glm::min(s.store[2] + m_settings.fabricatorMineralsPerSec * staff * dt, s.capacity[2]);
         else if (ref.type == EStructureType::Base)
@@ -356,7 +358,8 @@ void StructureSystem::tickProduction(float deltaSec)
         // ---- producers ----
         if (ref.type == EStructureType::Solar)
         {
-            const float add = glm::min(m_settings.solarEnergyPerSec * m_settings.solarDaylight * dt, glm::max(s.capacity[0] - s.store[0], 0.0f));
+            const float add = glm::min(m_settings.solarEnergyPerSec * m_settings.solarDaylight * tierPick(m_settings.tierOutput, s.tier) * dt,
+                glm::max(s.capacity[0] - s.store[0], 0.0f));
             s.store[0] += add;
             if (dt > 1e-9f) // paused (sim dt 0): 0/0 would put a NaN into the HUD's gen rate
                 m_genRateTotal += add / dt;
@@ -424,8 +427,8 @@ void StructureSystem::tickProduction(float deltaSec)
                 + (target > s.emitter.outputFrac ? dt : -dt) / rampTime, 0.0f, 1.0f);
             if (fc)
             {
-                fc->emitter.setOutput(emitterOutputOf(ref.type) * s.emitter.outputFrac);
-                fc->emitter.setReach(emitterReachOf(ref.type));
+                fc->emitter.setOutput(emitterOutputOf(ref.type) * fieldTierMult(ref) * s.emitter.outputFrac);
+                fc->emitter.setReach(emitterReachOf(ref.type) * fieldTierMult(ref));
                 fc->emitter.setShellAlpha(emitterShellAlpha(s.capacity[0] > 0.0f ? s.store[0] / s.capacity[0] : 0.0f,
                     s.structureId, m_settings.emitterWarnCharge) * glm::mix(m_settings.fieldDayAlpha, 1.0f, awake));
             }
@@ -510,7 +513,7 @@ void StructureSystem::tickDamage(float)
             && s.state->powered && s.state->emitter.outputFrac > 0.05f;
         // CPU bubble radius that shield-less units test against: half the reach, times the output ramp.
         s.state->bubbleRadius = s.state->strainable
-            ? emitterReachOf(s.type) * 0.5f * s.state->emitter.outputFrac : 0.0f;
+            ? emitterReachOf(s.type) * fieldTierMult(s) * 0.5f * s.state->emitter.outputFrac : 0.0f;
         // The Base is never destroyed: it stays at 0 hp until repaired.
         if (s.state->invulnerable || s.type == EStructureType::Base || s.state->alive())
         {
@@ -719,9 +722,11 @@ void StructureSystem::tickCannons(float deltaSec)
             const float time = glm::max(glm::length(to) / glm::max(m_settings.ballistaBoltSpeed, 5.0f), 0.05f);
             glm::vec3 velocity = to / time;
             velocity.y += 0.5f * gravity * time;
-            m_cannonShots.push_back({ muzzle, velocity, s.team, EShotKind::Bolt });
+            // THE TIER: more units pierced, a faster reload ("Game/Tiers").
+            const uint8 pierce = s.tier == 0 ? (uint8)0 : (uint8)glm::clamp(tierPick(m_settings.ballistaTierPierce, s.tier, 0), 0, 255);
+            m_cannonShots.push_back({ muzzle, velocity, s.team, EShotKind::Bolt, 1.0f, pierce });
             s.store[GoodMunitions] -= 1.0f;
-            ref.cannonReload = gun.interval;
+            ref.cannonReload = gun.interval * tierPick(m_settings.ballistaTierReload, s.tier);
             ref.cannonSeek = 0.0f; // the next target at once: this one may be dead
             continue;
         }
@@ -733,9 +738,10 @@ void StructureSystem::tickCannons(float deltaSec)
             ref.cannonSeek = 0.0f;
             continue;
         }
-        m_cannonShots.push_back({ lob.start, lob.velocity, s.team });
+        // THE TIER: a stronger shell (its damage and splash) and a faster reload ("Game/Tiers").
+        m_cannonShots.push_back({ lob.start, lob.velocity, s.team, EShotKind::Shell, s.tierStat(), 0 });
         s.store[GoodMunitions] -= 1.0f;
-        ref.cannonReload = gun.interval;
+        ref.cannonReload = gun.interval * tierPick(m_settings.cannonTierReload, s.tier);
     }
 }
 
@@ -799,6 +805,11 @@ void StructureSystem::setRubble(const Ref& s, bool rubble)
         invalidateSnowSite(s, /*hide*/ rubble);
     s.state->rubble = rubble ? 1 : 0;
     s.rubbleUnsafe = rubble; // a fresh pile is unsafe until refreshRubbleSafety runs
+    if (rubble) // an upgrade site that falls loses its stone; the pile keeps its TIER (built up again at it)
+    {
+        s.state->upgrading = 0;
+        s.state->upgradePaid = 0.0f;
+    }
     applyStructureTint(s);
     const bool aloft = s.onShip && !m_shipJoined; // aloft: the ship's box is the collider, its own stays off
     if (const PhysicsComponent* pc = getComponent<PhysicsComponent>(s.entity))
@@ -835,10 +846,10 @@ void StructureSystem::setRubble(const Ref& s, bool rubble)
             child->setEnabled(!rubble);
     if (!rubble && s.type == EStructureType::ShipRail)
         applyRailSides(s); // only the sides that face off the deck
-    if (!rubble && s.type == EStructureType::WatchPost)
-        updateArms(s); // its railings: open toward the road
     if (s.type == EStructureType::ShipRail)
         buildRailBody(s); // rubble: no collider; built again: its pieces
+    applyTierLook(s);  // (every child was switched above: the tier's own again)
+    buildTierBody(s);
 }
 
 void StructureSystem::tickConstructors(float deltaSec)
@@ -861,7 +872,7 @@ void StructureSystem::tickConstructors(float deltaSec)
         ref.buildTarget = work.state->structureId;
         if (!turnBuilderHead(ref, work.entity->pos, deltaSec))
             continue;
-        const float staff = staffing((uint8)s.team);
+        const float staff = staffing((uint8)s.team) * tierPick(m_settings.tierOutput, s.tier); // (x its tier's rate)
         const float budget = glm::min(m_settings.constructorBuildRate * staff * deltaSec, s.store[2]);
         const float spent = investMaterials(work, budget, m_settings.constructorRepairRate * staff * deltaSec);
         s.store[2] -= spent;
@@ -983,7 +994,7 @@ void StructureSystem::drawDebug(bool buildMode, EStructureType armed, uint32 sel
         const bool shown = s.type == armed || (isAreaType(armed) && areaKindOf(armed) == harvestAreaOf(s.type))
             || (selectedId != 0 && s.state->structureId == selectedId);
         if (shown)
-            drawGroundRing(s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type), 0.0f), m_settings.gatherRange,
+            drawGroundRing(s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type), 0.0f), gatherRangeOf(s),
                 packColor(areaColor(harvestAreaOf(s.type)) * (s.state->blueprint ? 0.5f : 1.0f)), 64);
     }
     // Base land ring (Economy.md).

@@ -1,8 +1,15 @@
 # Wall segment: a 2x3x2 m physical barrier - no field, no power, just mass and health.
 # Placed as a drag LINE (segments every 2 m along the path). Enemy units gnaw through it or
 # go around; a cheap way to shape their approach. Spawned origin 1.5 above ground.
-# SHAPE: cut stone with a darker capstone. The baseshapes have no 3 m piece and a scale is uniform, so the body is two
-# 2 m cubes that overlap: the root's (1.5 m under the origin to 0.5 over it) and `Upper` (to 1.5 over it).
+# SHAPE: cut stone. The baseshapes have no 3 m piece and a scale is uniform, so the base body is two 2 m cubes that
+# overlap: the root's (1.5 m under the origin to 0.5 over it) and `Upper` (to 1.5 over it). Every tier (Tiers.md) is a
+# whole wall in its own group that encloses that base body (+3 cm a side), each 2 m higher (top 1.5 / 3.5 / 5.5).
+# Nothing leaves the cell by more than 6 cm: a neighbour wall joins on any side.
+#   Tier1Only - a dark battered foot, rough stone, an arrow slit on each face, a coping and four low corner merlons (0.4 m).
+#   Tier2Only - a dark battered foot, dressed stone, a string course at the old top, an arrow slit on each face, a coping
+#               and four low corner merlons (0.4 m).
+#   Tier3Only - a fortress wall: a dark stone base, corner piers, two string courses, a red banner on each face, arrow
+#               slits under a stepped heavy coping, four corner merlons (0.48 m).
 Prefab gameWall
 	Global true
 	Component Render
@@ -30,11 +37,445 @@ Prefab gameWall
 				Color 0.5 0.48 0.44
 				Scale 1
 		Entity
-			Name Cap
-			Position 0 1.26 0
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeQuarter
-				Type StaticMesh
-				Color 0.36 0.35 0.33
-				Scale 1.04
+			Name Tier1Only
+			Component Scene
+				Entity
+					Name Foot
+					Position 0 -1.1 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.4 0.38 0.35
+						Scale 1.06
+				Entity
+					Name FootStep
+					Position 0 -0.5 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 1.045
+				Entity
+					Name Body
+					Position 0 0.42 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 1.03
+				Entity
+					Name Coping
+					Position 0 1.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 1.05
+				Entity
+					Name MerlonA
+					Position 0.8 1.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.47 0.45 0.41
+						Scale 0.2
+				Entity
+					Name MerlonB
+					Position -0.8 1.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.47 0.45 0.41
+						Scale 0.2
+				Entity
+					Name MerlonC
+					Position 0.8 1.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.47 0.45 0.41
+						Scale 0.2
+				Entity
+					Name MerlonD
+					Position -0.8 1.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.47 0.45 0.41
+						Scale 0.2
+				Entity
+					Name SlitPZ
+					Position 0 0.45 1.03
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitNZ
+					Position 0 0.45 -1.03
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitPX
+					Position 1.03 0.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitNX
+					Position -1.03 0.45 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+		Entity
+			Name Tier2Only
+			Enabled false
+			Component Scene
+				Entity
+					Name Foot
+					Position 0 -1.1 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.4 0.38 0.35
+						Scale 1.06
+				Entity
+					Name FootStep
+					Position 0 -0.5 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 1.045
+				Entity
+					Name Body
+					Position 0 1.44 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar2
+						Type StaticMesh
+						Color 0.55 0.52 0.47
+						Scale 1.03
+				Entity
+					Name Course
+					Position 0 1.5 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.38 0.36 0.33
+						Scale 1.02
+				Entity
+					Name Coping
+					Position 0 3.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 1.05
+				Entity
+					Name MerlonA
+					Position 0.8 3.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.2
+				Entity
+					Name MerlonB
+					Position -0.8 3.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.2
+				Entity
+					Name MerlonC
+					Position 0.8 3.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.2
+				Entity
+					Name MerlonD
+					Position -0.8 3.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.2
+				Entity
+					Name SlitPZ
+					Position 0 2.45 1.03
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitNZ
+					Position 0 2.45 -1.03
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitPX
+					Position 1.03 2.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitNX
+					Position -1.03 2.45 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+		Entity
+			Name Tier3Only
+			Enabled false
+			Component Scene
+				Entity
+					Name Foot
+					Position 0 -0.56 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.33 0.31 0.29
+						Scale 1.06
+				Entity
+					Name FootStep
+					Position 0 0.55 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.38 0.36 0.33
+						Scale 1.045
+				Entity
+					Name Body
+					Position 0 2.39 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.56 0.53 0.48
+						Scale 1.03
+				Entity
+					Name PierA
+					Position 0.85 0.3 0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 2.6
+				Entity
+					Name PierB
+					Position -0.85 0.3 0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 2.6
+				Entity
+					Name PierC
+					Position 0.85 0.3 -0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 2.6
+				Entity
+					Name PierD
+					Position -0.85 0.3 -0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 2.6
+				Entity
+					Name CourseA
+					Position 0 1.5 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.34 0.32 0.3
+						Scale 1.02
+				Entity
+					Name CourseB
+					Position 0 3.5 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.34 0.32 0.3
+						Scale 1.02
+				Entity
+					Name Cornice
+					Position 0 5.12 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.3 0.29 0.27
+						Scale 1.045
+				Entity
+					Name Coping
+					Position 0 5.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.3 0.29 0.27
+						Scale 1.06
+				Entity
+					Name MerlonA
+					Position 0.76 5.75 0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name MerlonB
+					Position -0.76 5.75 0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name MerlonC
+					Position 0.76 5.75 -0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name MerlonD
+					Position -0.76 5.75 -0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name SlitPZ
+					Position 0 4.25 1.03
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitNZ
+					Position 0 4.25 -1.03
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitPX
+					Position 1.03 4.25 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitNX
+					Position -1.03 4.25 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name BannerPZ
+					Position 0 2.5 0.99
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.5 0.09 0.07
+						Scale 2
+				Entity
+					Name BannerNZ
+					Position 0 2.5 -0.99
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.5 0.09 0.07
+						Scale 2
+				Entity
+					Name BannerPX
+					Position 0.99 2.5 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.5 0.09 0.07
+						Scale 2
+				Entity
+					Name BannerNX
+					Position -0.99 2.5 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.5 0.09 0.07
+						Scale 2

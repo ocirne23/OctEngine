@@ -166,5 +166,7 @@ The **Watch post** (a tower to stand on, on the Unit page) is for the guards: se
 
 ## Known gaps
 
-A cannon on a walkway stays where it was placed if the walkway under it turns into stairs or goes away; the shell has no lead (a running target is missed);
+A gun on a walkway DECK follows the deck's height: when the deck is posed again (an upgrade to the next tier, a new tilt), `updateWalkway` puts
+the gun on it (`cannonStandY`'s height) and teleports its static body along. It stays where it was if the walkway under it turns into stairs or
+goes away; the shell has no lead (a running target is missed);
 the Ammo store blast's look is the authority's only; a crew's munitions on their way to a gun that is gone are lost.

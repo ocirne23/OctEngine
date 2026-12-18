@@ -106,6 +106,7 @@ void StructureSystem::shipJoin(const Ref& s)
     }
     s.state->invulnerable = s.authoredInvulnerable ? 1 : 0;
     buildRailBody(s);
+    buildTierBody(s);
 }
 
 void StructureSystem::shipLeave(const Ref& s)
@@ -115,6 +116,7 @@ void StructureSystem::shipLeave(const Ref& s)
         Globals::physics.queueBodyCommand(pc->body, PhysicsWorld::EBodyCommand::SetEnabled, glm::vec3(0.0f));
     s.state->invulnerable = 1; // aloft: nothing hurts it and it is no Nav obstacle (Ship.md)
     s.railBody.reset();
+    s.tierBody.reset();
 }
 
 uint8 StructureSystem::railWorldSides(const Ref& s) const

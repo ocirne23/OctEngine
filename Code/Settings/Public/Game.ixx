@@ -308,6 +308,28 @@ export struct GameStructureSettings
     // RUBBLE (Construction.md): share of a destroyed building's cost to build it up again. 0 = no rubble.
     float rubbleCost = 0.5f;
     float rubbleSafeRadius = 30.0f; // m: rubble is not built up while a living enemy unit is this near (0 = always)
+    // THE TIERS (Game/Private/Tiers.cpp): a building is upgraded twice. Each pair is [tier 2, tier 3]; tier 1 is x1.
+    float tierCostMult[2] = { 1.5f, 2.5f };        // the upgrade's stone, x the type's cost
+    float beaconTierCost[2] = { 200.0f, 400.0f };  // the Beacon's upgrades (its own cost is 0)
+    float tierHealth[2] = { 1.5f, 2.25f };         // health, every type but the wall and the gate
+    float wallTierHealth[2] = { 2.0f, 3.0f };      // the wall's and the gate's health
+    float wallTierBreach[2] = { 1.5f, 2.0f };      // ... and the enemy's breach cost through them
+    float tierStat[2] = { 1.25f, 1.5f };           // a field's reach and strength, a tower's range and damage, the cannon's splash, the healer
+    float tierOutput[2] = { 1.5f, 2.0f };          // production, the builder's rate, the wards' effect, the lens
+    float tierCapacity[2] = { 2.0f, 3.0f };        // the stores
+    float tierPopulation[2] = { 1.5f, 2.0f };      // the barracks' population cap
+    int armoryTierGuards[2] = { 15, 20 };
+    int mageTierCount[2] = { 8, 12 };
+    int houseTierWorkers[2] = { 8, 12 };
+    float houseTierFood[2] = { 15.0f, 20.0f };
+    int harvestTierWorkers[2] = { 6, 8 };
+    float harvestTierStore[2] = { 150.0f, 200.0f };
+    float harvestTierRange[2] = { 1.25f, 1.5f };   // x "Worker range"
+    float builderTierStore[2] = { 50.0f, 100.0f }; // the Builder's hut's stone store
+    int ballistaTierPierce[2] = { 6, 8 };
+    float ballistaTierReload[2] = { 0.85f, 0.7f }; // x its fire interval
+    float cannonTierReload[2] = { 1.0f, 0.85f };
+    float watchPostTierRange[2] = { 2.5f, 3.0f };  // x a guard's range on its top (tier 1: "Watch post range (x)")
     float startMinerals = 250.0f;
     // THE BASE'S LAND (the sandbox world, Economy.md): areas and builds only within baseBuildRadius (m, flat) of the Base.
     float baseBuildRadius = 100.0f;

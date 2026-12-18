@@ -151,7 +151,8 @@ file is referenced as a backticked repo path.
 | ↳ [Wards](Game/Wards.md) | The Resist / Absorb / Retaliate wards |
 | ↳ [Transport](Game/Transport.md) | The cable transport job, physical cables, the cell hash |
 | ↳ [Construction](Game/Construction.md) | Blueprints, health per type, rubble, the Builder's hut, grid placement, ghosts |
-| ↳ [Walkway](Game/Walkway.md) | Building on water: Bridge, Gate, the Walkway's deck, stairs and legs |
+| ↳ [Walkway](Game/Walkway.md) | Building on water: Bridge, Gate, the Walkway's deck, stairs and legs; its tier levels, stairs between levels, ladders |
+| ↳ [Tiers](Game/Tiers.md) | **Upgrade tiers**: the upgrade site, the Beacon first, what each tier gives each type, the tier's look and collider, sync and save |
 | ↳ [Structures](Game/Structures.md) | What each other building does: Searchlight, Wall, Gate, Turret, Barracks, House, Healer, Road paint, Bases; store priority; structure health |
 | ↳ [Labels](Game/Labels.md) | World labels, health bars, problem badges, the HUD |
 | ↳ [Hotbar](Game/Hotbar.md) | The grid hotbar, the build UI and pages, keys, unit selection, interaction modes |

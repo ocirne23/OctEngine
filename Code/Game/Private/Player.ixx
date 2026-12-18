@@ -57,6 +57,8 @@ public:
     void setControlsLocked(bool locked) { m_controlsLocked = locked; }
     // The helm seat: the body is placed every tick at `feet` with the deck's `velocity`. A death clears it.
     void setSeat(const glm::vec3& feet, const glm::vec3& velocity);
+    glm::vec3 feetPos() const; // the body's lowest point (the bottom of its shape)
+    glm::vec2 moveWish() const { return m_moveWish; } // the last tick's wanted walk direction (unit, or 0): the keys or a move order
     void clearSeat() { m_seated = false; }
     bool seated() const { return m_seated; }
     float regenScale() const { return m_regenScale; }
@@ -91,6 +93,7 @@ private:
     glm::vec3 m_spawnPos{ 0.0f };
     oc::function<glm::vec3(const glm::vec3&)> m_respawnResolver; // anchor -> free cell (see setRespawnResolver)
     glm::vec3 m_moveTarget{ 0.0f };
+    glm::vec2 m_moveWish{ 0.0f };
     bool m_hasMoveTarget = false;
     bool m_jumpWasDown = false;
     bool m_directControl = false;

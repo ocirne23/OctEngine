@@ -206,8 +206,10 @@ void StructureSystem::tickWards(float deltaSec)
         pay(resist, resisted * m_settings.wardResistCost);
         pay(retaliate, retaliated * m_settings.wardRetaliateCost);
 
+        // THE TIER: a ward's effect x its tier's "Production, builder, wards, lens" (Tiers.md).
+        const auto tierMult = [&](const GameStructureComponent* ward) { return ward ? tierPick(m_settings.tierOutput, ward->tier) : 1.0f; };
         oc::atomic_ref<float> shield(w.shield);
-        const float shieldMax = glm::max(m_settings.wardAbsorbShield, 0.0f);
+        const float shieldMax = glm::max(m_settings.wardAbsorbShield, 0.0f) * tierMult(absorb);
         if (r.wardOf[1] == 0 || s.blueprint)
             shield.store(0.0f);
         else if (absorb && w.regenWait <= 0.0f)
@@ -226,8 +228,8 @@ void StructureSystem::tickWards(float deltaSec)
         }
 
         // After the payments: a store paid empty this tick protects no more.
-        w.resist = r.wardOf[0] != 0 && wardActive(r.wardOf[0]) ? glm::clamp(m_settings.wardResist, 0.0f, 1.0f) : 0.0f;
-        w.retaliate = r.wardOf[2] != 0 && wardActive(r.wardOf[2]) ? glm::max(m_settings.wardRetaliate, 0.0f) : 0.0f;
+        w.resist = r.wardOf[0] != 0 && wardActive(r.wardOf[0]) ? glm::clamp(m_settings.wardResist * tierMult(resist), 0.0f, 0.95f) : 0.0f;
+        w.retaliate = r.wardOf[2] != 0 && wardActive(r.wardOf[2]) ? glm::max(m_settings.wardRetaliate * tierMult(retaliate), 0.0f) : 0.0f;
     }
 }
 

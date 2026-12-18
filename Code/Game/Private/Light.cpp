@@ -45,8 +45,12 @@ namespace
 
 glm::vec3 StructureSystem::beamPointOf(const Ref& ref) const
 {
+    // THE TIER (Tiers.cpp): a ward's crystal floats over its tier's blocks; a building with no crystal sends from its storey's
+    // top. A pylon building's crystal stays where it is.
     const float crystal = beamHeightOf(ref.type);
-    return ref.entity->pos + glm::vec3(0.0f, crystal >= 0.0f ? crystal : spawnHeightOf(ref.type) + c_beamLift, 0.0f);
+    const float lift = tierLift(ref);
+    return ref.entity->pos + glm::vec3(0.0f, crystal >= 0.0f ? crystal + (isWardType(ref.type) ? lift : 0.0f)
+        : spawnHeightOf(ref.type) + c_beamLift + (tierLookOf(ref.type) == ETierLook::Storey ? lift : 0.0f), 0.0f);
 }
 
 // Terrain and vegetation block a beam; buildings and units do not (other collision layers).
@@ -285,7 +289,8 @@ void StructureSystem::levelLightNet(size_t begin, size_t end, float deltaSec)
     for (Node& node : nodes)
     {
         const Ref& ref = m_frame[node.index];
-        const float rate = (ref.type == EStructureType::Lens ? m_settings.lensRate : m_settings.lightShareRate) * deltaSec;
+        const float rate = (ref.type == EStructureType::Lens ? m_settings.lensRate * tierPick(m_settings.tierOutput, ref.state->tier)
+            : m_settings.lightShareRate) * deltaSec; // (a lens' rate x its tier's)
         node.want = glm::clamp(node.locked + fraction[node.rank] * node.free - ref.state->store[0], -rate, rate);
         (node.want > 0.0f ? take : give) += glm::abs(node.want);
     }
@@ -322,12 +327,13 @@ void StructureSystem::publishSearchlights() const
         const float yaw = ref.state->searchlight.yaw;
         const glm::vec2 dir(std::cos(yaw), std::sin(yaw));
         const glm::vec3 lamp = ref.entity->pos + glm::vec3(0.0f, c_searchlightLamp, 0.0f);
+        const float range = params.searchlightRange * ref.state->tierStat(); // (its tier's)
         if (count < GameUnitParams::MaxLightCones)
         {
             float* cone = unit.lightCones[count++];
             cone[0] = lamp.x;
             cone[1] = lamp.z;
-            cone[2] = params.searchlightRange;
+            cone[2] = range;
             cone[3] = dir.x;
             cone[4] = dir.y;
             cone[5] = cosHalf;
@@ -335,12 +341,12 @@ void StructureSystem::publishSearchlights() const
             cone[7] = params.searchlightDps;
             cone[10] = 0.0f; // a flat wedge
         }
-        const float lean = (spawnHeightOf(ref.type) + c_searchlightLamp) / glm::max(params.searchlightRange, 1.0f);
+        const float lean = (spawnHeightOf(ref.type) + c_searchlightLamp) / glm::max(range, 1.0f);
         const glm::vec3 axis = glm::normalize(glm::vec3(dir.x, -lean, dir.y));
         const glm::vec3 color(1.0f, 0.93f, 0.75f);
         const glm::vec3 source = lamp + axis * c_searchlightLampClear;
-        const float reach = glm::max(params.searchlightRange, 1.0f) / 26.0f;
-        Globals::rendererVK.addLightInfo(SpotLight(source, params.searchlightRange * 1.15f, color, params.searchlightIntensity * reach * reach,
+        const float reach = glm::max(range, 1.0f) / 26.0f;
+        Globals::rendererVK.addLightInfo(SpotLight(source, range * 1.15f, color, params.searchlightIntensity * reach * reach,
             axis, halfAngle, 0.15f));
     }
     unit.lightConeCount = count;

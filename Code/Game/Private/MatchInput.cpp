@@ -375,6 +375,7 @@ void GameMatch::setMode(EPlayerMode mode)
     m_selectedId = 0;
     m_wallPlacing = false;
     m_cablePainting = false;
+    m_upgradeDragging = false;
     m_buildSelection = -1;
     if (mode != EPlayerMode::Build)
         m_buildCategory = -1; // back to the root page
@@ -382,6 +383,7 @@ void GameMatch::setMode(EPlayerMode mode)
     switch (mode)
     {
     case EPlayerMode::Build:  break;
+    case EPlayerMode::Upgrade: break;
     case EPlayerMode::Delete: Log::info("Delete mode (X): click a structure to demolish (one, then back to Select) - X cancels"); break;
     case EPlayerMode::Select: Log::info("Select mode: click inspects, RMB routes / moves - Q/W/E/R/A build pages, X delete"); break;
     }
@@ -401,6 +403,8 @@ void GameMatch::cancelOneLevel()
         else
             disarmBuild();
     }
+    else if (m_mode == EPlayerMode::Upgrade && m_upgradeDragging)
+        m_upgradeDragging = false;
     else
         setMode(EPlayerMode::Select);
 }
@@ -408,7 +412,7 @@ void GameMatch::cancelOneLevel()
 // A click on a page tab shows that page with nothing armed.
 void GameMatch::activateTab(int page)
 {
-    if (!m_sandboxWorld || page < 0 || page >= c_buildBarTabs)
+    if (!m_sandboxWorld || page < 0 || page >= c_buildBarTabs || m_mode == EPlayerMode::Upgrade) // (its one tab: nothing to switch)
         return;
     m_buildUi = true;
     setMode(EPlayerMode::Build);
@@ -429,6 +433,13 @@ void GameMatch::activateSlot(int slot)
     if (m_sandboxWorld)
     {
         m_buildUi = true;
+        if (m_mode == EPlayerMode::Upgrade) // the upgrade mode's slots are its filters
+        {
+            if (slot < (int)EUpgradeFilter::Count)
+                m_upgradeFilter = (EUpgradeFilter)slot;
+            refreshBuildHotbar();
+            return;
+        }
         if (slot < (int)buildCategoryItems(beaconFirst(), buildBarPage()).size())
             armPageItem(buildBarPage(), slot);
         else
@@ -518,7 +529,32 @@ void GameMatch::refreshBuildBar()
         for (int i = 0; i < GameHud::NumSlots; ++i)
             hud.clearSlot(i); // no assigned slot = no bar
         hud.setTabs({}, -1);
-        hud.setCounterText("Hint|Build", "Tab or Z-N: build   G: delete", glm::vec3(0.7f, 0.7f, 0.7f));
+        hud.setCounterText("Hint|Build", "Tab or Z-N: build   G: delete   U: upgrade", glm::vec3(0.7f, 0.7f, 0.7f));
+        return;
+    }
+    if (m_mode == EPlayerMode::Upgrade) // one tab; the slots are the filters
+    {
+        static constexpr oc::string_view c_upgradeTab[1] = { "U Upgrade" };
+        static constexpr const char* c_filterLabels[(int)EUpgradeFilter::Count] = { "ALL", "WALL", "GUN", "BLDG" };
+        static constexpr const char* c_filterCards[(int)EUpgradeFilter::Count] = {
+            "Everything\nThe box takes every building in it.",
+            "Walls\nWalls, gates, walkways, wards and the Watch post only.",
+            "Guns\nCannons and ballistas only (also those on a walkway).",
+            "Buildings\nEverything but the walls and the guns." };
+        hud.setTabs(c_upgradeTab, 0);
+        for (int i = 0; i < GameHud::NumSlots; ++i)
+        {
+            if (i >= (int)EUpgradeFilter::Count)
+            {
+                hud.clearSlot(i);
+                continue;
+            }
+            hud.setSlot(i, c_filterLabels[i], 0);
+            hud.setSlotTooltip(i, c_filterCards[i]);
+        }
+        hud.selectSlot((int)m_upgradeFilter);
+        hud.setCounterText("Hint|Build", "Upgrade: LMB drag a box, Shift+drag cancels upgrades, 1-4 or Q/E filter, U back, RMB close",
+            glm::vec3(0.45f, 0.85f, 1.0f));
         return;
     }
     const int page = buildBarPage();
@@ -555,13 +591,21 @@ void GameMatch::refreshBuildBar()
             c_pageNames[page], structureTypeName(items[m_buildSelection]), m_structures.mineralCost(items[m_buildSelection]),
             isRotatedPlacement(items[m_buildSelection]) ? " R turn," : "");
     else
-        snprintf(text, sizeof(text), "%s: 1-%d, Q/E or click an item   Z-N or Tab page, G delete, RMB close", c_pageNames[page], (int)items.size());
+        snprintf(text, sizeof(text), "%s: 1-%d, Q/E or click an item   Z-N or Tab page, G delete, U upgrade, RMB close", c_pageNames[page],
+            (int)items.size());
     hud.setCounterText("Hint|Build", text, m_mode == EPlayerMode::Delete ? glm::vec3(1.0f, 0.4f, 0.3f) : glm::vec3(1.0f, 0.85f, 0.45f));
 }
 
 void GameMatch::stepSelection(int direction)
 {
     m_buildUi = true;
+    if (m_mode == EPlayerMode::Upgrade) // Q / E: the filters, wrapping
+    {
+        constexpr int count = (int)EUpgradeFilter::Count;
+        m_upgradeFilter = (EUpgradeFilter)(((int)m_upgradeFilter + direction + count) % count);
+        refreshBuildHotbar();
+        return;
+    }
     if (m_mode != EPlayerMode::Build || m_buildCategory < 0)
     {
         armPageItem(m_lastPage, m_pageSelection[m_lastPage]);
@@ -716,6 +760,34 @@ void GameMatch::updateModeSwitching()
         }
     }
     // R turns a rotated placement (the Cannon) while one is armed.
+    // U: the UPGRADE MODE, and back from it (to the build page it was opened from, else out of the build UI).
+    {
+        const bool down = focused && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_U) && (SDL_GetModState() & SDL_KMOD_CTRL) == 0;
+        if (down && !m_upgradeKeyWasDown && m_sandboxWorld && !m_piloting)
+        {
+            if (m_mode == EPlayerMode::Upgrade)
+            {
+                if (m_upgradeFromPage)
+                {
+                    setMode(EPlayerMode::Build);
+                    m_buildCategory = m_lastPage;
+                }
+                else
+                {
+                    setMode(EPlayerMode::Select);
+                    m_buildUi = false;
+                }
+                refreshBuildHotbar();
+            }
+            else if (!beaconFirst())
+            {
+                m_upgradeFromPage = m_buildUi && m_mode == EPlayerMode::Build;
+                m_buildUi = true;
+                setMode(EPlayerMode::Upgrade);
+            }
+        }
+        m_upgradeKeyWasDown = down;
+    }
     const bool rotating = isRotatedPlacement(armedType());
     {
         const bool down = focused && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_R);
@@ -1232,6 +1304,132 @@ void GameMatch::updateDeleteMode(const Camera& camera, bool confirmEdge)
     {
         requestDemolish(m_structures.structureId(hover));
         setMode(EPlayerMode::Select);
+    }
+}
+
+// The tier's colour of the upgrade mode's marks: tier 1 grey, tier 2 blue, tier 3 gold.
+static glm::vec3 tierMarkColor(int tier)
+{
+    static constexpr glm::vec3 c_colors[3] = { glm::vec3(0.7f, 0.7f, 0.75f), glm::vec3(0.25f, 0.7f, 1.0f), glm::vec3(1.0f, 0.75f, 0.15f) };
+    return c_colors[glm::clamp(tier, 0, 2)];
+}
+
+void GameMatch::updateUpgradeMode(const Camera& camera, bool confirmEdge)
+{
+    static constexpr float c_markRange = 60.0f; // m around the cursor (or the player) that shows the tier marks
+    static constexpr int c_maxSide = 32;        // cells a box spans at most
+    glm::vec3 pos(0.0f);
+    const bool aimed = aimGroundPoint(camera, pos);
+    if (!aimed && !m_lmbDown)
+        m_upgradeDragging = false; // a release off the ground drops the box
+    const glm::ivec2 cell = StructureSystem::areaCell(pos.x, pos.z);
+    if (aimed && confirmEdge && !m_upgradeDragging)
+    {
+        m_upgradeDragging = true;
+        m_upgradeStart = cell;
+        m_upgradeCancel = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    }
+    const bool cancel = m_upgradeDragging ? m_upgradeCancel : (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    const glm::ivec2 start = m_upgradeDragging ? m_upgradeStart : cell;
+    const glm::ivec2 end = glm::clamp(cell, start - (c_maxSide - 1), start + (c_maxSide - 1));
+    const glm::ivec2 lo = glm::min(start, end), hi = glm::max(start, end);
+    const float g = StructureSystem::GridCellSize;
+    const glm::vec2 boxMin = glm::vec2(lo) * g, boxMax = glm::vec2(hi + 1) * g;
+
+    glm::vec3 centre = pos;
+    if (!aimed && m_player.entity())
+        centre = m_player.entity()->pos;
+    const auto filterTakes = [&](EStructureType t)
+    {
+        const bool wall = isLineType(t) || isTowerTopType(t) || t == EStructureType::Walkway;
+        switch (m_upgradeFilter)
+        {
+        case EUpgradeFilter::Walls:     return wall;
+        case EUpgradeFilter::Guns:      return isGunType(t);
+        case EUpgradeFilter::Buildings: return !wall && !isGunType(t);
+        default:                        return true;
+        }
+    };
+    const auto square = [](const glm::vec3& c, float half, uint32 color)
+    {
+        const glm::vec3 a = c + glm::vec3(-half, 0.0f, -half), b = c + glm::vec3(half, 0.0f, -half);
+        const glm::vec3 d = c + glm::vec3(-half, 0.0f, half), e = c + glm::vec3(half, 0.0f, half);
+        Globals::rendererVK.addDebugLine(a, b, color);
+        Globals::rendererVK.addDebugLine(b, e, color);
+        Globals::rendererVK.addDebugLine(e, d, color);
+        Globals::rendererVK.addDebugLine(d, a, color);
+    };
+    const float pulse = 0.5f + 0.5f * std::sin((float)Globals::time.getElapsedSec() * 6.0f);
+    m_upgradeIds.clear();
+    float stone = 0.0f;
+    StructureSystem::EUpgradeFit why = StructureSystem::EUpgradeFit::Ok;
+    for (int i = 0; i < m_structures.structureCount(); ++i)
+    {
+        const EStructureType type = m_structures.structureType(i);
+        if (m_structures.structureTeam(i) != (uint8)m_team || !isTierType(type))
+            continue;
+        const glm::vec3 p = m_structures.structurePos(i);
+        float y = 0.0f, half = 0.0f;
+        const float footHalf = (float)StructureSystem::footprintCellsOf(type) * g * 0.5f - 0.05f;
+        const bool inBox = aimed && filterTakes(type) && p.x + footHalf > boxMin.x && p.x - footHalf < boxMax.x
+            && p.z + footHalf > boxMin.y && p.z - footHalf < boxMax.y;
+        if ((!inBox && glm::distance(glm::vec2(p.x, p.z), glm::vec2(centre.x, centre.z)) > c_markRange) || !m_structures.tierMarkAt(i, y, half))
+            continue;
+        // THE MARK: the tier's colour, three lines thick; an upgrade site adds the next tier's colour inside, pulsing.
+        const int tier = m_structures.structureTier(i);
+        const bool upgrading = m_structures.structureUpgrading(i);
+        const glm::vec3 c(p.x, y, p.z);
+        const uint32 color = packColor(tierMarkColor(tier) * (inBox ? 1.0f : 0.8f));
+        for (int k = 0; k < 3; ++k)
+            square(c, half - 0.06f * (float)k, color);
+        if (upgrading)
+            square(c, half - 0.35f, packColor(tierMarkColor(tier + 1) * (0.4f + 0.6f * pulse)));
+        if (!inBox)
+            continue;
+        // In the box: a cross on what the release starts (the next tier's colour) or cancels (red).
+        bool takes = false;
+        if (cancel)
+            takes = upgrading;
+        else if (const StructureSystem::EUpgradeFit fit = m_structures.upgradeFit(i, (uint8)m_team); fit == StructureSystem::EUpgradeFit::Ok)
+        {
+            takes = true;
+            stone += m_structures.structureUpgradeCost(i);
+        }
+        else if (why == StructureSystem::EUpgradeFit::Ok && fit != StructureSystem::EUpgradeFit::MaxTier
+            && fit != StructureSystem::EUpgradeFit::Upgrading)
+            why = fit;
+        if (!takes)
+            continue;
+        m_upgradeIds.push_back(m_structures.structureId(i));
+        const uint32 cross = packColor(cancel ? glm::vec3(1.0f, 0.3f, 0.2f) : tierMarkColor(tier + 1));
+        const float h = half - 0.25f;
+        Globals::rendererVK.addDebugLine(c + glm::vec3(-h, 0.0f, -h), c + glm::vec3(h, 0.0f, h), cross);
+        Globals::rendererVK.addDebugLine(c + glm::vec3(-h, 0.0f, h), c + glm::vec3(h, 0.0f, -h), cross);
+    }
+    if (!aimed)
+        return;
+    // The box itself, on the ground under the cursor.
+    {
+        const float yb = pos.y + 0.3f;
+        const glm::vec3 a(boxMin.x, yb, boxMin.y), b(boxMax.x, yb, boxMin.y), c(boxMax.x, yb, boxMax.y), d(boxMin.x, yb, boxMax.y);
+        const uint32 boxColor = packColor(cancel ? glm::vec3(1.0f, 0.5f, 0.4f) : glm::vec3(1.0f));
+        Globals::rendererVK.addDebugLine(a, b, boxColor);
+        Globals::rendererVK.addDebugLine(b, c, boxColor);
+        Globals::rendererVK.addDebugLine(c, d, boxColor);
+        Globals::rendererVK.addDebugLine(d, a, boxColor);
+    }
+    const int count = (int)m_upgradeIds.size();
+    if (cancel)
+        m_frameBuildNote = oc::format("cancel {} upgrade{}", count, count == 1 ? "" : "s");
+    else
+        m_frameBuildNote = oc::format("upgrade {}: {:.0f} stone", count, stone);
+    if (count == 0 && !cancel && why != StructureSystem::EUpgradeFit::Ok)
+        m_frameBuildReason = StructureSystem::upgradeFitReason(why);
+    if (m_upgradeDragging && !m_lmbDown) // the release
+    {
+        m_upgradeDragging = false;
+        if (count > 0)
+            requestUpgrade(m_upgradeIds, cancel);
     }
 }
 

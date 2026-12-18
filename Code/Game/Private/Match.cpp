@@ -503,6 +503,7 @@ void GameMatch::updatePlayer(float deltaSec)
         m_player.clientAdopt(teamStartPos((uint8)m_team));
     }
     tickShip(deltaSec); // the ship moves first: the player's walk is relative to its deck
+    tickLadderLift(deltaSec);
     m_player.tickMovement(m_camera.forwardPlanar(), deltaSec);
     // Sandbox staff light regenerates by daylight and from a nearby light store, which the authority pays from.
     if (m_sandboxWorld && m_player.entity())
@@ -715,11 +716,11 @@ void GameMatch::update(float deltaSec)
     m_structures.guardShots().clear();
     for (const StructureSystem::CannonShot& shot : m_structures.cannonShots())
         if (shot.kind == StructureSystem::EShotKind::Bolt)
-            m_npcs.fireBallistaBolt(shot.from, shot.velocity, shot.team);
+            m_npcs.fireBallistaBolt(shot.from, shot.velocity, shot.team, shot.pierce);
         else if (shot.kind == StructureSystem::EShotKind::Fireball)
             m_npcs.fireMageFireball(shot.from, shot.velocity, shot.team);
         else
-            m_npcs.fireCannonShell(shot.from, shot.velocity, shot.team);
+            m_npcs.fireCannonShell(shot.from, shot.velocity, shot.team, shot.power);
     m_structures.cannonShots().clear();
     // Ammo store blasts: light bursts, a flash and the crash.
     for (const StructureSystem::Blast& blast : m_structures.blasts())
@@ -888,8 +889,10 @@ void GameMatch::gatherNavFeed(float deltaSec)
         const float half = StructureSystem::footprintCellsOf(s.type) * StructureSystem::GridCellSize * 0.5f;
         const glm::vec2 c(s.entity->pos.x, s.entity->pos.z);
         // Walls are breachable: the field routes through one only where the detour is longer.
+        // A higher TIER costs the enemy more to breach ("Wall and gate breach cost (x)"): it prefers a lower wall or a gate.
         const uint8 breach = isBreachable(s.type) && !s.state->blueprint
-            ? (uint8)glm::clamp(m_structures.wallBreachCost(), 1, 254) : (uint8)0;
+            ? (uint8)glm::clamp((int)std::lround((float)m_structures.wallBreachCost()
+                * StructureSystem::tierPick(Globals::settings.game.structures.wallTierBreach, s.state->tier)), 1, 254) : (uint8)0;
         // A built gate and a ship rail are open for their own team; the enemy still breaches them.
         const uint8 ownBit = s.state->team < Nav::MaxTeams ? uint8(1u << s.state->team) : uint8(0);
         const uint8 openFor = (s.type == EStructureType::Gate || s.type == EStructureType::ShipRail) && !s.state->blueprint ? ownBit : uint8(0);
@@ -1066,6 +1069,62 @@ void GameMatch::tickShip(float deltaSec)
     const bool onDeck = m_ship.onDeck(pos);
     m_player.setPlatform(onDeck ? m_ship.pointVelocity(pos) : glm::vec3(0.0f), onDeck);
     m_player.setControlsLocked(m_piloting);
+}
+
+// THE LADDER LIFT: at a ladder's foot, walking toward the deck, or on the deck at its top, walking toward the edge, the
+// player is carried to the other end and a step off it (0.7 m onto the deck, or away from the deck's side).
+void GameMatch::tickLadderLift(float deltaSec)
+{
+    if (!m_player.entity() || m_piloting)
+    {
+        m_ladderLift.active = false;
+        return;
+    }
+    const float dt = glm::max(deltaSec, 0.0f);
+    if (m_ladderLift.active)
+    {
+        m_ladderLift.t = glm::min(m_ladderLift.t + dt / glm::max(m_ladderLift.duration, 0.05f), 1.0f);
+        // Up (or down) first, then the step across: the climb is straight, like the walkers'.
+        const float vertical = glm::smoothstep(0.0f, 0.8f, m_ladderLift.t), across = glm::smoothstep(0.75f, 1.0f, m_ladderLift.t);
+        const glm::vec3 feet(glm::mix(m_ladderLift.from.x, m_ladderLift.to.x, across), glm::mix(m_ladderLift.from.y, m_ladderLift.to.y, vertical),
+            glm::mix(m_ladderLift.from.z, m_ladderLift.to.z, across));
+        m_player.setSeat(feet, glm::vec3(0.0f));
+        m_player.setControlsLocked(true);
+        if (m_ladderLift.t >= 1.0f)
+        {
+            m_ladderLift.active = false;
+            m_ladderCooldown = 0.6f;
+            m_player.clearSeat();
+            m_player.setControlsLocked(false);
+        }
+        m_ladderLastFeet = feet;
+        return;
+    }
+    m_ladderCooldown = glm::max(m_ladderCooldown - dt, 0.0f);
+    const glm::vec3 feet = m_player.feetPos();
+    // The WISH, not the motion: a player at the foot walks into the deck's side and does not move.
+    const glm::vec2 moved = m_player.moveWish();
+    m_ladderLastFeet = feet;
+    if (m_ladderCooldown > 0.0f)
+        return;
+    constexpr float c_reach = 0.9f, c_heightSlack = 0.8f, c_walkInto = 0.5f, c_stepOff = 0.7f, c_climbSpeed = 3.0f;
+    for (const StructureSystem::Ladder& ladder : m_structures.ladders())
+    {
+        const glm::vec2 out = ladder.out;
+        const glm::vec2 here(feet.x, feet.z), edge(ladder.top.x, ladder.top.z);
+        if (glm::distance(here, edge) > c_reach)
+            continue;
+        const bool atFoot = glm::abs(feet.y - ladder.bottom.y) < c_heightSlack && glm::dot(moved, -out) > c_walkInto;
+        const bool atTop = glm::abs(feet.y - ladder.top.y) < c_heightSlack && glm::dot(moved, out) > c_walkInto;
+        if (!atFoot && !atTop)
+            continue;
+        m_ladderLift.active = true;
+        m_ladderLift.t = 0.0f;
+        m_ladderLift.from = glm::vec3(edge.x + out.x * 0.35f, atFoot ? ladder.bottom.y : ladder.top.y, edge.y + out.y * 0.35f);
+        m_ladderLift.to = atFoot ? ladder.top - glm::vec3(out.x, 0.0f, out.y) * c_stepOff : ladder.bottom + glm::vec3(out.x, 0.0f, out.y) * c_stepOff;
+        m_ladderLift.duration = glm::abs(ladder.top.y - ladder.bottom.y) / c_climbSpeed + 0.4f;
+        return;
+    }
 }
 
 const char* GameMatch::shipLandingSite(const glm::vec3& at, int turns, glm::vec3& outCentre) const
@@ -1373,17 +1432,17 @@ void GameMatch::tickMedicHealing(float deltaSec)
     const auto isActiveMedic = [&](int i) {
         return m_structures.structureType(i) == EStructureType::MedicStation
             && !m_structures.structureBlueprint(i) && m_structures.structurePowered(i); };
-    const auto inReach = [&](int i, const glm::vec3& p) {
+    const auto inReach = [&](int i, const glm::vec3& p) { // (the radius x its tier's)
         const glm::vec3 m = m_structures.structurePos(i);
-        return glm::distance(glm::vec2(p.x, p.z), glm::vec2(m.x, m.z)) <= radius; };
+        return glm::distance(glm::vec2(p.x, p.z), glm::vec2(m.x, m.z)) <= radius * m_structures.structureTierStat(i); };
     if (m_player.entity())
     {
         const glm::vec3 pos = m_player.bodyPos();
         for (int i = 0; i < m_structures.structureCount(); ++i)
             if (isActiveMedic(i) && m_structures.structureTeam(i) == (uint8)m_team && inReach(i, pos))
             {
-                m_player.heal(rate * deltaSec);
-                m_player.charge(rate * deltaSec);
+                m_player.heal(rate * m_structures.structureTierStat(i) * deltaSec);
+                m_player.charge(rate * m_structures.structureTierStat(i) * deltaSec);
                 break;
             }
     }
@@ -1508,7 +1567,12 @@ void GameMatch::updateGameInput(const Camera& camera)
         // Picker popups eat clicks the way the hotbar does.
         if (const int sel = m_selectedId != 0 ? m_structures.structureIndexById(m_selectedId) : -1; lmbEdge && sel >= 0)
         {
-            if (hasStorePriority(m_structures.structureType(sel)))
+            if (button == upgradeButtonIndex(sel)) // the last button: the upgrade (or its cancel)
+            {
+                const uint32 id = m_selectedId;
+                requestUpgrade(oc::span<const uint32>(&id, 1), m_structures.structureUpgrading(sel));
+            }
+            else if (hasStorePriority(m_structures.structureType(sel)))
                 requestSetUnitType(m_selectedId, (uint8)glm::min(button, (int)EStorePriority::Count - 1));
             else
                 requestSetUnitType(m_selectedId, c_barracksMenu[glm::min(button, (int)oc::size(c_barracksMenu) - 1)]);
@@ -1557,6 +1621,7 @@ void GameMatch::updateGameInput(const Camera& camera)
     {
     case EPlayerMode::Build:  updateBuildMode(camera, confirmEdge, rmbEdge); break;
     case EPlayerMode::Delete: updateDeleteMode(camera, confirmEdge); break;
+    case EPlayerMode::Upgrade: updateUpgradeMode(camera, confirmEdge); break;
     case EPlayerMode::Select: updateSelectMode(camera, confirmEdge, rmbEdge); break;
     }
     m_lmbReleased = false;

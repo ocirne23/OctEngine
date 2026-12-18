@@ -213,6 +213,12 @@ A search that can find nothing walks the whole road network, so these are what k
 **The road graph** (`ensureRoadGraph`): every road cell (`roadAt`) is a `RoadNode` with its four links - the road node on each side and the
 roster indices of the structures in that neighbour cell (none across a ship's rail).
 
+* **THE LEVELS** (`roadStepOpen`): two neighbour road cells join only when their heights (`roadAt`) are within `RoadMaxRise` (3 m: one level of
+  `TierStep` and the ground's slope), or a LADDER joins them (`ladderBetween`, [Walkway.md](Walkway.md)) - a walker climbs no more than one
+  level without one. A walker on a Watch post goes straight down to the road next to it, as it came up. `guardPost`'s own search tests the same.
+* **The climb** (`addClimbPoints`, on every road path): between two cells more than 1.2 m apart in height (a ladder, a ward's or a deck's side)
+  the walker walks to the shared cell edge, goes straight up or down there, and walks on.
+
 * It is built again on the first search after the LAYOUT changed: `m_layoutVersion`, bumped by every `markLinksDirty` (placed, removed, built,
   rubble, the ship's deck and gangways) and at the end of a network rebuild (the walkways' deck or stairs heights). A blueprint a walker
   finishes marks the layout, so it is road for the walker's next search at once.

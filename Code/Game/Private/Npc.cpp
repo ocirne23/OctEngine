@@ -334,10 +334,11 @@ const EntitySpawnTemplate* NpcSystem::ballistaBoltTemplate()
     return m_shellTemplates[3].get();
 }
 
-void NpcSystem::fireBallistaBolt(const glm::vec3& from, const glm::vec3& velocity, uint8 team)
+void NpcSystem::fireBallistaBolt(const glm::vec3& from, const glm::vec3& velocity, uint8 team, uint8 pierce)
 {
     if (const EntitySpawnTemplate* bolt = ballistaBoltTemplate())
-        fireShot(*bolt, from, velocity, team);
+        if (GameProjectileComponent* proj = fireShot(*bolt, from, velocity, team); proj && pierce > 0)
+            proj->pierce = pierce; // (the ballista's tier)
 }
 
 void NpcSystem::fireMageFireball(const glm::vec3& from, const glm::vec3& velocity, uint8 team)
@@ -347,19 +348,23 @@ void NpcSystem::fireMageFireball(const glm::vec3& from, const glm::vec3& velocit
         fireShot(*fireball, from, velocity, team);
 }
 
-void NpcSystem::fireCannonShell(const glm::vec3& from, const glm::vec3& velocity, uint8 team)
+void NpcSystem::fireCannonShell(const glm::vec3& from, const glm::vec3& velocity, uint8 team, float power)
 {
     if (const EntitySpawnTemplate* shell = cannonShellTemplate())
-        fireShot(*shell, from, velocity, team);
+        if (GameProjectileComponent* proj = fireShot(*shell, from, velocity, team); proj && power != 1.0f)
+        {
+            proj->unitDamage *= power; // (the cannon's tier: its splash and its damage)
+            proj->splashRadius *= power;
+        }
     GameSound::post(EGameSound::LobFired, from, 1.4f, 1.5f);
 }
 
-void NpcSystem::fireShot(const EntitySpawnTemplate& shell, const glm::vec3& from,
+GameProjectileComponent* NpcSystem::fireShot(const EntitySpawnTemplate& shell, const glm::vec3& from,
     const glm::vec3& velocity, uint8 team)
 {
     EntityPtr shot = Globals::world.spawnTemplate(shell, Transform(from), true);
     if (!shot)
-        return;
+        return nullptr;
     Globals::world.addRootEntity(shot);
     if (GameProjectileComponent* proj = getComponent<GameProjectileComponent>(shot.get()))
     {
@@ -369,6 +374,7 @@ void NpcSystem::fireShot(const EntitySpawnTemplate& shell, const glm::vec3& from
     }
     if (PhysicsComponent* pc = getComponent<PhysicsComponent>(shot.get()))
         pc->body.setLinearVelocity(velocity);
+    return getComponent<GameProjectileComponent>(shot.get()); // (the World's root list owns the entity)
 }
 
 void NpcSystem::service(StructureSystem& structures)

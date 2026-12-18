@@ -111,7 +111,7 @@ public:
 
     bool escWouldCancel() const
     {
-        return m_wallPlacing || m_cablePainting || m_areaDragging
+        return m_wallPlacing || m_cablePainting || m_areaDragging || m_upgradeDragging
             || m_buildSelection >= 0 || m_buildCategory >= 0 || m_mode != EPlayerMode::Select;
     }
 
@@ -128,7 +128,7 @@ private:
         glm::vec3 local{ 0.0f };
     };
     // Interaction modes; see Hotbar.md.
-    enum class EPlayerMode : uint8 { Build, Delete, Select };
+    enum class EPlayerMode : uint8 { Build, Delete, Upgrade, Select };
 
     Aim computeAim(const Camera& camera, EStructureType type) const;
     // A road cell over water becomes a Bridge piece (the ghost and the paint stroke use it too).
@@ -179,6 +179,16 @@ private:
     void placeCableLine(EStructureType armed, const glm::vec3& from, const glm::vec3& to);
     void finishCableStroke(EStructureType armed); // release / RMB cancel: lands the held cell, ends the stroke
     void updateDeleteMode(const Camera& camera, bool confirmEdge);
+    // THE UPGRADE MODE (U, Tiers.md): a box dragged over tiles starts upgrade sites (Shift: cancels them) on the filter's
+    // types; every own building near the cursor shows its tier as a coloured square.
+    void updateUpgradeMode(const Camera& camera, bool confirmEdge);
+    enum class EUpgradeFilter : uint8 { All, Walls, Guns, Buildings, Count };
+    EUpgradeFilter m_upgradeFilter = EUpgradeFilter::All;
+    bool m_upgradeDragging = false;
+    bool m_upgradeCancel = false;     // the drag started with Shift
+    bool m_upgradeFromPage = false;   // U opened it from a build page: U goes back there
+    glm::ivec2 m_upgradeStart{ 0 };
+    oc::vector<uint32> m_upgradeIds;  // scratch: the box's structures
     void updateSelectMode(const Camera& camera, bool confirmEdge, bool rmbEdge);
     // Shared click-to-select (Select mode, and Build mode wherever the click can't place).
     void updateSelectionClick(const Camera& camera, bool confirmEdge, bool allowPick);
@@ -236,6 +246,13 @@ private:
     const char* m_shipNote = nullptr;
     float m_shipNoteTimer = 0.0f;
     void tickShip(float deltaSec);
+    // THE LADDER LIFT (Walkway.md): the player who walks into a ladder (StructureSystem::ladders) is carried to its other
+    // end - seated on the way (setSeat), the keys off. After tickShip, which clears the seat when not at the helm.
+    void tickLadderLift(float deltaSec);
+    struct LadderLift { bool active = false; glm::vec3 from{ 0.0f }, to{ 0.0f }; float t = 0.0f, duration = 1.0f; };
+    LadderLift m_ladderLift;
+    glm::vec3 m_ladderLastFeet{ 0.0f };
+    float m_ladderCooldown = 0.0f; // s after a lift before another one starts (the player steps off first)
     void updateShipHud();
     // Landing site near `at` for `turns` quarter turns. nullptr = it can land there (outCentre); else the reason.
     const char* shipLandingSite(const glm::vec3& at, int turns, glm::vec3& outCentre) const;
@@ -262,6 +279,13 @@ private:
     void requestSetRoute(uint32 id, oc::span<const glm::vec3> points); // barracks waypoints
     void sendRoute(int index); // server: GRt broadcast (mirror + join replay)
     void requestSetUnitType(uint32 id, uint8 unitType); // barracks: the produced unit type (popup)
+    // THE TIERS: start upgrade sites on own buildings, or cancel them (the upgrade mode's box, the popup's last button; GqT
+    // from a client).
+    static constexpr int c_upgradeIdsPerEvent = 200;
+    void requestUpgrade(oc::span<const uint32> ids, bool cancel);
+    // The selection popup's upgrade button: its index (after the barracks' or the store's buttons), -1 = none. The same
+    // test builds the popup (MatchLabels) and resolves its clicks (updateWindowed).
+    int upgradeButtonIndex(int structure) const;
     void sendUnitType(int index); // server: GBu broadcast (mirror + join replay)
     void sendStructurePlaced(int index);
     void sendStats();
@@ -420,6 +444,7 @@ private:
     // Rotated placement (the Cannon): facing in eighths of a turn, turned by R.
     int m_buildTurn = 0;
     bool m_rotateKeyWasDown = false;
+    bool m_upgradeKeyWasDown = false; // U
     glm::vec3 buildFacing() const // the facing direction placeStructure turns the piece to (an entity's forward is -Z)
     {
         const float yaw = (float)m_buildTurn * glm::quarter_pi<float>();

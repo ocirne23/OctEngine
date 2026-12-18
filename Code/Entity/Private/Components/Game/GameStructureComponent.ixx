@@ -38,6 +38,14 @@ export struct GameStructureComponent
     uint8 rubble : 1 = 0;         // game-stamped with blueprint: takes no damage
     uint8 warded : 1 = 0;         // game-stamped on a warded wall or gate: damage() reads the `wall` variant
     float health = 100.0f, healthMax = 100.0f;
+    // THE TIER (the game's, Tiers.cpp): 0 = tier 1 .. 2 = tier 3. upgrading: an upgrade site - the building works on,
+    // and the stone the walkers bring goes into upgradePaid until it is the next tier's cost.
+    uint8 tier = 0;
+    uint8 upgrading = 0;
+    float upgradePaid = 0.0f;
+    // The tier's "Fields, towers, cannon, healer" factor ("Game/Tiers"): the light tower's range and damage, the searchlight's
+    // range, the healer's rate and radius.
+    float tierStat() const { return tier == 0 ? 1.0f : Globals::settings.game.structures.tierStat[tier < 2 ? 0 : 1]; }
     float meleeRadius = 1.0f;
     float bubbleRadius = 0.0f; // game-stamped: shield-less units take field damage inside it when the bake is off
     static constexpr int NumStores = 5;

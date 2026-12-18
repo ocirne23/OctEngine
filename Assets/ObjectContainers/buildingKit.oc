@@ -1,0 +1,4 @@
+# The buildings' tier looks (Models/buildingKit.obj): roofs, windows, doors, timbers, plates, bands and buttresses that a
+# uniform Scale cannot make from the baseshapes. Docs/Context/Game/Tiers.md.
+ObjectContainer buildingKit
+	Path "Models/buildingKit.obj"

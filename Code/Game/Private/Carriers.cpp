@@ -92,10 +92,10 @@ bool StructureSystem::roadAt(int cx, int cz, float& outY, bool throughGates) con
         if (cableMediumOf(type) == 2 || type == EStructureType::CrossingConveyor)
         {
             outY = m_frame[index].entity->pos.y;
-            if (m_frame[index].walkDir >= 0)
-                outY -= WalkwayDeckHeight * 0.5f;
+            if (m_frame[index].walkDir >= 0) // stairs: the middle of the slope, one level under the tier's deck
+                outY += tierLift(m_frame[index]) - WalkwayDeckHeight * 0.5f;
             else if (type == EStructureType::Walkway)
-                outY += m_frame[index].walkLift;
+                outY += m_frame[index].walkLift; // (the tier's height is in the lift)
             return true;
         }
         if (isWardType(type))
@@ -134,6 +134,8 @@ bool StructureSystem::touchesRoad(int index) const
 float StructureSystem::blueprintNeed(const Ref& ref) const
 {
     const GameStructureComponent& s = *ref.state;
+    if (s.upgrading && !s.blueprint) // an UPGRADE SITE (Tiers.cpp): the next tier's stone
+        return rubbleBlocked(ref) ? 0.0f : glm::max(upgradeCost(ref) - s.upgradePaid - ref.buildIncoming, 0.0f);
     if (!s.blueprint || !isRepairableType(ref.type) || rubbleBlocked(ref))
         return 0.0f;
     const float healthMax = glm::max(s.healthMax, 1e-3f);
@@ -212,7 +214,7 @@ bool StructureSystem::carrierAccepts(int sourceIdx, int targetIdx, int good, boo
         if (good != 2)
             return false;
         if (work == CarrierWork_Build)
-            return t.blueprint && blueprintNeed(target) > 0.01f;
+            return (t.blueprint || t.upgrading) && blueprintNeed(target) > 0.01f; // (an upgrade site too)
         return work == CarrierWork_Repair && repairNeed(target) > 0.25f;
     }
     if (isCableOrCrossing(target.type) || t.capacity[good] <= 0.0f)
@@ -256,8 +258,68 @@ bool StructureSystem::anyEnemyUnit(const glm::vec3& pos, float radius, uint32 te
 }
 
 // Nearest living enemy of `team` within `radius` (flat); null = none. sightFrom: the unit must also be in sight of that point.
+// THE LINE OF FIRE (real heights, Armory.md): a ray at static bodies (buildings, walls, gates, the ground, trees, rocks).
+// overLowWalls (a guard on a high place): a WALL-LIKE piece - a wall, a gate, a ward, a walkway, a Watch post - whose top is
+// under the eyes does not block: the shot goes over it (the ray goes on past its cell). So a tier 2 wall needs a tier 2
+// walkway behind it.
+float StructureSystem::wallTopAt(int cx, int cz) const
+{
+    const auto it = m_cells.find(cellKey(cx, cz));
+    if (it == m_cells.end())
+        return -FLT_MAX;
+    float top = -FLT_MAX;
+    for (const uint32 id : { it->second.id, it->second.underId })
+    {
+        const int index = id != 0 ? structureIndexById(id) : -1;
+        if (index < 0)
+            continue;
+        const Ref& r = m_frame[index];
+        if (r.type == EStructureType::Walkway)
+            top = glm::max(top, r.entity->pos.y + r.walkLift - 0.1f + (r.walkDir >= 0 ? tierLift(r) - r.walkLift : 0.0f));
+        else if (isLineType(r.type) || isTowerTopType(r.type))
+            top = glm::max(top, r.entity->pos.y + typeTopOffset(r.type) + tierLift(r));
+        else
+            return FLT_MAX; // any other building blocks
+    }
+    return top;
+}
+
+bool StructureSystem::sightClear(const glm::vec3& from, const glm::vec3& to, bool overLowWalls) const
+{
+    const uint64 mask = PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate") | PhysicsLayers::bit("Terrain") | PhysicsLayers::bit("Vegetation");
+    glm::vec3 start = from;
+    for (int tries = 0; tries < 4; ++tries)
+    {
+        const glm::vec3 span = to - start;
+        const PhysicsWorld::RayHit hit = Globals::physics.castRayClosest(start, span, mask, nullptr, true);
+        if (!hit.hit)
+            return true;
+        if (!overLowWalls)
+            return false;
+        // The hit's cell: a wall-like piece under the eyes is shot over - on from where the ray leaves that cell.
+        const glm::vec3 p = hit.point - hit.normal * 0.05f;
+        const int cx = (int)std::floor(p.x / GridCellSize), cz = (int)std::floor(p.z / GridCellSize);
+        if (wallTopAt(cx, cz) >= from.y)
+            return false;
+        const glm::vec2 dir(span.x, span.z);
+        float exit = FLT_MAX;
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            const float d = dir[axis], c = axis == 0 ? p.x : p.z, cell = (float)(axis == 0 ? cx : cz) * GridCellSize;
+            if (glm::abs(d) > 1e-5f)
+                exit = glm::min(exit, ((d > 0.0f ? cell + GridCellSize : cell) - c) / d);
+        }
+        if (exit == FLT_MAX)
+            return false; // straight down into it
+        start = p + span * (exit + 0.01f);
+        if (glm::dot(to - start, span) <= 0.0f)
+            return true; // past the target
+    }
+    return false;
+}
+
 GameUnitComponent* StructureSystem::nearestEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3& outPos,
-    const glm::vec3* sightFrom, Entity** outEntity) const
+    const glm::vec3* sightFrom, Entity** outEntity, bool overLowWalls) const
 {
     constexpr int c_sightTries = 6;
     struct Candidate { GameUnitComponent* unit; glm::vec3 pos; float distSq; Entity* entity; };
@@ -279,12 +341,10 @@ GameUnitComponent* StructureSystem::nearestEnemyUnit(const glm::vec3& pos, float
             nearest[at] = nearest[at - 1];
         nearest[at] = { unit, other->pos, distSq, other };
     });
-    const uint64 sightMask = !sightFrom ? 0 :PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate") | PhysicsLayers::bit("Terrain")
-        | PhysicsLayers::bit("Vegetation");
     for (int i = 0; i < count; ++i)
     {
         const glm::vec3 to = nearest[i].pos + glm::vec3(0.0f, 0.5f, 0.0f);
-        if (sightFrom && Globals::physics.castRayClosest(*sightFrom, to - *sightFrom, sightMask, nullptr, true).hit)
+        if (sightFrom && !sightClear(*sightFrom, to, overLowWalls))
             continue;
         outPos = nearest[i].pos;
         if (outEntity)
@@ -345,6 +405,15 @@ bool StructureSystem::watchPostAt(int cx, int cz) const
     return index >= 0 && m_frame[index].type == EStructureType::WatchPost && !m_frame[index].state->blueprint;
 }
 
+// A guard's reach x on this cell: a Watch post's "Watch post range (x)" (its tier's, "Game/Tiers"), 1 elsewhere.
+float StructureSystem::watchPostRangeAt(int cx, int cz) const
+{
+    if (!watchPostAt(cx, cz))
+        return 1.0f;
+    const uint8 tier = m_frame[structureIndexById(m_cells.find(cellKey(cx, cz))->second.id)].state->tier;
+    return glm::max(tier == 0 ? m_settings.watchPostRangeMult : m_settings.watchPostTierRange[glm::min((int)tier, 2) - 1], 1.0f);
+}
+
 bool StructureSystem::guardDeckAt(int cx, int cz) const
 {
     if (walkwayDeckAt(cx, cz) || wardAt(cx, cz))
@@ -362,7 +431,7 @@ bool StructureSystem::guardWanted(int index, uint8 team) const
 {
     const Ref& ref = m_frame[index];
     return armsGuards(ref.type) && !ref.state->blueprint && ref.state->team == team && ref.alarm > 0.0f && ref.guardHold <= 0.0f
-        && (int)ref.guards < (ref.type == EStructureType::MageTower ? m_settings.mageCount : m_settings.armoryGuards);
+        && (int)ref.guards < guardsOf(ref);
 }
 
 StructureSystem::WorkerBreakdown StructureSystem::workerBreakdown(uint8 team) const
@@ -375,7 +444,7 @@ StructureSystem::WorkerBreakdown StructureSystem::workerBreakdown(uint8 team) co
     for (const Ref& ref : m_frame)
         if (ref.state->team == team && !ref.state->blueprint && isHarvestType(ref.type))
         {
-            harvestJobs += glm::max(workersNeeded(ref.type), 0);
+            harvestJobs += glm::max(workersNeededOf(ref), 0);
             out.harvest += ref.gatherers;
         }
     const int harvestKept = (int)glm::round((float)harvestJobs * (1.0f - m_harvestCut[team]));
@@ -427,7 +496,7 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
     constexpr int c_enemies = 48;
     constexpr float c_reachShare = 0.9f;
     const float baseReach = (self < m_walkers.size() && m_walkers[self].mage ? m_settings.mageRange : m_settings.guardRange) * c_reachShare;
-    const float watchMult = glm::max(m_settings.watchPostRangeMult, 1.0f);
+    const float watchMult = glm::max(glm::max(m_settings.watchPostRangeMult, m_settings.watchPostTierRange[1]), 1.0f); // (the search's widest)
     oc::small_vector<glm::vec3, c_enemies> enemies;
     {
         const float radius = m_settings.armoryPostRange + baseReach * watchMult;
@@ -440,8 +509,6 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
             return (int)enemies.size() < c_enemies;
         });
     }
-    const uint64 sightMask = PhysicsLayers::bit("Default") | PhysicsLayers::bit("Gate") | PhysicsLayers::bit("Terrain")
-        | PhysicsLayers::bit("Vegetation");
     oc::small_vector<uint64, 32> taken;
     for (size_t k = 0; k < m_walkers.size(); ++k)
         if (const Walker& w = m_walkers[k]; k != self && (w.state == Walker_GuardToPost || w.state == Walker_Guarding) && !w.path.empty())
@@ -466,6 +533,10 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
         const bool top = !road && watchPostTop(cx, cz, y);
         if (!road && !top)
             return;
+        // More than a level up or down needs a ladder (roadStepOpen); a Watch post is climbed straight from the road next to it.
+        if (parent >= 0 && !top && !watchPostAt(open[parent].cx, open[parent].cz)
+            && !roadStepOpen(open[parent].cx, open[parent].cz, open[parent].y, cx, cz, y))
+            return;
         seen[cellKey(cx, cz)] = (int)open.size();
         open.push_back({ cx, cz, parent, y, top && parent >= 0 });
     };
@@ -487,12 +558,13 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
                     enemyDist = d;
                     nearest = &e;
                 }
-            bool inReach = nearest && enemyDist <= baseReach * (watch ? watchMult : 1.0f);
+            bool inReach = nearest && enemyDist <= baseReach * (watch ? watchPostRangeAt(cell.cx, cell.cz) : 1.0f);
             const float kind = watch ? 0.0f : high ? 10000.0f : 20000.0f;
-            if (inReach && !high && kind + enemyDist < bestScore)
+            if (inReach && kind + enemyDist < bestScore)
             {
+                // The line of fire at real heights: from a high place over the walls under the eyes only.
                 const glm::vec3 eyes(pos.x, cell.y + c_walkHeight + 1.3f, pos.y);
-                inReach = !Globals::physics.castRayClosest(eyes, *nearest + glm::vec3(0.0f, 0.5f, 0.0f) - eyes, sightMask, nullptr, true).hit;
+                inReach = sightClear(eyes, *nearest + glm::vec3(0.0f, 0.5f, 0.0f), /*overLowWalls*/ high);
             }
             const float score = (inReach ? 0.0f : 100000.0f) + kind + enemyDist;
             if (score < bestScore)
@@ -513,6 +585,7 @@ bool StructureSystem::guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self,
     for (int i = best; i >= 0; i = open[i].parent)
         outPath.push_back(glm::vec3(((float)open[i].cx + 0.5f) * GridCellSize, open[i].y + c_walkHeight, ((float)open[i].cz + 0.5f) * GridCellSize));
     oc::reverse(outPath.begin(), outPath.end());
+    addClimbPoints(outPath);
     return true;
 }
 
@@ -548,7 +621,10 @@ void StructureSystem::roadLinks(int cx, int cz, RoadNode& node) const
         node.touches[d][0] = node.touches[d][1] = -1;
         if (railEdgeBetween(cx, cz, nx, nz))
             continue;
-        if (const auto it = m_roadNodeAt.find(cellKey(nx, nz)); it != m_roadNodeAt.end())
+        // A neighbour more than a level higher or lower joins only through a ladder (roadStepOpen). A walker on a Watch post
+        // (a search's start) goes straight down to the road next to it, as it came up.
+        if (const auto it = m_roadNodeAt.find(cellKey(nx, nz)); it != m_roadNodeAt.end()
+            && (roadStepOpen(cx, cz, node.y, nx, nz, m_roadNodes[it->second].y) || watchPostAt(cx, cz)))
             node.next[d] = it->second;
         // Both occupants of the cell: a CANNON rides under a road piece or a walkway deck (underId).
         if (const auto it = m_cells.find(cellKey(nx, nz)); it != m_cells.end())
@@ -669,7 +745,24 @@ int StructureSystem::roadSearchBest(int fromStructure, glm::ivec2 fromCell, cons
         outPath.push_back(glm::vec3(((float)node.cx + 0.5f) * GridCellSize, node.y + c_walkHeight, ((float)node.cz + 0.5f) * GridCellSize));
     }
     oc::reverse(outPath.begin(), outPath.end());
+    addClimbPoints(outPath);
     return found;
+}
+
+void StructureSystem::addClimbPoints(oc::vector<glm::vec3>& path)
+{
+    constexpr float c_stepHeight = 1.2f; // a deck's tilt or a stairs' middle is less than this from its neighbour
+    for (size_t i = 1; i < path.size(); ++i)
+    {
+        const glm::vec3 a = path[i - 1], b = path[i];
+        if (glm::abs(a.y - b.y) <= c_stepHeight || glm::abs(glm::length(glm::vec2(b.x - a.x, b.z - a.z)) - GridCellSize) > 0.1f)
+            continue;
+        // Up or down at the shared cell edge: to the edge at a's height, then to b's height there.
+        const glm::vec2 edge(0.5f * (a.x + b.x), 0.5f * (a.z + b.z));
+        const glm::vec3 climb[2] = { { edge.x, a.y, edge.y }, { edge.x, b.y, edge.y } };
+        path.insert(path.begin() + (ptrdiff_t)i, climb, climb + 2);
+        i += 2;
+    }
 }
 
 int StructureSystem::findRoadTarget(int sourceIdx, int fromStructure, glm::ivec2 fromCell, int good, bool consumersOnly, int work,
@@ -1330,10 +1423,11 @@ void StructureSystem::tickCarriers(float deltaSec)
             glm::vec3 victimPos;
             Entity* victimEntity = nullptr;
             const glm::vec3 eyes = here + glm::vec3(0.0f, 1.3f, 0.0f);
-            const float reach = (w.mage ? m_settings.mageRange : m_settings.guardRange)
-                * (watchPostAt(hereCell.x, hereCell.y) ? glm::max(m_settings.watchPostRangeMult, 1.0f) : 1.0f);
-            if (GameUnitComponent* victim = nearestEnemyUnit(here, reach, team, victimPos,
-                guardDeckAt(hereCell.x, hereCell.y) ? nullptr : &eyes, &victimEntity))
+            const float reach = (w.mage ? m_settings.mageRange : m_settings.guardRange) * watchPostRangeAt(hereCell.x, hereCell.y);
+            // The line of fire at REAL HEIGHTS: from a high place (a deck, a tower top, the ship's rail) over the walls under
+            // the eyes only (sightClear); from the road, a clear line.
+            if (GameUnitComponent* victim = nearestEnemyUnit(here, reach, team, victimPos, &eyes, &victimEntity,
+                /*overLowWalls*/ guardDeckAt(hereCell.x, hereCell.y)))
             {
                 const glm::vec3 d = victimPos - here;
                 if (w.mage)

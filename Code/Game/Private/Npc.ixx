@@ -54,16 +54,17 @@ public:
     // Units a barracks made (tickFollowers walks these only).
     oc::vector<EntityPtr>& followers() { return m_followers; }
     // Projectiles from cannons, ballistas and mages, spawned at the muzzle.
-    void fireCannonShell(const glm::vec3& from, const glm::vec3& velocity, uint8 team);
-    void fireBallistaBolt(const glm::vec3& from, const glm::vec3& velocity, uint8 team);
+    // power: x the shell's damage and splash; pierce: the bolt's units (0 = the prefab's) - the gun's tier.
+    void fireCannonShell(const glm::vec3& from, const glm::vec3& velocity, uint8 team, float power = 1.0f);
+    void fireBallistaBolt(const glm::vec3& from, const glm::vec3& velocity, uint8 team, uint8 pierce = 0);
     void fireMageFireball(const glm::vec3& from, const glm::vec3& velocity, uint8 team);
 
 private:
     oc::vector<EntityPtr> m_followers;
     Entity* spawnUnit(const StructureSystem& structures, const glm::vec3& pos, uint32 sourceId,
         uint8 team, ENpcType type); // spawn + team/source/route setup on the component
-    void fireShot(const EntitySpawnTemplate& shell, const glm::vec3& from,
-        const glm::vec3& velocity, uint8 team); // projectile spawn (main thread, pre-physics)
+    GameProjectileComponent* fireShot(const EntitySpawnTemplate& shell, const glm::vec3& from,
+        const glm::vec3& velocity, uint8 team); // projectile spawn (main thread, pre-physics); its projectile, or null
     // Shell templates, resolved once per World template generation.
     const EntitySpawnTemplate* shellTemplate(bool lob);
     const EntitySpawnTemplate* cannonShellTemplate();

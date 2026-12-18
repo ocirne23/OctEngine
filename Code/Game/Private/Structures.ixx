@@ -64,6 +64,15 @@ public:
         mutable float walkLiftWant = 0.0f;
         mutable glm::vec2 walkSlopeWant{ 0.0f };
         mutable EntityPtr walkLegs;
+        // THE TIER (Walkway.md): a deck at TierStep per tier. walkSupport / walkSupportLegs: the lower level's deck under a
+        // higher stairs. walkLadders: a deck's sides (bit a: c_walkDirs[a]) with a LADDER down to a road piece or a deck 2+
+        // levels lower; ladderPieces its 2 m segments. walkTierShown: the tier the pieces were spawned for.
+        mutable EntityPtr walkSupport;
+        mutable EntityPtr walkSupportLegs;
+        mutable oc::vector<EntityPtr> ladderPieces;
+        mutable uint8 walkLadders = 0;
+        mutable uint8 walkLaddersWant = 0;
+        mutable uint8 walkTierShown = 0;
         // PROBLEM BADGE: what GameMatch::structureWarning last found. Re-checked on a jittered ~1 s timer, not every frame.
         const char* warning = nullptr; // nullptr = nothing wrong
         glm::vec3 warningColor{ 1.0f };
@@ -115,6 +124,8 @@ public:
         bool authoredInvulnerable = false;
         // Ship rail collider (buildRailBody): open sides only. Landed and not rubble only. Shared: the roster hands out Ref copies.
         mutable oc::shared_ptr<PhysicsBody> railBody;
+        // THE TIER's collider (buildTierBody): a box over the type's own, TierStep per tier. Built, landed and not rubble only.
+        mutable oc::shared_ptr<PhysicsBody> tierBody;
         // Wards (Wards.cpp, rebuildWardLinks). On a wall or gate segment: wardOf = the ward of each kind covering it (0 = none).
         // On a ward: its covered and reached segments. wardDrained: its store ran empty; off until "Restart at" (updateWardLatches).
         uint32 wardOf[WardKindCount] = {};
@@ -137,8 +148,9 @@ public:
     // Authority: re-push a changed route onto the barracks' live units. GameMatch wires it (NpcSystem is not importable here).
     oc::function<void(uint32 id, oc::span<const glm::vec3> route)> onRouteLiveUnits;
 
+    // tier: the tier index, upgrading: an upgrade site (GPl is sent again when either changes).
     void mirrorPlace(uint32 id, EStructureType type, const glm::vec3& pos, const glm::vec2& facingXZ,
-        uint8 team, bool built);
+        uint8 team, bool built, uint8 tier, bool upgrading);
     void mirrorRemove(uint32 id);
     void mirrorStructureState(uint32 id, float healthFrac, float chargeFrac, float fuelFrac,
         float mineralFrac, float ammoFrac, float foodFrac, float outputFrac, float utilFrac, bool powered, bool blueprint, bool rubble);
@@ -199,6 +211,36 @@ public:
     void queueRouteRequest(uint32 id, oc::span<const glm::vec3> points, uint8 team);
     // The order byte: a barracks' unit type, or a store's EStorePriority.
     void queueUnitTypeRequest(uint32 id, uint8 unitType, uint8 team);
+
+    // ---- The tiers (Tiers.cpp) ----
+    // A building upgrades twice. The request starts (or, on an upgrade site, cancels) an UPGRADE SITE: the walkers bring
+    // upgradeCost of stone; the tier applies when it is in. tierPick: a [tier 2, tier 3] pair's value, 1 at tier 1.
+    static constexpr float TierStep = 2.0f; // m a tier adds to a building, a wall's top and a walkway's deck
+    enum class EUpgradeFit : uint8 { Ok, NotOwn, NotTiered, MaxTier, Blueprint, Upgrading, NeedBeacon };
+    void queueUpgradeRequest(uint32 id, uint8 team, bool cancel); // cancel: drop an upgrade site, else start one
+    EUpgradeFit upgradeFit(int index, uint8 team) const;
+    // The upgrade mode's tier mark (GameMatch::updateUpgradeMode): the height of the surface it lies on (a wall's, a ward's or
+    // a deck's top, a gun's top, else the ground) and its half size. False = no mark (not a tier type).
+    bool tierMarkAt(int index, float& outY, float& outHalf) const;
+    static const char* upgradeFitReason(EUpgradeFit fit);
+    float upgradeCost(const Ref& ref) const; // the next tier's stone
+    float structureUpgradeCost(int index) const { return upgradeCost(m_frame[index]); }
+    int structureTier(int index) const { return m_frame[index].state->tier; }
+    float structureTierStat(int index) const { return m_frame[index].state->tierStat(); }
+    bool structureUpgrading(int index) const { return m_frame[index].state->upgrading != 0; }
+    float structureUpgradePaid(int index) const { return m_frame[index].state->upgradePaid; }
+    static float tierPick(const float (&v)[2], uint8 tier) { return tier == 0 ? 1.0f : v[glm::min((int)tier, 2) - 1]; }
+    static int tierPick(const int (&v)[2], uint8 tier, int base) { return tier == 0 ? base : v[glm::min((int)tier, 2) - 1]; }
+    // The tier's extra height over the type's own (0 at tier 1).
+    static float tierLift(const Ref& ref) { return TierStep * (float)ref.state->tier; }
+    // THE LADDERS (rebuildNetworks, Walkway.md): one per deck side with a ladder - the top (on the deck at its edge) and the
+    // bottom (the lower cell's walk height at the same edge), feet heights; out = the deck's side direction. The player's
+    // lift reads them (GameMatch::tickLadderLift).
+    struct Ladder { glm::vec3 top{ 0.0f }, bottom{ 0.0f }; glm::vec2 out{ 0.0f }; };
+    const oc::vector<Ladder>& ladders() const { return m_ladders; }
+    enum class ETierLook : uint8 { Storey, Line, Pylons, Bands, Deck };
+    static ETierLook tierLookOf(EStructureType t);
+    static float typeTopOffset(EStructureType t); // the type's own top over its origin (a tower: the post height)
     static constexpr int MaxRouteWaypoints = GameStructureComponent::MaxRoutePoints;
     uint8 structureUnitType(int index) const
     {
@@ -305,6 +347,10 @@ public:
     EStructureType structureType(int index) const { return m_frame[index].type; }
     float structureHealth(int index) const { return m_frame[index].state->health; }
     float healthMaxOf(EStructureType t) const { return glm::max(m_settings.health[(int)t], 1.0f); } // "Game/Health": one value per type
+    float healthMaxOf(EStructureType t, uint8 tier) const // x the tier's health ("Game/Tiers")
+    {
+        return healthMaxOf(t) * tierPick(isLineType(t) ? m_settings.wallTierHealth : m_settings.tierHealth, tier);
+    }
     float structureHealthMaxOf(int index) const { return m_frame[index].state->healthMax; }
     uint8 structureTeam(int index) const { return (uint8)m_frame[index].state->team; }
     bool structureBlueprint(int index) const { return m_frame[index].state->blueprint; }
@@ -414,6 +460,9 @@ public:
     void mirrorAreasCleared() { clearAreas(/*notify*/ false); }
     void collectAreaOps(oc::vector<AreaOp>& out) const; // every tile as paint ops (row runs): the join replay
     float gatherRange() const { return m_settings.gatherRange; }
+    // A lantern field's reach and strength x its tier ("Fields, towers, cannon, healer"); the Beacon's field stays.
+    float fieldTierMult(const Ref& ref) const { return ref.type == EStructureType::Base ? 1.0f : tierPick(m_settings.tierStat, ref.state->tier); }
+    float gatherRangeOf(const Ref& ref) const { return m_settings.gatherRange * tierPick(m_settings.harvestTierRange, ref.state->tier); }
     void drawGroundRing(const glm::vec3& centre, float radius, uint32 color, int segments) const; // a debug circle that follows the ground
 
     // The nearest structure the cursor can select within maxDist (planar).
@@ -497,12 +546,12 @@ public:
     float staffing(uint8 team) const { return m_jobs[team] > m_workers[team] ? (float)m_workers[team] / (float)m_jobs[team] : 1.0f; }
     void updateStaffing();
     float structureFuel(int index) const { return m_frame[index].state->store[1]; }
-    float structureFuelCapacity(int index) const { return fuelCapacityOf(m_frame[index].type); }
+    float structureFuelCapacity(int index) const { return m_frame[index].state->capacity[1]; } // per instance (the tier)
     float structureFlowUtil(int index) const { return m_frame[index].state->flowUtil; }
     float structureMinerals(int index) const { return m_frame[index].state->store[2]; }
-    float structureMineralCapacity(int index) const { return mineralCapacityOf(m_frame[index].type); }
+    float structureMineralCapacity(int index) const { return m_frame[index].state->capacity[2]; }
     float structureMunitions(int index) const { return m_frame[index].state->store[GoodMunitions]; }
-    float structureMunitionCapacity(int index) const { return munitionCapacityOf(m_frame[index].type); }
+    float structureMunitionCapacity(int index) const { return m_frame[index].state->capacity[GoodMunitions]; }
     float structureFood(int index) const { return m_frame[index].state->store[GoodFood]; }
     float structureFoodCapacity(int index) const { return m_frame[index].state->capacity[GoodFood]; } // per instance (a barracks: its unit's cost)
     float foodCapacityOf(EStructureType t) const
@@ -547,7 +596,20 @@ public:
     // A house's workers: all of them with food in it, one with none.
     int houseWorkersOf(const Ref& ref) const
     {
-        return ref.state->store[GoodFood] > 0.0f ? glm::max(m_settings.houseWorkers, 0) : glm::min(m_settings.houseWorkers, 1);
+        const int workers = tierPick(m_settings.houseTierWorkers, ref.state->tier, m_settings.houseWorkers); // (the tier's)
+        return ref.state->store[GoodFood] > 0.0f ? glm::max(workers, 0) : glm::min(workers, 1);
+    }
+    // The guards an Armory (the Beacon too) arms, the mages a Mage tower does, by its tier.
+    int guardsOf(const Ref& ref) const
+    {
+        return ref.type == EStructureType::MageTower ? tierPick(m_settings.mageTierCount, ref.state->tier, m_settings.mageCount)
+            : ref.type == EStructureType::Armory ? tierPick(m_settings.armoryTierGuards, ref.state->tier, m_settings.armoryGuards)
+            : m_settings.armoryGuards;
+    }
+    // A building's workers: its type's, a harvest building's by its tier ("Harvest workers").
+    int workersNeededOf(const Ref& ref) const
+    {
+        return isHarvestType(ref.type) ? tierPick(m_settings.harvestTierWorkers, ref.state->tier, m_settings.workersHarvest) : workersNeeded(ref.type);
     }
     float munitionCapacityOf(EStructureType t) const
     {
@@ -692,7 +754,8 @@ public:
     oc::vector<GuardShot>& guardShots() { return m_guardShots; }
     // Shots of the guns (tickCannons): a launch (muzzle and velocity) that the match turns into a projectile, then clears the list.
     enum class EShotKind : uint8 { Shell, Bolt, Fireball };
-    struct CannonShot { glm::vec3 from, velocity; uint8 team; EShotKind kind = EShotKind::Shell; };
+    // power / pierce: the gun's tier (a shell's damage and splash x power; a bolt's units, 0 = the prefab's).
+    struct CannonShot { glm::vec3 from, velocity; uint8 team; EShotKind kind = EShotKind::Shell; float power = 1.0f; uint8 pierce = 0; };
     oc::vector<CannonShot>& cannonShots() { return m_cannonShots; }
     void tickCannons(float deltaSec);
     // A gun's placed facing: its rotation without the gun's turn.
@@ -837,6 +900,13 @@ private:
     void invalidateSnowSite(const Ref& s, bool hide) const;
     void applyStructureTint(const Ref& s);
     void applyDemolishRequest(uint32 id, uint8 team);
+    // The tiers (Tiers.cpp): the requests, the stone into an upgrade site (investMaterials), the tier's look and collider.
+    struct UpgradeRequest { uint32 id = 0; uint8 team = 0; bool cancel = false; };
+    void applyUpgradeRequest(const UpgradeRequest& request); // one structure: start or cancel its upgrade site
+    float payUpgrade(const Ref& s, float amount);
+    void setTier(const Ref& s, uint8 tier);
+    void applyTierLook(const Ref& s);  // the prefab's TierN / TierNOnly children
+    void buildTierBody(const Ref& s);  // the collider over the type's own: TierStep per tier
     void stampTuning(const Ref& s); // capacities + machine variant (per tick - tweaks stay live)
     void tickProduction(float deltaSec); // income, fuel burn, consumer drain, emitter ramps
     void tickDamage(float deltaSec);     // death sweep + strainable marks
@@ -907,7 +977,10 @@ private:
     oc::vector<Walker> m_walkers;
     // The Armory's guards are walkers too (Armory.md).
     GameUnitComponent* nearestEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3& outPos,
-        const glm::vec3* sightFrom = nullptr, Entity** outEntity = nullptr) const;
+        const glm::vec3* sightFrom = nullptr, Entity** outEntity = nullptr, bool overLowWalls = false) const;
+    // THE LINE OF FIRE (Carriers.cpp): clear from `from` to `to`; overLowWalls: a wall-like piece under from's height is shot over.
+    bool sightClear(const glm::vec3& from, const glm::vec3& to, bool overLowWalls) const;
+    float wallTopAt(int cx, int cz) const; // the top of the wall-like pieces in a cell (-FLT_MAX none, FLT_MAX another building)
     // Whether any living enemy unit is within `radius` (flat). outPos: its place.
     bool anyEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3* outPos = nullptr) const;
     // Guard arrows in flight (authority): the hit is a hitscan that lands when the drawn arrow arrives. A removed victim is skipped.
@@ -941,8 +1014,9 @@ private:
     bool guardDeckAt(int cx, int cz) const; // a Walkway deck, a ward's top, or a landed ship's rail tile: no clear line needed
     bool wardAt(int cx, int cz) const; // a built walkable tower (a ward or the Watch post)
     bool watchPostAt(int cx, int cz) const; // a built Watch post: the guards' first post
+    float watchPostRangeAt(int cx, int cz) const; // a guard's reach x there (a Watch post's, by its tier; 1 elsewhere)
     // A walkable tower's top as a deck origin height (roadAt's terms).
-    float wardTopY(const Ref& w) const { return w.entity->pos.y + 0.25f + (spawnHeightOf(EStructureType::Walkway) - WalkwayDeckHeight); }
+    float wardTopY(const Ref& w) const { return w.entity->pos.y + typeTopOffset(w.type) + tierLift(w); } // (+ its tier's blocks)
     bool railEdgeBetween(int ax, int az, int bx, int bz) const; // a landed ship's rail piece between two neighbour cells
     bool guardWanted(int index, uint8 team) const;
     // A Cannon's crew are walkers too (Munitions.md).
@@ -1052,6 +1126,25 @@ private:
     void updateArms(const Ref& s); // enable the arm children pointing at connected neighbours
     void updateWalkway(const Ref& s); // a Walkway's deck or stairs piece, by its neighbours (and the deck's tilt)
     int8 walkwayModeOf(const Ref& s) const; // -2 no piece (a blueprint), -1 the deck, 0..3 stairs toward +X, -X, +Z, -Z
+    uint8 walkwayLaddersOf(const Ref& s) const; // a deck's ladder sides (Ref::walkLadders)
+    void dropWalkPieces(const Ref& s);          // removes the deck / stairs, legs, support and ladder entities
+    // THE WALK LEVEL of a road piece cell: 0 a road piece on the ground, tier + 1 a walkway; -1 none.
+    int walkLevelAt(int cx, int cz) const;
+    oc::vector<Ladder> m_ladders;
+    oc::unordered_set<uint64> m_ladderEdges; // ladderEdgeKey of each ladder's two cells
+    static uint64 ladderEdgeKey(int ax, int az, int bx, int bz);
+    bool ladderBetween(int ax, int az, int bx, int bz) const { return !m_ladderEdges.empty() && m_ladderEdges.count(ladderEdgeKey(ax, az, bx, bz)) != 0; }
+    void ladderEnds(const Ref& s, int side, glm::vec3& top, glm::vec3& bottom) const;
+    // THE ROAD STEP: two neighbour road cells join when their heights (roadAt) are within c_roadMaxRise, or a ladder joins
+    // them - a walker climbs no more than one level without one. A rail edge never joins.
+    static constexpr float RoadMaxRise = 3.0f;
+    bool roadStepOpen(int ax, int az, float ay, int bx, int bz, float by) const
+    {
+        return !railEdgeBetween(ax, az, bx, bz) && (glm::abs(ay - by) <= RoadMaxRise || ladderBetween(ax, az, bx, bz));
+    }
+    // A road path's climbs: between two points more than a step apart in height, the walker walks to the shared cell
+    // edge, goes straight up or down there (a ladder, a ward's side), and walks on.
+    static void addClimbPoints(oc::vector<glm::vec3>& path);
     void solveWalkwayDecks(); // every deck's tilt (Ref::walkLiftWant / walkSlopeWant), after the walkWant pass
     // A Walkway deck's walk height at a point of its cell (origin height plus the tilt).
     static float walkwayDeckY(const Ref& r, const glm::vec3& at)
@@ -1150,6 +1243,7 @@ private:
     oc::vector<Node> m_nodes;
     oc::vector<PlaceRequest> m_requests;
     oc::vector<oc::pair<uint32, uint8>> m_demolishRequests;
+    oc::vector<UpgradeRequest> m_upgradeRequests;
     oc::vector<RouteRequest> m_routeRequests;
     oc::vector<UnitTypeRequest> m_unitTypeRequests;
     uint32 m_nextStructureId = 1; // 0 = invalid
@@ -1253,3 +1347,4 @@ void drawCircle(const glm::vec3& center, float radius, uint32 color, int segment
 //   StructuresSync.cpp      - the mirror* appliers, saveTo / loadFrom / clearAllStructures
 //   StructuresShip.cpp      - the structures on the ship's deck (their pose, the landing edges, the deck placement, the rails)
 //   Transport.cpp           - the cable transport tick
+//   Tiers.cpp               - the upgrade tiers: the requests, the upgrade sites, the tier's look and collider

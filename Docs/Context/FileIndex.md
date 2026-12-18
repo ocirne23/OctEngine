@@ -100,6 +100,7 @@ library's `CONTEXT.md` first.
 - `Code/Game/Private/StructuresShip.cpp`: [Game/Ship.md](Game/Ship.md)
 - `Code/Game/Private/StructuresSync.cpp`: [Game/SaveLoad.md](Game/SaveLoad.md), [Game/Sync.md](Game/Sync.md)
 - `Code/Game/Private/Transport.cpp`: [Game/Transport.md](Game/Transport.md)
+- `Code/Game/Private/Tiers.cpp`: [Game/Tiers.md](Game/Tiers.md)
 - `Code/Game/Private/Wards.cpp`: [Game/Wards.md](Game/Wards.md)
 - `Code/Input/Private/Input.cpp`: [Input/CONTEXT.md](Input/CONTEXT.md)
 - `Code/Input/Public/Input.ixx`: [Input/CONTEXT.md](Input/CONTEXT.md)

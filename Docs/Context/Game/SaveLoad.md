@@ -43,7 +43,8 @@ water surface for a bridge or a gate), so a type whose model got taller or lower
 height stays only where this instance has no ground collider under the place.
 
 **A structure entry writes only NON-DEFAULT keys**: Id, Type and Position always; Facing,
-Team, Blueprint, Health, the five stores (Charge / Fuel / Minerals / Munitions / Food), Fill, OutputFrac, UnitType and
+Team, Blueprint, Tier (2 or 3; applied before the health and the stores), UpgradePaid (an upgrade site), Health, the five stores
+(Charge / Fuel / Minerals / Munitions / Food), Fill, OutputFrac, UnitType and
 Route only when the `loadFrom` fallback (no facing, team 0, built, full health, empty stores,
 no fill, dark, Grunt, no route) would not restore them. A blueprint's health is its build progress and
 is always below max, so it is always written.

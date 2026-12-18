@@ -1,7 +1,17 @@
 # Farm: makes food. Its workers walk to the FIELD tiles around it, work there and carry the food back (Areas.cpp).
 # No field of light, no light use. A 4x4x4 m box (2x2 cells). Spawned origin 2.0 above ground.
-# SHAPE (a placeholder; uniform scales of the baseshapes variants): a FARMSTEAD - a packed-earth floor (the root), a
-# barn with a dark roof, two round hay bales and a stack of sacks. The child pieces are render-only.
+# SHAPE (uniform scales of the baseshapes variants and Models/buildingKit.obj): a FARMSTEAD - a packed-earth floor (the
+# root, the yard floor in every tier). THE TIERS (Tiers.md) put a red BARN in the -X/-Z corner and keep the L-shaped
+# yard round it (+X and +Z sides):
+#   Tier1Only - a one-storey barn: red board walls with white corner posts and a white band at the eaves, a barn door
+#               with a white X brace, a window, a dark shingle gable roof with a ridge beam. In the yard: three round
+#               bales, a hay stack and two sacks.
+#   Tier2Only - a two-storey barn: red board walls with white bands and corner posts, a barn door with a white X brace
+#               and a hay-loft door with a hoist and a hanging bale on the +X gable, windows, a dark shingle gable roof.
+#               In the yard: a stone silo with a cone roof, three round bales and two sacks.
+#   Tier3Only - a three-storey barn: a stone ground floor, two red floors, the hoist on the top floor, a white cupola
+#               with a spire and a weather vane on the ridge, a taller silo, one more bale.
+# The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameFarm
 	Global true
 	Component Render
@@ -20,47 +30,1243 @@ Prefab gameFarm
 		MeleeRadius 2
 	Component Scene
 		Entity
-			Name Barn
-			Position -0.6 -0.42 -0.6
-			Component Render
-				ObjectContainer baseshapes
-				Node Cube
-				Type StaticMesh
-				Color 0.55 0.2 0.14
-				Scale 1.1
+			Name Tier1Only
+			Component Scene
+				Entity
+					Name Barn
+					Position -0.95 -0.03 -0.95
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.55 0.2 0.14
+						Scale 1
+				Entity
+					Name EaveBand
+					Position -0.95 0.97 -0.95
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 1.02
+				Entity
+					Name Roof
+					Position -0.95 1 -0.95
+					Component Render
+						ObjectContainer buildingKit
+						Node GableRoof
+						Type StaticMesh
+						Color 0.24 0.19 0.14
+						Scale 1.04
+				Entity
+					Name Ridge
+					Position -0.95 1.91 -0.95
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.18 0.14 0.1
+						Scale 1.14
+				Entity
+					Name PostA
+					Position 0.05 -1.03 0.05
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+				Entity
+					Name PostB
+					Position -1.95 -1.03 0.05
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+				Entity
+					Name PostC
+					Position 0.05 -1.03 -1.95
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+				Entity
+					Name PostD
+					Position -1.95 -1.03 -1.95
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+				Entity
+					Name BarnDoor
+					Position 0.05 -1.03 -0.95
+					Rotation 0 90 0
+					Scale 0.68
+					Component Render
+						ObjectContainer buildingKit
+						Node Door
+						Type StaticMesh
+						Color 0.45 0.16 0.11
+					Component Scene
+						Entity
+							Name DoorFrame
+							Component Render
+								ObjectContainer buildingKit
+								Node DoorFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name DoorBraceA
+					Position 0.16 -1.03 -1.29
+					Rotation 27.8 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.73
+				Entity
+					Name DoorBraceB
+					Position 0.16 -1.03 -0.61
+					Rotation -27.8 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.73
+				Entity
+					Name WinA
+					Position -0.95 0.1 0.05
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name Bale1
+					Position 1.5 -0.725 -0.05
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.82 0.68 0.28
+						Scale 0.3
+				Entity
+					Name Bale2
+					Position 1.5 -0.725 0.57
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.78 0.64 0.26
+						Scale 0.3
+				Entity
+					Name Bale3
+					Position 1.5 -0.2 0.26
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.85 0.71 0.3
+						Scale 0.3
+				Entity
+					Name HayStack
+					Position 0.6 -0.77 1.3
+					Component Render
+						ObjectContainer baseshapes
+						Node Cone
+						Type StaticMesh
+						Color 0.8 0.66 0.3
+						Scale 0.5
+				Entity
+					Name Sacks
+					Position -1.2 -0.825 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.72 0.62 0.44
+						Scale 0.4
+				Entity
+					Name SacksTop
+					Position -1.15 -0.465 1.5
+					Rotation 0 15 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.76 0.66 0.48
+						Scale 0.32
 		Entity
-			Name BarnRoof
-			Position -0.6 0.82 -0.6
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeQuarter
-				Type StaticMesh
-				Color 0.22 0.18 0.14
-				Scale 1.3
+			Name Tier2Only
+			Enabled false
+			Component Scene
+				Entity
+					Name BarnGround
+					Position -0.46 -0.28 -0.46
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.55 0.2 0.14
+						Scale 1.5
+				Entity
+					Name BarnLoft
+					Position -0.46 1.24 -0.46
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.6 0.22 0.15
+						Scale 1.54
+				Entity
+					Name BandA
+					Position -0.46 0.47 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 1.52
+				Entity
+					Name BandB
+					Position -0.46 2.01 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 1.54
+				Entity
+					Name Roof
+					Position -0.46 2.06 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node GableRoof
+						Type StaticMesh
+						Color 0.24 0.19 0.14
+						Scale 1.52
+				Entity
+					Name Ridge
+					Position -0.46 3.41 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.18 0.14 0.1
+						Scale 0.84
+				Entity
+					Name PostA
+					Position 1.04 -1.03 1.04
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name PostB
+					Position -1.96 -1.03 1.04
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name PostC
+					Position 1.04 -1.03 -1.96
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name PostD
+					Position -1.96 -1.03 -1.96
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name LoftPostA
+					Position 1.08 0.47 1.08
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name LoftPostB
+					Position -2 0.47 1.08
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name LoftPostC
+					Position 1.08 0.47 -2
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name LoftPostD
+					Position -2 0.47 -2
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name BarnDoor
+					Position 1.04 -1.03 -0.9
+					Rotation 0 90 0
+					Scale 0.68
+					Component Render
+						ObjectContainer buildingKit
+						Node Door
+						Type StaticMesh
+						Color 0.45 0.16 0.11
+					Component Scene
+						Entity
+							Name DoorFrame
+							Component Render
+								ObjectContainer buildingKit
+								Node DoorFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name DoorBraceA
+					Position 1.15 -1.03 -1.24
+					Rotation 27.8 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.73
+				Entity
+					Name DoorBraceB
+					Position 1.15 -1.03 -0.56
+					Rotation -27.8 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.73
+				Entity
+					Name HayDoor
+					Position 1.08 0.75 -0.9
+					Rotation 0 90 0
+					Scale 0.55
+					Component Render
+						ObjectContainer buildingKit
+						Node Door
+						Type StaticMesh
+						Color 0.82 0.68 0.3
+					Component Scene
+						Entity
+							Name DoorFrame
+							Component Render
+								ObjectContainer buildingKit
+								Node DoorFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name HoistBeam
+					Position 1.3 2.12 -0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.3 0.21 0.13
+						Scale 0.4
+				Entity
+					Name HoistRope
+					Position 1.6 1.49 -0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.6 0.52 0.36
+						Scale 0.3
+				Entity
+					Name HoistBale
+					Position 1.6 1.34 -0.9
+					Rotation 90 0 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.82 0.68 0.28
+						Scale 0.15
+				Entity
+					Name WinA
+					Position -1.16 1.24 1.08
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinB
+					Position 0.24 1.24 1.08
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinC
+					Position -1.16 1.24 -2
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinD
+					Position 0.24 1.24 -2
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinE
+					Position -2 1.24 -1.16
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinF
+					Position -2 1.24 0.24
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinG1
+					Position 0.2 -0.12 1.04
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinG2
+					Position -0.46 -0.12 -1.96
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name WinG3
+					Position -1.96 -0.12 -0.46
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name SiloLow
+					Position 1.55 -0.19 1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder2
+						Type StaticMesh
+						Color 0.6 0.56 0.5
+						Scale 0.42
+				Entity
+					Name SiloHigh
+					Position 1.55 1.49 1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder2
+						Type StaticMesh
+						Color 0.64 0.6 0.54
+						Scale 0.42
+				Entity
+					Name SiloRoof
+					Position 1.55 2.55 1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Cone
+						Type StaticMesh
+						Color 0.24 0.19 0.14
+						Scale 0.44
+				Entity
+					Name Bale1
+					Position 1.5 -0.725 -0.05
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.82 0.68 0.28
+						Scale 0.3
+				Entity
+					Name Bale2
+					Position 1.5 -0.725 0.57
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.78 0.64 0.26
+						Scale 0.3
+				Entity
+					Name Bale3
+					Position 1.5 -0.2 0.26
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.85 0.71 0.3
+						Scale 0.3
+				Entity
+					Name Sacks
+					Position -1.2 -0.825 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.72 0.62 0.44
+						Scale 0.4
+				Entity
+					Name SacksTop
+					Position -1.15 -0.465 1.5
+					Rotation 0 15 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.76 0.66 0.48
+						Scale 0.32
 		Entity
-			Name Bale1
-			Position 1.2 -0.92 0.3
-			Component Render
-				ObjectContainer baseshapes
-				Node Sphere
-				Type StaticMesh
-				Color 0.82 0.68 0.28
-				Scale 0.6
-		Entity
-			Name Bale2
-			Position 1.2 -0.92 1.3
-			Component Render
-				ObjectContainer baseshapes
-				Node Sphere
-				Type StaticMesh
-				Color 0.78 0.64 0.26
-				Scale 0.6
-		Entity
-			Name Sacks
-			Position -0.9 -0.92 1.25
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeHalf
-				Type StaticMesh
-				Color 0.72 0.62 0.44
-				Scale 0.6
+			Name Tier3Only
+			Enabled false
+			Component Scene
+				Entity
+					Name BarnStone
+					Position -0.46 -0.28 -0.46
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.52 0.5 0.46
+						Scale 1.5
+				Entity
+					Name BarnLoft
+					Position -0.46 1.24 -0.46
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.58 0.21 0.15
+						Scale 1.54
+				Entity
+					Name BarnUpper
+					Position -0.46 2.8 -0.46
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.6 0.22 0.15
+						Scale 1.58
+				Entity
+					Name BandA
+					Position -0.46 0.47 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 1.52
+				Entity
+					Name BandB
+					Position -0.46 2.01 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 1.56
+				Entity
+					Name BandC
+					Position -0.46 3.59 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 1.6
+				Entity
+					Name Roof
+					Position -0.46 3.64 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node GableRoof
+						Type StaticMesh
+						Color 0.24 0.19 0.14
+						Scale 1.6
+				Entity
+					Name Ridge
+					Position -0.46 5.06 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.18 0.14 0.1
+						Scale 0.88
+				Entity
+					Name Cupola
+					Position -0.46 5.1 -0.46
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.3
+				Entity
+					Name CupolaRoof
+					Position -0.46 5.4 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.24 0.19 0.14
+						Scale 0.3
+				Entity
+					Name VanePost
+					Position -0.46 5.84 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+						Scale 0.2
+				Entity
+					Name VaneArrow
+					Position -0.46 6.14 -0.46
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+						Scale 0.22
+				Entity
+					Name VaneTail
+					Position -0.64 6.14 -0.46
+					Rotation 90 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+						Scale 0.08
+				Entity
+					Name PostA
+					Position 1.04 -1.03 1.04
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name PostB
+					Position -1.96 -1.03 1.04
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name PostC
+					Position 1.04 -1.03 -1.96
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name PostD
+					Position -1.96 -1.03 -1.96
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.75
+				Entity
+					Name LoftPostA
+					Position 1.08 0.47 1.08
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name LoftPostB
+					Position -2 0.47 1.08
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name LoftPostC
+					Position 1.08 0.47 -2
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name LoftPostD
+					Position -2 0.47 -2
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.77
+				Entity
+					Name UpperPostA
+					Position 1.12 2.01 1.12
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.79
+				Entity
+					Name UpperPostB
+					Position -2.04 2.01 1.12
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.79
+				Entity
+					Name UpperPostC
+					Position 1.12 2.01 -2.04
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.79
+				Entity
+					Name UpperPostD
+					Position -2.04 2.01 -2.04
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.79
+				Entity
+					Name BarnDoor
+					Position 1.04 -1.03 -0.9
+					Rotation 0 90 0
+					Scale 0.68
+					Component Render
+						ObjectContainer buildingKit
+						Node Door
+						Type StaticMesh
+						Color 0.45 0.16 0.11
+					Component Scene
+						Entity
+							Name DoorFrame
+							Component Render
+								ObjectContainer buildingKit
+								Node DoorFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name DoorBraceA
+					Position 1.15 -1.03 -1.24
+					Rotation 27.8 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.73
+				Entity
+					Name DoorBraceB
+					Position 1.15 -1.03 -0.56
+					Rotation -27.8 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.88 0.86 0.8
+						Scale 0.73
+				Entity
+					Name HayDoor
+					Position 1.08 0.75 -0.9
+					Rotation 0 90 0
+					Scale 0.55
+					Component Render
+						ObjectContainer buildingKit
+						Node Door
+						Type StaticMesh
+						Color 0.82 0.68 0.3
+					Component Scene
+						Entity
+							Name DoorFrame
+							Component Render
+								ObjectContainer buildingKit
+								Node DoorFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name UpperHayDoor
+					Position 1.12 2.3 -0.9
+					Rotation 0 90 0
+					Scale 0.5
+					Component Render
+						ObjectContainer buildingKit
+						Node Door
+						Type StaticMesh
+						Color 0.82 0.68 0.3
+					Component Scene
+						Entity
+							Name DoorFrame
+							Component Render
+								ObjectContainer buildingKit
+								Node DoorFrame
+								Type StaticMesh
+								Color 0.88 0.86 0.8
+				Entity
+					Name HoistBeam
+					Position 1.34 3.42 -0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.3 0.21 0.13
+						Scale 0.4
+				Entity
+					Name HoistRope
+					Position 1.64 2.82 -0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.6 0.52 0.36
+						Scale 0.3
+				Entity
+					Name HoistBale
+					Position 1.64 2.67 -0.9
+					Rotation 90 0 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.82 0.68 0.28
+						Scale 0.15
+				Entity
+					Name Floor1
+					Component Scene
+						Entity
+							Name WinA
+							Position 0.2 -0.12 1.04
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+				Entity
+					Name Floor2
+					Component Scene
+						Entity
+							Name WinA
+							Position -1.16 1.24 1.08
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinB
+							Position 0.24 1.24 1.08
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinC
+							Position -1.16 1.24 -2
+							Rotation 0 180 0
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinD
+							Position 0.24 1.24 -2
+							Rotation 0 180 0
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinE
+							Position -2 1.24 -1.16
+							Rotation 0 -90 0
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinF
+							Position -2 1.24 0.24
+							Rotation 0 -90 0
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+				Entity
+					Name Floor3
+					Component Scene
+						Entity
+							Name WinA
+							Position -1.16 2.8 1.12
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinB
+							Position 0.24 2.8 1.12
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinC
+							Position -0.46 2.8 -2.04
+							Rotation 0 180 0
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+						Entity
+							Name WinD
+							Position -2.04 2.8 -0.46
+							Rotation 0 -90 0
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowPane
+								Type StaticMesh
+								Color 0.12 0.15 0.2
+							Component Scene
+								Entity
+									Name Frame
+									Component Render
+										ObjectContainer buildingKit
+										Node WindowFrame
+										Type StaticMesh
+										Color 0.88 0.86 0.8
+				Entity
+					Name SiloLow
+					Position 1.6 -0.23 1.6
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder2
+						Type StaticMesh
+						Color 0.6 0.56 0.5
+						Scale 0.4
+				Entity
+					Name SiloMid
+					Position 1.6 1.37 1.6
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder2
+						Type StaticMesh
+						Color 0.64 0.6 0.54
+						Scale 0.4
+				Entity
+					Name SiloHigh
+					Position 1.6 2.97 1.6
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder2
+						Type StaticMesh
+						Color 0.6 0.56 0.5
+						Scale 0.4
+				Entity
+					Name SiloRoof
+					Position 1.6 3.98 1.6
+					Component Render
+						ObjectContainer baseshapes
+						Node Cone
+						Type StaticMesh
+						Color 0.24 0.19 0.14
+						Scale 0.42
+				Entity
+					Name Bale1
+					Position 1.5 -0.725 -0.05
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.82 0.68 0.28
+						Scale 0.3
+				Entity
+					Name Bale2
+					Position 1.5 -0.725 0.57
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.78 0.64 0.26
+						Scale 0.3
+				Entity
+					Name Bale3
+					Position 1.5 -0.2 0.26
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.85 0.71 0.3
+						Scale 0.3
+				Entity
+					Name Bale4
+					Position 0.45 -0.725 1.55
+					Rotation 0 0 90
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.8 0.66 0.27
+						Scale 0.3
+				Entity
+					Name Sacks
+					Position -1.2 -0.825 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.72 0.62 0.44
+						Scale 0.4
+				Entity
+					Name SacksTop
+					Position -1.15 -0.465 1.5
+					Rotation 0 15 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.76 0.66 0.48
+						Scale 0.32

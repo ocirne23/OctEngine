@@ -1,9 +1,18 @@
 # Crystal store (the Battery): adds light storage to its grid ("Battery capacity" tweak). Its charge lives on
 # the structure - destroying it loses the stored light. A 4x4x4 m box (2x2 cells). Spawned origin 2.0 above
 # ground.
-# SHAPE (a placeholder; uniform scales of the baseshapes variants): a stone dais (the root), four bronze corner
-# posts, and one large DIAMOND that floats between them (gems.obj): the light bank of the base, made to show
-# from far. The child pieces are render-only.
+# SHAPE (uniform scales of the baseshapes variants and Models/buildingKit.obj): a stone dais (the root). The crystal's
+# centre stays at y 0.9 on every tier (beamHeightOf), so the ground storey stays OPEN for the beams. THE TIERS (Tiers.md)
+# are bodies of their own that enclose the dais:
+#   Tier1Only - a crystal shrine: a stone plinth with a bronze band, four stone posts with bronze caps and glowing shards,
+#               a bronze ring over them, bronze rails between them, and the large DIAMOND (gems.obj) floating over a
+#               bronze dish: the light bank of the base, made to show from far.
+#   Tier2Only - a crystal vault: a stone plinth, four corner piers round an open hall with bronze rails, the crystal on a
+#               pedestal, a stone charge chamber over it with glowing lancets, bronze bands and a verdigris hip roof with
+#               a crystal finial.
+#   Tier3Only - a crystal treasury: four slender corner towers with spires and crystal tips, two storeys over the open
+#               hall (the upper one jettied), gold rails and bands, glowing lancets on both storeys, a taller hip roof.
+# The child pieces are render-only; the root's collider plus the code's tier collider (buildTierBody) are the body.
 Prefab gameBattery
 	Global true
 	Component Render
@@ -23,48 +32,1056 @@ Prefab gameBattery
 		AlwaysShowResources true
 	Component Scene
 		Entity
-			Name Crystal
-			Position 0 0.9 0
-			Component Render
-				ObjectContainer gemsGlow
-				Node Diamond
-				Type StaticMesh
-				Color 1 0.88 0.5
-				Emissive 3
-				Scale 1.6
+			Name Tier1Only
+			Component Scene
+				Entity
+					Name Plinth
+					Position 0 -1.52 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.48 0.46 0.43
+						Scale 1.93
+				Entity
+					Name PlinthBand
+					Position 0 -1.08 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.92
+				Entity
+					Name PostPP
+					Position 1.5 -0.29 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.25
+					Component Scene
+						Entity
+							Name Upper
+							Position 0 1.5 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.5 0.48 0.44
+								Scale 0.25
+						Entity
+							Name Cap
+							Position 0 2.33 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeQuarter
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.3
+						Entity
+							Name Shard
+							Position 0 2.53 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name PostPN
+					Position 1.5 -0.29 -1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.25
+					Component Scene
+						Entity
+							Name Upper
+							Position 0 1.5 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.5 0.48 0.44
+								Scale 0.25
+						Entity
+							Name Cap
+							Position 0 2.33 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeQuarter
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.3
+						Entity
+							Name Shard
+							Position 0 2.53 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name PostNP
+					Position -1.5 -0.29 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.25
+					Component Scene
+						Entity
+							Name Upper
+							Position 0 1.5 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.5 0.48 0.44
+								Scale 0.25
+						Entity
+							Name Cap
+							Position 0 2.33 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeQuarter
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.3
+						Entity
+							Name Shard
+							Position 0 2.53 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name PostNN
+					Position -1.5 -0.29 -1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.25
+					Component Scene
+						Entity
+							Name Upper
+							Position 0 1.5 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.5 0.48 0.44
+								Scale 0.25
+						Entity
+							Name Cap
+							Position 0 2.33 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeQuarter
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.3
+						Entity
+							Name Shard
+							Position 0 2.53 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name Ring
+					Position 0 1.9 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.75
+				Entity
+					Name RailPZ
+					Position 0 -0.35 1.5
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.25
+				Entity
+					Name RailNZ
+					Position 0 -0.35 -1.5
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.25
+				Entity
+					Name RailPX
+					Position 1.5 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.25
+				Entity
+					Name RailNX
+					Position -1.5 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.25
+				Entity
+					Name Pedestal
+					Position 0 -0.975 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 0.5
+				Entity
+					Name Dish
+					Position 0 -0.86 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.35
+				Entity
+					Name Crystal
+					Position 0 0.9 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.88 0.5
+						Emissive 3
+						Scale 1.6
 		Entity
-			Name PostPP
-			Position 1.5 -0.3 1.5
-			Component Render
-				ObjectContainer baseshapes
-				Node Pillar3
-				Type StaticMesh
-				Color 0.6 0.42 0.18
-				Scale 0.25
+			Name Tier2Only
+			Enabled false
+			Component Scene
+				Entity
+					Name Plinth
+					Position 0 -1.52 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.46 0.44 0.41
+						Scale 1.95
+				Entity
+					Name PlinthBand
+					Position 0 -1.08 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.94
+				Entity
+					Name PierPP
+					Position 1.5 0.5 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.5
+				Entity
+					Name PierPN
+					Position 1.5 0.5 -1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.5
+				Entity
+					Name PierNP
+					Position -1.5 0.5 1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.5
+				Entity
+					Name PierNN
+					Position -1.5 0.5 -1.5
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.5
+				Entity
+					Name RailPZ
+					Position 0 -0.35 1.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+				Entity
+					Name RailNZ
+					Position 0 -0.35 -1.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+				Entity
+					Name RailPX
+					Position 1.75 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+				Entity
+					Name RailNX
+					Position -1.75 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+				Entity
+					Name Pedestal
+					Position 0 -0.8 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 0.45
+				Entity
+					Name PedestalCap
+					Position 0 -0.54 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.55
+				Entity
+					Name Crystal
+					Position 0 0.9 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.88 0.5
+						Emissive 3
+						Scale 1.1
+				Entity
+					Name Chamber
+					Position 0 3 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.58 0.55 0.5
+						Scale 2
+				Entity
+					Name StoreyBand
+					Position 0 2 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 2.02
+				Entity
+					Name EaveBand
+					Position 0 3.88 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 2.04
+				Entity
+					Name Roof
+					Position 0 4 0
+					Component Render
+						ObjectContainer buildingKit
+						Node HipRoof
+						Type StaticMesh
+						Color 0.3 0.5 0.44
+						Scale 2
+				Entity
+					Name Ridge
+					Position 0 5.8 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.9
+				Entity
+					Name Finial
+					Position 0 6.1 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.88 0.5
+						Emissive 2.5
+						Scale 0.25
+				Entity
+					Name LancetPZA
+					Position 0.7 3 1.92
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetPZB
+					Position -0.7 3 1.92
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetNZA
+					Position 0.7 3 -1.92
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetNZB
+					Position -0.7 3 -1.92
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetPXA
+					Position 1.92 3 0.7
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetPXB
+					Position 1.92 3 -0.7
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetNXA
+					Position -1.92 3 0.7
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
+				Entity
+					Name LancetNXB
+					Position -1.92 3 -0.7
+					Component Render
+						ObjectContainer eyes
+						Node Pillar3
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2
+						Scale 0.1
 		Entity
-			Name PostPN
-			Position 1.5 -0.3 -1.5
-			Component Render
-				ObjectContainer baseshapes
-				Node Pillar3
-				Type StaticMesh
-				Color 0.6 0.42 0.18
-				Scale 0.25
-		Entity
-			Name PostNP
-			Position -1.5 -0.3 1.5
-			Component Render
-				ObjectContainer baseshapes
-				Node Pillar3
-				Type StaticMesh
-				Color 0.6 0.42 0.18
-				Scale 0.25
-		Entity
-			Name PostNN
-			Position -1.5 -0.3 -1.5
-			Component Render
-				ObjectContainer baseshapes
-				Node Pillar3
-				Type StaticMesh
-				Color 0.6 0.42 0.18
-				Scale 0.25
+			Name Tier3Only
+			Enabled false
+			Component Scene
+				Entity
+					Name Plinth
+					Position 0 -1.52 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.44 0.42 0.4
+						Scale 1.96
+				Entity
+					Name PlinthBand
+					Position 0 -1.08 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.94
+				Entity
+					Name TowerPP
+					Position 1.55 0.32 1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.52 0.5 0.46
+						Scale 0.45
+					Component Scene
+						Entity
+							Name Mid
+							Position 0 2.68 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Top
+							Position 0 5.36 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Cap
+							Position 0 6.76 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeEights
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.55
+						Entity
+							Name Spire
+							Position 0 6.83 0
+							Component Render
+								ObjectContainer buildingKit
+								Node SpireRoof
+								Type StaticMesh
+								Color 0.3 0.5 0.44
+								Scale 0.5
+						Entity
+							Name Tip
+							Position 0 7.75 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name TowerPN
+					Position 1.55 0.32 -1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.52 0.5 0.46
+						Scale 0.45
+					Component Scene
+						Entity
+							Name Mid
+							Position 0 2.68 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Top
+							Position 0 5.36 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Cap
+							Position 0 6.76 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeEights
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.55
+						Entity
+							Name Spire
+							Position 0 6.83 0
+							Component Render
+								ObjectContainer buildingKit
+								Node SpireRoof
+								Type StaticMesh
+								Color 0.3 0.5 0.44
+								Scale 0.5
+						Entity
+							Name Tip
+							Position 0 7.75 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name TowerNP
+					Position -1.55 0.32 1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.52 0.5 0.46
+						Scale 0.45
+					Component Scene
+						Entity
+							Name Mid
+							Position 0 2.68 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Top
+							Position 0 5.36 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Cap
+							Position 0 6.76 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeEights
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.55
+						Entity
+							Name Spire
+							Position 0 6.83 0
+							Component Render
+								ObjectContainer buildingKit
+								Node SpireRoof
+								Type StaticMesh
+								Color 0.3 0.5 0.44
+								Scale 0.5
+						Entity
+							Name Tip
+							Position 0 7.75 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name TowerNN
+					Position -1.55 0.32 -1.55
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.52 0.5 0.46
+						Scale 0.45
+					Component Scene
+						Entity
+							Name Mid
+							Position 0 2.68 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Top
+							Position 0 5.36 0
+							Component Render
+								ObjectContainer baseshapes
+								Node Pillar3
+								Type StaticMesh
+								Color 0.52 0.5 0.46
+								Scale 0.45
+						Entity
+							Name Cap
+							Position 0 6.76 0
+							Component Render
+								ObjectContainer baseshapes
+								Node CubeEights
+								Type StaticMesh
+								Color 0.6 0.42 0.18
+								Scale 0.55
+						Entity
+							Name Spire
+							Position 0 6.83 0
+							Component Render
+								ObjectContainer buildingKit
+								Node SpireRoof
+								Type StaticMesh
+								Color 0.3 0.5 0.44
+								Scale 0.5
+						Entity
+							Name Tip
+							Position 0 7.75 0
+							Component Render
+								ObjectContainer gemsGlow
+								Node Diamond
+								Type StaticMesh
+								Color 1 0.88 0.5
+								Emissive 2.5
+								Scale 0.12
+				Entity
+					Name RailPZ
+					Position 0 -0.35 1.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.1
+				Entity
+					Name RailNZ
+					Position 0 -0.35 -1.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.1
+				Entity
+					Name RailPX
+					Position 1.75 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.1
+				Entity
+					Name RailNX
+					Position -1.75 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.1
+				Entity
+					Name Pedestal
+					Position 0 -0.8 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 0.45
+				Entity
+					Name PedestalCap
+					Position 0 -0.54 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.55
+				Entity
+					Name Crystal
+					Position 0 0.9 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.88 0.5
+						Emissive 3
+						Scale 1.1
+				Entity
+					Name SecondFloor
+					Position 0 3.65 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.6 0.57 0.52
+						Scale 1.65
+				Entity
+					Name ThirdFloor
+					Position 0 5.11 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.66 0.62 0.56
+						Scale 1.78
+				Entity
+					Name HallBand
+					Position 0 2 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.68
+				Entity
+					Name JettyBand
+					Position 0 4.2 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.8
+				Entity
+					Name EaveBand
+					Position 0 5.88 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.82
+				Entity
+					Name Roof
+					Position 0 6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node HipRoof
+						Type StaticMesh
+						Color 0.3 0.5 0.44
+						Scale 1.8
+				Entity
+					Name Ridge
+					Position 0 7.62 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam2
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.81
+				Entity
+					Name Finial
+					Position 0 7.95 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.88 0.5
+						Emissive 2.5
+						Scale 0.3
+				Entity
+					Name Lancets2
+					Component Scene
+						Entity
+							Name PZA
+							Position 0.5 3.1 1.57
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name PZB
+							Position -0.5 3.1 1.57
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NZA
+							Position 0.5 3.1 -1.57
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NZB
+							Position -0.5 3.1 -1.57
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name PXA
+							Position 1.57 3.1 0.5
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name PXB
+							Position 1.57 3.1 -0.5
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NXA
+							Position -1.57 3.1 0.5
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NXB
+							Position -1.57 3.1 -0.5
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+				Entity
+					Name Lancets3
+					Component Scene
+						Entity
+							Name PZA
+							Position 0.45 5.1 1.7
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name PZB
+							Position -0.45 5.1 1.7
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NZA
+							Position 0.45 5.1 -1.7
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NZB
+							Position -0.45 5.1 -1.7
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name PXA
+							Position 1.7 5.1 0.45
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name PXB
+							Position 1.7 5.1 -0.45
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NXA
+							Position -1.7 5.1 0.45
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1
+						Entity
+							Name NXB
+							Position -1.7 5.1 -0.45
+							Component Render
+								ObjectContainer eyes
+								Node Pillar3
+								Type StaticMesh
+								Color 1 0.85 0.45
+								Emissive 2
+								Scale 0.1

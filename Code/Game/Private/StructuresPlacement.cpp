@@ -268,15 +268,13 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
     ref.onShip = onShip; // before the snow site's invalidation below (the ship's are movers: none)
     ref.state = state;
     ref.type = type;
-    if (isCableType(type) || type == EStructureType::WatchPost) // cache the render-only arm children (updateArms)
+    if (isCableType(type)) // cache the render-only arm children (updateArms)
     {
         static constexpr const char* cableArms[4] = { "ArmPX", "ArmNX", "ArmPZ", "ArmNZ" };
-        static constexpr const char* railArms[4] = { "RailPX", "RailNX", "RailPZ", "RailNZ" };
-        const char* const* armNames = type == EStructureType::WatchPost ? railArms : cableArms;
         if (const SceneComponent* sc = getComponent<SceneComponent>(entity.get()))
             for (const EntityPtr& child : sc->children)
                 for (int a = 0; a < 4; ++a)
-                    if (oc::string_view(child->getName()) == armNames[a])
+                    if (oc::string_view(child->getName()) == cableArms[a])
                         ref.arms[a] = child.get();
     }
     if (type == EStructureType::Searchlight || type == EStructureType::Constructor) // the turning `Head` (poseAimHeads)
@@ -289,6 +287,7 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
     m_nextStructureId = glm::max(m_nextStructureId, id + 1);
     m_byId[id] = (int)m_frame.size();
     m_frame.push_back(ref);
+    applyTierLook(m_frame.back()); // tier 1: the prefab's Tier2 / Tier3 groups off, Tier1Only on
     if (insert)
         insertCells(m_frame.back());
     invalidateSnowSite(m_frame.back(), /*hide*/ false);
@@ -318,10 +317,7 @@ void StructureSystem::removeStructureBookkeeping(size_t index)
     GameSound::post(EGameSound::StructureCollapse, s.entity->pos, isCableOrCrossing(s.type) || s.state->blueprint ? 0.3f : 1.0f);
     if (s.rubbleVisual)
         Globals::world.removeRootEntity(s.rubbleVisual.get());
-    if (s.walkPiece)
-        Globals::world.removeRootEntity(s.walkPiece.get());
-    if (s.walkLegs)
-        Globals::world.removeRootEntity(s.walkLegs.get());
+    dropWalkPieces(s);
     clearWardPieces(s);
     eraseCells(s);
     markLinksDirty(); // the transport graph rebuilds before its next tick (it holds roster pointers)

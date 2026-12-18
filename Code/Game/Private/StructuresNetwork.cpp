@@ -8,6 +8,8 @@ import :Structures;
 
 // Network rebuild: the cell hash to the flat transport graph that Transport.cpp ticks, and the cable arm visuals.
 
+static constexpr glm::ivec2 c_walkDirs[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // PX NX PZ NZ: a ^ 1 = opposite
+
 void StructureSystem::rebuildNetworks()
 {
     if (!m_linksDirty)
@@ -376,17 +378,50 @@ void StructureSystem::rebuildNetworks()
     // Walkway picks first: a deck's tilt reads whether its neighbour is a deck or stairs.
     for (const Ref& s : m_frame)
         if (s.type == EStructureType::Walkway)
+        {
             s.walkWant = walkwayModeOf(s);
+            s.walkLaddersWant = s.walkWant == -1 ? walkwayLaddersOf(s) : (uint8)0;
+        }
     solveWalkwayDecks();
     for (const Ref& s : m_frame)
         updateArms(s);
+    // THE LADDERS: the registry the road graph (roadStepOpen) and the player's lift read.
+    m_ladders.clear();
+    m_ladderEdges.clear();
+    for (const Ref& s : m_frame)
+        if (s.type == EStructureType::Walkway && s.walkLadders != 0)
+        {
+            const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
+            const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
+            for (int a = 0; a < 4; ++a)
+                if (s.walkLadders & (1u << a))
+                {
+                    Ladder ladder;
+                    ladderEnds(s, a, ladder.top, ladder.bottom);
+                    ladder.out = glm::vec2(c_walkDirs[a]);
+                    m_ladders.push_back(ladder);
+                    m_ladderEdges.insert(ladderEdgeKey(cx, cz, cx + c_walkDirs[a].x, cz + c_walkDirs[a].y));
+                }
+        }
     ++m_layoutVersion; // walkway pieces change road heights: the carriers' road graph is stale
 }
 
-// A walkway's piece: a DECK, or STAIRS down to a plain road piece (Walkway.md). A root entity of its own,
+// A walkway's piece: a DECK, or STAIRS down to a road piece one LEVEL lower (Walkway.md). A root entity of its own,
 // because the stairs are tilted, which a structure's own collider cannot be.
-static constexpr glm::ivec2 c_walkDirs[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // PX NX PZ NZ: a ^ 1 = opposite
 
+int StructureSystem::walkLevelAt(int cx, int cz) const
+{
+    const int seg = cableSegmentAt(cx, cz, /*builtOnly*/ false);
+    if (seg < 0)
+        return -1;
+    const Ref& n = m_frame[seg];
+    if (n.type == EStructureType::Walkway)
+        return (int)n.state->tier + 1;
+    return cableMediumOf(n.type) == 2 ? 0 : -1;
+}
+
+// STAIRS toward a side whose road piece is ONE level lower (a road for a tier 1 walkway, a walkway of the tier below), when
+// the stairs continue the walkway's line (a walkway of its own level on the opposite side) or it has no neighbour of its level.
 int8 StructureSystem::walkwayModeOf(const Ref& s) const
 {
     if (s.state->blueprint)
@@ -394,19 +429,74 @@ int8 StructureSystem::walkwayModeOf(const Ref& s) const
     int8 want = -1;
     const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
     const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
-    bool road[4] = {}, walk[4] = {};
-    bool anyWalk = false;
+    const int level = (int)s.state->tier + 1;
+    bool lower[4] = {}, same[4] = {};
+    bool anySame = false;
     for (int a = 0; a < 4; ++a)
-        if (const int seg = cableSegmentAt(cx + c_walkDirs[a].x, cz + c_walkDirs[a].y, /*builtOnly*/ false); seg >= 0)
-        {
-            walk[a] = m_frame[seg].type == EStructureType::Walkway;
-            road[a] = !walk[a] && cableMediumOf(m_frame[seg].type) == 2;
-            anyWalk |= walk[a];
-        }
+    {
+        const int n = walkLevelAt(cx + c_walkDirs[a].x, cz + c_walkDirs[a].y);
+        lower[a] = n >= 0 && n == level - 1;
+        same[a] = n == level;
+        anySame |= same[a];
+    }
     for (int a = 0; a < 4 && want < 0; ++a)
-        if (road[a] && (walk[a ^ 1] || !anyWalk))
+        if (lower[a] && (same[a ^ 1] || !anySame))
             want = (int8)a;
     return want;
+}
+
+// A deck's LADDERS: every side whose road piece is two or more levels lower.
+uint8 StructureSystem::walkwayLaddersOf(const Ref& s) const
+{
+    const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
+    const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
+    const int level = (int)s.state->tier + 1;
+    uint8 sides = 0;
+    for (int a = 0; a < 4; ++a)
+        if (const int n = walkLevelAt(cx + c_walkDirs[a].x, cz + c_walkDirs[a].y); n >= 0 && n <= level - 2)
+            sides |= (uint8)(1u << a);
+    return sides;
+}
+
+uint64 StructureSystem::ladderEdgeKey(int ax, int az, int bx, int bz)
+{
+    // The cell with the lower coordinate and the axis: the same key from either side.
+    const bool alongX = az == bz;
+    const int lx = glm::min(ax, bx), lz = glm::min(az, bz);
+    return cellKey(lx, lz) ^ (alongX ? 0ull : 0x8000000000000000ull);
+}
+
+// The ladder on deck side `side`: its top on the deck at the edge, its bottom at the lower cell's walk height (feet).
+void StructureSystem::ladderEnds(const Ref& s, int side, glm::vec3& top, glm::vec3& bottom) const
+{
+    const glm::vec2 dir(c_walkDirs[side]);
+    const glm::vec3 edge = s.entity->pos + glm::vec3(dir.x, 0.0f, dir.y) * (GridCellSize * 0.5f);
+    const float deckTop = s.entity->pos.y + s.walkLift + glm::dot(s.walkSlope, dir) * (GridCellSize * 0.5f) - 0.1f;
+    top = glm::vec3(edge.x, deckTop, edge.z);
+    const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
+    const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
+    float lowY = s.entity->pos.y - spawnHeightOf(EStructureType::Walkway); // (the ground: no road piece found)
+    if (const int seg = cableSegmentAt(cx + c_walkDirs[side].x, cz + c_walkDirs[side].y, /*builtOnly*/ false); seg >= 0)
+    {
+        const Ref& n = m_frame[seg];
+        lowY = n.type == EStructureType::Walkway ? n.entity->pos.y + tierLift(n) - 0.1f // a deck's walk top
+            : n.entity->pos.y - spawnHeightOf(n.type) + 0.05f;                         // a road piece's top
+    }
+    bottom = glm::vec3(edge.x, lowY, edge.z);
+}
+
+void StructureSystem::dropWalkPieces(const Ref& s)
+{
+    for (EntityPtr* piece : { &s.walkPiece, &s.walkLegs, &s.walkSupport, &s.walkSupportLegs })
+        if (*piece)
+        {
+            Globals::world.removeRootEntity(piece->get());
+            *piece = EntityPtr();
+        }
+    for (const EntityPtr& rung : s.ladderPieces)
+        if (rung)
+            Globals::world.removeRootEntity(rung.get());
+    s.ladderPieces.clear();
 }
 
 // Each deck is a plane (centre height + slope in X and Z), solved for all decks at once by Jacobi steps, so the
@@ -428,7 +518,8 @@ void StructureSystem::solveWalkwayDecks()
         if (s.type != EStructureType::Walkway || s.walkWant != -1)
             continue;
         slotOf[i] = (int)decks.size();
-        decks.push_back(Deck{ i, s.entity->pos.y, { -1, -1, -1, -1 }, {}, {}, s.entity->pos.y, glm::vec2(0.0f) });
+        const float h = s.entity->pos.y + tierLift(s); // the tier's deck height (in origin units)
+        decks.push_back(Deck{ i, h, { -1, -1, -1, -1 }, {}, {}, h, glm::vec2(0.0f) });
     }
     if (decks.empty())
         return;
@@ -439,12 +530,13 @@ void StructureSystem::solveWalkwayDecks()
         const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
         for (int a = 0; a < 4; ++a)
         {
-            // A built tower top (ward, Watch post) is a hard edge at its own height, like a stairs' top.
+            // A built WARD's top is a hard edge at its own height, like a stairs' top. The Watch post's is not (it is no road:
+            // the deck keeps its own height next to it).
             if (const auto it = m_cells.find(cellKey(cx + c_walkDirs[a].x, cz + c_walkDirs[a].y)); it != m_cells.end())
                 if (const int ward = structureIndexById(it->second.id); ward >= 0 && isTowerTopType(m_frame[ward].type) && !m_frame[ward].state->blueprint)
                 {
                     const float top = wardTopY(m_frame[ward]);
-                    if (glm::abs(top - d.h) <= c_walkMaxStep)
+                    if (m_frame[ward].type != EStructureType::WatchPost && glm::abs(top - d.h) <= c_walkMaxStep)
                     {
                         d.isHard[a] = true;
                         d.hard[a] = top; // in deck-origin units (0.1 over the walk surface)
@@ -455,14 +547,15 @@ void StructureSystem::solveWalkwayDecks()
             if (seg < 0 || m_frame[seg].type != EStructureType::Walkway)
                 continue;
             const Ref& n = m_frame[seg];
-            if (glm::abs(n.entity->pos.y - d.h) > c_walkMaxStep)
+            const float nh = n.entity->pos.y + tierLift(n);
+            if (glm::abs(nh - d.h) > c_walkMaxStep) // another level: a step (stairs or a ladder join them)
                 continue;
             if (n.walkWant == -1)
                 d.nb[a] = slotOf[seg];
             else if (n.walkWant == a) // its stairs go down away from us: its top is a hard edge
             {
                 d.isHard[a] = true;
-                d.hard[a] = n.entity->pos.y;
+                d.hard[a] = nh;
             }
         }
     }
@@ -494,7 +587,7 @@ void StructureSystem::solveWalkwayDecks()
     }
     for (const Deck& d : decks)
     {
-        m_frame[d.ref].walkLiftWant = d.c - d.h;
+        m_frame[d.ref].walkLiftWant = d.c - m_frame[d.ref].entity->pos.y; // over the origin: the tier's height + the tilt
         m_frame[d.ref].walkSlopeWant = d.s;
     }
 }
@@ -504,21 +597,30 @@ void StructureSystem::updateWalkway(const Ref& s)
     const int8 want = s.walkWant;
     const float lift = s.walkLiftWant;
     const glm::vec2 slope = s.walkSlopeWant;
+    const uint8 ladders = want == -1 ? s.walkLaddersWant : (uint8)0;
     const bool samePose = want != -1 || (glm::abs(lift - s.walkLift) < 1e-3f && glm::all(glm::lessThan(glm::abs(slope - s.walkSlope), glm::vec2(1e-4f))));
-    if (want == s.walkDir && samePose)
+    if (want == s.walkDir && samePose && s.walkTierShown == s.state->tier && s.walkLadders == ladders)
         return;
     invalidateSnowSite(s, /*hide*/ true); // the deck or stairs top changed: its snow caps go now
-    if (s.walkPiece)
-        Globals::world.removeRootEntity(s.walkPiece.get());
-    if (s.walkLegs)
-        Globals::world.removeRootEntity(s.walkLegs.get());
-    s.walkPiece = EntityPtr();
-    s.walkLegs = EntityPtr();
+    dropWalkPieces(s);
     s.walkDir = want;
     s.walkLift = lift;
     s.walkSlope = slope;
+    s.walkTierShown = s.state->tier;
+    s.walkLadders = ladders;
     if (want == -2)
         return;
+    // THE TIER: the deck's collider and its legs reach the ground from TierStep per tier higher (a prefab per tier).
+    static constexpr const char* c_decks[3] = { "Entities/Game/walkwayDeck.pre", "Entities/Game/walkwayDeck2.pre", "Entities/Game/walkwayDeck3.pre" };
+    static constexpr const char* c_legs[3] = { "Entities/Game/walkwayLegs.pre", "Entities/Game/walkwayLegs2.pre", "Entities/Game/walkwayLegs3.pre" };
+    const int tier = glm::min((int)s.state->tier, MaxTier);
+    const auto spawnRoot = [](const char* path, const Transform& at)
+    {
+        EntityPtr e = Globals::world.spawnAssetFile(path, at, true);
+        if (e)
+            Globals::world.addRootEntity(e);
+        return e;
+    };
     if (want == -1)
     {
         // Tilt the deck to the plane's normal. A static body does not follow a moved entity, so a new tilt respawns the piece.
@@ -526,25 +628,69 @@ void StructureSystem::updateWalkway(const Ref& s)
         const glm::vec3 axis = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), normal);
         const float sinAngle = glm::length(axis);
         const glm::quat tilt = sinAngle > 1e-5f ? glm::angleAxis(std::asin(glm::min(sinAngle, 1.0f)), axis / sinAngle) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        s.walkPiece = Globals::world.spawnAssetFile("Entities/Game/walkwayDeck.pre", Transform(s.entity->pos + glm::vec3(0.0f, lift, 0.0f), 1.0f, tilt), true);
-        // The legs stay upright; each moves to the tilted ledger above it.
-        s.walkLegs = Globals::world.spawnAssetFile("Entities/Game/walkwayLegs.pre", Transform(s.entity->pos, 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)), true);
+        s.walkPiece = Globals::world.spawnAssetFile(c_decks[tier], Transform(s.entity->pos + glm::vec3(0.0f, lift, 0.0f), 1.0f, tilt), true);
+        // The legs stay upright; each moves to the tilted ledger above it (lift holds the tier's height: the legs' prefab
+        // is the tier's, its longer legs reach the ground from there).
+        s.walkLegs = Globals::world.spawnAssetFile(c_legs[tier], Transform(s.entity->pos, 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)), true);
         if (s.walkLegs)
         {
+            const float legLift = lift - TierStep * (float)tier; // the tier's prefab stands at its own height already
             if (const SceneComponent* scene = getComponent<SceneComponent>(s.walkLegs.get()))
                 for (const EntityPtr& leg : scene->children)
-                    leg->pos.y += lift + glm::dot(slope, glm::vec2(leg->pos.x, leg->pos.z));
+                    leg->pos.y += legLift + glm::dot(slope, glm::vec2(leg->pos.x, leg->pos.z));
             Globals::world.addRootEntity(s.walkLegs);
+        }
+        // A GUN ON THE DECK (it rides the cell's underId) stands on the deck's new height: an upgrade or a new tilt lifts it
+        // (cannonStandY's height). Its static body does not follow a moved entity: it is teleported along.
+        {
+            const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
+            const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
+            const auto it = m_cells.find(cellKey(cx, cz));
+            const int gun = it != m_cells.end() && it->second.underId != 0 ? structureIndexById(it->second.underId) : -1;
+            if (gun >= 0 && isGunType(m_frame[gun].type) && !m_frame[gun].onShip)
+            {
+                const Ref& g = m_frame[gun];
+                const float y = s.entity->pos.y + lift - spawnHeightOf(s.type) + WalkwayDeckHeight + spawnHeightOf(g.type);
+                if (glm::abs(g.entity->pos.y - y) > 1e-3f)
+                {
+                    invalidateSnowSite(g, /*hide*/ true);
+                    g.entity->pos.y = y;
+                    if (const PhysicsComponent* pc = getComponent<PhysicsComponent>(g.entity))
+                        Globals::physics.teleportBody(pc->body, g.entity->pos, g.entity->rot);
+                }
+            }
+        }
+        // THE LADDERS: 2 m segments against the deck's side, from the lower cell's walk height up to the deck's edge.
+        for (int a = 0; a < 4; ++a)
+        {
+            if (!(ladders & (1u << a)))
+                continue;
+            glm::vec3 top, bottom;
+            ladderEnds(s, a, top, bottom);
+            const glm::vec2 d(c_walkDirs[a]);
+            const glm::quat yaw = glm::angleAxis(std::atan2(d.x, d.y), glm::vec3(0.0f, 1.0f, 0.0f));
+            const glm::vec3 face(top.x + d.x * 0.08f, 0.0f, top.z + d.y * 0.08f);
+            const int segments = glm::max((int)std::ceil((top.y - bottom.y) / 2.0f - 0.05f), 1);
+            for (int k = 0; k < segments; ++k)
+                if (EntityPtr rung = spawnRoot("Entities/Game/walkwayLadder.pre", Transform(glm::vec3(face.x, bottom.y + 1.0f + 2.0f * (float)k, face.z), 1.0f, yaw)))
+                    s.ladderPieces.push_back(oc::move(rung));
         }
     }
     else
     {
-        // Stairs: origin at the middle of the slope, +Z down the slope.
+        // Stairs: origin at the middle of the slope, +Z down the slope - from the tier's deck height down one level.
         const glm::vec2 d(c_walkDirs[want]);
         const glm::quat yaw = glm::angleAxis(std::atan2(d.x, d.y), glm::vec3(0.0f, 1.0f, 0.0f));
         const glm::quat pitch = glm::angleAxis(std::atan2(WalkwayDeckHeight, GridCellSize), glm::vec3(1.0f, 0.0f, 0.0f));
-        const glm::vec3 mid = s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type) - WalkwayDeckHeight * 0.5f, 0.0f);
+        const glm::vec3 mid = s.entity->pos - glm::vec3(0.0f, spawnHeightOf(s.type) - WalkwayDeckHeight * 0.5f - TierStep * (float)tier, 0.0f);
         s.walkPiece = Globals::world.spawnAssetFile("Entities/Game/walkwayStairs.pre", Transform(mid, 1.0f, yaw * pitch), true);
+        // High stairs stand on a deck of the level below (its legs and its collider to the ground: nothing gets under them).
+        if (tier > 0)
+        {
+            const Transform below(s.entity->pos + glm::vec3(0.0f, TierStep * (float)(tier - 1), 0.0f), 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+            s.walkSupport = spawnRoot(c_decks[tier - 1], below);
+            s.walkSupportLegs = spawnRoot(c_legs[tier - 1], Transform(s.entity->pos, 1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+        }
     }
     if (s.walkPiece)
         Globals::world.addRootEntity(s.walkPiece);
@@ -557,14 +703,6 @@ void StructureSystem::updateArms(const Ref& s)
     static constexpr glm::ivec2 dirs[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // PX NX PZ NZ
     const int cx = (int)std::lround(s.entity->pos.x / GridCellSize - 0.5f);
     const int cz = (int)std::lround(s.entity->pos.z / GridCellSize - 0.5f);
-    // Watch post railings: a side is open where a road piece is next to it (Armory.md).
-    if (s.type == EStructureType::WatchPost)
-    {
-        for (int a = 0; a < 4; ++a)
-            if (float y = 0.0f; s.arms[a])
-                s.arms[a]->setEnabled(!s.state->rubble && !s.state->blueprint && !roadAt(cx + dirs[a].x, cz + dirs[a].y, y));
-        return;
-    }
     if (!isCableType(s.type))
         return;
     const int medium = cableMediumOf(s.type);

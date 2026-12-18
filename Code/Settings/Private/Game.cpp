@@ -374,6 +374,40 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Structures", "Sleeping field alpha", &s.fieldDayAlpha, 0.0f, 1.0f, 0.01f);
     Tweak::floatVar("Game/Structures", "Rubble rebuild cost (x)", &s.rubbleCost, 0.0f, 1.0f, 0.05f);
     Tweak::floatVar("Game/Structures", "Rubble safe radius (m)", &s.rubbleSafeRadius, 0.0f, 500.0f, 1.0f);
+    {
+        // The tiers: each row is [tier 2, tier 3].
+        const auto pair = [](const char* name, float* v, float lo, float hi, float step)
+        {
+            Tweak::floatVar("Game/Tiers", oc::format("{} (tier 2)", name).c_str(), &v[0], lo, hi, step);
+            Tweak::floatVar("Game/Tiers", oc::format("{} (tier 3)", name).c_str(), &v[1], lo, hi, step);
+        };
+        const auto pairInt = [](const char* name, int* v, int lo, int hi)
+        {
+            Tweak::intVar("Game/Tiers", oc::format("{} (tier 2)", name).c_str(), &v[0], lo, hi, 1);
+            Tweak::intVar("Game/Tiers", oc::format("{} (tier 3)", name).c_str(), &v[1], lo, hi, 1);
+        };
+        pair("Upgrade cost (x cost)", s.tierCostMult, 0.0f, 20.0f, 0.05f);
+        pair("Beacon upgrade cost", s.beaconTierCost, 0.0f, 5000.0f, 5.0f);
+        pair("Health (x)", s.tierHealth, 1.0f, 10.0f, 0.05f);
+        pair("Wall and gate health (x)", s.wallTierHealth, 1.0f, 10.0f, 0.05f);
+        pair("Wall and gate breach cost (x)", s.wallTierBreach, 1.0f, 10.0f, 0.05f);
+        pair("Fields, towers, cannon, healer (x)", s.tierStat, 1.0f, 5.0f, 0.05f);
+        pair("Production, builder, wards, lens (x)", s.tierOutput, 1.0f, 5.0f, 0.05f);
+        pair("Store capacity (x)", s.tierCapacity, 1.0f, 10.0f, 0.05f);
+        pair("Barracks population (x)", s.tierPopulation, 1.0f, 10.0f, 0.05f);
+        pairInt("Armory guards", s.armoryTierGuards, 0, 64);
+        pairInt("Mage tower mages", s.mageTierCount, 0, 64);
+        pairInt("House workers", s.houseTierWorkers, 0, 200);
+        pair("House food store", s.houseTierFood, 1.0f, 500.0f, 1.0f);
+        pairInt("Harvest workers", s.harvestTierWorkers, 0, 50);
+        pair("Harvest building store", s.harvestTierStore, 1.0f, 5000.0f, 5.0f);
+        pair("Harvest worker range (x)", s.harvestTierRange, 1.0f, 5.0f, 0.05f);
+        pair("Builder's hut store", s.builderTierStore, 1.0f, 5000.0f, 5.0f);
+        pairInt("Ballista pierce", s.ballistaTierPierce, 1, 32);
+        pair("Ballista reload (x)", s.ballistaTierReload, 0.1f, 1.0f, 0.01f);
+        pair("Cannon reload (x)", s.cannonTierReload, 0.1f, 1.0f, 0.01f);
+        pair("Watch post range (x)", s.watchPostTierRange, 1.0f, 5.0f, 0.05f);
+    }
     Tweak::floatVar("Game/Structures", "Damage/s in enemy field", &sp.fieldDamageRate, 0.0f, 100.0f, 0.5f);
     Tweak::intVar("Game/Population", "Base workers", &s.baseWorkers, 0, 200, 1);
     Tweak::intVar("Game/Population", "House workers", &s.houseWorkers, 0, 200, 1);

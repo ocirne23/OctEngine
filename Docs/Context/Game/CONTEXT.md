@@ -42,7 +42,8 @@ The rest of the Game documentation lives in topic files in this folder: read onl
 | What a building does: Searchlight, Wall, Gate, light tower, Barracks (followers, rally flag), House, Healer's hut, road painting, the Bases, store priority, emitter shell and starvation | [Structures.md](Structures.md) |
 | World labels, health and store bars, problem badges ("No road" ...), the HUD bars and counters | [Labels.md](Labels.md) |
 | Blueprints, build cost and progress, rubble, repair, the Builder's hut, grid placement and its ground tests, the ghost | [Construction.md](Construction.md) |
-| The Bridge and the Gate on water, the Walkway behind a wall (deck, stairs, legs) | [Walkway.md](Walkway.md) |
+| The Bridge and the Gate on water, the Walkway behind a wall (deck, stairs, legs), its levels, stairs between levels and ladders | [Walkway.md](Walkway.md) |
+| Upgrade tiers: the upgrade site (U), the Beacon first, what a tier gives each type, the tier's prefab groups and collider | [Tiers.md](Tiers.md) |
 | **Economy** | |
 | The Base's land (the placed Beacon, the build radius), workers and population, food, building buffers | [Economy.md](Economy.md) |
 | Painted Field / Mine / Timber tiles, the harvest workers of the Farm, Quarry and Lumberyard | [Areas.md](Areas.md) |

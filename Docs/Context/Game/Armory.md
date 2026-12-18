@@ -76,11 +76,13 @@ through `GameUnitComponent::damage`. It never misses (no projectile). **On a Wat
 
 ### The sight rule
 
-* **ON A WALKWAY DECK, a tower's top (a ward, the Watch post) or the landed ship's rail** (`guardDeckAt`) nothing blocks it: the guard shoots over the
-  walls.
-* **On any other road cell it needs a CLEAR LINE** from its eyes (1.3 m) to the unit: `nearestEnemyUnit`'s `sightFrom` casts one ray at static bodies only
-  (layers Default, Gate, Terrain, Vegetation: buildings, walls, gates, the ground, trees and rocks; units and the Walkway scaffold do not block), for the 6
-  nearest units at most, and takes the nearest one in sight.
+* **A CLEAR LINE at REAL HEIGHTS** from its eyes (1.3 m) to the unit (`sightClear`, through `nearestEnemyUnit`'s `sightFrom`): a ray at static
+  bodies only (layers Default, Gate, Terrain, Vegetation: buildings, walls, gates, the ground, trees and rocks; units do not block), for the 6
+  nearest units at most, and it takes the nearest one in sight.
+* **ON A HIGH PLACE** - a walkway deck, a tower's top (a ward, the Watch post), the landed ship's rail (`guardDeckAt`) - **it shoots OVER a
+  wall-like piece whose top is under its eyes** (`overLowWalls`: a wall, a gate, a ward, a walkway, the Watch post; `wallTopAt`, with its tier's
+  height): the ray goes on from where it leaves that cell (4 casts at most). A taller one, any other building, the ground or a tree blocks. So
+  **a tier 2 wall needs a tier 2 walkway behind it** ([Tiers.md](Tiers.md)). The post score (`guardPost`) tests the same line.
 
 ### The hit lands when the arrow arrives
 
@@ -110,10 +112,8 @@ ward's 2 m stone cubes stacked (twice a ward's height; the collider one 2 x 4 x 
 4 m up. It is the guards' and mages' FIRST post (`guardPost`), and on it they reach "Watch post range (x)" (2, "Game/Armory") farther. It
 needs no light and no workers.
 
-* **On the top:** four stone corner posts and a wooden RAILING on each side between them (`Models/emplacementParts.obj`'s `WatchRailX` /
-  `WatchRailZ`; a prefab's Scale is uniform, so thin pieces are hand-written meshes there). A side's railing is OPEN where a road piece is
-  next to it (`roadAt`), so the guards come and go there: the four rails are `Ref::arms` (`RailPX` .. `RailNZ`), set by `updateArms` at
-  every network rebuild and when the post is built up from rubble.
+* **On the top:** four stone corner posts, no railing. They stand on the top of its tier: the prefab's `Tier1Only` / `Tier2Only` /
+  `Tier3Only` groups, 2 m apart ([Tiers.md](Tiers.md)).
 * **A HIGH place, but NO ROAD.** Like a ward's top (`isTowerTopType`) its top is a guard's HIGH place (`wardAt` in `guardDeckAt`: no clear
   line needed; `wardTopY`: 0.25 over the origin for every tower), but **it is NO ROAD** (`roadAt` leaves it out): no walker paths through it
   and no building next to it is on the road. Only `guardPost`'s search goes onto it - from a road cell next to it, as a dead end

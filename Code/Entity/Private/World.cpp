@@ -756,7 +756,15 @@ static Transform readNodeTransform(const AssetNode& node)
     t.scale = 1.0f;
     if (const AssetNode* n = node.find("Position")) t.pos = n->asVec3();
     if (const AssetNode* n = node.find("Rotation")) t.quat = glm::quat(glm::radians(n->asVec3()));
-    if (const AssetNode* n = node.find("Scale"))    t.scale = n->asFloat(0, 1.0f);
+    if (const AssetNode* n = node.find("Scale"))
+    {
+        // A scale is UNIFORM: one value. "Scale x y z" is refused (it would read as x alone).
+        if (n->numValues() == 1)
+            t.scale = n->asFloat(0, 1.0f);
+        else
+            Log::error(oc::format("Scale takes ONE value (a uniform scale), got {} in '{}': ignored", n->numValues(),
+                node.find("Name") ? node.find("Name")->asString() : node.asString()));
+    }
     return t;
 }
 

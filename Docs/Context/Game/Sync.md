@@ -18,6 +18,8 @@ The server runs ALL sim. Sync is three-layered.
 **GPl / GRm** reliable on change, plus a join replay. The `mirror*` appliers in StructureSystem are
 idempotent; the server side is fed by StructureSystem's `onStructure*` hooks.
 
+* **GPl carries the TIER** (its last byte: bits 0-1 the tier, bit 7 an upgrade site) and is sent again when an upgrade site starts, is
+  cancelled or completes; `mirrorPlace` applies it on a known id ([Tiers.md](Tiers.md)). A client asks for upgrades with **GqT** `[u8 cancel][u16 count][u32 id] x count`.
 * A completed blueprint **RE-SENDS GPl** through `onStructureBuilt`, and `mirrorPlace` on a known id
   applies the built flag idempotently. **Cable segments sit outside GSt, so this IS their build
   notification.**

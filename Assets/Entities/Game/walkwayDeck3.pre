@@ -1,0 +1,14 @@
+# The DECK of a TIER 3 Walkway (walkwayDeck.pre's planks at 6 m): the game puts it on the Walkway's origin lifted by its
+# tier and tilt (StructureSystem::updateWalkway). The collider is ONE SOLID BOX from the deck top (-0.1) down to 0.5 m
+# under the ground, 6 m under it.
+Prefab gameWalkwayDeck3
+	Component Render
+		ObjectContainer walkway
+		Node WalkwayDeck
+		Type StaticMesh
+		Color 0.5 0.36 0.2
+	Component Physics
+		Body Static
+		Shape Box
+		HalfExtents 1 3.25 1
+		Offset 0 -3.35 0

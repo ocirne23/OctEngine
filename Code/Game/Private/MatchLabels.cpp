@@ -153,6 +153,17 @@ const char* GameMatch::structureWarning(int index, glm::vec3& color) const
     return nullptr;
 }
 
+int GameMatch::upgradeButtonIndex(int structure) const
+{
+    if (structure < 0 || m_structures.structureTeam(structure) != (uint8)m_team)
+        return -1;
+    const EStructureType type = m_structures.structureType(structure);
+    if (!isTierType(type) || m_structures.structureBlueprint(structure)
+        || (m_structures.structureTier(structure) >= MaxTier && !m_structures.structureUpgrading(structure)))
+        return -1;
+    return isBarracksType(type) ? (int)oc::size(c_barracksMenu) : hasStorePriority(type) ? (int)EStorePriority::Count : 0;
+}
+
 void GameMatch::buildWorldLabels()
 {
     ProfileScope scope("Game world labels", EProfileCategory::Game);
@@ -308,6 +319,8 @@ void GameMatch::buildWorldLabels()
         {
             label.emphasized = true;
             label.title = structureTypeName(type);
+            if (isTierType(type))
+                label.title += oc::format(" (tier {})", m_structures.structureTier(i) + 1);
             if (m_structures.structureRubble(i))
                 label.title += " (rubble)";
             char info[192];
@@ -390,6 +403,33 @@ void GameMatch::buildWorldLabels()
                     HudPopupButton& b = popup.buttons.emplace_back();
                     b.label = keys ? oc::format("{}  {}", p + 1, c_storePriorityNames[p]) : oc::string(c_storePriorityNames[p]);
                     b.selected = p == (int)current;
+                }
+            }
+            // THE UPGRADE: the popup's last button (the only one on a building with no other picker). Clicks resolve through
+            // upgradeButtonIndex.
+            if (const int up = upgradeButtonIndex(i); up >= 0 && up == (int)popup.buttons.size())
+            {
+                if (!popup.active)
+                {
+                    popup.active = true;
+                    popup.screenPos = label.screenPos;
+                    popup.title = "Tier";
+                }
+                const int next = m_structures.structureTier(i) + 2;
+                HudPopupButton& b = popup.buttons.emplace_back();
+                if (m_structures.structureUpgrading(i))
+                {
+                    b.label = "Cancel upgrade";
+                    b.sub = m_isClient ? oc::format("to tier {}", next)
+                        : oc::format("{:.0f} / {:.0f} stone", m_structures.structureUpgradePaid(i), m_structures.structureUpgradeCost(i));
+                    b.selected = true;
+                }
+                else
+                {
+                    const StructureSystem::EUpgradeFit fit = m_structures.upgradeFit(i, (uint8)m_team);
+                    b.label = oc::format("Upgrade to tier {}", next);
+                    b.sub = fit == StructureSystem::EUpgradeFit::Ok ? oc::format("{:.0f} stone", m_structures.structureUpgradeCost(i))
+                        : oc::string(StructureSystem::upgradeFitReason(fit));
                 }
             }
         }

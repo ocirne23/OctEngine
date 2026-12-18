@@ -3,7 +3,14 @@
 # collision). Placed as a drag LINE like the wall. It stands on WATER too: there its origin is 1.5 above the water
 # surface (StructureSystem::groundFit), so its top is a wall's height over the water, and the FOOT below reaches 12 m
 # under the surface (two render pieces; the collider covers them). On land the foot is in the ground.
-# SHAPE: dark wood with an iron cap, to tell it from the stone wall.
+# SHAPE: dark wood (the gate leaves: the root and `Upper`), to tell it from the stone wall. THE TIERS (Tiers.md): the
+# wood stays the gate at the bottom on every tier; tier 2 and 3 put a stone GATEHOUSE over it, 2 m higher per tier
+# (top 1.5 / 3.5 / 5.5). Nothing leaves the cell by more than 6 cm: a neighbour wall joins on any side.
+#   Tier1Only - a timber gate: dark corner posts, two iron straps, an iron cap and four low timber stakes on the corners.
+#   Tier2Only - stone jambs at the four corners, two iron straps over the wood, the portcullis's iron edge under a stone
+#               lintel, a gatehouse storey with an arrow slit on each face, a coping and four corner merlons.
+#   Tier3Only - a taller opening (more wood over `Upper`, three straps), a dark portcullis housing, a two-storey
+#               gatehouse with corner turret piers, arrow slits, a heavy coping and four corner merlons.
 Prefab gameGate
 	Global true
 	Component Render
@@ -34,15 +41,6 @@ Prefab gameGate
 				Color 0.42 0.28 0.14
 				Scale 1
 		Entity
-			Name Cap
-			Position 0 1.26 0
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeQuarter
-				Type StaticMesh
-				Color 0.2 0.2 0.22
-				Scale 1.04
-		Entity
 			Name Foot1
 			Position 0 -4.5 0
 			Component Render
@@ -60,3 +58,498 @@ Prefab gameGate
 				Type StaticMesh
 				Color 0.36 0.24 0.12
 				Scale 1
+		Entity
+			Name Tier1Only
+			Component Scene
+				Entity
+					Name PostA
+					Position 0.905 -1.7 0.905
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.28 0.18 0.09
+						Scale 1.5
+				Entity
+					Name PostB
+					Position -0.905 -1.7 0.905
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.28 0.18 0.09
+						Scale 1.5
+				Entity
+					Name PostC
+					Position 0.905 -1.7 -0.905
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.28 0.18 0.09
+						Scale 1.5
+				Entity
+					Name PostD
+					Position -0.905 -1.7 -0.905
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.28 0.18 0.09
+						Scale 1.5
+				Entity
+					Name StrapA
+					Position 0 -0.6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name StrapB
+					Position 0 0.6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name Cap
+					Position 0 1.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+						Scale 1.05
+				Entity
+					Name StakeA
+					Position 0.8 1.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.34 0.22 0.11
+						Scale 0.2
+				Entity
+					Name StakeB
+					Position -0.8 1.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.34 0.22 0.11
+						Scale 0.2
+				Entity
+					Name StakeC
+					Position 0.8 1.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.34 0.22 0.11
+						Scale 0.2
+				Entity
+					Name StakeD
+					Position -0.8 1.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.34 0.22 0.11
+						Scale 0.2
+		Entity
+			Name Tier2Only
+			Enabled false
+			Component Scene
+				Entity
+					Name JambA
+					Position 0.85 -1.7 0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 2.2
+				Entity
+					Name JambB
+					Position -0.85 -1.7 0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 2.2
+				Entity
+					Name JambC
+					Position 0.85 -1.7 -0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 2.2
+				Entity
+					Name JambD
+					Position -0.85 -1.7 -0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 2.2
+				Entity
+					Name StrapA
+					Position 0 -0.6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name StrapB
+					Position 0 0.6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name Portcullis
+					Position 0 1.38 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.16 0.16 0.18
+				Entity
+					Name Lintel
+					Position 0 1.48 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.38 0.36 0.33
+						Scale 1.02
+				Entity
+					Name Gatehouse
+					Position 0 2.45 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.52 0.5 0.46
+						Scale 1.03
+				Entity
+					Name Coping
+					Position 0 3.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 1.05
+				Entity
+					Name MerlonA
+					Position 0.8 3.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.2
+				Entity
+					Name MerlonB
+					Position -0.8 3.71 0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.2
+				Entity
+					Name MerlonC
+					Position 0.8 3.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.2
+				Entity
+					Name MerlonD
+					Position -0.8 3.71 -0.8
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.2
+				Entity
+					Name SlitPZ
+					Position 0 2.45 1.03
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitNZ
+					Position 0 2.45 -1.03
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitPX
+					Position 1.03 2.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitNX
+					Position -1.03 2.45 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+		Entity
+			Name Tier3Only
+			Enabled false
+			Component Scene
+				Entity
+					Name JambA
+					Position 0.85 -1.7 0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 2.2
+				Entity
+					Name JambB
+					Position -0.85 -1.7 0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 2.2
+				Entity
+					Name JambC
+					Position 0.85 -1.7 -0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 2.2
+				Entity
+					Name JambD
+					Position -0.85 -1.7 -0.85
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 2.2
+				Entity
+					Name Leaf
+					Position 0 2 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.42 0.28 0.14
+						Scale 1
+				Entity
+					Name StrapA
+					Position 0 -0.6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name StrapB
+					Position 0 0.6 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name StrapC
+					Position 0 1.8 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.2 0.2 0.22
+				Entity
+					Name Portcullis
+					Position 0 2.2 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.16 0.16 0.18
+				Entity
+					Name Housing
+					Position 0 2.515 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.36 0.34 0.32
+						Scale 1.06
+				Entity
+					Name GatehouseLow
+					Position 0 3.4 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 1.03
+				Entity
+					Name GatehouseHigh
+					Position 0 4.9 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeHalf
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 1.03
+				Entity
+					Name Course
+					Position 0 4.41 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.34 0.32 0.3
+						Scale 1.02
+				Entity
+					Name Coping
+					Position 0 5.245 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.3 0.29 0.27
+						Scale 1.06
+				Entity
+					Name TurretA
+					Position 0.93 2.3 0.93
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 1.6
+				Entity
+					Name TurretB
+					Position -0.93 2.3 0.93
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 1.6
+				Entity
+					Name TurretC
+					Position 0.93 2.3 -0.93
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 1.6
+				Entity
+					Name TurretD
+					Position -0.93 2.3 -0.93
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 1.6
+				Entity
+					Name MerlonA
+					Position 0.76 5.75 0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name MerlonB
+					Position -0.76 5.75 0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name MerlonC
+					Position 0.76 5.75 -0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name MerlonD
+					Position -0.76 5.75 -0.76
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.24
+				Entity
+					Name SlitPZ
+					Position 0 3.5 1.03
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitNZ
+					Position 0 3.5 -1.03
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitPX
+					Position 1.03 3.5 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitNX
+					Position -1.03 3.5 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06

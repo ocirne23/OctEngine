@@ -1,0 +1,69 @@
+# The LEGS of a TIER 2 Walkway deck (walkwayLegs.pre with the deck 2 m higher): at each corner the top leg meets the deck's
+# ledger (1.66 over the Walkway's origin, untilted) and a second leg under it reaches into the ground. The game puts the root
+# on the Walkway's own origin, untilted, and moves every leg by the deck's tilt (StructureSystem::updateWalkway). Render-only.
+Prefab gameWalkwayLegs2
+	Component Scene
+		Entity
+			Name Leg
+			Position -0.8 1.66 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 1.66 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 1.66 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 1.66 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 -0.84 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 -0.84 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 -0.84 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 -0.84 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2

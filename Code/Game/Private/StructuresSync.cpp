@@ -14,12 +14,17 @@ import :Sound;
 // ---------------------------------------------------------------- mirrors
 
 void StructureSystem::mirrorPlace(uint32 id, EStructureType type, const glm::vec3& pos,
-    const glm::vec2& facingXZ, uint8 team, bool built)
+    const glm::vec2& facingXZ, uint8 team, bool built, uint8 tier, bool upgrading)
 {
     if ((int)type >= (int)EStructureType::Count || isAreaType(type) || (int)team >= GameMaxTeams)
         return; // garbage
+    tier = isTierType(type) ? (uint8)glm::min((int)tier, MaxTier) : (uint8)0;
     if (const int existing = structureIndexById(id); existing >= 0)
     {
+        // The tier and the upgrade site (a GPl re-send when they change).
+        m_frame[existing].state->upgrading = upgrading ? 1 : 0;
+        if (m_frame[existing].state->tier != tier)
+            setTier(m_frame[existing], tier);
         // Duplicate replay, or the server's completion re-send: apply the built flag idempotently.
         if (built && m_frame[existing].state->blueprint)
         {
@@ -39,7 +44,13 @@ void StructureSystem::mirrorPlace(uint32 id, EStructureType type, const glm::vec
         const glm::vec2 dir = glm::normalize(facingXZ);
         rot = glm::angleAxis(std::atan2(-dir.x, -dir.y), glm::vec3(0.0f, 1.0f, 0.0f));
     }
-    spawnStructure(id, type, pos, rot, team, built); // client components never damage-sim
+    const int index = spawnStructure(id, type, pos, rot, team, built); // client components never damage-sim
+    if (index >= 0)
+    {
+        m_frame[index].state->upgrading = upgrading ? 1 : 0;
+        if (tier != 0)
+            setTier(m_frame[index], tier);
+    }
 }
 
 void StructureSystem::mirrorRemove(uint32 id)
@@ -67,9 +78,9 @@ void StructureSystem::mirrorStructureState(uint32 id, float healthFrac, float ch
     }
     s.health = healthFrac * s.healthMax;
     s.store[0] = chargeFrac * s.capacity[0];
-    s.store[1] = fuelFrac * fuelCapacityOf(ref.type);
-    s.store[2] = mineralFrac * mineralCapacityOf(ref.type);
-    s.store[GoodMunitions] = ammoFrac * munitionCapacityOf(ref.type);
+    s.store[1] = fuelFrac * s.capacity[1]; // per instance (the tier's stores)
+    s.store[2] = mineralFrac * s.capacity[2];
+    s.store[GoodMunitions] = ammoFrac * s.capacity[GoodMunitions];
     s.store[GoodFood] = foodFrac * s.capacity[GoodFood]; // per-instance: a barracks' food capacity is its unit's cost
     s.flowUtil = utilFrac; // already server-smoothed
     if (hasShieldEmitter(ref.type))
@@ -153,6 +164,10 @@ void StructureSystem::saveTo(AssetNode& root) const
             n.set("Blueprint", true);
         if (s.state->rubble)
             n.set("Rubble", true);
+        if (s.state->tier != 0) // the tier NUMBER (2 or 3); a rubble pile keeps it
+            n.set("Tier", oc::to_string((int)s.state->tier + 1));
+        if (s.state->upgrading)
+            n.set("UpgradePaid", s.state->upgradePaid); // an upgrade site and its stone
         if (s.state->health < s.state->healthMax - 1e-3f)
             n.set("Health", s.state->health);
         if (s.state->store[0] > 1e-3f)
@@ -246,8 +261,17 @@ void StructureSystem::loadFrom(const AssetNode& root)
         if (index < 0)
             continue;
         GameStructureComponent& s = *m_frame[index].state;
+        // The tier first: the health and the capacities below are the tier's.
+        if (const AssetNode* t = n->find("Tier"); t && isTierType((EStructureType)typeInt))
+            setTier(m_frame[index], (uint8)glm::clamp(t->asInt() - 1, 0, MaxTier));
         if (blueprint && n->find("Rubble") && n->find("Rubble")->asBool())
             setRubble(m_frame[index], true);
+        if (const AssetNode* u = n->find("UpgradePaid"); u && !blueprint && s.tier < MaxTier && isTierType((EStructureType)typeInt))
+        {
+            s.upgrading = 1;
+            s.upgradePaid = glm::max(u->asFloat(), 0.0f);
+            m_frame[index].rubbleUnsafe = true;
+        }
         s.health = glm::clamp(n->find("Health") ? n->find("Health")->asFloat() : s.healthMax,
             1.0f, s.healthMax);
         s.store[0] = glm::clamp(n->find("Charge") ? n->find("Charge")->asFloat() : 0.0f, 0.0f, s.capacity[0]);

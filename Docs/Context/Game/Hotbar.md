@@ -117,6 +117,7 @@ a centred bar of wide slots on a dark plate, only as many as are assigned, the a
 | **R** | With a ROTATED placement armed (`isRotatedPlacement`: the Cannon): turns it an eighth of a turn (`m_buildTurn`; kept across placements). The ghost shows the arc it fires in. |
 | **Z X C V B N** | THE PAGE KEYS (`updateModeSwitching`): open the build UI on that page - Emplacement, Unit, Structure, Production, Resource, Areas - armed on the page's last item, like Tab. The tab strip shows each key before the page's name. Not at the helm (X is the ship's brake there). |
 | **G** | Delete mode (opens the build UI: a click needs the cursor), and back to the page from it. |
+| **U** | The UPGRADE MODE (`EPlayerMode::Upgrade`): drag a box over the tiles to upgrade what is in it (Shift: cancel), slots 1-4 filter the types, coloured squares show each building's tier. U again goes back. See [Tiers.md](Tiers.md). |
 | **RMB** | CLOSES the build UI at once, whatever is armed or half done (`updateGameInput`). The item stays the page's last one, so Tab arms it again. |
 | **Esc** | `cancelOneLevel`: the two-click step, then the armed item, then the bar. |
 

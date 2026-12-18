@@ -313,6 +313,11 @@ oc::string StructureSystem::describeType(EStructureType type) const
     default:
         break;
     }
+    if (isTierType(type)) // THE TIERS (Tiers.cpp)
+        line(type == EStructureType::Base ? oc::string("Upgrades twice (U): other buildings reach a tier after the Beacon")
+            : type == EStructureType::Wall || type == EStructureType::Gate || type == EStructureType::Walkway
+            ? oc::format("Upgrades twice (U on its run, the Beacon's tier first): +{:g} m each", TierStep)
+            : oc::string("Upgrades twice (U on a built one, the Beacon's tier first)"));
     // The sentence, the cost, then the flows.
     oc::string out = oc::move(desc);
     if (const float cost = mineralCost(type); cost > 0.0f && isPlaceableType(type))
@@ -360,7 +365,7 @@ void StructureSystem::collectShieldBubbles(oc::vector<glm::vec4>& out, uint32 ma
 glm::vec3 StructureSystem::structureLabelAnchor(int index) const
 {
     return m_frame[index].entity->pos
-        + glm::vec3(0.0f, structureSpawnHeights[(int)m_frame[index].type] + 0.7f, 0.0f);
+        + glm::vec3(0.0f, structureSpawnHeights[(int)m_frame[index].type] + tierLift(m_frame[index]) + 0.7f, 0.0f);
 }
 
 glm::vec2 StructureSystem::structureFacing(int index) const
@@ -463,12 +468,27 @@ void StructureSystem::linkHouses()
 void StructureSystem::stampTuning(const Ref& s)
 {
     GameStructureComponent& c = *s.state;
-    c.healthMax = healthMaxOf(s.type);
+    c.healthMax = healthMaxOf(s.type, c.tier);
     c.capacity[0] = energyCapacityOf(s.type);
     c.capacity[1] = fuelCapacityOf(s.type);
     c.capacity[2] = mineralCapacityOf(s.type);
     c.capacity[GoodMunitions] = munitionCapacityOf(s.type);
     c.capacity[GoodFood] = foodCapacityOf(s.type);
+    // THE TIER's stores (Tiers.md): the stores x "Store capacity", a house's food, a harvest building's store, a lens' buffer.
+    if (c.tier != 0)
+    {
+        if (s.type == EStructureType::MineralSilo || s.type == EStructureType::Battery || s.type == EStructureType::AmmoStore)
+            for (float& cap : c.capacity)
+                cap *= tierPick(m_settings.tierCapacity, c.tier);
+        else if (s.type == EStructureType::House)
+            c.capacity[GoodFood] = tierPick(m_settings.houseTierFood, c.tier);
+        else if (isHarvestType(s.type))
+            c.capacity[areaGoodOf(harvestAreaOf(s.type))] = tierPick(m_settings.harvestTierStore, c.tier);
+        else if (s.type == EStructureType::Lens)
+            c.capacity[0] *= tierPick(m_settings.tierOutput, c.tier);
+        else if (s.type == EStructureType::Constructor)
+            c.capacity[2] = tierPick(m_settings.builderTierStore, c.tier);
+    }
     // A barracks' food capacity is its selected unit's cost. Resolved before the store clamp below.
     if (isBarracksType(s.type))
     {
@@ -487,7 +507,8 @@ void StructureSystem::stampTuning(const Ref& s)
     {
         c.machineKind = GameStructureComponent::EMachineKind::Barracks;
         c.barracks.spawnPop = (uint8)glm::clamp(m_settings.unitPopulation[c.barracks.unitType], 0, 255);
-        c.barracks.popCap = m_settings.barracksPopulation + (int)c.barracks.houses * m_settings.housePopulation;
+        c.barracks.popCap = (int)std::round((float)(m_settings.barracksPopulation + (int)c.barracks.houses * m_settings.housePopulation)
+            * tierPick(m_settings.tierPopulation, c.tier));
     }
     else
         c.machineKind = s.type == EStructureType::Turret ? GameStructureComponent::EMachineKind::Turret
@@ -521,10 +542,7 @@ void StructureSystem::clear()
         Globals::world.removeRootEntity(s.entity);
         if (s.rubbleVisual)
             Globals::world.removeRootEntity(s.rubbleVisual.get());
-        if (s.walkPiece)
-            Globals::world.removeRootEntity(s.walkPiece.get());
-        if (s.walkLegs)
-            Globals::world.removeRootEntity(s.walkLegs.get());
+        dropWalkPieces(s);
         clearWardPieces(s);
     }
     for (const Walker& walker : m_walkers)
@@ -642,6 +660,9 @@ void StructureSystem::tickAuthority(const glm::vec3&, float deltaSec)
     for (const auto& [id, team] : m_demolishRequests)
         applyDemolishRequest(id, team);
     m_demolishRequests.clear();
+    for (const UpgradeRequest& request : m_upgradeRequests)
+        applyUpgradeRequest(request);
+    m_upgradeRequests.clear();
     for (RouteRequest& request : m_routeRequests)
     {
         const int index = structureIndexById(request.id);
@@ -763,8 +784,8 @@ void StructureSystem::tickMirror(float deltaSec)
         s.emitter.outputFrac = glm::clamp(s.emitter.outputFrac + step, 0.0f, 1.0f);
         if (ForceComponent* fc = getComponent<ForceComponent>(ref.entity))
         {
-            fc->emitter.setOutput(emitterOutputOf(ref.type) * s.emitter.outputFrac);
-            fc->emitter.setReach(emitterReachOf(ref.type));
+            fc->emitter.setOutput(emitterOutputOf(ref.type) * fieldTierMult(ref) * s.emitter.outputFrac);
+            fc->emitter.setReach(emitterReachOf(ref.type) * fieldTierMult(ref));
             // No unit drain on the mirror: a field is awake at night, or under pressure from its own emitter.
             const float awake = fc->emitter.getPressure() > 0.01f ? 1.0f : glm::clamp(m_settings.fieldNight, 0.0f, 1.0f);
             fc->emitter.setShellAlpha(emitterShellAlpha(s.capacity[0] > 0.0f ? s.store[0] / s.capacity[0] : 0.0f,

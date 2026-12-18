@@ -125,6 +125,8 @@ void GameMatch::sendStructurePlaced(int index)
     writer.write<float>(facing.y);
     writer.write<uint8>(m_structures.structureTeam(index));
     writer.write<uint8>(m_structures.structureBlueprint(index) ? 0u : 1u);
+    // The tier (bits 0-1) and the upgrade site (bit 7): GPl is sent again when either changes.
+    writer.write<uint8>((uint8)(m_structures.structureTier(index) | (m_structures.structureUpgrading(index) ? 0x80u : 0u)));
     Globals::networkManager.fireNetworkEvent("GPl", writer.data());
 }
 
@@ -343,6 +345,28 @@ void GameMatch::requestDemolish(uint32 id)
     Globals::networkManager.fireNetworkEvent("GqD", writer.data());
 }
 
+void GameMatch::requestUpgrade(oc::span<const uint32> ids, bool cancel)
+{
+    if (!m_isClient)
+    {
+        for (const uint32 id : ids)
+            m_structures.queueUpgradeRequest(id, (uint8)m_team, cancel);
+        return;
+    }
+    // GqT: [u8 cancel][u16 count][u32 id] x count, at most c_upgradeIdsPerEvent ids an event.
+    for (size_t first = 0; first < ids.size(); first += c_upgradeIdsPerEvent)
+    {
+        const size_t count = glm::min(ids.size() - first, (size_t)c_upgradeIdsPerEvent);
+        uint8 buffer[3 + c_upgradeIdsPerEvent * 4];
+        NetWriter writer(buffer);
+        writer.write<uint8>(cancel ? 1u : 0u);
+        writer.write<uint16>((uint16)count);
+        for (size_t i = 0; i < count; ++i)
+            writer.write<uint32>(ids[first + i]);
+        Globals::networkManager.fireNetworkEvent("GqT", writer.data());
+    }
+}
+
 void GameMatch::requestSetUnitType(uint32 id, uint8 unitType)
 {
     if (!m_isClient)
@@ -427,9 +451,10 @@ void GameMatch::handleNetEvent(oc::string_view name)
             const float fx = reader.read<float>(), fz = reader.read<float>();
             const uint8 team = reader.read<uint8>();
             const uint8 built = reader.read<uint8>();
+            const uint8 tier = reader.read<uint8>();
             if (!reader.overflowed())
                 m_structures.mirrorPlace(id, (EStructureType)type, glm::vec3(x, y, z), glm::vec2(fx, fz),
-                    team, built != 0);
+                    team, built != 0, (uint8)(tier & 3u), (tier & 0x80u) != 0);
         }
         else if (name == "GAr")
         {
@@ -637,5 +662,17 @@ void GameMatch::handleNetEvent(oc::string_view name)
         const uint8 unitType = reader.read<uint8>();
         if (!reader.overflowed()) // team/barracks ownership + type range validated at apply
             m_structures.queueUnitTypeRequest(id, unitType, requestTeam(sender));
+    }
+    else if (name == "GqT") // upgrade sites started or cancelled (the team and the fit are tested at apply)
+    {
+        const bool cancel = (reader.read<uint8>() & 1u) != 0;
+        const int count = glm::min((int)reader.read<uint16>(), c_upgradeIdsPerEvent);
+        for (int i = 0; i < count; ++i)
+        {
+            const uint32 id = reader.read<uint32>();
+            if (reader.overflowed())
+                break;
+            m_structures.queueUpgradeRequest(id, requestTeam(sender), cancel);
+        }
     }
 }

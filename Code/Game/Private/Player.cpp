@@ -104,6 +104,7 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     Input& input = Globals::input;
     // Runs the velocity even with no input: a player on the ship's deck must go with it.
     const bool inputOk = input.isWindowHasFocus() && Globals::ui.isViewportFocused() && !cameraDetached() && !m_controlsLocked;
+    m_moveWish = glm::vec2(0.0f);
     if (!inputOk && !m_onPlatform)
         return;
     PhysicsComponent* pc = m_entity ? getComponent<PhysicsComponent>(m_entity.get()) : nullptr;
@@ -168,6 +169,7 @@ void GamePlayer::tickMovement(const glm::vec3& cameraForwardPlanar, float deltaS
     }
     else
         Globals::navSystem.clearGoal(c_navGoalSlot);
+    m_moveWish = glm::vec2(move.x, move.z); // the ladder lift reads it (a body against a wall does not move)
     // SPRINT gates on the collapse latch, not on energy > 0: the regen in tickShieldAndHealth lifts the battery
     // off zero before its latch check sees it.
     const bool sprinting = inputOk && input.isKeyDown(SDL_Scancode::SDL_SCANCODE_LSHIFT)
@@ -389,6 +391,11 @@ void GamePlayer::setSeat(const glm::vec3& feet, const glm::vec3& velocity)
     pc->snapPose(*m_entity, pos, rot);
     m_hasMoveTarget = false;
     m_seated = true;
+}
+
+glm::vec3 GamePlayer::feetPos() const
+{
+    return bodyPos() - glm::vec3(0.0f, m_entity ? shapeBottomDistance(m_entity.get()) : 0.0f, 0.0f);
 }
 
 glm::vec3 GamePlayer::interpolatedPos() const

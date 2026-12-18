@@ -1,0 +1,101 @@
+# The LEGS of a TIER 3 Walkway deck (walkwayLegs.pre with the deck 4 m higher): at each corner three legs stacked, the top
+# one meeting the deck's ledger (3.66 over the Walkway's origin, untilted), the lowest in the ground. The game puts the root on
+# the Walkway's own origin, untilted, and moves every leg by the deck's tilt (StructureSystem::updateWalkway). Render-only.
+Prefab gameWalkwayLegs3
+	Component Scene
+		Entity
+			Name Leg
+			Position -0.8 3.66 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 3.66 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 3.66 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 3.66 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 1.16 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 1.16 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 1.16 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 1.16 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 -1.34 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 -1.34 -0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position -0.8 -1.34 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2
+		Entity
+			Name Leg
+			Position 0.8 -1.34 0.8
+			Component Render
+				ObjectContainer walkway
+				Node WalkwayLeg
+				Type StaticMesh
+				Color 0.5 0.36 0.2

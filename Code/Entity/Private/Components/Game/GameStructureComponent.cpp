@@ -88,16 +88,17 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
     {
         entity.setProfiled();
         const glm::vec3 pos = entity.pos;
-        const float amount = params.medicHealRate * deltaSec;
+        const float amount = params.medicHealRate * tierStat() * deltaSec;
         const float costMult = glm::max(params.medicHealCost, 0.0f);
-        Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), params.medicRange, SpatialLayer_Render, [&](uint64 user)
+        const float range = params.medicRange * tierStat();
+        Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), range, SpatialLayer_Render, [&](uint64 user)
         {
             Entity* other = reinterpret_cast<Entity*>(user);
             GameUnitComponent* u = getComponent<GameUnitComponent>(other);
             if (!u || u->puppet || u->team != team || !u->alive() || store[0] <= 0.0f)
                 return;
             const glm::vec3 d = other->pos - pos;
-            if (d.x * d.x + d.z * d.z > params.medicRange * params.medicRange)
+            if (d.x * d.x + d.z * d.z > range * range)
                 return;
             float heal = glm::min(amount, glm::max(u->healthMax - u->health, u->energyMax - u->energy));
             if (heal <= 0.0f)
@@ -116,7 +117,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
         entity.setProfiled();
         SearchlightData& sl = searchlight;
         const glm::vec3 pos = entity.pos;
-        const float range = params.searchlightRange;
+        const float range = params.searchlightRange * tierStat();
         bool found = false;
         float bestDistSq = range * range;
         glm::vec2 toTarget(0.0f);
@@ -156,8 +157,9 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
         {
             const glm::vec3 pos = entity.pos;
             Entity* target = nullptr;
-            float bestDistSq = params.turretRange * params.turretRange;
-            Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), params.turretRange,
+            const float range = params.turretRange * tierStat();
+            float bestDistSq = range * range;
+            Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), range,
                 SpatialLayer_Render, [&](uint64 user)
             {
                 Entity* other = reinterpret_cast<Entity*>(user);
@@ -175,7 +177,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
             {
                 store[0] = glm::max(store[0] - capacity[0], 0.0f);
                 if (GameUnitComponent* victim = getComponent<GameUnitComponent>(target))
-                    victim->damage(params.turretDamage);
+                    victim->damage(params.turretDamage * tierStat());
                 const std::lock_guard<std::mutex> lock(g_structureEventMutex);
                 g_turretFire.push_back(TurretFireRequest{ pos + glm::vec3(0.0f, c_turretMuzzle, 0.0f),
                     target->pos, team });

@@ -459,11 +459,11 @@ void StructureSystem::tickAreas(float deltaSec)
         return;
     m_areaCountedVersion = m_areaVersion;
     m_areaCountedRoster = m_frame.size();
-    const float rangeSq = m_settings.gatherRange * m_settings.gatherRange;
     for (Ref& ref : m_frame)
     {
         if (!isHarvestType(ref.type))
             continue;
+        const float rangeSq = gatherRangeOf(ref) * gatherRangeOf(ref);
         const EAreaKind kind = harvestAreaOf(ref.type);
         const glm::vec2 home(ref.entity->pos.x, ref.entity->pos.z);
         int count = 0, ready = 0;
@@ -505,7 +505,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         if (!isHarvestType(ref.type) || ref.state->blueprint || ref.state->team >= GameMaxTeams || ref.areaTiles == 0
             || (ref.onShip && !m_shipJoined))
             return 0;
-        return (int)glm::round((float)glm::max(workersNeeded(ref.type), 0) * staffing((uint8)ref.state->team) * (1.0f - m_harvestCut[ref.state->team]));
+        return (int)glm::round((float)glm::max(workersNeededOf(ref), 0) * staffing((uint8)ref.state->team) * (1.0f - m_harvestCut[ref.state->team]));
     };
     for (int i = 0; i < (int)m_frame.size(); ++i) // one new worker per building a tick
     {
@@ -532,7 +532,6 @@ void StructureSystem::tickGatherers(float deltaSec)
     }
 
     const float speed = glm::max(m_settings.carrierSpeed, 0.1f);
-    const float rangeSq = m_settings.gatherRange * m_settings.gatherRange;
     for (size_t k = 0; k < m_gatherers.size(); ++k)
     {
         Gatherer& g = m_gatherers[k];
@@ -557,6 +556,7 @@ void StructureSystem::tickGatherers(float deltaSec)
         GameStructureComponent& s = *ref.state;
         const EAreaKind kind = harvestAreaOf(ref.type);
         const glm::vec3 homePos = ref.entity->pos - glm::vec3(0.0f, spawnHeightOf(ref.type), 0.0f);
+        const float rangeSq = gatherRangeOf(ref) * gatherRangeOf(ref); // (the building's tier)
         const auto tileIt = g.state == Gather_Home ? m_areas.end() : m_areas.find(g.tile);
         const bool tileHeld = tileIt != m_areas.end() && tileIt->second.claim == g.id;
         const auto walk = [&](const glm::vec3& from, const glm::vec3& to, uint8 state)

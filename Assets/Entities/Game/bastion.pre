@@ -1,8 +1,16 @@
 # Bastion emitter: the heavy anchor variant - bigger, stronger bubble, much hungrier ("Bastion
 # output/reach/energy" tweaks; the live output is driven by the power tick like every emitter).
 # Spawned origin 2.0 above ground.
-# SHAPE (a placeholder; uniform scales of the baseshapes variants): a tall stone pedestal (the root) with a
-# turned bronze cap, and a large DIAMOND that floats high over it (gems.obj), above the 4x4x4 m collider box.
+# SHAPE (uniform scales of the baseshapes variants, gems.obj and Models/buildingKit.obj): a tall stone pedestal (the
+# root) and a large DIAMOND that floats high over it, above the 4x4x4 m collider box. THE TIERS (Tiers.md) keep the
+# crystal where it is and enclose the root in a body of their own:
+#   Tier1Only - one stone step, a square shaft with four buttresses, arrow slits, a dark and a bronze band, the turned
+#               bronze cap with a dish, and four corner stones with bronze caps.
+#   Tier2Only - a stepped stone plinth with a bronze trim, a thicker shaft with four buttresses, arrow slits and a bronze
+#               band, a turned bronze capital and a dish, and four tapered corner obelisks with bronze caps.
+#   Tier3Only - a wider plinth with a gold trim, a gold-banded shaft with buttresses and paired slits, a turned bronze
+#               capital with a gold trim, a gold dish and four small crystals round it, and four tall corner spires
+#               (gold joints and caps, glowing crystals) joined by bronze lintels.
 # The child pieces are render-only.
 Prefab gameBastion
 	Global true
@@ -28,16 +36,6 @@ Prefab gameBastion
 		AlwaysShowResources true
 	Component Scene
 		Entity
-			Name Collar
-			Position 0 1.45 0
-			Rotation 0 45 0
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeQuarter
-				Type StaticMesh
-				Color 0.6 0.42 0.18
-				Scale 1.1
-		Entity
 			Name Crystal
 			Position 0 3.5 0
 			Component Render
@@ -47,3 +45,922 @@ Prefab gameBastion
 				Color 1 0.85 0.45
 				Emissive 2.5
 				Scale 1.25
+		Entity
+			Name Tier1Only
+			Component Scene
+				Entity
+					Name Step
+					Position 0 -1.65 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.44 0.42 0.39
+						Scale 1.4
+				Entity
+					Name Shaft
+					Position 0 -0.46 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar2
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.84
+				Entity
+					Name BandLow
+					Position 0 -0.3 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.36 0.34 0.31
+						Scale 0.9
+				Entity
+					Name Band
+					Position 0 0.9 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.9
+				Entity
+					Name Dish
+					Position 0 1.8 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.52 0.36 0.15
+						Scale 0.6
+				Entity
+					Name ButtressPZ
+					Position 0 -1.3 0.84
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name ButtressPX
+					Position 0.84 -1.3 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name ButtressNZ
+					Position 0 -1.3 -0.84
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name ButtressNX
+					Position -0.84 -1.3 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name SlitPZ
+					Position 0 0.3 0.84
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitPX
+					Position 0.84 0.3 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNZ
+					Position 0 0.3 -0.84
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNX
+					Position -0.84 0.3 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name StonePP
+					Position 1.2 -1.17 1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.13
+				Entity
+					Name StoneCapPP
+					Position 1.2 -1.02 1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.15
+				Entity
+					Name StonePN
+					Position 1.2 -1.17 -1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.13
+				Entity
+					Name StoneCapPN
+					Position 1.2 -1.02 -1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.15
+				Entity
+					Name StoneNP
+					Position -1.2 -1.17 1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.13
+				Entity
+					Name StoneCapNP
+					Position -1.2 -1.02 1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.15
+				Entity
+					Name StoneNN
+					Position -1.2 -1.17 -1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.13
+				Entity
+					Name StoneCapNN
+					Position -1.2 -1.02 -1.2
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.15
+				Entity
+					Name Collar
+					Position 0 1.45 0
+					Rotation 0 45 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.1
+		Entity
+			Name Tier2Only
+			Enabled false
+			Component Scene
+				Entity
+					Name Step1
+					Position 0 -1.525 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 1.9
+				Entity
+					Name Step2
+					Position 0 -0.7 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 1.4
+				Entity
+					Name Step2Trim
+					Position 0 -0.43 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.48
+				Entity
+					Name Shaft
+					Position 0 0.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 0.88
+				Entity
+					Name Band
+					Position 0 1.14 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.94
+				Entity
+					Name Capital
+					Position 0 1.535 0
+					Rotation 0 45 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.1
+				Entity
+					Name Dish
+					Position 0 1.9 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.52 0.36 0.15
+						Scale 0.75
+				Entity
+					Name ButtressPZ
+					Position 0 -0.35 0.88
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name ButtressPX
+					Position 0.88 -0.35 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name ButtressNZ
+					Position 0 -0.35 -0.88
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name ButtressNX
+					Position -0.88 -0.35 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.46 0.44 0.4
+						Scale 0.4
+				Entity
+					Name SlitPZ
+					Position 0 0.8 0.88
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitPX
+					Position 0.88 0.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNZ
+					Position 0 0.8 -0.88
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNX
+					Position -0.88 0.8 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name ObeliskPP
+					Position 1.7 -0.6 1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.15
+				Entity
+					Name ObeliskTopPP
+					Position 1.7 0.18 1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 0.11
+				Entity
+					Name ObeliskCapPP
+					Position 1.7 0.51 1.7
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.11
+				Entity
+					Name ObeliskPN
+					Position 1.7 -0.6 -1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.15
+				Entity
+					Name ObeliskTopPN
+					Position 1.7 0.18 -1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 0.11
+				Entity
+					Name ObeliskCapPN
+					Position 1.7 0.51 -1.7
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.11
+				Entity
+					Name ObeliskNP
+					Position -1.7 -0.6 1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.15
+				Entity
+					Name ObeliskTopNP
+					Position -1.7 0.18 1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 0.11
+				Entity
+					Name ObeliskCapNP
+					Position -1.7 0.51 1.7
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.11
+				Entity
+					Name ObeliskNN
+					Position -1.7 -0.6 -1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.15
+				Entity
+					Name ObeliskTopNN
+					Position -1.7 0.18 -1.7
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.54 0.52 0.48
+						Scale 0.11
+				Entity
+					Name ObeliskCapNN
+					Position -1.7 0.51 -1.7
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.11
+		Entity
+			Name Tier3Only
+			Enabled false
+			Component Scene
+				Entity
+					Name Step1
+					Position 0 -1.52 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.42 0.4 0.37
+						Scale 1.92
+				Entity
+					Name Step2
+					Position 0 -0.69 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 1.4
+				Entity
+					Name Step2Trim
+					Position 0 -0.42 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.5
+				Entity
+					Name Shaft
+					Position 0 0.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cube
+						Type StaticMesh
+						Color 0.58 0.56 0.52
+						Scale 0.9
+				Entity
+					Name ShaftBand
+					Position 0 1.16 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.96
+				Entity
+					Name Capital
+					Position 0 1.5675 0
+					Rotation 0 45 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeQuarter
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 1.15
+				Entity
+					Name CapitalTrim
+					Position 0 1.57 0
+					Rotation 0 45 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.2
+				Entity
+					Name Dish
+					Position 0 1.955 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.8
+				Entity
+					Name SmallCrystalPP
+					Position 0.62 2.2 0.62
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.14
+				Entity
+					Name SmallCrystalPN
+					Position 0.62 2.2 -0.62
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.14
+				Entity
+					Name SmallCrystalNP
+					Position -0.62 2.2 0.62
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.14
+				Entity
+					Name SmallCrystalNN
+					Position -0.62 2.2 -0.62
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.14
+				Entity
+					Name ButtressPZ
+					Position 0 -0.34 0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.5
+				Entity
+					Name ButtressPX
+					Position 0.9 -0.34 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.5
+				Entity
+					Name ButtressNZ
+					Position 0 -0.34 -0.9
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.5
+				Entity
+					Name ButtressNX
+					Position -0.9 -0.34 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.48 0.46 0.42
+						Scale 0.5
+				Entity
+					Name SlitPZA
+					Position 0.5 0.6 0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitPZB
+					Position -0.5 0.6 0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitPXA
+					Position 0.9 0.6 0.5
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitPXB
+					Position 0.9 0.6 -0.5
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNZA
+					Position 0.5 0.6 -0.9
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNZB
+					Position -0.5 0.6 -0.9
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNXA
+					Position -0.9 0.6 0.5
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SlitNXB
+					Position -0.9 0.6 -0.5
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.16 0.15 0.14
+						Scale 0.6
+				Entity
+					Name SpirePP
+					Position 1.74 -0.56 1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.16
+				Entity
+					Name SpireJointPP
+					Position 1.74 -0.08 1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.19
+				Entity
+					Name SpireTopPP
+					Position 1.74 0.31 1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.58 0.56 0.52
+						Scale 0.13
+				Entity
+					Name SpireCapPP
+					Position 1.74 0.7 1.74
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.13
+				Entity
+					Name SpireGemPP
+					Position 1.74 1.06 1.74
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.13
+				Entity
+					Name SpirePN
+					Position 1.74 -0.56 -1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.16
+				Entity
+					Name SpireJointPN
+					Position 1.74 -0.08 -1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.19
+				Entity
+					Name SpireTopPN
+					Position 1.74 0.31 -1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.58 0.56 0.52
+						Scale 0.13
+				Entity
+					Name SpireCapPN
+					Position 1.74 0.7 -1.74
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.13
+				Entity
+					Name SpireGemPN
+					Position 1.74 1.06 -1.74
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.13
+				Entity
+					Name SpireNP
+					Position -1.74 -0.56 1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.16
+				Entity
+					Name SpireJointNP
+					Position -1.74 -0.08 1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.19
+				Entity
+					Name SpireTopNP
+					Position -1.74 0.31 1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.58 0.56 0.52
+						Scale 0.13
+				Entity
+					Name SpireCapNP
+					Position -1.74 0.7 1.74
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.13
+				Entity
+					Name SpireGemNP
+					Position -1.74 1.06 1.74
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.13
+				Entity
+					Name SpireNN
+					Position -1.74 -0.56 -1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.5 0.48 0.44
+						Scale 0.16
+				Entity
+					Name SpireJointNN
+					Position -1.74 -0.08 -1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.19
+				Entity
+					Name SpireTopNN
+					Position -1.74 0.31 -1.74
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.58 0.56 0.52
+						Scale 0.13
+				Entity
+					Name SpireCapNN
+					Position -1.74 0.7 -1.74
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.13
+				Entity
+					Name SpireGemNN
+					Position -1.74 1.06 -1.74
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.85 0.45
+						Emissive 2.5
+						Scale 0.13
+				Entity
+					Name LintelPZ
+					Position 0 0.5 1.74
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.87
+				Entity
+					Name LintelNZ
+					Position 0 0.5 -1.74
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.87
+				Entity
+					Name LintelPX
+					Position 1.74 0.5 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.87
+				Entity
+					Name LintelNX
+					Position -1.74 0.5 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.6 0.42 0.18
+						Scale 0.87

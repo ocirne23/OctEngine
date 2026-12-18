@@ -1,0 +1,59 @@
+# One 2 m SEGMENT of a LADDER against a Walkway deck's side (StructureSystem::updateWalkway: stacked from the lower road
+# piece's walk height up to the deck, where the deck is 2 or more levels over its neighbour). Its plane faces local +Z (the
+# game turns +Z to the deck's side); the segment is centred on its origin. Render-only: the walkers climb the road graph's
+# ladder link, the player is lifted (GameMatch::tickLadderLift). Thin pieces from Models/buildingKit.obj (a Scale is uniform):
+# the rails are its Post (16 cm, 2 m), the rungs its Beam2 at 0.42 (0.84 m long, 7 cm thick).
+Prefab gameWalkwayLadder
+	Component Scene
+		Entity
+			Name RailL
+			Position -0.42 -1 0
+			Component Render
+				ObjectContainer buildingKit
+				Node Post
+				Type StaticMesh
+				Color 0.45 0.32 0.18
+		Entity
+			Name RailR
+			Position 0.42 -1 0
+			Component Render
+				ObjectContainer buildingKit
+				Node Post
+				Type StaticMesh
+				Color 0.45 0.32 0.18
+		Entity
+			Name Rung1
+			Position 0 -0.75 0
+			Component Render
+				ObjectContainer buildingKit
+				Node Beam2
+				Type StaticMesh
+				Color 0.55 0.4 0.22
+				Scale 0.42
+		Entity
+			Name Rung2
+			Position 0 -0.25 0
+			Component Render
+				ObjectContainer buildingKit
+				Node Beam2
+				Type StaticMesh
+				Color 0.55 0.4 0.22
+				Scale 0.42
+		Entity
+			Name Rung3
+			Position 0 0.25 0
+			Component Render
+				ObjectContainer buildingKit
+				Node Beam2
+				Type StaticMesh
+				Color 0.55 0.4 0.22
+				Scale 0.42
+		Entity
+			Name Rung4
+			Position 0 0.75 0
+			Component Render
+				ObjectContainer buildingKit
+				Node Beam2
+				Type StaticMesh
+				Color 0.55 0.4 0.22
+				Scale 0.42
