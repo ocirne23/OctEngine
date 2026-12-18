@@ -47,9 +47,9 @@ enum declaration with its module (the primary name: partitions count as their mo
 3. **no module unit defines it** (a C library type that a module forward-declares: `SDL_KeyboardEvent`, `aiMesh`,
    `VmaAllocator_T`). An explicit specialization counts as a definition of its template.
 
-**`Linux/FwdAttach/global-names.txt` adds names that the rules do not find** (it is empty). `RendererState` and
-`ObjectContainerState` were in it, as the macros had kept them global; all their declarations are in RendererVK, so the
-rules leave them in the module.
+**`Linux/FwdAttach/global-names.txt` adds names that the rules do not find** (it is empty). A type that is declared only
+in its own module (for example `RendererState`, which RendererVK partitions forward-declare for their friend lines) stays
+attached to that module and needs no entry.
 
 The parser is a lexer plus a namespace-scope walker, not a compiler: it reads conditionals as Linux does when the
 condition is `_MSC_VER`, `_WIN32`, `__clang__` or `__linux__`, and both branches otherwise. A declaration it cannot read
