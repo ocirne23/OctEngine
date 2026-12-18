@@ -143,7 +143,8 @@ prefab table lives here), `StructuresNetwork.cpp` (`rebuildNetworks` + `updateAr
 `StructuresEconomy.cpp` (`tickProduction`, the death sweep, constructors, materials / repairs,
 the tint, `drawDebug`), `StructuresSync.cpp` (the `mirror*` appliers, `saveTo` / `loadFrom` /
 `clearAllStructures`), `Transport.cpp` (the cable transport tick), `Carriers.cpp` (the walkers that move wood,
-stone and food on the road), `Areas.cpp` (the painted area tiles and the harvest buildings' workers on them), `Light.cpp` (the light links and their flow) and `Wards.cpp` (the wards: their wall links, what they
+stone and food on the road), `RoadGraph.cpp` (the road every walker walks: `roadAt`, the road graph, the road searches),
+`Guards.cpp` (the guards and the crews: who is wanted, the posts, the target search and line of fire, the arrows), `Areas.cpp` (the painted area tiles and the harvest buildings' workers on them), `Light.cpp` (the light links and their flow) and `Wards.cpp` (the wards: their wall links, what they
 pay, the pieces on the walls) - see [Transport.md](Transport.md), [Carriers.md](Carriers.md), [Areas.md](Areas.md),
 [BeamLight.md](BeamLight.md), [Wards.md](Wards.md) - and
 `StructuresShip.cpp` (the structures on the ship's deck: their pose, the landing edges, the deck placement, the rails

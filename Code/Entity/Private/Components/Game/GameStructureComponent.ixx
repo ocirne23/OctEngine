@@ -71,7 +71,7 @@ export struct GameStructureComponent
     {
         uint8 unused; // the fire clock is the energy store (see update)
     };
-    // The union's active variant, game-stamped from the type. Cross-variant reads are bugs.
+    // The union's active variant, game-stamped from the type. Cross-variant reads are bugs. Every variant starts zeroed.
     struct SearchlightData
     {
         float yaw;  // the cone's heading (rad; direction = cos, 0, sin)
@@ -136,9 +136,15 @@ export struct GameStructureComponent
         uint32 struck;    // 1 = hit since the last tick
         float regenWait;  // game-only: s until the shield grows back
     };
+    template <typename... T>
+    static constexpr size_t largestOf() { size_t size = 0; ((size = sizeof(T) > size ? sizeof(T) : size), ...); return size; }
+    static constexpr size_t MachineDataSize = largestOf<BarracksData, TurretData, SearchlightData, EmitterData, WallData, GunData>();
     union
     {
-        BarracksData barracks{};
+        // FIRST, and as large as every variant: a union's default member initializer zeroes only the first member, so this
+        // byte array makes EVERY variant start zeroed. A new variant must be added to MachineDataSize.
+        uint8 machineData[MachineDataSize]{};
+        BarracksData barracks;
         TurretData turret;
         SearchlightData searchlight;
         EmitterData emitter;

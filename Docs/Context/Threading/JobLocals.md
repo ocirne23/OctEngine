@@ -29,7 +29,7 @@ corrupting scratch.
 
 Examples of the pattern: the Nav chunk solve's heap (`Code/Nav/Private/Field.cpp`), the entity batch job's staging
 (`Code/Entity/Private/World.cpp`), every script entry point (`Code/Entity/Private/Components/ScriptComponent.cpp`), and the carriers'
-road-search context in the readiness checks (`StructureSystem::t_roadContext`, `Code/Game/Private/Carriers.cpp`).
+road-search context in the readiness checks (`StructureSystem::t_roadContext`, `Code/Game/Private/RoadGraph.cpp`).
 
 ## When the wait cannot be ruled out
 

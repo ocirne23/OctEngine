@@ -711,9 +711,9 @@ void GameMatch::update(float deltaSec)
 
     // Drains what the unit sim queued (shots, deaths) and runs production.
     m_npcs.service(m_structures);
-    for (const StructureSystem::GuardShot& shot : m_structures.guardShots())
-        m_npcs.addBeam(shot.from, shot.to, NpcSystem::EBeamKind::Arrow, shot.arc);
-    m_structures.guardShots().clear();
+    for (const StructureSystem::GuardArrow& arrow : m_structures.guardArrows())
+        m_npcs.addBeam(arrow.from, arrow.to, NpcSystem::EBeamKind::Arrow, arrow.arc);
+    m_structures.guardArrows().clear();
     for (const StructureSystem::CannonShot& shot : m_structures.cannonShots())
         if (shot.kind == StructureSystem::EShotKind::Bolt)
             m_npcs.fireBallistaBolt(shot.from, shot.velocity, shot.team, shot.pierce);

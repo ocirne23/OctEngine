@@ -515,15 +515,9 @@ void StructureSystem::stampTuning(const Ref& s)
         c.barracks.popCap = (int)std::round((float)(m_settings.barracksPopulation + (int)c.barracks.houses * m_settings.housePopulation)
             * tierPick(m_settings.tierPopulation, c.tier));
     }
-    else if (isGunType(s.type))
+    else if (isGunType(s.type)) // a gun ticks in its component (tickGun); its GunData starts zeroed (machineData)
     {
-        // A gun ticks in its component (tickGun). Its variant starts zeroed when the kind is first stamped (the union's
-        // zero-initialisation covers only its first member).
-        if (c.machineKind != GameStructureComponent::EMachineKind::Gun)
-        {
-            c.gun = GameStructureComponent::GunData{};
-            c.machineKind = GameStructureComponent::EMachineKind::Gun;
-        }
+        c.machineKind = GameStructureComponent::EMachineKind::Gun;
         c.gun.ballista = s.type == EStructureType::Ballista ? 1 : 0;
     }
     else

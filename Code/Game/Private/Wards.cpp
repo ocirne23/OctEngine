@@ -29,7 +29,8 @@ namespace
     constexpr const char* c_absorbPane = "Entities/Game/wardAbsorbPane.pre";
     constexpr const char* c_spikes = "Entities/Game/wardSpikes.pre";
 
-    glm::ivec2 cellOf(const glm::vec3& pos)
+    // The cell whose centre is nearest (a piece's pos is a cell centre). Not StructureSystem::cellOf (the cell under a point).
+    glm::ivec2 centreCellOf(const glm::vec3& pos)
     {
         return glm::ivec2((int)std::lround(pos.x / StructureSystem::GridCellSize - 0.5f),
                           (int)std::lround(pos.z / StructureSystem::GridCellSize - 0.5f));
@@ -120,7 +121,7 @@ void StructureSystem::rebuildWardLinks()
         if (kind < 0 || ward.state->blueprint || (ward.onShip && !m_shipJoined))
             continue;
         const uint32 team = ward.state->team;
-        const glm::ivec2 home = cellOf(ward.entity->pos);
+        const glm::ivec2 home = centreCellOf(ward.entity->pos);
         ++stamp;
         queue.clear();
         steps.clear();
@@ -141,7 +142,7 @@ void StructureSystem::rebuildWardLinks()
                 bestSteps[slot] = step;
                 bestWard[slot] = (int)wardIndex;
             }
-            const glm::ivec2 cell = cellOf(m_frame[segmentIndex].entity->pos);
+            const glm::ivec2 cell = centreCellOf(m_frame[segmentIndex].entity->pos);
             for (int dz = -1; dz <= 1; ++dz) // the 8 cells around: a slanted line joins at the corners
                 for (int dx = -1; dx <= 1; ++dx)
                     if ((dx != 0 || dz != 0))
@@ -266,7 +267,7 @@ void StructureSystem::updateWardLooks(bool authority)
         uint32 look = 0;
         if (kinds != 0)
         {
-            const glm::ivec2 cell = cellOf(r.entity->pos);
+            const glm::ivec2 cell = centreCellOf(r.entity->pos);
             uint32 sides = 0;
             for (int i = 0; i < 4; ++i)
                 if (open(cell.x + c_sides[i].x, cell.y + c_sides[i].y))

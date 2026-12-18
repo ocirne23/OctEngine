@@ -3,7 +3,8 @@
 The walkers that carry goods along the Road: who becomes a carrier, how it picks a job, loads on foot, carts between stores, build and
 repair work by workers, the urgent needs (hungry Houses, empty guns), and the road search and its cost.
 
-**Code:** `Code/Game/Private/Carriers.cpp` (`tickCarriers`, `carrierReadySlice`, `carrierDispatch`, `carrierJobCost`, `findRoadTarget`), `Code/Game/Private/Structures.ixx`.
+**Code:** `Code/Game/Private/Carriers.cpp` (`tickCarriers`, `carrierReadySlice`, `carrierDispatch`, `carrierJobCost`, `findRoadTarget`),
+`Code/Game/Private/RoadGraph.cpp` (`roadAt`, the road graph, `roadSearch` / `roadSearchBest`), `Code/Game/Private/Structures.ixx`.
 Prefab `carrier.pre`, road `cableConveyor.pre`. Tweaks: "Game/Carriers"; buffers in "Game/Economy".
 
 **See also:** [Economy.md](Economy.md) (workers, food), [Areas.md](Areas.md) (the harvest workers and their cart rule),

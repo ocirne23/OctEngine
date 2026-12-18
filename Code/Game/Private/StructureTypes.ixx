@@ -29,6 +29,11 @@ export constexpr bool isGunType(EStructureType t)
 {
     return t == EStructureType::Cannon || t == EStructureType::Ballista;
 }
+// Arms free workers while enemies are near (Armory.md): the Armory and the Base call guards, the Mage tower mages.
+export constexpr bool armsGuards(EStructureType t)
+{
+    return t == EStructureType::Armory || t == EStructureType::Base || t == EStructureType::MageTower;
+}
 // A walkable tower: the wards and the Watch post. Its top is a guard post, and a hard edge for the deck solve at a deck's height.
 // Only a ward's top is ROAD (StructureSystem::roadAt).
 export constexpr bool isTowerTopType(EStructureType t)

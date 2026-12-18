@@ -43,7 +43,7 @@ the far tick both apply it, so a demon nobody is near burns too.
 ## Fields do not push demons
 
 `GameUnitParams::fieldPush` is false: a field does not push a demon. It walks through the shell, takes the graded exposure damage
-("Field damage/s", 2: by the depth in the field; a demon sheltered by its own team's bubble takes none) and turns solid and drains
+("Field damage/s", 1: by the depth in the field; a demon sheltered by its own team's bubble takes none) and turns solid and drains
 the emitter (`addLoad`). "Fields block demons" brings the push back for all; `FieldBlocked true` in a `Component GameUnit` brings
 it back for one type. Either way only a demon with its OWN bubble is pushed (the emitter's readback); a shield-less one always
 walks through.

@@ -3,8 +3,9 @@
 The crewed guns and their ammunition: the Cannon (lobbed shells), the Ballista (piercing bolts), their placement, turn, crew and
 firing rules, the Ammo works that makes munitions and the Ammo store that banks them (and explodes).
 
-**Code:** `Code/Game/Private/StructuresEconomy.cpp` (`tickCannons`, `tickProduction`, `ammoBlast`), `Code/Game/Private/Carriers.cpp` (the crew states),
-`Code/Game/Private/Npc.cpp` (`fireCannonShell`, `fireBallistaBolt`), `Code/Entity/Private/Components/Game/GameProjectileComponent.cpp`. Prefabs
+**Code:** `Code/Entity/Private/Components/Game/GameStructureComponent.cpp` (`tickGun`, `turnGun`: the aim and the shot),
+`Code/Game/Private/StructuresEconomy.cpp` (`tickCannons`, `tickProduction`, `ammoBlast`), `Code/Game/Private/Guards.cpp` (`crewWanted`,
+`crewAmmoSource`), `Code/Game/Private/Carriers.cpp` (the crew states), `Code/Game/Private/Npc.cpp` (`fireCannonShell`, `fireBallistaBolt`), `Code/Entity/Private/Components/Game/GameProjectileComponent.cpp`. Prefabs
 `cannon.pre`, `ballista.pre`, `cannonShell.pre`, `ballistaBolt.pre`, `ammoWorks.pre`, `ammoStore.pre`. Tweaks: "Game/Cannon" (the Ammo
 works and store too), "Game/Ballista".
 

@@ -19,7 +19,7 @@ void StructureSystem::rebuildNetworks()
     ProfileScope scope("Structures network rebuild", EProfileCategory::Game);
     const auto capacityIn = [&](EStructureType t, int medium) {
         return medium == 1 ? fuelCapacityOf(t) : medium == 2 ? mineralCapacityOf(t) : energyCapacityOf(t); };
-    const auto cellOf = [](const glm::vec3& p) {
+    const auto centreCellOf = [](const glm::vec3& p) { // the cell whose centre is nearest (a piece's pos)
         return glm::ivec2((int)std::lround(p.x / GridCellSize - 0.5f),
                           (int)std::lround(p.z / GridCellSize - 0.5f)); };
 
@@ -31,7 +31,7 @@ void StructureSystem::rebuildNetworks()
     {
         if (!isCableType(m_frame[i].type) || m_frame[i].state->blueprint)
             continue;
-        const glm::ivec2 cell = cellOf(m_frame[i].entity->pos);
+        const glm::ivec2 cell = centreCellOf(m_frame[i].entity->pos);
         segAtCell[cellKey(cell.x, cell.y)] = (int)segs.size();
         segs.push_back(Seg{ i, cell, (uint8)cableMediumOf(m_frame[i].type) });
     }
@@ -57,7 +57,7 @@ void StructureSystem::rebuildNetworks()
     {
         if (!isCrossingType(m_frame[i].type) || m_frame[i].state->blueprint)
             continue;
-        const glm::ivec2 center = cellOf(m_frame[i].entity->pos);
+        const glm::ivec2 center = centreCellOf(m_frame[i].entity->pos);
         const glm::ivec2 ext = footprintExtent(m_frame[i].type, m_frame[i].entity->rot);
         const glm::ivec2 axis = ext.x == 3 ? glm::ivec2(1, 0) : glm::ivec2(0, 1);
         crossings.push_back(Cross{ i, { center - axis, center + axis }, axis,

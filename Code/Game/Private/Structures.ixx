@@ -412,6 +412,7 @@ public:
         EntityPtr visual;    // the tile's prefab (a child of m_areaRoot)
     };
     static glm::ivec2 areaCell(float x, float z) { return glm::ivec2((int)glm::floor(x / GridCellSize), (int)glm::floor(z / GridCellSize)); }
+    static glm::ivec2 cellOf(const glm::vec3& pos) { return areaCell(pos.x, pos.z); } // the grid cell under a point
     static glm::vec3 cellCentre(int cx, int cz) { return glm::vec3(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize); }
     static glm::vec3 areaColor(EAreaKind kind)
     {
@@ -741,9 +742,11 @@ public:
 
     // Walk height over a built Walkway deck (not its stairs) in the cell under pos: outY includes the deck's tilt.
     bool walkwayDeckTop(const glm::vec3& pos, float& outY) const;
-    // Guard shots of this tick (tickCarriers): the match draws them and clears the list.
-    struct GuardShot { glm::vec3 from, to; float arc; }; // arc: the arrow's height over the straight line at its middle (m)
-    oc::vector<GuardShot>& guardShots() { return m_guardShots; }
+    // Guard arrows of this tick (tickCarriers): the match draws them and clears the list.
+    // A DRAWN arrow (the look only: the hit is an ArrowHit). Not to be mixed up with GuardAim (a guard's planned shot) or
+    // CannonShot (a gun's launch).
+    struct GuardArrow { glm::vec3 from, to; float arc; }; // arc: the arrow's height over the straight line at its middle (m)
+    oc::vector<GuardArrow>& guardArrows() { return m_guardArrows; }
     // Shots of the guns (tickCannons): a launch (muzzle and velocity) that the match turns into a projectile, then clears the list.
     enum class EShotKind : uint8 { Shell, Bolt, Fireball };
     // power / pierce: the gun's tier (a shell's damage and splash x power; a bolt's units, 0 = the prefab's).
@@ -833,7 +836,7 @@ private:
     glm::quat m_shipRot{ 1.0f, 0.0f, 0.0f, 0.0f };
     uint32 m_shipRevision = 0;
 
-    oc::vector<GuardShot> m_guardShots;
+    oc::vector<GuardArrow> m_guardArrows;
     oc::vector<CannonShot> m_cannonShots;
     oc::vector<Blast> m_blasts;
     void ammoBlast(const Ref& s); // tickDamage: an Ammo store dies with munitions in it
@@ -939,7 +942,32 @@ private:
     float m_wardLinkTimer = 0.0f;
     float m_wardLookTimer = 0.0f;
     size_t m_wardLinkCount = 0;
-    // ---- The carriers (Carriers.cpp, authority) ----
+    // ---- The walkers: carriers (Carriers.cpp), guards (Guards.cpp), their road (RoadGraph.cpp); authority ----
+    static constexpr int RoadSearchMaxCells = 4096;  // a road search visits at most this many cells
+    static constexpr float WalkHeight = 0.1f;        // a walker's feet over the road cell's height
+    static constexpr glm::ivec2 CellNeighbours[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // +X -X +Z -Z
+    static constexpr const char* CarrierPrefab = "Entities/Game/carrier.pre"; // a carrier's and a harvest worker's look
+    // A walker's state (Walker::state).
+    enum EWalkerState : uint8
+    {
+        Walker_ToJob,      // walking to its job's pickup, empty
+        Walker_Waiting,    // at the pickup
+        Walker_Delivering, // loaded, walking to the target
+        Walker_Returning,  // walking back to the pickup (with what the target did not take)
+        Walker_Home,       // walking home; it leaves the road there
+        Walker_Working,
+        // Guard states (the job is an alarmed Armory)
+        Walker_GuardToArmory,
+        Walker_GuardToPost,
+        Walker_Guarding,
+        // Crew states (the job is an alarmed Cannon)
+        Walker_CrewToCannon,
+        Walker_Crewing,
+        Walker_CrewFetch,     // targetId: the Ammo store / works
+        Walker_CrewBring,
+    };
+    static constexpr bool isGuardState(uint8 s) { return s >= Walker_GuardToArmory && s <= Walker_Guarding; }
+    static constexpr bool isCrewState(uint8 s) { return s >= Walker_CrewToCannon; }
     // A guard's or a mage's aim: its victim (none: no target in sight), and for an arrow the lead-aimed point and the arc.
     struct GuardAim
     {
@@ -962,7 +990,7 @@ private:
         uint32 jobId = 0;            // the building it carries FROM
         uint32 targetId = 0;         // the building the load goes to
         uint8 good = 1;              // the store index it carries: 1 = wood, 2 = stone
-        uint8 state = 0;             // EWalkerState (Carriers.cpp)
+        uint8 state = 0;             // EWalkerState
         uint8 work = 0;              // ECarrierWork: what its load is for
         bool dismissed = false;      // its worker is needed elsewhere: it walks home when it is next idle
         bool guard = false;          // its entity is guard.pre / mage.pre (it is armed): setGuardLook
@@ -973,120 +1001,25 @@ private:
         GuardAim plannedShot;
     };
     oc::vector<Walker> m_walkers;
-    // A guard's aim from `here` (read-only: the target search with its sight rays, the arrow's lead and arc).
-    GuardAim planGuardShot(const Walker& w, const glm::vec3& here, glm::ivec2 hereCell, uint8 team) const;
     // A walker's next position on its path after `distance` more metres; true = at the path's end.
     static bool walkerStep(const Walker& w, const glm::vec3& here, float distance, glm::vec3& outPos, glm::vec3& outDir);
-    // The Armory's guards are walkers too (Armory.md).
-    GameUnitComponent* nearestEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3& outPos,
-        const glm::vec3* sightFrom = nullptr, Entity** outEntity = nullptr, bool overLowWalls = false) const;
-    // THE LINE OF FIRE (Carriers.cpp): clear from `from` to `to`; overLowWalls: a wall-like piece under from's height is shot over.
-    bool sightClear(const glm::vec3& from, const glm::vec3& to, bool overLowWalls) const;
-    float wallTopAt(int cx, int cz) const; // the top of the wall-like pieces in a cell (-FLT_MAX none, FLT_MAX another building)
-    // Whether any living enemy unit is within `radius` (flat). outPos: its place.
-    bool anyEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3* outPos = nullptr) const;
-    // Guard arrows in flight (authority): the hit is a hitscan that lands when the drawn arrow arrives. A removed victim is skipped.
-    struct ArrowHit { EntityPtr victim; float damage; float timeLeft; };
-    uint32 m_guardShotSeed = 0; // counts the guards' shots (a look only)
-    oc::vector<ArrowHit> m_arrowHits;
-    void tickArrowHits(float deltaSec);
-    float arrowArc(const glm::vec3& from, const glm::vec3& to) const; // the arrow's drawn arc: over a wall in the way
-public:
-    // Flight time of a guard arrow from -> to on its drawn arc (arrowArc). The same on every role: NpcSystem draws the arrow
-    // for that long, and the authority lands the hit after it.
-    static float arrowFlightTime(const glm::vec3& from, const glm::vec3& to, float arc = 0.0f)
-    {
-        constexpr int c_chords = 8;
-        const glm::vec3 span = to - from;
-        float length = 0.0f;
-        glm::vec3 prev = from;
-        for (int s = 1; s <= c_chords; ++s)
-        {
-            const float t = (float)s / (float)c_chords;
-            const glm::vec3 next = from + span * t + glm::vec3(0.0f, 4.0f * arc * t * (1.0f - t), 0.0f);
-            length += glm::distance(prev, next);
-            prev = next;
-        }
-        const float gravity = glm::max(-Globals::settings.physics.gravity.y * Globals::settings.game.structures.guardArrowGravity, 0.1f);
-        return glm::max(glm::max(length / glm::max(Globals::settings.game.structures.guardArrowSpeed, 1.0f),
-                                 std::sqrt(8.0f * glm::max(arc, 0.0f) / gravity)), 0.05f);
-    }
-private:
-    bool walkwayDeckAt(int cx, int cz) const;
-    bool guardDeckAt(int cx, int cz) const; // a Walkway deck, a ward's top, or a landed ship's rail tile: no clear line needed
-    bool wardAt(int cx, int cz) const; // a built walkable tower (a ward or the Watch post)
-    bool watchPostAt(int cx, int cz) const; // a built Watch post: the guards' first post
-    float watchPostRangeAt(int cx, int cz) const; // a guard's reach x there (a Watch post's, by its tier; 1 elsewhere)
-    // A walkable tower's top as a deck origin height (roadAt's terms).
-    float wardTopY(const Ref& w) const { return w.entity->pos.y + typeTopOffset(w.type) + tierLift(w); } // (+ its tier's blocks)
-    bool railEdgeBetween(int ax, int az, int bx, int bz) const; // a landed ship's rail piece between two neighbour cells
-    bool guardWanted(int index, uint8 team) const;
-    // A Cannon's crew are walkers too (Munitions.md).
-    bool crewWanted(int index, uint8 team) const;
-    int crewAmmoSource(int fromStructure, glm::ivec2 fromCell, uint8 team, oc::vector<glm::vec3>& outPath) const;
-    bool guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self, oc::vector<glm::vec3>& outPath) const;
-    void setGuardLook(Walker& w, bool guard);
-    int m_carrierCount[GameMaxTeams] = {}; // walkers on the road per team (the HUD)
-    float m_carrierPassTimer = 0.0f;       // the ~1 s dispatch: the team's free workers go out, the extra ones are called back
-    void tickCarriers(float deltaSec);
-    // THE DISPATCH (~1 s): the team's workers are ONE POOL. Extra walkers are dismissed; free workers go to the open jobs,
-    // most urgent first, each from the nearest House or Beacon on the job's road (one search per job, from the job).
-    void carrierDispatch();
-    struct DispatchCandidate { uint8 kind; float cost; int index; };
-    oc::vector<DispatchCandidate> m_dispatchCandidates;
-    // THE READINESS SLICE (every frame): a share of the roster, so each structure is checked about once a second without a
-    // spike - the guns' and armories' alarm, sendReady, buildReady, repairReady, transportReady (each a road search).
-    void carrierReadySlice(float deltaSec);
-    // One SEARCH of the slice (a parallel task): a gun's or an armory's checks, or one search for a good (found / urgent out).
-    struct ReadyTask
-    {
-        enum : uint8 { Gun, Armory, Send, Cart, Build, Repair };
-        int index = -1;
-        uint8 kind = Gun;
-        uint8 good = 0;
-        bool found = false;
-        bool urgent = false;
-    };
-    oc::vector<ReadyTask> m_readyTasks;
-    void runReadyTask(ReadyTask& task, oc::vector<glm::vec3>& scratch);
-    oc::vector<int> m_readySlice;                    // this frame's structures (roster indices)
-    int m_readyCursor = 0;
-    bool m_readyBlueprintWaits[GameMaxTeams] = {}; // the slice's team gates, refreshed when a cycle starts
-    bool m_readyRepairWaits[GameMaxTeams] = {};
-    int m_readyStorages[GameMaxTeams][GameStructureComponent::NumStores] = {};
-    bool m_buildFoundCycle[GameMaxTeams] = {}; // build work found in the cycle so far
-    bool m_buildFoundLast[GameMaxTeams] = {};  // ... in the last whole cycle (repair waits while either is set)
+
+    // ---- The road (RoadGraph.cpp): what a cell offers a walker, the road graph, the road searches ----
     // throughGates: a built gate with road on two opposite sides counts as road. Off for that test, so two gates do not ask each other.
     bool roadAt(int cx, int cz, float& outY, bool throughGates = true) const;
     bool touchesRoad(int index) const;
-    // What a load is for, in the order a walker takes work: Goods, Build, Repair; Transport = a cart between two storages.
-    // Feed is a search only (food for a house with none); the trip itself is a Goods trip.
-    enum ECarrierWork : uint8 { CarrierWork_Goods, CarrierWork_Build, CarrierWork_Repair, CarrierWork_Transport, CarrierWork_Feed };
-    // Cart load of `good` from storage sourceIdx to targetIdx, evening out their fills (at most a cart). 0 = no trip.
-    float transportAmount(int sourceIdx, int targetIdx, int good) const;
-    // A harvest building's own good leaves only as a cart, from a full store to a storage.
-    static bool isHarvestGood(EStructureType t, int good) { return isHarvestType(t) && good == areaGoodOf(harvestAreaOf(t)); }
-    bool carrierAccepts(int sourceIdx, int targetIdx, int good, bool consumersOnly, int work, bool& isConsumer) const;
-    // Stone a blueprint still needs (repairNeed: the same for a damaged structure), less what walkers already carry to it.
-    float blueprintNeed(const Ref& ref) const;
-    float repairNeed(const Ref& ref) const;
+    bool walkwayDeckAt(int cx, int cz) const;
+    bool wardAt(int cx, int cz) const; // a built walkable tower (a ward or the Watch post)
+    bool watchPostAt(int cx, int cz) const; // a built Watch post: the guards' first post
+    // A walkable tower's top as a deck origin height (roadAt's terms).
+    float wardTopY(const Ref& w) const { return w.entity->pos.y + typeTopOffset(w.type) + tierLift(w); } // (+ its tier's blocks)
+    bool railEdgeBetween(int ax, int az, int bx, int bz) const; // a landed ship's rail piece between two neighbour cells
     // One breadth-first search over the road cells, from a footprint (fromStructure >= 0) or a cell. goal(roster index):
     // 2 = take it (the search ends), 1 = keep as the fallback, 0 = no. Returns the roster index (-1 = none) and the path.
     int roadSearch(int fromStructure, glm::ivec2 fromCell, const oc::function<int(int)>& goal, oc::vector<glm::vec3>& outPath) const;
     // Like roadSearch, but takes the building of the lowest cost. cost < 0 = not a candidate.
     int roadSearchBest(int fromStructure, glm::ivec2 fromCell, const oc::function<float(int, int)>& cost, oc::vector<glm::vec3>& outPath,
         int maxSteps = INT_MAX) const;
-    // Where a load of `good` from sourceIdx goes: the NEAREST taker by road, a consumer or a storage alike.
-    int findRoadTarget(int sourceIdx, int fromStructure, glm::ivec2 fromCell, int good, bool consumersOnly, int work,
-        oc::vector<glm::vec3>& outPath) const;
-    // Another storage of the team that holds a load of `good` within maxSteps of the consumer by road.
-    bool nearerStorage(int consumerIdx, int sourceIdx, int good, int maxSteps) const;
-    bool carrierSendGood(int index, int good, bool& consumersOnly) const; // does it have a load of `good` to send?
-    bool carrierHoldsStone(int index) const;                              // stone a walker can take to a blueprint
-    // Cost of a building as a walker's job (its road cells on the walk there). -1 = no job for a walker.
-    float carrierJobCost(int index, uint8 team) const;
-
-    // ---- The road graph (the carriers' searches) ----
     // Road cells as nodes with four links. Rebuilt on the first search after the layout changes (m_layoutVersion).
     struct RoadNode
     {
@@ -1118,9 +1051,112 @@ private:
     };
     mutable RoadSearchContext m_roadContext;
     static inline thread_local RoadSearchContext* t_roadContext = nullptr;
-    oc::vector<RoadSearchContext> m_readyContexts; // carrierReadySlice: one per parallel chunk
     uint64 m_layoutVersion = 0;
     void markLinksDirty() { m_linksDirty = true; ++m_layoutVersion; } // a structure came, went, was built or fell
+
+    // ---- The guards and the crews (Guards.cpp): walkers too (Armory.md, Munitions.md) ----
+    // Alarmed, built Armory (or Mage tower) of `team` with fewer guards than wanted.
+    bool guardWanted(int index, uint8 team) const;
+    // A guard's post by road from fromCell, scored as in Armory.md; outPath = the walk there. self: the walker (its own post is free).
+    bool guardPost(glm::ivec2 fromCell, int armoryIdx, size_t self, oc::vector<glm::vec3>& outPath) const;
+    void setGuardLook(Walker& w, bool guard); // swaps the walker's entity: carrier.pre <-> guard.pre / mage.pre
+    // A guard's aim from `here` (read-only: the target search with its sight rays, the arrow's lead and arc).
+    GuardAim planGuardShot(const Walker& w, const glm::vec3& here, glm::ivec2 hereCell, uint8 team) const;
+    // Nearest living enemy of `team` within `radius` (flat); null = none. sightFrom: the unit must also be in sight of that
+    // point (sightClear, with overLowWalls).
+    GameUnitComponent* nearestEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3& outPos,
+        const glm::vec3* sightFrom = nullptr, Entity** outEntity = nullptr, bool overLowWalls = false) const;
+    // THE LINE OF FIRE: clear from `from` to `to`; overLowWalls: a wall-like piece under from's height is shot over.
+    bool sightClear(const glm::vec3& from, const glm::vec3& to, bool overLowWalls) const;
+    float wallTopAt(int cx, int cz) const; // the top of the wall-like pieces in a cell (-FLT_MAX none, FLT_MAX another building)
+    // Whether any living enemy unit is within `radius` (flat). outPos: its place.
+    bool anyEnemyUnit(const glm::vec3& pos, float radius, uint32 team, glm::vec3* outPos = nullptr) const;
+    bool guardDeckAt(int cx, int cz) const; // a Walkway deck, a ward's top, or a landed ship's rail tile: no clear line needed
+    float watchPostRangeAt(int cx, int cz) const; // a guard's reach x there (a Watch post's, by its tier; 1 elsewhere)
+    // Guard arrows in flight (authority): the hit is a hitscan that lands when the drawn arrow arrives. A removed victim is skipped.
+    struct ArrowHit { EntityPtr victim; float damage; float timeLeft; };
+    uint32 m_guardShotSeed = 0; // counts the guards' shots (a look only)
+    oc::vector<ArrowHit> m_arrowHits;
+    void tickArrowHits(float deltaSec);
+    float arrowArc(const glm::vec3& from, const glm::vec3& to) const; // the arrow's drawn arc: over a wall in the way
+public:
+    // Flight time of a guard arrow from -> to on its drawn arc (arrowArc). The same on every role: NpcSystem draws the arrow
+    // for that long, and the authority lands the hit after it.
+    static float arrowFlightTime(const glm::vec3& from, const glm::vec3& to, float arc = 0.0f)
+    {
+        constexpr int c_chords = 8;
+        const glm::vec3 span = to - from;
+        float length = 0.0f;
+        glm::vec3 prev = from;
+        for (int s = 1; s <= c_chords; ++s)
+        {
+            const float t = (float)s / (float)c_chords;
+            const glm::vec3 next = from + span * t + glm::vec3(0.0f, 4.0f * arc * t * (1.0f - t), 0.0f);
+            length += glm::distance(prev, next);
+            prev = next;
+        }
+        const float gravity = glm::max(-Globals::settings.physics.gravity.y * Globals::settings.game.structures.guardArrowGravity, 0.1f);
+        return glm::max(glm::max(length / glm::max(Globals::settings.game.structures.guardArrowSpeed, 1.0f),
+                                 std::sqrt(8.0f * glm::max(arc, 0.0f) / gravity)), 0.05f);
+    }
+private:
+    // Alarmed, built gun of `team` with fewer crew than wanted, that can fire (ammoReachable).
+    bool crewWanted(int index, uint8 team) const;
+    // Nearest munitions source for a crew, by road from a structure (fromStructure >= 0) or from fromCell; -1 = none.
+    int crewAmmoSource(int fromStructure, glm::ivec2 fromCell, uint8 team, oc::vector<glm::vec3>& outPath) const;
+
+    // ---- The carriers (Carriers.cpp, Carriers.md) ----
+    int m_carrierCount[GameMaxTeams] = {}; // walkers on the road per team (the HUD)
+    float m_carrierPassTimer = 0.0f;       // the ~1 s dispatch: the team's free workers go out, the extra ones are called back
+    void tickCarriers(float deltaSec);
+    // THE DISPATCH (~1 s): the team's workers are ONE POOL. Extra walkers are dismissed; free workers go to the open jobs,
+    // most urgent first, each from the nearest House or Beacon on the job's road (one search per job, from the job).
+    void carrierDispatch();
+    struct DispatchCandidate { uint8 kind; float cost; int index; };
+    oc::vector<DispatchCandidate> m_dispatchCandidates;
+    // THE READINESS SLICE (every frame): a share of the roster, so each structure is checked about once a second without a
+    // spike - the guns' and armories' alarm, sendReady, buildReady, repairReady, transportReady (each a road search).
+    void carrierReadySlice(float deltaSec);
+    // One SEARCH of the slice (a parallel task): a gun's or an armory's checks, or one search for a good (found / urgent out).
+    struct ReadyTask
+    {
+        enum : uint8 { Gun, Armory, Send, Cart, Build, Repair };
+        int index = -1;
+        uint8 kind = Gun;
+        uint8 good = 0;
+        bool found = false;
+        bool urgent = false;
+    };
+    oc::vector<ReadyTask> m_readyTasks;
+    void runReadyTask(ReadyTask& task, oc::vector<glm::vec3>& scratch);
+    oc::vector<int> m_readySlice;                    // this frame's structures (roster indices)
+    int m_readyCursor = 0;
+    bool m_readyBlueprintWaits[GameMaxTeams] = {}; // the slice's team gates, refreshed when a cycle starts
+    bool m_readyRepairWaits[GameMaxTeams] = {};
+    int m_readyStorages[GameMaxTeams][GameStructureComponent::NumStores] = {};
+    bool m_buildFoundCycle[GameMaxTeams] = {}; // build work found in the cycle so far
+    bool m_buildFoundLast[GameMaxTeams] = {};  // ... in the last whole cycle (repair waits while either is set)
+    oc::vector<RoadSearchContext> m_readyContexts; // one per parallel chunk
+    // What a load is for, in the order a walker takes work: Goods, Build, Repair; Transport = a cart between two storages.
+    // Feed is a search only (food for a house with none); the trip itself is a Goods trip.
+    enum ECarrierWork : uint8 { CarrierWork_Goods, CarrierWork_Build, CarrierWork_Repair, CarrierWork_Transport, CarrierWork_Feed };
+    // Cart load of `good` from storage sourceIdx to targetIdx, evening out their fills (at most a cart). 0 = no trip.
+    float transportAmount(int sourceIdx, int targetIdx, int good) const;
+    // A harvest building's own good leaves only as a cart, from a full store to a storage.
+    static bool isHarvestGood(EStructureType t, int good) { return isHarvestType(t) && good == areaGoodOf(harvestAreaOf(t)); }
+    bool carrierAccepts(int sourceIdx, int targetIdx, int good, bool consumersOnly, int work, bool& isConsumer) const;
+    // Stone a blueprint still needs (repairNeed: the same for a damaged structure), less what walkers already carry to it.
+    float blueprintNeed(const Ref& ref) const;
+    float repairNeed(const Ref& ref) const;
+    // Where a load of `good` from sourceIdx goes: the NEAREST taker by road, a consumer or a storage alike.
+    int findRoadTarget(int sourceIdx, int fromStructure, glm::ivec2 fromCell, int good, bool consumersOnly, int work,
+        oc::vector<glm::vec3>& outPath) const;
+    // Another storage of the team that holds a load of `good` within maxSteps of the consumer by road.
+    bool nearerStorage(int consumerIdx, int sourceIdx, int good, int maxSteps) const;
+    bool carrierSendGood(int index, int good, bool& consumersOnly) const; // does it have a load of `good` to send?
+    bool carrierHoldsStone(int index) const;                              // stone a walker can take to a blueprint
+    // Cost of a building as a walker's job (its road cells on the walk there). -1 = no job for a walker.
+    float carrierJobCost(int index, uint8 team) const;
     // THE NEAR-STORAGE FIELD per team and good, for this tick (m_carrierTick): ONE breadth-first search from every storage
     // that can send a load of the good, keeping the two nearest DISTINCT storages (roster index) and their road steps at each
     // road node. nearerStorage reads it at the road cells around a consumer.
@@ -1390,7 +1426,10 @@ void drawCircle(const glm::vec3& center, float radius, uint32 color, int segment
 //                             graph) + updateArms
 //   StructuresEconomy.cpp   - tickProduction, the death sweep, constructors, materials / repairs,
 //                             the tint, drawDebug
-//   Carriers.cpp            - the walkers that move wood, stone and food on the road (tickCarriers, findRoadTarget)
+//   Carriers.cpp            - the walkers that move wood, stone and food on the road (tickCarriers, the readiness slice,
+//                             the dispatch, findRoadTarget, the near-storage field)
+//   RoadGraph.cpp           - the road: roadAt and the cell queries, the road graph, roadSearch / roadSearchBest
+//   Guards.cpp              - the guards and the crews: who is wanted, guardPost, the target search, the line of fire, the arrows
 //   Areas.cpp               - the painted area tiles (Field / Mine / Timber) and the harvest buildings' workers on them
 //   Light.cpp               - light on beams: the derived links to the hubs, their flow, their lines
 //   Wards.cpp               - the wards: their wall links, what they pay, the pieces on the walls

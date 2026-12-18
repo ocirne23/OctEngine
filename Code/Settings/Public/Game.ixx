@@ -494,7 +494,7 @@ export struct GameUnitParams
     float energyDrainRate = 25.0f; // energy/s per unit of pressure (player shield rule, no regen)
     float shieldDrainShare = 0.03f; // + this share of the battery per second at the iso pressure (x pressure / iso, up to 4x)
     float tension = 1.5f;          // drain + push scale by (1 + tension*pressure)
-    float fieldDps = 2.0f;        // health/s in an enemy field: shield-less by exposure depth; a shielded one once collapsed (0: none)
+    float fieldDps = 1.0f;        // health/s in an enemy field: shield-less by exposure depth; a shielded one once collapsed (0: none)
     float fieldDpsMult = 1.0f;
     float fieldPushStart = 0.7f;   // push ramp start (x iso): below it no shove, so units reach the damage band
     float emitterDrainMult = 0.08f;   // x each unit's EmitterDrain: energy/s drained from a unit in an emitter's bubble

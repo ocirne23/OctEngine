@@ -3,7 +3,8 @@
 Free workers that take a bow or a staff while enemies are near: the alarm, how a guard picks its post, its arrows (hit, arc, look),
 the stand-down, the Watch post (the walkable stone tower) and the Mage tower (fireballs).
 
-**Code:** `Code/Game/Private/Carriers.cpp` (`armsGuards`, `guardWanted`, `guardPost`, `tickArrowHits`, the `Walker_Guard*` states),
+**Code:** `Code/Game/Private/Guards.cpp` (`guardWanted`, `guardPost`, `planGuardShot`, `sightClear`, `tickArrowHits`),
+`Code/Game/Private/Carriers.cpp` (the walkers' tick: the `Walker_Guard*` states), `Code/Game/Private/StructureTypes.ixx` (`armsGuards`),
 `Code/Game/Private/Npc.cpp` (`drawBeams`, `fireMageFireball`), `Code/Game/Private/Structures.ixx`. Prefabs `armory.pre`, `guard.pre`, `watchPost.pre`, `magetower.pre`, `mage.pre`,
 `mageFireball.pre`, `arrow.pre`. Tweaks: "Game/Armory".
 
@@ -16,7 +17,7 @@ the stand-down, the Watch post (the walkable stone tower) and the Mage tower (fi
 a WALKER (`Carriers.cpp`, the three `Walker_Guard*` states, its job = the Armory), so everything in [Carriers.md](Carriers.md) holds: authority
 only, not in a save, nothing hurts it.
 
-**THE BEACON IS AN ARMORY TOO** (`armsGuards` in Carriers.cpp: the Armory and the Base): it has the same alarm, the same range and as many guards as
+**THE BEACON IS AN ARMORY TOO** (`armsGuards`: the Armory and the Base): it has the same alarm, the same range and as many guards as
 one Armory, so a base has guards before the first Armory is built. "The Armory" below is either one.
 
 * **Badge:** "No road" on an Armory (or a Mage tower) that touches no road.
