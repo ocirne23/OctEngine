@@ -24,7 +24,7 @@ The tier is `GameStructureComponent::tier`, an index (0 = tier 1 .. `MaxTier` 2 
 | Start | The **upgrade mode** (below), or the selection popup's last button "Upgrade to tier N" / "Cancel upgrade". Both call `GameMatch::requestUpgrade(ids, cancel)`; a client sends **GqT** `[u8 cancel][u16 count][u32 id] x count` (200 ids an event at most). The authority applies each in `tickAuthority` (`applyUpgradeRequest`): **ONE structure per id** (a wall, gate or walkway too: no run). Start: where it fits; cancel: an upgrade site only, the stone in it is lost. |
 | The fit (`upgradeFit`) | Own, a tier type, under tier 3, built (not a blueprint or rubble), not upgrading - and **THE BEACON FIRST**: a building reaches a tier only when its team's Beacon has it (the Beacon itself has no such rule). The popup's sub line gives the reason (`upgradeFitReason`). |
 | The upgrade site | `upgrading` 1: the building WORKS ON; the stone goes into `upgradePaid`. `investMaterials` sends a site's stone to `payUpgrade` (before any repair), so every builder pays it: the walkers' build work (`blueprintNeed` gives a site's missing stone, `carrierAccepts` takes it as a build target), the Builder's hut (`findBuildTarget`) and the player's inventory. |
-| The cost (`upgradeCost`) | The type's cost x "Upgrade cost (x cost)" (1.5 for tier 2, 2.5 for tier 3); the Beacon (cost 0) "Beacon upgrade cost" (200 / 400). A cost of 0 upgrades at once, and so does every upgrade under "Free instant build" ("Game/Construction"; no stone). |
+| The cost (`upgradeCost`) | The type's cost x "Upgrade cost (x cost)" (2 for tier 2, 6 for tier 3); the Beacon (cost 0) "Beacon upgrade cost" (500 / 3000). A cost of 0 upgrades at once, and so does every upgrade under "Free instant build" ("Game/Construction"; no stone). |
 | Under attack | **No stone goes in while a living enemy unit is within "Rubble safe radius (m)"** (30) - the rubble rule (`rubbleBlocked`, the `rubbleUnsafe` cache of `refreshRubbleSafety` covers sites too). A player is exempt, as for rubble. |
 | Done | `payUpgrade` at the cost: the tier goes up (`setTier`), the "built" sound, and GPl again. |
 | Rubble | A site that falls to rubble loses its stone. **A rubble pile keeps its tier**: it is built up again at it. |
@@ -61,13 +61,13 @@ prerequisite.
 | Wall, Gate, the wards, the Watch post, the Walkway | **+`TierStep` (2 m) of height per tier**: walls 3 / 5 / 7 m, ward and Watch post tops +2 / +4 m, walkway decks 2 / 4 / 6 m | below, [Walkway.md](Walkway.md) |
 | Wards | effect x1.5 / x2 (Resist share, at most 0.95; Absorb shield; Retaliate share) | `tickWards` |
 | Watch post | a guard's range x2.5 / x3 there ("Watch post range (x)") | `watchPostRangeAt` |
-| Lantern, Great lantern | field reach and strength x1.25 / x1.5 ("Fields, towers, cannon, healer") | `fieldTierMult` |
+| Lantern, Great lantern, the Beacon's shield | field reach and strength x1.25 / x1.5 ("Fields, towers, cannon, healer") | `fieldTierMult` |
 | Light tower | range and damage x1.25 / x1.5 | `GameStructureComponent::tierStat` |
 | Searchlight | range x1.25 / x1.5 (the cone, its burn and its light) | the component, `publishSearchlights` |
 | Healer's hut | heal rate and radius x1.25 / x1.5 (units and the player) | the component, `GameMatch::tickMedicHealing` |
 | Cannon | its shell's damage and splash x1.25 / x1.5 (`CannonShot::power`); reload x1 / x0.85 | `tickCannons`, `NpcSystem::fireCannonShell` |
 | Ballista | its bolt pierces 6 / 8 units (`CannonShot::pierce`); reload x0.85 / x0.7 | `tickCannons`, `NpcSystem::fireBallistaBolt` |
-| Builder's hut | build and repair rate x1.5 / x2 ("Production, builder, wards, lens"); stone store 50 / 100 ("Builder's hut store"; tier 1: "Internal buffer", 30) | `tickConstructors`, `stampTuning` |
+| Builder's hut | build and repair rate x1.5 / x2 ("Production, builder, wards, lens"); stone store 150 / 200 ("Builder's hut store"; tier 1: "Builder's hut stone store", 100) | `tickConstructors`, `stampTuning` |
 | Barracks | population cap x1.5 / x2 (no unit health) | `stampTuning` |
 | Armory, Mage tower | guards 15 / 20, mages 8 / 12 | `guardsOf` |
 | House | workers 8 / 12, food store 15 / 20 | `houseWorkersOf`, `stampTuning` |
@@ -98,7 +98,8 @@ that mesh only; one on the entity scales its children too (a scaled window or do
 |---|---|---|---|
 | Storey | the plain buildings (Hearth, Lumberyard, Crystal store, Stoneworks, Storehouse, House, Quarry, Armory, Ammo works, Ammo store, Farm) | a two-storey (tier 2) and a three-storey (tier 3) version of the building, 2 m taller per tier | a box on the type's top: 0.95 of the footprint, `TierStep` x tier tall |
 | Line | Wall, Gate, the wards, the Watch post | one taller piece per tier (2 m per tier) with its coping or crenellations at the new top; a ward's crystal moves up (`Tier1Only` / `Tier2Only` / the `Tier3` group's crystal; `beamPointOf` follows it), and so does the coloured rune on its walk surface (a `TierNOnly` copy 2 m higher per tier); the Watch post's corner posts the same | a full-cell box on the type's top (`typeTopOffset`: a tower's post height); a gate's is on the Gate layer and lets the players through |
-| Pylons | a building with its crystal or head on top (Lantern, Mirror, Great lantern, Barracks, Light tower, Builder's hut, Beacon, Healer's hut, Lens, Searchlight, Mage tower) | a richer body at the same height (the crystal, the mirror or the `Head` stays where it is: the beam point and the turning head use it), with decorative towers, spires or obelisks that leave the top free | none |
+| Tower | the Light tower and the Searchlight | **the whole upper body rises `TierStep` (2 m) per tier**, so the top stays about 2.5 m over the same tier's wall: each `TierNOnly` group holds that tier's whole tower up to its top (the Light tower's crystal 3.6 / 5.6 / 7.6 m over the origin, the Searchlight's lamp 3.4 / 5.4 / 7.4: `GameStructureComponent::towerTop` of `TurretCrystalHeight` / `SearchlightLampHeight` - `beamPointOf`, the strike, the cone). The Searchlight's turning `Head` is ONE root child, authored at its tier 1 height: `applyTierLook` lifts it (`Ref::headY` + `tierLift`), and the cone (`publishSearchlights`) starts there | a box 0.6 x the footprint wide on the type's top, `TierStep` per tier tall |
+| Pylons | a building with its crystal or head on top (Lantern, Mirror, Great lantern, Barracks, Builder's hut, Beacon, Healer's hut, Lens, Mage tower) | a richer body at the same height (the crystal, the mirror or the `Head` stays where it is: the beam point and the turning head use it), with decorative towers, spires or obelisks that leave the top free | none |
 | Bands | Cannon, Ballista (they stand on decks: no height) | a better-made weapon on the same footprint (iron bands, wheels, a mantlet, bronze trim at tier 3) | none |
 
 The collider is a body of its own (`Ref::tierBody`, like the ship rail's): built, landed and not rubble only (`shipJoin` / `shipLeave`). The

@@ -63,6 +63,7 @@ export namespace Procedural
 			oc::vector<float> height;      // tree: its height (m)
 			oc::vector<glm::vec2> rockScale;
 			oc::vector<glm::vec2> footprint; // rock / wood: capsule half length and radius, x the record's scale
+			oc::shared_ptr<const oc::vector<glm::vec4>> covers; // the renderer's ground covers (roads, buildings; may be null)
 			oc::vector<uint32> texels;     // the result
 			oc::vector<uint8> canopy;      // the canopy map, from the same splat (Renderer::setCanopyMap)
 		};
@@ -86,6 +87,7 @@ export namespace Procedural
 		glm::vec2 m_floorCentre{ FLT_MAX };  // the centre the renderer's map was baked at
 		uint64 m_floorSignature = 0;         // the records it was baked from (chunks and their counts)
 		uint32 m_floorGeneration = UINT32_MAX; // TreeWorld's generation at that bake
+		uint32 m_floorCoversVersion = UINT32_MAX; // the renderer's ground covers at that bake
 		// The canopy map texture, and the previous one (kept a bake longer: a frame in flight may still name it).
 		RenderTexture m_canopyTexture;
 		RenderTexture m_canopyRetired;

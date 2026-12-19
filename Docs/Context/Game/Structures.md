@@ -27,30 +27,34 @@ territory drain and the emitters' shell, light and starvation. Read [CONTEXT.md]
 A CONE OF LIGHT that turns to the nearest enemy unit in "Searchlight range" (40 m), a
 shadow too. Its spot light reaches 1.15 x the range, and "Searchlight brightness" is for a 26 m range: `publishSearchlights`
 scales it by (range / 26)^2 (the lights fall off with the square of the distance), so the far end is as bright at any range.
-**Every enemy in the cone is SOLID, as in a field, and loses "Searchlight damage/s" (3.2)**; two crossed
+**Every enemy in the cone is SOLID, as in a field, and loses "Searchlight damage/s" (1.0)**; two crossed
 cones burn twice as fast. It shines only while an enemy is in range, and only then draws "Searchlight light/s" (0.33)
 from its store (the internal buffer, fed over its light link like any consumer).
 
 **Who does what:**
 
 * `GameStructureComponent::update` (`EMachineKind::Searchlight`) AIMS: nearest enemy by flat
-  distance, the yaw turns at "Searchlight turn speed (deg/s)", `lit` = a target and a paying store. The target scan (a
+  distance, the yaw turns at "Searchlight turn speed (deg/s)", `lit` = a target and a paying store. **The PITCH puts the cone's
+  LOWER EDGE on that enemy** (the angle down from the lamp to it, less 0.8 x the half angle: it stands just inside the edge), so
+  the light covers it and as much ground beyond it as the cone reaches; it turns at the same rate, within -30 .. 80 degrees.
+  The lamp's height is `towerTop(SearchlightLampHeight, tier)` (it rises with the tower's tier). The target scan (a
   sphere query) runs every 0.2 s (`SearchlightData::scanLeft`); between scans the cone turns to the last scan's aim. It runs on a
   client too (aim only, from the mirrored units and the mirrored store), so nothing of it is on the wire.
 * **The lamp head shows the aim, lit or not:** searchlight.pre's `Head` (a dark lamp housing, a glowing lens face on
-  its +X front and the lamp crystal seated in the lens, its point out) is turned to the yaw every frame by
-  `StructureSystem::poseAimHeads` (every instance;
+  its +X front and the lamp crystal seated in the lens, its point out) is turned to the yaw and tilted by the pitch (about its
+  local +Z) every frame by `StructureSystem::poseAimHeads` (every instance;
   the Builder's hut's crystal too). `Ref::head` caches the `Head` child at spawn; the turn takes the root's rotation
   out, so on the ship the yaw stays on the map. `applyStructureTint` walks the whole child tree, so the head's pieces
   (grandchildren) go blueprint gray too.
 * `StructureSystem::publishSearchlights` (every instance, each frame, next to `drawLightLinks`) writes the lit ones
-  into `GameUnitParams::lightCones` (max 32: lamp x z, range, direction, cos of the half angle, team) and adds one
+  into `GameUnitParams::lightCones` (max 48: the lamp, range, the axis - `SearchlightData::axis()`, yaw and pitch - cos of
+  the half angle, team; a 3D cone) and adds one
   `SpotLight` each ("Searchlight brightness"), which starts at the lens face, 0.4 m in front of the head's centre
   (`c_searchlightLampClear`; from inside the housing it shadows itself - the lens and the crystals cast no shadow). Tried a
   beam column for a shaft in the air, dropped because a column is a cylinder and did not read as the cone.
-* **The units do the rest:** `GameUnitComponent::setSolid` tests the cones as FLAT wedges on the
-  map (the ground's height does not count) - in one, the unit is solid and burns. A unit on the far tick is not
-  tested.
+* **The units do the rest:** `GameUnitComponent::setSolid` tests the cones in 3D (from the lamp, within the range, inside
+  the half angle of the axis: what the light shows is what burns; ground under the lower edge, nearer than the target, is
+  not in it) - in one, the unit is solid and burns. A unit on the far tick is not tested.
 
 ### Bastion
 

@@ -45,8 +45,10 @@ public:
         mutable uint32 rubbleSavedPassMask = 0;
         // Cable segments: the four render-only arm children (+X, -X, +Z, -Z), cached at spawn. The owning EntityPtr keeps them alive.
         Entity* arms[4] = {};
-        // The render-only `Head` child turned on the map (the Searchlight lamp, the Builder's hut crystal). Cached at spawn.
+        // The render-only `Head` child turned on the map (the Searchlight lamp, the Builder's hut crystal). Cached at spawn, with
+        // its authored height (a TOWER's head rises TierStep per tier: applyTierLook).
         Entity* head = nullptr;
+        float headY = 0.0f;
         // Builder's hut: headYaw = the crystal's heading (rad). buildTarget = the structure it builds or repairs (0 = none).
         // buildWorking = stone goes in now.
         float headYaw = 0.0f;
@@ -207,7 +209,7 @@ public:
     // ---- The tiers (Tiers.cpp) ----
     // A building upgrades twice. The request starts (or, on an upgrade site, cancels) an UPGRADE SITE: the walkers bring
     // upgradeCost of stone; the tier applies when it is in. tierPick: a [tier 2, tier 3] pair's value, 1 at tier 1.
-    static constexpr float TierStep = 2.0f; // m a tier adds to a building, a wall's top and a walkway's deck
+    static constexpr float TierStep = GameStructureComponent::TierStep; // m a tier adds to a building, a wall's top and a walkway's deck
     enum class EUpgradeFit : uint8 { Ok, NotOwn, NotTiered, MaxTier, Blueprint, Upgrading, NeedBeacon };
     void queueUpgradeRequest(uint32 id, uint8 team, bool cancel); // cancel: drop an upgrade site, else start one
     EUpgradeFit upgradeFit(int index, uint8 team) const;
@@ -230,7 +232,7 @@ public:
     // lift reads them (GameMatch::tickLadderLift).
     struct Ladder { glm::vec3 top{ 0.0f }, bottom{ 0.0f }; glm::vec2 out{ 0.0f }; };
     const oc::vector<Ladder>& ladders() const { return m_ladders; }
-    enum class ETierLook : uint8 { Storey, Line, Pylons, Bands, Deck };
+    enum class ETierLook : uint8 { Storey, Line, Pylons, Tower, Bands, Deck };
     static ETierLook tierLookOf(EStructureType t);
     static float typeTopOffset(EStructureType t); // the type's own top over its origin (a tower: the post height)
     static constexpr int MaxRouteWaypoints = GameStructureComponent::MaxRoutePoints;
@@ -453,8 +455,8 @@ public:
     void mirrorAreasCleared() { clearAreas(/*notify*/ false); }
     void collectAreaOps(oc::vector<AreaOp>& out) const; // every tile as paint ops (row runs): the join replay
     float gatherRange() const { return m_settings.gatherRange; }
-    // A lantern field's reach and strength x its tier ("Fields, towers, cannon, healer"); the Beacon's field stays.
-    float fieldTierMult(const Ref& ref) const { return ref.type == EStructureType::Base ? 1.0f : tierPick(m_settings.tierStat, ref.state->tier); }
+    // A field's reach and strength x its tier ("Fields, towers, cannon, healer"): the Lanterns' and the Beacon's shield.
+    float fieldTierMult(const Ref& ref) const { return tierPick(m_settings.tierStat, ref.state->tier); }
     float gatherRangeOf(const Ref& ref) const { return m_settings.gatherRange * tierPick(m_settings.harvestTierRange, ref.state->tier); }
     void drawGroundRing(const glm::vec3& centre, float radius, uint32 color, int segments) const; // a debug circle that follows the ground
 
@@ -579,18 +581,28 @@ public:
         const float need = m_ammoNeed[ref.state->team];
         return need >= 0.25f && ref.state->store[2] + ref.goodsIncoming[2] < ref.state->capacity[2] * glm::max(need * 0.75f, 0.25f);
     }
+    // A built Builder's hut under half of its stone store, with what is on its way.
+    static bool builderShort(const Ref& ref)
+    {
+        return ref.type == EStructureType::Constructor && !ref.state->blueprint && ref.state->team < GameMaxTeams && ref.state->capacity[2] >= 1.0f
+            && ref.state->store[2] + ref.goodsIncoming[2] < ref.state->capacity[2] * 0.5f;
+    }
+    // Takes its good by CART (a load up to "Cart load"), not as a walker's load: the Builder's hut's stone.
+    static bool cartTaker(const Ref& ref, int good) { return good == 2 && ref.type == EStructureType::Constructor; }
     // Urgent needs, in this order: food, wood, munitions, stone (the carriers' feed search).
     static constexpr int c_urgentGoods[4] = { GoodFood, 1, GoodMunitions, 2 };
     bool urgentNeed(const Ref& ref, int good) const
     {
         return good == GoodFood ? houseHungry(ref) : good == 1 ? hearthShort(ref) : good == GoodMunitions ? gunOutOfAmmo(ref)
-            : good == 2 && ammoWorksShort(ref);
+            : good == 2 && (ammoWorksShort(ref) || builderShort(ref));
     }
+    // A house's workers when fed: its tier's "House workers". They eat "House food use / min per worker" each.
+    int houseTierWorkersOf(const Ref& ref) const { return glm::max(tierPick(m_settings.houseTierWorkers, ref.state->tier, m_settings.houseWorkers), 0); }
     // A house's workers: all of them with food in it, one with none.
     int houseWorkersOf(const Ref& ref) const
     {
-        const int workers = tierPick(m_settings.houseTierWorkers, ref.state->tier, m_settings.houseWorkers); // (the tier's)
-        return ref.state->store[GoodFood] > 0.0f ? glm::max(workers, 0) : glm::min(workers, 1);
+        const int workers = houseTierWorkersOf(ref);
+        return ref.state->store[GoodFood] > 0.0f ? workers : glm::min(workers, 1);
     }
     // The guards an Armory (the Beacon too) arms, the mages a Mage tower does, by its tier.
     int guardsOf(const Ref& ref) const
@@ -632,8 +644,8 @@ public:
         switch (t)
         {
         case EStructureType::Quarry:       return m_settings.harvestBuffer;
-        case EStructureType::Fabricator:
-        case EStructureType::Constructor:  return m_settings.internalBuffer;
+        case EStructureType::Fabricator:   return m_settings.internalBuffer;
+        case EStructureType::Constructor:  return m_settings.builderStore;
         case EStructureType::AmmoWorks:    return m_settings.ammoWorksBuffer;
         case EStructureType::MineralSilo:  return m_settings.mineralSiloCapacity;
         case EStructureType::Base:         return m_settings.mineralBaseCapacity;
@@ -992,6 +1004,7 @@ private:
         uint8 good = 1;              // the store index it carries: 1 = wood, 2 = stone
         uint8 state = 0;             // EWalkerState
         uint8 work = 0;              // ECarrierWork: what its load is for
+        bool cart = false;           // pulls the CART on this trip: a Transport trip, or a cart load to a cartTaker
         bool dismissed = false;      // its worker is needed elsewhere: it walks home when it is next idle
         bool guard = false;          // its entity is guard.pre / mage.pre (it is armed): setGuardLook
         bool mage = false;           // its job is a Mage tower: armed with a staff, not a bow
@@ -1053,6 +1066,9 @@ private:
     static inline thread_local RoadSearchContext* t_roadContext = nullptr;
     uint64 m_layoutVersion = 0;
     void markLinksDirty() { m_linksDirty = true; ++m_layoutVersion; } // a structure came, went, was built or fell
+    // The occupied ground cells to the renderer (Renderer::setGroundCovers: no grass, no clutter there) when the layout changed.
+    void pushGroundCovers();
+    uint64 m_groundCoversLayout = UINT64_MAX; // m_layoutVersion at the last push
 
     // ---- The guards and the crews (Guards.cpp): walkers too (Armory.md, Munitions.md) ----
     // Alarmed, built Armory (or Mage tower) of `team` with fewer guards than wanted.

@@ -321,7 +321,7 @@ void main()
                  * mix(type.terms3.x, type.terms3.y, humidity)
                  * mix(type.terms4.x, type.terms4.y, pow(river.x, type.terms5.x)) * mix(type.terms4.z, type.terms4.w, river.y)
                  * mix(type.bound.z, type.bound.w, river.z);
-        density *= (1.0 - cover.w) * (1.0 - smoothstep(0.3, 0.7, floorMap.w));
+        density *= (1.0 - cover.w) * (1.0 - smoothstep(0.15, 0.35, floorMap.w)); // occupied: a trunk or a rock 0.5, a road or a building 1
         float keep = density * countScale * rangeFade;
         // The cluster and ring factors are <= 1: a rank past the count so far never passes.
         if (rank >= keep)

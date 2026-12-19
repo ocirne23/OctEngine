@@ -46,7 +46,8 @@ term `mix(a, b, measure)`:
   blade does (`grassCoverSize`, "Grass/Cover/Size by cover");
 * the climate's humidity (WET), and the FOREST FLOOR MAP's CANOPY, TRUNK and ROCK proximity (the clutter frame at
   binding 4, `clutterFloorAt`, bilinear);
-* x (1 - snow) x (1 - occupied); x its cluster noise (`Cluster`) and fairy rings (`Ring`); 0 above `Slope` (the drawn
+* x (1 - snow) x (1 - occupied) - `smoothstep(0.15, 0.35)` of the bilinear channel: a trunk's or a rock's 0.5 and a ground cover's
+  1 (a road, a building) both remove it; x its cluster noise (`Cluster`) and fairy rings (`Ring`); 0 above `Slope` (the drawn
   mesh's facet under it) or below `Altitude` above the water.
 
 ## A kept object, its record (`ClutterInstanceGpu`)

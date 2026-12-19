@@ -167,7 +167,8 @@ oc::string StructureSystem::describeType(EStructureType type) const
     case EStructureType::House:
         desc = "Homes for workers: production runs on them, and the free ones carry goods on the road (the house must touch a road). It also raises the population cap of the nearest barracks.";
         line(oc::format("+ {} workers with food, 1 with none", m_settings.houseWorkers));
-        line(oc::format("Eats {:g} food a minute, holds {:g} (by road from a storehouse)", m_settings.houseFoodPerMin, m_settings.houseFood));
+        line(oc::format("Eats {:g} food a minute ({:g} per worker), holds {:g} (by road from a storehouse)",
+            m_settings.houseFoodPerWorkerMin * (float)glm::max(m_settings.houseWorkers, 0), m_settings.houseFoodPerWorkerMin, m_settings.houseFood));
         line(oc::format("+ {} barracks population", m_settings.housePopulation));
         range(m_settings.houseLinkRadius);
         break;
@@ -426,6 +427,7 @@ void StructureSystem::refresh()
     ProfileScope scope("Structures refresh", EProfileCategory::Game);
     // The roster is kept at the spawn and remove seams; only the tuning re-stamps per frame.
     linkHouses();
+    pushGroundCovers();
     // Parallel: each stampTuning writes only its own structure's component.
     Globals::jobSystem.parallelFor(0u, (uint32)m_frame.size(), 64u, JobProfile{ "Structures stamp", EProfileCategory::Game },
         [this](uint32 begin, uint32 end)
@@ -575,6 +577,33 @@ void StructureSystem::clear()
     m_savedFills.clear();
     m_terrainBlocked.clear();
     markLinksDirty();
+    pushGroundCovers(); // none left: the grass grows back (refresh may not run again)
+}
+
+// THE GROUND COVERS (Grass.md "Roads and buildings"): every occupied grid cell on the ground - a building, a road, a wall,
+// rubble, a blueprint - as a rectangle the renderer's grass and clutter leave bare. Not a Walkway or a Bridge (they stand
+// over the ground) and nothing on the ship. Rebuilt when the layout changes.
+void StructureSystem::pushGroundCovers()
+{
+    if (m_groundCoversLayout == m_layoutVersion)
+        return;
+    m_groundCoversLayout = m_layoutVersion;
+    oc::vector<glm::vec4> rects;
+    rects.reserve(m_cells.size());
+    const auto onGround = [&](uint32 id)
+    {
+        const int index = id != 0 ? structureIndexById(id) : -1;
+        return index >= 0 && !m_frame[index].onShip && m_frame[index].type != EStructureType::Walkway
+            && m_frame[index].type != EStructureType::Bridge;
+    };
+    for (const auto& [key, entry] : m_cells)
+    {
+        if (!onGround(entry.id) && !onGround(entry.underId))
+            continue;
+        const glm::vec2 lo(glm::vec2((float)(int32)(uint32)(key >> 32), (float)(int32)(uint32)key) * GridCellSize);
+        rects.push_back(glm::vec4(lo, lo + GridCellSize));
+    }
+    Globals::rendererVK.setGroundCovers(oc::move(rects));
 }
 
 // ---------------------------------------------------------------- nodes + world

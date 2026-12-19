@@ -1,26 +1,34 @@
 # Searchlight: turns a cone of light on the nearest enemy unit in range. Every enemy in the cone is solid (as in a
 # lantern field) and burns. It draws light only while it shines ("Searchlight light/s").
 # Spawned origin 2.0 above ground.
-# SHAPE (uniform scales of the baseshapes variants, gems.obj and Models/buildingKit.obj): a dark IRON MAST on a foot (the
-# root) - a thin post of two pieces (1.8 m each, overlapping by 0.1 m), a lamp deck turned 45 degrees, the LAMP HEAD
-# 5.4 m over the ground and a roof over it. It reads against the Light tower's pale stone obelisk with its blue crystal.
-# The child pieces are render-only; the collider is the 4x4x4 m box.
+# SHAPE (uniform scales of the baseshapes variants, gems.obj and Models/buildingKit.obj): a LIGHT TOWER. The root holds only
+# the iron foot (its own Render) and the `Head`. Each tier (Tiers.md) is a whole tower in its own group: a body up to a
+# railed LAMP GALLERY round the head, and a ROOF on four slender corner posts over it. The lamp stands 2.4 m over the same
+# tier's wall (walls 3 / 5 / 7 m): 5.4 / 7.4 / 9.4 m over the ground. The child pieces are render-only; the collider is
+# the 4x4x4 m box, plus the tier's slim box on its top (buildTierBody: 2.4 m wide), so everything more than 2 m over the
+# origin stays within 1.2 m of the axis.
 # THE HEAD turns with the cone (StructureSystem::poseAimHeads, from the component's yaw): its local +X is the aim. A dark
 # iron LAMP HOUSING (a box and a smaller back cap), a glowing warm LENS face on its front (the `eyes` container: unlit, so
-# it glows), and the main crystal seated in the lens, its point out along +X. A small crystal sits on the roof. The cone
-# itself is a spot light the game adds each frame from the lamp (keep the `Head` height in step with c_searchlightLamp in
-# Game/Private/Light.cpp; the light starts at the lens face, c_searchlightLampClear there). The deck and the roof are
-# narrow on purpose: the cone must clear them (the lens and the crystals are unlit pieces with no ray tracing: they cast
-# no shadow).
-# THE TIERS (Tiers.md) keep the mast, the deck, the head and the roof where they are and enclose the foot in a base of
-# their own; every tier piece stays low (under 1.5 m over the origin) or tight on the mast, so the head turns free and
-# the cone clears them:
-#   Tier1Only - an iron base with a brass trim, a low upper step, an iron sleeve round the lower mast with four braces and
-#               a brass band, and four corner blocks with brass caps.
-#   Tier2Only - a two-step iron base with a brass trim, an iron sleeve round the lower mast with four braces and a brass
-#               band, and four small corner lamps (a post, a brass plate, a warm crystal and a pointed roof).
-#   Tier3Only - a larger base with gold trims, a thicker sleeve with braces and a gold band, a gold ring on the upper mast,
-#               four taller corner lamps with gold plates, and four small warm crystals on the upper step.
+# it glows), and the main crystal seated in the lens, its point out along +X. The cone itself is a spot light the game
+# adds each frame from the lamp (the light starts at the lens face, c_searchlightLampClear in Game/Private/Light.cpp).
+# The `Head` is authored at its TIER-1 height, 3.4 over the origin (keep it in step with c_searchlightLamp in
+# Game/Private/Light.cpp); StructureSystem::applyTierLook lifts it 2 m (TierStep) per tier, so each tier's gallery and
+# roof are 2 m higher than the tier's below. The head must stay a direct child of the root (the code finds it by name).
+# THE CLEARANCES (H = the head's height: 3.4 / 5.4 / 7.4 over the origin): nothing within 0.9 m of the axis in the head's
+# band (H +- 0.36); the head stands on a 0.4 m pedestal, its turntable top 0.38 under H; the gallery floor is 1.24 under
+# H and its rail tops 0.56 under H, under the cone's lower edge; the roof's underside is 1.0 over H (0.64 over the head's
+# top). Only the four corner posts (9 cm, 1.54 m out) pass the head's band. The lens and the crystals are unlit pieces
+# with no ray tracing: they cast no shadow.
+#   Tier1Only - an iron base with a brass trim and four capped corner blocks; an iron TRESTLE: four legs, an X brace on
+#               each face, three rings (the middle one brass), a square inner mast and four brackets under the gallery;
+#               the gallery with brass trims and a hip roof.
+#   Tier2Only - a two-step iron base with a brass trim and four small corner lamps; a square STONE SHAFT with iron bands
+#               (the top one brass), two rows of arrow slits, four buttresses at its foot and four iron brackets under the
+#               gallery; the gallery with brass trims and a spire roof.
+#   Tier3Only - a larger base with gold trims, four taller corner lamps and four small warm crystals; a stone TOWER in two
+#               stages: the lower shaft with buttresses, a string course and arrow slits, a ledge with a gold band, the
+#               upper shaft with a window on each face and a gold ring, a stepped corbel under the gallery; the gallery
+#               with gold trims and a gold top rail, a taller spire roof with a warm crystal at each corner.
 Prefab gameSearchlight
 	Static true
 	Global true
@@ -40,34 +48,6 @@ Prefab gameSearchlight
 		AlwaysShowResources true
 		MeleeRadius 2
 	Component Scene
-		Entity
-			Name Post
-			Position 0 0.3 0
-			Component Render
-				ObjectContainer baseshapes
-				Node Pillar3
-				Type StaticMesh
-				Color 0.3 0.3 0.34
-				Scale 0.3
-		Entity
-			Name Post2
-			Position 0 2.0 0
-			Component Render
-				ObjectContainer baseshapes
-				Node Pillar3
-				Type StaticMesh
-				Color 0.3 0.3 0.34
-				Scale 0.3
-		Entity
-			Name Deck
-			Position 0 2.9 0
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeQuarter
-				Type StaticMesh
-				Color 0.22 0.23 0.27
-				Rotation 0 45 0
-				Scale 0.5
 		Entity
 			Name Head
 			Static true
@@ -114,26 +94,6 @@ Prefab gameSearchlight
 						Rotation 0 0 90
 						Scale 0.32
 		Entity
-			Name Roof
-			Position 0 4.0 0
-			Component Render
-				ObjectContainer baseshapes
-				Node CubeQuarter
-				Type StaticMesh
-				Color 0.22 0.23 0.27
-				Rotation 0 45 0
-				Scale 0.5
-		Entity
-			Name TopCrystal
-			Position 0 4.32 0
-			Component Render
-				ObjectContainer gemsGlow
-				Node Diamond
-				Type StaticMesh
-				Color 1 0.9 0.65
-				Emissive 3
-				Scale 0.2
-		Entity
 			Name Tier1Only
 			Static true
 			Component Scene
@@ -164,63 +124,6 @@ Prefab gameSearchlight
 						Type StaticMesh
 						Color 0.2 0.21 0.25
 						Scale 0.8
-				Entity
-					Name Sleeve
-					Position 0 0.29 0
-					Component Render
-						ObjectContainer baseshapes
-						Node Pillar2
-						Type StaticMesh
-						Color 0.26 0.27 0.31
-						Scale 0.33
-				Entity
-					Name SleeveBand
-					Position 0 0.95 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Band
-						Type StaticMesh
-						Color 0.6 0.48 0.24
-						Scale 0.36
-				Entity
-					Name BracePZ
-					Position 0 -0.37 0.33
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.35
-				Entity
-					Name BracePX
-					Position 0.33 -0.37 0
-					Rotation 0 90 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.35
-				Entity
-					Name BraceNZ
-					Position 0 -0.37 -0.33
-					Rotation 0 180 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.35
-				Entity
-					Name BraceNX
-					Position -0.33 -0.37 0
-					Rotation 0 -90 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.35
 				Entity
 					Name BlockPP
 					Position 1.2 -0.47 1.2
@@ -293,6 +196,464 @@ Prefab gameSearchlight
 						Type StaticMesh
 						Color 0.6 0.48 0.24
 						Scale 0.12
+				Entity
+					Name MastLow
+					Position 0 0.38 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.25
+				Entity
+					Name MastHigh
+					Position 0 1.63 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar2
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.25
+				Entity
+					Name LegPP
+					Position 0.7 -0.37 0.7
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1.21
+				Entity
+					Name LegPN
+					Position 0.7 -0.37 -0.7
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1.21
+				Entity
+					Name LegNP
+					Position -0.7 -0.37 0.7
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1.21
+				Entity
+					Name LegNN
+					Position -0.7 -0.37 -0.7
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1.21
+				Entity
+					Name RingLow
+					Position 0 0.4 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 0.75
+				Entity
+					Name RingMid
+					Position 0 1.2 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 0.75
+				Entity
+					Name RingTop
+					Position 0 2.0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 0.75
+				Entity
+					Name BracePZa
+					Position -0.7 0.45 0.7
+					Rotation 0 0 -43
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BracePZb
+					Position 0.7 0.45 0.7
+					Rotation 0 0 43
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BraceNZa
+					Position -0.7 0.45 -0.7
+					Rotation 0 0 -43
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BraceNZb
+					Position 0.7 0.45 -0.7
+					Rotation 0 0 43
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BracePXa
+					Position 0.7 0.45 -0.7
+					Rotation 43 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BracePXb
+					Position 0.7 0.45 0.7
+					Rotation -43 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BraceNXa
+					Position -0.7 0.45 -0.7
+					Rotation 43 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BraceNXb
+					Position -0.7 0.45 0.7
+					Rotation -43 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 1.026
+				Entity
+					Name BracketPZ
+					Position 0 2.0425 0.797
+					Rotation 180 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.42
+				Entity
+					Name BracketNZ
+					Position 0 2.0425 -0.797
+					Rotation 180 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.42
+				Entity
+					Name BracketPX
+					Position 0.797 2.0425 0
+					Rotation 180 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.42
+				Entity
+					Name BracketNX
+					Position -0.797 2.0425 0
+					Rotation 180 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.42
+				Entity
+					Name Deck
+					Position 0 2.1 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.21 0.25
+						Scale 1.15
+				Entity
+					Name DeckBand
+					Position 0 2.1 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 1.12
+				Entity
+					Name Pedestal
+					Position 0 2.56 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 0.4
+				Entity
+					Name Turntable
+					Position 0 2.98 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 0.3
+				Entity
+					Name PostLowPP
+					Position 1.09 2.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowPN
+					Position 1.09 2.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowNP
+					Position -1.09 2.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowNN
+					Position -1.09 2.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighPP
+					Position 1.09 3.2775 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighPN
+					Position 1.09 3.2775 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighNP
+					Position -1.09 3.2775 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighNN
+					Position -1.09 3.2775 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name BalusterPZ
+					Position 0 2.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterNZ
+					Position 0 2.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterPX
+					Position 1.09 2.1575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterNX
+					Position -1.09 2.1575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name RailPZ
+					Position 0 2.8 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name RailNZ
+					Position 0 2.8 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name RailPX
+					Position 1.09 2.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name RailNX
+					Position -1.09 2.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name MidRailPZ
+					Position 0 2.45 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailNZ
+					Position 0 2.45 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailPX
+					Position 1.09 2.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailNX
+					Position -1.09 2.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name Eaves
+					Position 0 4.4575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.21 0.25
+						Scale 1.15
+				Entity
+					Name EavesBand
+					Position 0 4.4575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 1.12
+				Entity
+					Name Roof
+					Position 0 4.515 0
+					Component Render
+						ObjectContainer buildingKit
+						Node HipRoof
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1
+				Entity
+					Name TopCrystal
+					Position 0 5.565 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 3
+						Scale 0.2
 		Entity
 			Name Tier2Only
 			Static true
@@ -325,63 +686,6 @@ Prefab gameSearchlight
 						Type StaticMesh
 						Color 0.2 0.21 0.25
 						Scale 1
-				Entity
-					Name Sleeve
-					Position 0 0.7 0
-					Component Render
-						ObjectContainer baseshapes
-						Node Pillar2
-						Type StaticMesh
-						Color 0.26 0.27 0.31
-						Scale 0.36
-				Entity
-					Name SleeveBand
-					Position 0 1.4 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Band
-						Type StaticMesh
-						Color 0.6 0.48 0.24
-						Scale 0.4
-				Entity
-					Name BracePZ
-					Position 0 -0.02 0.36
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.5
-				Entity
-					Name BracePX
-					Position 0.36 -0.02 0
-					Rotation 0 90 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.5
-				Entity
-					Name BraceNZ
-					Position 0 -0.02 -0.36
-					Rotation 0 180 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.5
-				Entity
-					Name BraceNX
-					Position -0.36 -0.02 0
-					Rotation 0 -90 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.5
 				Entity
 					Name LampPostPP
 					Position 1.25 -0.22 1.25
@@ -530,6 +834,448 @@ Prefab gameSearchlight
 						Type StaticMesh
 						Color 0.22 0.23 0.27
 						Scale 0.1
+				Entity
+					Name Shaft
+					Position 0 1.8 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar3
+						Type StaticMesh
+						Color 0.46 0.44 0.41
+						Scale 0.75
+				Entity
+					Name BandLow
+					Position 0 0.7 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.75
+				Entity
+					Name BandMid
+					Position 0 2.3 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.75
+				Entity
+					Name BandTop
+					Position 0 3.75 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 0.75
+				Entity
+					Name SlitLowPZ
+					Position 0 1.5 0.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitLowNZ
+					Position 0 1.5 -0.75
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitLowPX
+					Position 0.75 1.5 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitLowNX
+					Position -0.75 1.5 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitHighPZ
+					Position 0 3.05 0.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitHighNZ
+					Position 0 3.05 -0.75
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitHighPX
+					Position 0.75 3.05 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name SlitHighNX
+					Position -0.75 3.05 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.1 0.09 0.08
+				Entity
+					Name ButtressPZ
+					Position 0 -0.02 0.75
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.38 0.37 0.36
+						Scale 0.5
+				Entity
+					Name ButtressPX
+					Position 0.75 -0.02 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.38 0.37 0.36
+						Scale 0.5
+				Entity
+					Name ButtressNZ
+					Position 0 -0.02 -0.75
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.38 0.37 0.36
+						Scale 0.5
+				Entity
+					Name ButtressNX
+					Position -0.75 -0.02 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.38 0.37 0.36
+						Scale 0.5
+				Entity
+					Name BracketPZ
+					Position 0 4.0425 0.75
+					Rotation 180 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.48
+				Entity
+					Name BracketNZ
+					Position 0 4.0425 -0.75
+					Rotation 180 0 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.48
+				Entity
+					Name BracketPX
+					Position 0.75 4.0425 0
+					Rotation 180 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.48
+				Entity
+					Name BracketNX
+					Position -0.75 4.0425 0
+					Rotation 180 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.48
+				Entity
+					Name Deck
+					Position 0 4.1 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.21 0.25
+						Scale 1.15
+				Entity
+					Name DeckBand
+					Position 0 4.1 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 1.12
+				Entity
+					Name Pedestal
+					Position 0 4.56 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 0.4
+				Entity
+					Name Turntable
+					Position 0 4.98 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 0.3
+				Entity
+					Name PostLowPP
+					Position 1.09 4.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowPN
+					Position 1.09 4.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowNP
+					Position -1.09 4.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowNN
+					Position -1.09 4.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighPP
+					Position 1.09 5.2775 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighPN
+					Position 1.09 5.2775 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighNP
+					Position -1.09 5.2775 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighNN
+					Position -1.09 5.2775 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name BalusterPZ
+					Position 0 4.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterNZ
+					Position 0 4.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterPX
+					Position 1.09 4.1575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterNX
+					Position -1.09 4.1575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name RailPZ
+					Position 0 4.8 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name RailNZ
+					Position 0 4.8 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name RailPX
+					Position 1.09 4.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name RailNX
+					Position -1.09 4.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.55
+				Entity
+					Name MidRailPZ
+					Position 0 4.45 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailNZ
+					Position 0 4.45 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailPX
+					Position 1.09 4.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailNX
+					Position -1.09 4.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name Eaves
+					Position 0 6.4575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.21 0.25
+						Scale 1.15
+				Entity
+					Name EavesBand
+					Position 0 6.4575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.6 0.48 0.24
+						Scale 1.12
+				Entity
+					Name Roof
+					Position 0 6.515 0
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1
+				Entity
+					Name TopCrystal
+					Position 0 8.25 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 3
+						Scale 0.2
 		Entity
 			Name Tier3Only
 			Static true
@@ -572,74 +1318,8 @@ Prefab gameSearchlight
 						Color 1 0.78 0.3
 						Scale 1.15
 				Entity
-					Name Sleeve
-					Position 0 0.73 0
-					Component Render
-						ObjectContainer baseshapes
-						Node Pillar2
-						Type StaticMesh
-						Color 0.26 0.27 0.31
-						Scale 0.38
-				Entity
-					Name SleeveBand
-					Position 0 1.47 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Band
-						Type StaticMesh
-						Color 1 0.78 0.3
-						Scale 0.42
-				Entity
-					Name MastRing
-					Position 0 2.2 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Band
-						Type StaticMesh
-						Color 1 0.78 0.3
-						Scale 0.34
-				Entity
-					Name BracePZ
-					Position 0 0.05 0.38
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.6
-				Entity
-					Name BracePX
-					Position 0.38 0.05 0
-					Rotation 0 90 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.6
-				Entity
-					Name BraceNZ
-					Position 0 0.05 -0.38
-					Rotation 0 180 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.6
-				Entity
-					Name BraceNX
-					Position -0.38 0.05 0
-					Rotation 0 -90 0
-					Component Render
-						ObjectContainer buildingKit
-						Node Buttress
-						Type StaticMesh
-						Color 0.22 0.23 0.27
-						Scale 0.6
-				Entity
 					Name StepGemPP
-					Position 0.85 0.13 0.85
+					Position 1.0 0.13 1.0
 					Component Render
 						ObjectContainer gemsGlow
 						Node Diamond
@@ -649,7 +1329,7 @@ Prefab gameSearchlight
 						Scale 0.08
 				Entity
 					Name StepGemPN
-					Position 0.85 0.13 -0.85
+					Position 1.0 0.13 -1.0
 					Component Render
 						ObjectContainer gemsGlow
 						Node Diamond
@@ -659,7 +1339,7 @@ Prefab gameSearchlight
 						Scale 0.08
 				Entity
 					Name StepGemNP
-					Position -0.85 0.13 0.85
+					Position -1.0 0.13 1.0
 					Component Render
 						ObjectContainer gemsGlow
 						Node Diamond
@@ -669,7 +1349,7 @@ Prefab gameSearchlight
 						Scale 0.08
 				Entity
 					Name StepGemNN
-					Position -0.85 0.13 -0.85
+					Position -1.0 0.13 -1.0
 					Component Render
 						ObjectContainer gemsGlow
 						Node Diamond
@@ -825,3 +1505,517 @@ Prefab gameSearchlight
 						Type StaticMesh
 						Color 0.22 0.23 0.27
 						Scale 0.13
+				Entity
+					Name ShaftLow
+					Position 0 1.85 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar2
+						Type StaticMesh
+						Color 0.5 0.48 0.45
+						Scale 0.9
+				Entity
+					Name ButtressPZ
+					Position 0 0.05 0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 0.6
+				Entity
+					Name ButtressPX
+					Position 0.9 0.05 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 0.6
+				Entity
+					Name ButtressNZ
+					Position 0 0.05 -0.9
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 0.6
+				Entity
+					Name ButtressNX
+					Position -0.9 0.05 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Buttress
+						Type StaticMesh
+						Color 0.36 0.35 0.33
+						Scale 0.6
+				Entity
+					Name Course
+					Position 0 1.5 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 0.34 0.33 0.32
+						Scale 0.9
+				Entity
+					Name SlitPZ
+					Position 0 2.6 0.9
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitNZ
+					Position 0 2.6 -0.9
+					Rotation 0 180 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitPX
+					Position 0.9 2.6 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name SlitNX
+					Position -0.9 2.6 0
+					Rotation 0 -90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Slit
+						Type StaticMesh
+						Color 0.08 0.07 0.06
+				Entity
+					Name Ledge
+					Position 0 3.65 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.34 0.33 0.32
+						Scale 0.94
+				Entity
+					Name LedgeTrim
+					Position 0 3.65 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.95
+				Entity
+					Name ShaftHigh
+					Position 0 4.85 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Pillar1.5
+						Type StaticMesh
+						Color 0.52 0.5 0.47
+						Scale 0.8
+				Entity
+					Name WinPZ
+					Position 0 4.55 0.8
+					Scale 0.8
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.22 0.23 0.27
+				Entity
+					Name WinNZ
+					Position 0 4.55 -0.8
+					Rotation 0 180 0
+					Scale 0.8
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.22 0.23 0.27
+				Entity
+					Name WinPX
+					Position 0.8 4.55 0
+					Rotation 0 90 0
+					Scale 0.8
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.22 0.23 0.27
+				Entity
+					Name WinNX
+					Position -0.8 4.55 0
+					Rotation 0 -90 0
+					Scale 0.8
+					Component Render
+						ObjectContainer buildingKit
+						Node WindowPane
+						Type StaticMesh
+						Color 0.12 0.15 0.2
+					Component Scene
+						Entity
+							Name Frame
+							Component Render
+								ObjectContainer buildingKit
+								Node WindowFrame
+								Type StaticMesh
+								Color 0.22 0.23 0.27
+				Entity
+					Name GoldRing
+					Position 0 5.3 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.82
+				Entity
+					Name CorbelA
+					Position 0 5.7 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.34 0.33 0.32
+						Scale 0.9
+				Entity
+					Name CorbelB
+					Position 0 5.9 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 0.34 0.33 0.32
+						Scale 1.02
+				Entity
+					Name Deck
+					Position 0 6.1 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.21 0.25
+						Scale 1.15
+				Entity
+					Name DeckBand
+					Position 0 6.1 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.12
+				Entity
+					Name Pedestal
+					Position 0 6.56 0
+					Component Render
+						ObjectContainer baseshapes
+						Node Cylinder
+						Type StaticMesh
+						Color 0.26 0.27 0.31
+						Scale 0.4
+				Entity
+					Name Turntable
+					Position 0 6.98 0
+					Component Render
+						ObjectContainer baseshapes
+						Node CubeEights
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.3
+				Entity
+					Name PostLowPP
+					Position 1.09 6.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowPN
+					Position 1.09 6.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowNP
+					Position -1.09 6.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostLowNN
+					Position -1.09 6.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighPP
+					Position 1.09 7.2775 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighPN
+					Position 1.09 7.2775 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighNP
+					Position -1.09 7.2775 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name PostHighNN
+					Position -1.09 7.2775 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 0.56
+				Entity
+					Name BalusterPZ
+					Position 0 6.1575 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterNZ
+					Position 0 6.1575 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterPX
+					Position 1.09 6.1575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name BalusterNX
+					Position -1.09 6.1575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Post
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.33
+				Entity
+					Name RailPZ
+					Position 0 6.8 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.55
+				Entity
+					Name RailNZ
+					Position 0 6.8 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.55
+				Entity
+					Name RailPX
+					Position 1.09 6.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.55
+				Entity
+					Name RailNX
+					Position -1.09 6.8 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam4
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 0.55
+				Entity
+					Name MidRailPZ
+					Position 0 6.45 1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailNZ
+					Position 0 6.45 -1.09
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailPX
+					Position 1.09 6.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name MidRailNX
+					Position -1.09 6.45 0
+					Rotation 0 90 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Beam6
+						Type StaticMesh
+						Color 0.3 0.3 0.34
+						Scale 0.367
+				Entity
+					Name Eaves
+					Position 0 8.4575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Plate
+						Type StaticMesh
+						Color 0.2 0.21 0.25
+						Scale 1.15
+				Entity
+					Name EavesBand
+					Position 0 8.4575 0
+					Component Render
+						ObjectContainer buildingKit
+						Node Band
+						Type StaticMesh
+						Color 1 0.78 0.3
+						Scale 1.12
+				Entity
+					Name Roof
+					Position 0 8.515 0
+					Component Render
+						ObjectContainer buildingKit
+						Node SpireRoof
+						Type StaticMesh
+						Color 0.22 0.23 0.27
+						Scale 1.05
+				Entity
+					Name RoofGemPP
+					Position 1.09 8.67 1.09
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 2.5
+						Scale 0.1
+				Entity
+					Name RoofGemPN
+					Position 1.09 8.67 -1.09
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 2.5
+						Scale 0.1
+				Entity
+					Name RoofGemNP
+					Position -1.09 8.67 1.09
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 2.5
+						Scale 0.1
+				Entity
+					Name RoofGemNN
+					Position -1.09 8.67 -1.09
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 2.5
+						Scale 0.1
+				Entity
+					Name TopCrystal
+					Position 0 10.35 0
+					Component Render
+						ObjectContainer gemsGlow
+						Node Diamond
+						Type StaticMesh
+						Color 1 0.9 0.65
+						Emissive 3
+						Scale 0.26

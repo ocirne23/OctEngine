@@ -28,9 +28,10 @@ struct GrassPatchIn
     uint lod;             // the ring's
     uint level;           // the ring cell is 2^level base cells a side
     bool morph;           // the next ring is one LOD coarser: the blades geomorph to it toward the ring's outer border
+    uvec2 cover;          // the GROUND COVERS (roads, buildings) over the ring cell: 8 x 8 sub-cells, a bit set = no blade
 };
 
-GrassPatchIn grassPatchIn(vec4 origins, uvec4 data)
+GrassPatchIn grassPatchIn(vec4 origins, uvec4 data, uvec2 cover)
 {
     const vec2 cellTemperature = unpackHalf2x16(data.w);
     GrassPatchIn p;
@@ -43,6 +44,7 @@ GrassPatchIn grassPatchIn(vec4 origins, uvec4 data)
     p.temperature = cellTemperature.y;
     p.lod = (data.y >> 16) & 3u;
     p.morph = ((data.y >> 21) & 1u) != 0u;
+    p.cover = cover;
 #ifdef GRASS_NEAR_SHADOW
     p.lod = grassCasterLod(p.lod); // (the next ring's casters are a LOD coarser too: the morph flag holds)
 #endif
@@ -202,6 +204,11 @@ bool grassBuildBlade(GrassPatchIn p, GrassTuft t, uint blade, uint member)
     // Density (the COVER: the corners, bilinear at the blade - climate, slope, water, snow) x
     // thinning, against the blade's rank. Where the cover fades the blades get fewer AND smaller ("Size by cover").
     const vec2 uv = clamp((xz - p.cellOrigin) * p.invCellSize, vec2(0.0), vec2(1.0)); // the member may stand just outside
+    // A GROUND COVER (a road or a building) under the blade: none (grass_cull.cs.glsl grassCellCover).
+    const uvec2 sub = min(uvec2(uv * 8.0), uvec2(7u));
+    const uint coverBit = sub.y * 8u + sub.x;
+    if ((p.cover[coverBit >> 5u] & (1u << (coverBit & 31u))) != 0u)
+        return false;
     const float cover = mix(mix(p.corners.x, p.corners.y, uv.x), mix(p.corners.z, p.corners.w, uv.x), uv.y);
     const float coverSize = grassCoverSize(cover);
     const float thinning = grassKeep(t.dist);

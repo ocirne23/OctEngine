@@ -86,8 +86,8 @@ layout (binding = CLUTTER_FRAME_BINDING, std430) readonly buffer InClutterFrame 
     uint cf_floor[];
 };
 
-// THE FOREST FLOOR at xz (bilinear): x canopy, y trunk proximity, z rock proximity, w occupied (a trunk or a rock
-// stands there). 0 without a map and outside it.
+// THE FOREST FLOOR at xz (bilinear): x canopy, y trunk proximity, z rock proximity, w occupied (0.5: a trunk or a rock
+// stands there; 1: a GROUND COVER - a road or a building). 0 without a map and outside it.
 vec4 clutterFloorAt(vec2 xz)
 {
     if (cf_floorDim < 2u)
@@ -105,6 +105,19 @@ vec4 clutterFloorAt(vec2 xz)
     const vec4 c = unpackUnorm4x8(cf_floor[base + cf_floorDim]);
     const vec4 d = unpackUnorm4x8(cf_floor[base + cf_floorDim + 1u]);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Whether the floor texel under xz is a GROUND COVER (a road or a building: RendererVKLayout::CLUTTER_FLOOR_COVERED, 255;
+// a trunk's or a rock's 128 is not). Point-sampled: the covers' edges lie on the texel grid. False without a map.
+bool clutterFloorCovered(vec2 xz)
+{
+    if (cf_floorDim < 2u)
+        return false;
+    const vec2 g = (xz - cf_floorOrigin) * cf_floorInvTexel;
+    if (any(lessThan(g, vec2(0.0))) || any(greaterThanEqual(g, vec2(float(cf_floorDim)))))
+        return false;
+    const uvec2 i = uvec2(g);
+    return (cf_floor[i.y * cf_floorDim + i.x] >> 24) >= 192u;
 }
 #endif
 

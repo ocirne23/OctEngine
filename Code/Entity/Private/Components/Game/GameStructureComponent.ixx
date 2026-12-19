@@ -16,6 +16,13 @@ export struct GameStructureComponent
 
     static inline GameStructureParams& params = Globals::settings.game.structureParams; // "Game/Friendlies" + "Game/Structures" tweaks
 
+    // ---- Heights the game and the component share (over the structure's origin) ----
+    static constexpr float TierStep = 2.0f;               // m a tier adds to a building, a wall and a tower (StructureSystem::TierStep)
+    static constexpr float TurretCrystalHeight = 3.6f;    // the Light tower's crystal at tier 1 (turret.pre): its strikes and beams
+    static constexpr float SearchlightLampHeight = 3.4f;  // the Searchlight's lamp at tier 1 (searchlight.pre's `Head`)
+    // A TOWER's top rises TierStep per tier (Tiers.md, the Tower look).
+    static float towerTop(float tier1Height, uint8 tier) { return tier1Height + TierStep * (float)tier; }
+
     struct SpawnInfo
     {
         uint32 team = 0;
@@ -74,12 +81,16 @@ export struct GameStructureComponent
     // The union's active variant, game-stamped from the type. Cross-variant reads are bugs. Every variant starts zeroed.
     struct SearchlightData
     {
-        float yaw;  // the cone's heading (rad; direction = cos, 0, sin)
-        uint8 lit;  // an enemy is in range and the store pays
+        float yaw;   // the cone's heading (rad; direction = cos, 0, sin)
+        float pitch; // the cone's axis below the horizontal (rad): its LOWER EDGE on the nearest enemy
+        uint8 lit;   // an enemy is in range and the store pays
         // The target scan runs every c_searchlightScan s (a sphere query); between scans the cone turns to the last aim.
         uint8 seen;          // the last scan found an enemy
         float scanLeft;      // s to the next scan
-        float aimX, aimZ;    // the last scan's direction to the nearest enemy (flat)
+        float aimX, aimZ;    // the last scan's offset to the nearest enemy (flat)
+        float aimY;          // ... and its height over the origin
+        // The cone's axis (unit): yaw and pitch.
+        glm::vec3 axis() const { return glm::vec3(std::cos(yaw) * std::cos(pitch), -std::sin(pitch), std::sin(yaw) * std::cos(pitch)); }
     };
     // A CANNON or a BALLISTA (EMachineKind::Gun): the target search, the turn and the shot run in update (the parallel pass);
     // the shot goes out through takeGunShotRequests. aim: the turn about +Y (rad, within the arc) from the placed facing.

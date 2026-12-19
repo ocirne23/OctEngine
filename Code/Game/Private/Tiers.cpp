@@ -134,12 +134,15 @@ void StructureSystem::setTier(const Ref& s, uint8 tier)
 }
 
 // THE LOOK: a prefab child named "Tier2" / "Tier3" shows from that tier on, one named "Tier1Only" / "Tier2Only" /
-// "Tier3Only" at that tier only. Nothing shows on rubble (setRubble hides every child).
+// "Tier3Only" at that tier only. Nothing shows on rubble (setRubble hides every child). A TOWER's turning `Head` rises with
+// its tier's body.
 void StructureSystem::applyTierLook(const Ref& s)
 {
     const SceneComponent* scene = getComponent<SceneComponent>(s.entity);
     if (!scene)
         return;
+    if (s.head && tierLookOf(s.type) == ETierLook::Tower)
+        s.head->pos.y = s.headY + tierLift(s);
     const int tier = (int)s.state->tier + 1;
     for (const EntityPtr& child : scene->children)
     {
@@ -156,7 +159,8 @@ void StructureSystem::applyTierLook(const Ref& s)
 
 // THE TIER'S LOOK STYLE (the prefabs' Tier groups follow it): a taller STOREY building (its own body per tier), a LINE block
 // (the full cell: walls, gates, wards, the Watch post), PYLONS at the corners (a building with its crystal or its head on
-// top: a storey would hide it), BANDS on a gun (it stands on a deck: no height), the Walkway's DECK (updateWalkway).
+// top: a storey would hide it), a TOWER whose whole upper body and top rise TierStep per tier (the Light tower, the
+// Searchlight: over the same tier's walls), BANDS on a gun (it stands on a deck: no height), the Walkway's DECK (updateWalkway).
 StructureSystem::ETierLook StructureSystem::tierLookOf(EStructureType t)
 {
     switch (t)
@@ -165,9 +169,11 @@ StructureSystem::ETierLook StructureSystem::tierLookOf(EStructureType t)
     case EStructureType::WardResist: case EStructureType::WardAbsorb: case EStructureType::WardRetaliate:
         return ETierLook::Line;
     case EStructureType::Emitter: case EStructureType::Solar: case EStructureType::Bastion: case EStructureType::Barracks:
-    case EStructureType::Turret: case EStructureType::Constructor: case EStructureType::Base: case EStructureType::MedicStation:
-    case EStructureType::Lens: case EStructureType::Searchlight: case EStructureType::MageTower:
+    case EStructureType::Constructor: case EStructureType::Base: case EStructureType::MedicStation:
+    case EStructureType::Lens: case EStructureType::MageTower:
         return ETierLook::Pylons;
+    case EStructureType::Turret: case EStructureType::Searchlight:
+        return ETierLook::Tower;
     case EStructureType::Cannon: case EStructureType::Ballista:
         return ETierLook::Bands;
     case EStructureType::Walkway:
@@ -216,17 +222,19 @@ float StructureSystem::typeTopOffset(EStructureType t)
     return isTowerTopType(t) ? 0.25f + (spawnHeightOf(EStructureType::Walkway) - WalkwayDeckHeight) : spawnHeightOf(t);
 }
 
-// THE TIER'S COLLIDER: a static box on the type's own top, TierStep per tier - a storey or a line block (tierLookOf). Pylons
-// and bands have none; the Walkway's taller deck is its deck piece (updateWalkway). Built, landed and not rubble only.
+// THE TIER'S COLLIDER: a static box on the type's own top, TierStep per tier - a storey, a line block or a tower's taller upper
+// body (tierLookOf; a tower's is slimmer: 0.6 of the footprint). Pylons and bands have none; the Walkway's taller deck is its
+// deck piece (updateWalkway). Built, landed and not rubble only.
 void StructureSystem::buildTierBody(const Ref& s)
 {
     s.tierBody.reset();
     const GameStructureComponent& c = *s.state;
     const ETierLook look = tierLookOf(s.type);
-    if (c.tier == 0 || c.rubble || !s.entity || !isTierType(s.type) || (look != ETierLook::Storey && look != ETierLook::Line)
-        || (s.onShip && !m_shipJoined))
+    if (c.tier == 0 || c.rubble || !s.entity || !isTierType(s.type)
+        || (look != ETierLook::Storey && look != ETierLook::Line && look != ETierLook::Tower) || (s.onShip && !m_shipJoined))
         return;
-    const float half = (float)footprintCellsOf(s.type) * GridCellSize * 0.5f * (look == ETierLook::Line ? 1.0f : 0.95f);
+    const float share = look == ETierLook::Line ? 1.0f : look == ETierLook::Tower ? 0.6f : 0.95f;
+    const float half = (float)footprintCellsOf(s.type) * GridCellSize * 0.5f * share;
     const float lift = tierLift(s);
     PhysicsShape shape;
     shape.type = EPhysicsShapeType::Box;

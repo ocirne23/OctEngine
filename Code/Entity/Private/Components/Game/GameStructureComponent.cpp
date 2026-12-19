@@ -8,7 +8,6 @@ import Force;
 import Physics;
 import Spatial;
 
-static constexpr float c_turretMuzzle = 3.6f; // the turret's crystal over its origin (the `Head` child of turret.pre): a strike starts here
 static std::mutex g_structureEventMutex;
 static oc::vector<uint32> g_spawnRequests;
 static oc::vector<GameStructureComponent::TurretFireRequest> g_turretFire;
@@ -347,7 +346,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
             sl.scanLeft = c_searchlightScan;
             bool found = false;
             float bestDistSq = range * range;
-            glm::vec2 toTarget(0.0f);
+            glm::vec3 toTarget(0.0f);
             Globals::spatialIndex.forEachInSphere(glm::dvec3(pos), range, SpatialLayer_Render, [&](uint64 user)
             {
                 Entity* other = reinterpret_cast<Entity*>(user);
@@ -358,13 +357,14 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
                 if (glm::dot(d, d) < bestDistSq)
                 {
                     bestDistSq = glm::dot(d, d);
-                    toTarget = d;
+                    toTarget = other->pos - pos;
                     found = true;
                 }
             });
             sl.seen = found && bestDistSq > 1e-4f ? 1 : 0;
             sl.aimX = toTarget.x;
-            sl.aimZ = toTarget.y;
+            sl.aimY = toTarget.y;
+            sl.aimZ = toTarget.z;
         }
         const bool found = sl.seen != 0;
         if (found)
@@ -374,6 +374,14 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
             diff -= glm::two_pi<float>() * glm::round(diff / glm::two_pi<float>());
             const float step = glm::radians(params.searchlightTurnDegPerSec) * deltaSec;
             sl.yaw += glm::clamp(diff, -step, step);
+            // THE PITCH: the cone's LOWER EDGE on the nearest enemy, so the light covers it and all the ground beyond it. The
+            // enemy stands a little inside the edge (c_edgeShare of the half angle under the axis), or it would flicker out.
+            constexpr float c_edgeShare = 0.8f;
+            const float half = glm::radians(glm::clamp(params.searchlightHalfAngleDeg, 1.0f, 85.0f));
+            const float flat = glm::max(std::sqrt(sl.aimX * sl.aimX + sl.aimZ * sl.aimZ), 0.5f);
+            const float down = std::atan2(towerTop(SearchlightLampHeight, tier) - sl.aimY, flat); // to the enemy, below the horizontal
+            const float wantPitch = glm::clamp(down - c_edgeShare * half, glm::radians(-30.0f), glm::radians(80.0f));
+            sl.pitch += glm::clamp(wantPitch - sl.pitch, -step, step);
         }
         const float cost = params.searchlightEnergyPerSec * deltaSec;
         const bool pays = client ? store[0] > 0.01f : store[0] >= cost;
@@ -411,7 +419,7 @@ void GameStructureComponent::update(Entity& entity, float deltaSec)
                 if (GameUnitComponent* victim = getComponent<GameUnitComponent>(target))
                     victim->damage(params.turretDamage * tierStat());
                 const std::lock_guard<std::mutex> lock(g_structureEventMutex);
-                g_turretFire.push_back(TurretFireRequest{ pos + glm::vec3(0.0f, c_turretMuzzle, 0.0f),
+                g_turretFire.push_back(TurretFireRequest{ pos + glm::vec3(0.0f, towerTop(TurretCrystalHeight, tier), 0.0f),
                     target->pos, team });
             }
         }

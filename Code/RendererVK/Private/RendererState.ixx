@@ -684,6 +684,8 @@ protected:
     oc::vector<uint32> m_clutterFloor;                 // the floor map's texels (setClutterFloorMap)
     glm::vec2 m_clutterFloorCentre{ 0.0f };
     oc::array<bool, RendererVKLayout::NUM_FRAMES_IN_FLIGHT> m_clutterFloorDirty{}; // the slot has not taken the map yet
+    oc::shared_ptr<const oc::vector<glm::vec4>> m_groundCovers; // setGroundCovers: the floor map bake's roads and buildings
+    uint32 m_groundCoversVersion = 0;
     // THE CANOPY MAP (setCanopyMap): the caller's bindless texture over a world square - the sky occlusion under the trees.
     uint16 m_canopyTex = 0;
     glm::vec2 m_canopyOrigin{ 0.0f };                  // the square's min corner (xz)

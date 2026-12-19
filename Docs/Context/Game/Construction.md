@@ -93,7 +93,8 @@ Besides the workers on the road (Build work in [Carriers.md](Carriers.md)):
 
 ### The Builder's hut (Constructor)
 
-On the Emplacement page. It works from its own stone stock, which the carriers bring, and draws no light (`powered` is always true: it
+On the Emplacement page. It works from its own stone stock ("Builder's hut stone store", 100), which the carriers bring BY CART and before
+other loads while it is under half full ([Carriers.md](Carriers.md), Stone for the Builder's huts), and draws no light (`powered` is always true: it
 runs on workers, see [Economy.md](Economy.md)); amber range ring in `drawDebug`, in build mode only - its `buildMode` input,
 which also rings the Light towers' and the Searchlights' ranges. It funds the nearest own-team blueprint **OR damaged structure** within
 "Constructor range" (27 m) at "Constructor build rate" (4/s). With nothing to build or repair it idles.

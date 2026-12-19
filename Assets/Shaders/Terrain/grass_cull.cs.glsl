@@ -68,6 +68,7 @@ struct GrassPatch // RendererVKLayout::GrassPatchGpu
     uint cellTemperature; // packHalf2x16(the chunk's cell size (m), the patch's mean temperature (C))
     uint snow;            // the corners' ground white (TerrainLayers::snowW), unorm8 x 4 as density: the blades' snow
     uint pad;
+    uvec2 cover;          // the GROUND COVERS (roads, buildings): 8 x 8 sub-cells, a bit set = no blade there (grassCellCover)
 };
 layout (binding = 4, std430) writeonly buffer OutPatches { GrassPatch out_patches[]; };
 
@@ -116,6 +117,21 @@ float grassDensityAt(vec2 xz, float h, vec3 smoothN, float river, out float temp
     // Under a closed canopy a forest floor holds little grass: x (1 - "Canopy thinning" x the crown cover).
     return grassTerrainCover(L) // grass.inc.glsl
         * (1.0 - u_grass_canopyThinning * clutterFloorAt(xz).x);
+}
+
+// THE GROUND COVERS over a cell (origin, size P): 8 x 8 sub-cells, each the floor map's texel at its centre
+// (clutterFloorCovered). Up to 8 m cells (the four nearest levels at 1 m base cells) a sub-cell is at most a texel, so a
+// cover's edge on the texel grid is exact; farther out a sub-cell takes its centre's texel.
+uvec2 grassCellCover(vec2 origin, float P)
+{
+    uvec2 bits = uvec2(0u);
+    if (cf_floorDim < 2u)
+        return bits;
+    const float sub = P * 0.125;
+    for (uint n = 0u; n < 64u; ++n)
+        if (clutterFloorCovered(origin + (vec2(float(n & 7u), float(n >> 3u)) + 0.5) * sub))
+            bits[n >> 5u] |= 1u << (n & 31u);
+    return bits;
 }
 
 // The cell of `slot`: its record, and its two draws (indexCount, instanceCount, firstIndex, vertexOffset) - left empty
@@ -205,12 +221,15 @@ void grassCell(uint slot, inout uvec4 draw, inout uvec4 casterDraw)
     const uint ranks = min(N, uint(ceil(maxDensity * keep * float(N))));
     if (ranks == 0u)
         return;
+    const uvec2 cover = grassCellCover(origin, P);
+    if (all(equal(cover, uvec2(0xFFFFFFFFu))))
+        return; // the whole cell under a road or a building
     const uvec4 mesh = gf_levelMesh[level];
     const uint lod = mesh.x;
     const uint blades = ranks << (2u * level);
 
     out_patches[slot] = GrassPatch(origin, g.chunkOrigin, g.firstVertex, g.res | (lod << 16) | (level << 18) | (mesh.w << 21),
-        packUnorm4x8(density), packHalf2x16(vec2(g.step, 0.25 * temperatureSum)), packUnorm4x8(snow), 0u);
+        packUnorm4x8(density), packHalf2x16(vec2(g.step, 0.25 * temperatureSum)), packUnorm4x8(snow), 0u, cover);
 
     // The same blades in both lists (the caster is the blade the main pass shades), the casters ONE LOD COARSER
     // (grassCasterLod; the record holds the main LOD).

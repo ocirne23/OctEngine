@@ -96,6 +96,8 @@ void GrassPipeline::buildNearShadowLayout(GraphicsPipelineLayout& layout)
         .location = 0, .binding = 0, .format = vk::Format::eR32G32B32A32Sfloat, .offset = offsetof(RendererVKLayout::GrassPatchGpu, origin) });
     layout.vertexLayoutInfo.attributeDescriptions.push_back(vk::VertexInputAttributeDescription{
         .location = 1, .binding = 0, .format = vk::Format::eR32G32B32A32Uint, .offset = offsetof(RendererVKLayout::GrassPatchGpu, firstVertex) });
+    layout.vertexLayoutInfo.attributeDescriptions.push_back(vk::VertexInputAttributeDescription{
+        .location = 3, .binding = 0, .format = vk::Format::eR32G32Uint, .offset = offsetof(RendererVKLayout::GrassPatchGpu, cover) });
     layout.descriptorSetLayoutBindings.push_back(vk::DescriptorSetLayoutBinding{
         .binding = 0, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eVertex });
     layout.descriptorSetLayoutBindings.push_back(vk::DescriptorSetLayoutBinding{

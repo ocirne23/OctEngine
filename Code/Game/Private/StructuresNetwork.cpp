@@ -660,7 +660,10 @@ void StructureSystem::updateWalkway(const Ref& s)
                 }
             }
         }
-        // THE LADDERS: 2 m segments against the deck's side, from the lower cell's walk height up to the deck's edge.
+        // THE LADDERS: 2 m segments against the deck's side, from the lower cell's walk height up to the deck's edge. Stacked
+        // DOWN from the edge, so the top one ends there; on a slope the height is no whole number of segments, so the lowest
+        // one stands on the foot and overlaps the one above it (one segment alone: from the edge down).
+        constexpr float c_segment = 2.0f;
         for (int a = 0; a < 4; ++a)
         {
             if (!(ladders & (1u << a)))
@@ -670,10 +673,14 @@ void StructureSystem::updateWalkway(const Ref& s)
             const glm::vec2 d(c_walkDirs[a]);
             const glm::quat yaw = glm::angleAxis(std::atan2(d.x, d.y), glm::vec3(0.0f, 1.0f, 0.0f));
             const glm::vec3 face(top.x + d.x * 0.08f, 0.0f, top.z + d.y * 0.08f);
-            const int segments = glm::max((int)std::ceil((top.y - bottom.y) / 2.0f - 0.05f), 1);
+            const int segments = glm::max((int)std::ceil((top.y - bottom.y) / c_segment - 0.05f), 1);
             for (int k = 0; k < segments; ++k)
-                if (EntityPtr rung = spawnRoot("Entities/Game/walkwayLadder.pre", Transform(glm::vec3(face.x, bottom.y + 1.0f + 2.0f * (float)k, face.z), 1.0f, yaw)))
+            {
+                const bool foot = k == segments - 1 && segments > 1;
+                const float centreY = foot ? bottom.y + 0.5f * c_segment : top.y - 0.5f * c_segment - c_segment * (float)k;
+                if (EntityPtr rung = spawnRoot("Entities/Game/walkwayLadder.pre", Transform(glm::vec3(face.x, centreY, face.z), 1.0f, yaw)))
                     s.ladderPieces.push_back(oc::move(rung));
+            }
         }
     }
     else

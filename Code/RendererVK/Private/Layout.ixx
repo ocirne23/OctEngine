@@ -816,9 +816,11 @@ export namespace RendererVKLayout
         uint32 density;        // the 4 corner densities, unorm8
         uint32 cellTemperature; // packHalf2x16(chunk cell size, mean temperature)
         uint32 snow;           // the 4 corners' ground white, unorm8
-        uint32 pad;            // std430: the struct's vec2 alignment
+        uint32 pad;            // std430: cover's 8-byte alignment
+        glm::uvec2 cover;      // 8 x 8 sub-cells, row-major from the min corner: a bit set = a GROUND COVER there (a road or a building:
+                               // no blade); bit 32 + n in .y
     };
-    static_assert(sizeof(GrassPatchGpu) == 40);
+    static_assert(sizeof(GrassPatchGpu) == 48 && offsetof(GrassPatchGpu, cover) == 40);
 
     // Per-frame grass table (host-visible; grass_cull.cs.glsl, std430). The clutter cull reads its chunks too.
     struct GrassFrameGpu
@@ -860,6 +862,10 @@ export namespace RendererVKLayout
     constexpr uint32 CLUTTER_SCATTER_GROUP = 256;
     // Forest floor map (ClutterSystem): rgba8 per texel, CLUTTER_FLOOR_DIM^2 texels of CLUTTER_FLOOR_TEXEL metres.
     constexpr uint32 CLUTTER_FLOOR_DIM = 384;
+    // Its OCCUPIED channel (A): a trunk or a rock stands there (nothing small grows: the clutter), or a GROUND COVER (a road or a
+    // building, Renderer::setGroundCovers: no clutter and no grass). clutter.inc.glsl's FLOOR_* mirror these.
+    constexpr uint8 CLUTTER_FLOOR_OCCUPIED = 128;
+    constexpr uint8 CLUTTER_FLOOR_COVERED = 255;
     // Canopy map (Renderer::setCanopyMap): CANOPY_MAP_DIM^2 texels over the floor map's square.
     constexpr uint32 CANOPY_MAP_DIM = 192;
     constexpr float CANOPY_MAP_MAX_HEIGHT = 64.0f;

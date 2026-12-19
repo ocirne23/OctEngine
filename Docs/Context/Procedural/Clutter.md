@@ -40,14 +40,19 @@ reader of the tree records). Headless: never initialized.
   `CLUTTER_FLOOR_DIM`^2 (384^2) rgba8 texels of 1 m around the camera, MAX-blended: **R canopy** (a tree's crown: 1
   inside 0.75 x its radius, none past 1.1 x), **G trunk proximity** (1 at the trunk, squared falloff to none at
   max(3 m, 0.8 x the crown)), **B rock proximity** (1 up to 0.85 x the rock's radius, none at 1.6 x + 1.5 m - the
-  apron at its foot), **A occupied** (inside a trunk + 0.15 m or 0.85 x a rock's radius: nothing grows there).
+  apron at its foot), **A occupied** - 128 (`CLUTTER_FLOOR_OCCUPIED`) inside a trunk + 0.15 m or 0.85 x a rock's radius: no
+  clutter there; 255 (`CLUTTER_FLOOR_COVERED`) under a GROUND COVER: no clutter and NO GRASS (below).
+* **THE GROUND COVERS** - the game's roads and buildings, `Renderer::setGroundCovers` (world XZ rectangles; the game pushes every
+  occupied ground cell when its layout changes: `StructureSystem::pushGroundCovers`). A texel whose CENTRE lies inside one is
+  covered, so a cover's edge on the 1 m texel grid is exact. A new list (its version) re-bakes the map. Only while the map
+  exists: no TreeWorld or no clutter, no floor map, and the grass grows through the roads.
 * The record types' meaning comes from `TreeWorld::floorTypes()` (kind 1 tree - or a bush placed on its own: crown / trunk radius at its species' MEAN
   scale - `.tree` CrownRadius / TrunkRadius x (1 + Flare); kind 2 rock: its footprint CAPSULE from `rockFootprint` x
   `rockRecordScale` along its yaw, as the world places it; kind 3 DEAD WOOD - a `.rock` of `Surface Wood` - counts as
   a trunk: trunk proximity around its capsule, occupied inside it, no rock proximity).
 * Re-baked when the camera leaves `Floor map/Rebake distance (m)` (40; capped so the map still covers
   `Renderer::groundRange()`) from its centre, when the CPU records under it change (a signature over the chunks and
-  their counts) or on a TreeWorld restart; one bake at a time, handed over by `Renderer::setClutterFloorMap`. Without
+  their counts), when the ground covers change, or on a TreeWorld restart; one bake at a time, handed over by `Renderer::setClutterFloorMap`. Without
   "Trees/World/Enabled", or with clutter disabled, no map (the floor measures read 0). The GRASS reads it too:
   "Grass/Cover/Canopy thinning" (0.3).
 

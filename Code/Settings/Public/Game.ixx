@@ -309,8 +309,8 @@ export struct GameStructureSettings
     float rubbleCost = 0.5f;
     float rubbleSafeRadius = 30.0f; // m: rubble is not built up while a living enemy unit is this near (0 = always)
     // THE TIERS (Game/Private/Tiers.cpp): a building is upgraded twice. Each pair is [tier 2, tier 3]; tier 1 is x1.
-    float tierCostMult[2] = { 1.5f, 2.5f };        // the upgrade's stone, x the type's cost
-    float beaconTierCost[2] = { 200.0f, 400.0f };  // the Beacon's upgrades (its own cost is 0)
+    float tierCostMult[2] = { 2.0f, 6.0f };        // the upgrade's stone, x the type's cost
+    float beaconTierCost[2] = { 500.0f, 3000.0f }; // the Beacon's upgrades (its own cost is 0)
     float tierHealth[2] = { 1.5f, 2.25f };         // health, every type but the wall and the gate
     float wallTierHealth[2] = { 2.0f, 3.0f };      // the wall's and the gate's health
     float wallTierBreach[2] = { 1.5f, 2.0f };      // ... and the enemy's breach cost through them
@@ -325,7 +325,7 @@ export struct GameStructureSettings
     int harvestTierWorkers[2] = { 6, 8 };
     float harvestTierStore[2] = { 150.0f, 200.0f };
     float harvestTierRange[2] = { 1.25f, 1.5f };   // x "Worker range"
-    float builderTierStore[2] = { 50.0f, 100.0f }; // the Builder's hut's stone store
+    float builderTierStore[2] = { 150.0f, 200.0f }; // the Builder's hut's stone store (tier 1: "Builder's hut stone store")
     int ballistaTierPierce[2] = { 6, 8 };
     float ballistaTierReload[2] = { 0.85f, 0.7f }; // x its fire interval
     float cannonTierReload[2] = { 1.0f, 0.85f };
@@ -402,6 +402,7 @@ export struct GameStructureSettings
     float carrierBuildRate = 2.0f;    // stone/s a walker puts into the blueprint or the damaged structure it stands at
     int   carriersPerBuilding = 6;    // walkers one sending building can have at most
     float internalBuffer = 30.0f;     // a walker delivers only where its whole load fits
+    float builderStore = 100.0f;      // the Builder's hut's stone store (tier 1); its stone comes by CART
     float emitterBuffer = 50.0f;      // the shield emitters' energy stores (their pressure draw spikes)
     float bastionBuffer = 150.0f;
     float generatorBuffer = 30.0f;
@@ -460,7 +461,7 @@ export struct GameStructureSettings
     int houseWorkers = 5;
     // A HOUSE EATS (Economy.md): with no food it gives ONE worker.
     float houseFood = 10.0f;
-    float houseFoodPerMin = 2.0f;
+    float houseFoodPerWorkerMin = 0.5f; // a house eats this per minute for each of its tier's workers
     int workersHarvest = 4;           // a Lumberyard, a Quarry, a Farm: the workers that walk to its area's tiles
     int workersFabricator = 3;
     int workersConstructor = 2;
@@ -584,7 +585,7 @@ export struct GameStructureParams
     // THE SEARCHLIGHT (Structures.md): a cone of light that turns to the nearest demon in range; its demons are solid and burn.
     float searchlightRange = 40.0f;
     float searchlightHalfAngleDeg = 11.0f;
-    float searchlightDps = 3.2f;           // health/s to EACH unit in the cone
+    float searchlightDps = 1.0f;         // health/s to EACH unit in the cone
     float searchlightEnergyPerSec = 0.33f;  // while it shines
     float searchlightTurnDegPerSec = 30.0f;
     // The spot on the ground and the demons scales by (range / 26)^2, so its far end is as bright at any range.

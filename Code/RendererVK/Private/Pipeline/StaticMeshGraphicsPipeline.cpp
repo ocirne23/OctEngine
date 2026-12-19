@@ -613,6 +613,9 @@ void StaticMeshGraphicsPipeline::buildGrassLayout(const GraphicsPipelineLayout& 
     // The corners' ground white (the blades' snow): the main pass only - the near casters' VS has no colour.
     grass.vertexLayoutInfo.attributeDescriptions.push_back(vk::VertexInputAttributeDescription{
         .location = 2, .binding = 0, .format = vk::Format::eR32Uint, .offset = offsetof(RendererVKLayout::GrassPatchGpu, snow) });
+    // The ground covers (roads, buildings): no blade there.
+    grass.vertexLayoutInfo.attributeDescriptions.push_back(vk::VertexInputAttributeDescription{
+        .location = 3, .binding = 0, .format = vk::Format::eR32G32Uint, .offset = offsetof(RendererVKLayout::GrassPatchGpu, cover) });
 
     const auto source = [](const char* path, const oc::vector<ShaderDefine>& defines) {
         return ShaderSource{ .text = FileSystem::readFileStr(path), .debugFilePath = path, .defines = defines };

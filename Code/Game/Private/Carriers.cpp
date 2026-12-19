@@ -838,6 +838,7 @@ void StructureSystem::tickCarriers(float deltaSec)
             w.along = 0.0f;
             w.load = 0.0f;
             w.work = CarrierWork_Goods;
+            w.cart = false;
             w.state = Walker_ToJob;
         };
         const auto otherJobsOpen = [&](bool urgentOnly)
@@ -923,6 +924,7 @@ void StructureSystem::tickCarriers(float deltaSec)
             ++m_frame[found].crew;
             w.load = 0.0f;
             w.work = CarrierWork_Goods;
+            w.cart = false;
             w.path = oc::move(path);
             w.along = 0.0f;
             w.state = Walker_CrewToCannon;
@@ -1153,6 +1155,7 @@ void StructureSystem::tickCarriers(float deltaSec)
                     to.goodsIncoming[GoodFood] += load;
                     w.good = (uint8)GoodFood;
                     w.work = CarrierWork_Goods;
+                    w.cart = false;
                     w.targetId = to.state->structureId;
                     w.path = oc::move(path);
                     w.along = 0.0f;
@@ -1191,6 +1194,7 @@ void StructureSystem::tickCarriers(float deltaSec)
                         m_frame[target].goodsIncoming[good] += w.load;
                         w.good = (uint8)good;
                         w.work = CarrierWork_Transport;
+                        w.cart = true;
                         w.targetId = m_frame[target].state->structureId;
                         w.path = oc::move(path);
                         w.along = 0.0f;
@@ -1207,9 +1211,13 @@ void StructureSystem::tickCarriers(float deltaSec)
                     if (target < 0 || path.empty())
                         return;
                     const Ref& to = m_frame[target];
-                    w.load = glm::min(glm::min(loadSize, s.store[good]), to.state->capacity[good]);
+                    const float room = to.state->capacity[good] - to.state->store[good] - to.goodsIncoming[good];
+                    // A cart taker (the Builder's hut's stone) is filled by CART: up to a cart, as much as fits.
+                    w.cart = cartTaker(to, good) && room > loadSize;
+                    w.load = w.cart ? glm::min(glm::min(glm::max(m_settings.carrierCartLoad, 1.0f), s.store[good]), room)
+                        : glm::min(glm::min(loadSize, s.store[good]), to.state->capacity[good]);
                     if (good == GoodMunitions || good == GoodFood)
-                        w.load = glm::min(w.load, glm::floor(to.state->capacity[good] - to.state->store[good] - to.goodsIncoming[good] + 1e-3f));
+                        w.load = glm::min(w.load, glm::floor(room + 1e-3f));
                     s.store[good] -= w.load;
                     m_frame[target].goodsIncoming[good] += w.load;
                     w.good = (uint8)good;
@@ -1250,6 +1258,7 @@ void StructureSystem::tickCarriers(float deltaSec)
                         m_frame[target].buildIncoming += w.load;
                         w.good = 2;
                         w.work = work;
+                        w.cart = false;
                         w.targetId = m_frame[target].state->structureId;
                         w.path = oc::move(path);
                         w.along = 0.0f;
@@ -1336,7 +1345,7 @@ void StructureSystem::tickCarriers(float deltaSec)
             if (const SceneComponent* scene = w.guard ? nullptr : getComponent<SceneComponent>(w.entity.get()))
             {
                 constexpr size_t c_ammoChild = 7;
-                const bool cart = w.work == CarrierWork_Transport;
+                const bool cart = w.cart;
                 const bool ammo = w.good == GoodMunitions;
                 for (size_t c = 1; c < scene->children.size(); ++c)
                     scene->children[c]->setEnabled(c == c_ammoChild ? !cart && ammo && w.load > 0.0f
@@ -1390,6 +1399,7 @@ void StructureSystem::tickCarriers(float deltaSec)
             }
             w.load = 0.0f;
             w.work = CarrierWork_Goods;
+            w.cart = false;
             w.state = Walker_Waiting;
             w.wait = 0.0f;
             w.idle = 0.0f;
@@ -1435,6 +1445,7 @@ void StructureSystem::tickCarriers(float deltaSec)
                 s.store[GoodMunitions] -= w.load;
                 w.good = GoodMunitions;
                 w.work = CarrierWork_Goods;
+                w.cart = false;
             }
             if (!toGun(w.load > 0.0f ? Walker_CrewBring : Walker_CrewToCannon))
             {

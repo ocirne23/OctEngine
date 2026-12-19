@@ -82,7 +82,9 @@ line of it does not close a base off - and a body in the cell refuses the placem
   (`Ref::walkSupport` / `walkSupportLegs`: that tier's deck and legs prefabs, flat), so nothing gets under them.
 * **LADDERS** (`walkwayLaddersOf`, `Ref::walkLadders`): a DECK gets a ladder on every side whose road piece is TWO or more levels lower (a
   tier 2 deck next to a road, a tier 3 deck next to a tier 1 one): `walkwayLadder.pre` 2 m segments against the deck's side
-  (`Ref::ladderPieces`), from the lower cell's walk height up to the deck's edge (`ladderEnds`). `rebuildNetworks` lists them
+  (`Ref::ladderPieces`), from the lower cell's walk height up to the deck's edge (`ladderEnds`). They stack DOWN from the edge,
+  so the top segment ends at the deck; on a slope (no whole number of segments) the lowest stands on the foot and overlaps the
+  one above it, and a single segment hangs from the edge. `rebuildNetworks` lists them
   (`m_ladders`, `m_ladderEdges`) for the road graph (a ladder JOINS two cells: `roadStepOpen`, [Carriers.md](Carriers.md)) and for the player.
 * **THE PLAYER on a ladder** (`GameMatch::tickLadderLift`): within 0.9 m of a ladder at its foot, WALKING toward the deck (the keys' wish,
   `GamePlayer::moveWish`: a body against the side does not move), or on the deck at its top walking toward the edge, the player is carried to

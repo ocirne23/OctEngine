@@ -120,7 +120,8 @@ the team's food in its Storehouses and its Beacon.
 Two users, both food Consumers: a walker brings it by road from a Storehouse. Which walker goes, and that a hungry House comes
 before the alarm: "The urgent needs" in [Carriers.md](Carriers.md).
 
-* **A House eats.** It holds "Game/Population" "House food store" (10) and uses "House food use / min" (2; `tickProduction`).
+* **A House eats.** It holds "Game/Population" "House food store" (10) and uses "House food use / min per worker" (0.5) for
+  each worker of its tier (`houseTierWorkersOf`: 5 / 8 / 12, so 2.5 / 4 / 6 a minute; `tickProduction`).
   **With no food it gives ONE worker** (`houseWorkersOf`, in `updateStaffing`: the team's worker count; every
   instance, from the synced store), and it carries the badge "No food". A new House is empty. A storage tops it up when it is
   under half full.

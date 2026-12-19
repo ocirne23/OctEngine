@@ -281,7 +281,10 @@ int StructureSystem::spawnStructure(uint32 id, EStructureType type, const glm::v
         if (const SceneComponent* sc = getComponent<SceneComponent>(entity.get()))
             for (const EntityPtr& child : sc->children)
                 if (oc::string_view(child->getName()) == "Head")
+                {
                     ref.head = child.get();
+                    ref.headY = child->pos.y;
+                }
     stampTuning(ref);
     applyStructureTint(ref); // blueprint gray until built
     m_nextStructureId = glm::max(m_nextStructureId, id + 1);

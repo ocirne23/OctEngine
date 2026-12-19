@@ -98,7 +98,7 @@ near-black.
   (`params.deathPuff`, `Effects/demon_death.pfx`): one request for a unit that is no puppet and not of the viewer's
   team (`localTeam`), on the authority (a client's units are removed by replication and ask for none).
 * **A searchlight cone reveals too, and burns:** `setSolid` also tests `params.lightCones` (runtime, the
-  game's shining Searchlights as flat wedges, each with its team) - a unit of another team in one is solid and loses
+  game's shining Searchlights as 3D cones from their lamps, each with its team) - a unit of another team in one is solid and loses
   `lightConeDps` health/s per cone.
 * `applyDamageAndHeal` drops the damage inbox of a unit that is not solid - but not its
   SHADOW inbox (`pendingShadowDamage`: `damage(..., throughShadow)`, a `HitsShadows` projectile such as the cannon

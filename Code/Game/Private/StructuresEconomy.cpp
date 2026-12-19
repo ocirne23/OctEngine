@@ -349,7 +349,8 @@ void StructureSystem::tickProduction(float deltaSec)
         else if (ref.type == EStructureType::Base)
             s.store[2] = glm::min(s.store[2] + m_settings.baseIncome * dt, s.capacity[2]);
         else if (ref.type == EStructureType::House)
-            s.store[GoodFood] = glm::max(s.store[GoodFood] - glm::max(m_settings.houseFoodPerMin, 0.0f) / 60.0f * dt, 0.0f);
+            s.store[GoodFood] = glm::max(s.store[GoodFood]
+                - glm::max(m_settings.houseFoodPerWorkerMin, 0.0f) * (float)houseTierWorkersOf(ref) / 60.0f * dt, 0.0f);
         else if (ref.type == EStructureType::AmmoWorks)
         {
             // Ammo works: stone and light make munitions (Munitions.md). powered = it made munitions this tick, or is full.
@@ -760,13 +761,17 @@ bool StructureSystem::turnBuilderHead(Ref& hut, const glm::vec3& target, float d
 
 void StructureSystem::poseAimHeads()
 {
-    // Head forward is local +X; the root's rotation is taken out so the yaw is on the map.
+    // Head forward is local +X; the root's rotation is taken out so the yaw is on the map. A Searchlight's head also tilts
+    // down by its pitch (about its local +Z).
     for (const Ref& ref : m_frame)
     {
         if (!ref.head)
             continue;
-        const float yaw = ref.type == EStructureType::Searchlight ? ref.state->searchlight.yaw : ref.headYaw;
-        ref.head->rot = glm::inverse(ref.entity->rot) * glm::angleAxis(-yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        const bool lamp = ref.type == EStructureType::Searchlight;
+        const float yaw = lamp ? ref.state->searchlight.yaw : ref.headYaw;
+        const float pitch = lamp ? ref.state->searchlight.pitch : 0.0f;
+        ref.head->rot = glm::inverse(ref.entity->rot) * glm::angleAxis(-yaw, glm::vec3(0.0f, 1.0f, 0.0f))
+            * glm::angleAxis(-pitch, glm::vec3(0.0f, 0.0f, 1.0f));
     }
 }
 

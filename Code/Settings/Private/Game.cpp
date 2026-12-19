@@ -344,6 +344,7 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::floatVar("Game/Structures", "Base shield reach", &s.baseShieldReach, 2.0f, 200.0f, 0.5f);
     Tweak::floatVar("Game/Economy", "Battery capacity", &s.batteryCapacity, 10.0f, 20000.0f, 10.0f);
     Tweak::floatVar("Game/Economy", "Internal buffer", &s.internalBuffer, 1.0f, 100.0f, 0.5f);
+    Tweak::floatVar("Game/Economy", "Builder's hut stone store", &s.builderStore, 1.0f, 1000.0f, 5.0f);
     Tweak::floatVar("Game/Economy", "Emitter buffer", &s.emitterBuffer, 1.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Bastion buffer", &s.bastionBuffer, 1.0f, 500.0f, 1.0f);
     Tweak::floatVar("Game/Economy", "Generator buffer", &s.generatorBuffer, 1.0f, 200.0f, 0.5f);
@@ -412,7 +413,7 @@ static void registerStructures(GameStructureSettings& s, GameStructureParams& sp
     Tweak::intVar("Game/Population", "Base workers", &s.baseWorkers, 0, 200, 1);
     Tweak::intVar("Game/Population", "House workers", &s.houseWorkers, 0, 200, 1);
     Tweak::floatVar("Game/Population", "House food store", &s.houseFood, 1.0f, 200.0f, 1.0f);
-    Tweak::floatVar("Game/Population", "House food use / min", &s.houseFoodPerMin, 0.0f, 60.0f, 0.1f);
+    Tweak::floatVar("Game/Population", "House food use / min per worker", &s.houseFoodPerWorkerMin, 0.0f, 10.0f, 0.05f);
     Tweak::intVar("Game/Population", "Workers: lumberyard, quarry, farm", &s.workersHarvest, 0, 50, 1);
     Tweak::intVar("Game/Population", "Workers: fabricator", &s.workersFabricator, 0, 50, 1);
     Tweak::intVar("Game/Population", "Workers: constructor", &s.workersConstructor, 0, 50, 1);

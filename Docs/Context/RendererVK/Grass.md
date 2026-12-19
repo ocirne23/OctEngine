@@ -320,11 +320,24 @@ against the finer level's block, range and frustum tests, the 4 corner heights a
   CELL'S: a far cell (16 - 32 m) blends its 4 corners over its whole size, so a grass edge at a rock or a shore is soft
   there, and a blade's cover can change a little where its region changes ring (it grows or shrinks, by the grow band).
 
+### Roads and buildings: the ground covers
+
+No blade stands on a GROUND COVER (a road or a building: `Renderer::setGroundCovers`, baked into the forest floor map's occupied
+channel at 255 - Procedural [Clutter.md](../Procedural/Clutter.md)). A trunk's or a rock's 128 does not count: at 1 m texels it
+would cut square bare patches beside every tree.
+* The cull (`grassCellCover`) samples the floor texel under the centre of each of the cell's 8 x 8 SUB-CELLS (`clutterFloorCovered`,
+  point-sampled) into a 64-bit mask in the record (`GrassPatchGpu::cover`); a cell under covers alone draws nothing.
+* The blade (`grassBuildBlade`) drops itself when the sub-cell under it is set - a bit test on an instance attribute (location 3),
+  so the vertex shader reads no map. The near casters do the same.
+* Up to 8 m cells (the four nearest levels, about 64 m out, at 1 m base cells) a sub-cell is no bigger than a texel: a road's
+  edge is exact. Farther out a sub-cell takes the texel at its centre (2, 4, 8 m sub-cells).
+* The map covers 384 m around the camera: no mask past it. No floor map (no TreeWorld, or the clutter off): no mask.
+
 ### Slots, records and draws
 
 * THE SLOTS: a slot = level x 256 + the cell's place in the block's NEAR-FIRST order (`gf_cellOrder`: the cells by
   their distance from the block's centre, built once in `GrassPipeline::initialize`).
-* EVERY slot writes its record (`GrassPatchGpu`, 40 B: + the ring's LOD, the level and the morph flag in `resLod`; the
+* EVERY slot writes its record (`GrassPatchGpu`, 48 B: the ground cover mask (above), + the ring's LOD, the level and the morph flag in `resLod`; the
   corners' ground white `snow`, the main pass's location 2 only - the blades' snow, "The snow on the grass" in
   [Snow.md](Snow.md)) and its two draws (`VkDrawIndexedIndirectCommand` as words; `firstInstance` = the slot - needs
   `drawIndirectFirstInstance`, enabled in Device.cpp), EMPTY where the cell is culled.

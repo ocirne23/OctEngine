@@ -33,6 +33,7 @@ layout (location = 1) in uvec4 in_patchData;   // x = the chunk's first vertex, 
 #ifndef GRASS_NEAR_SHADOW
 layout (location = 2) in uint in_patchSnow;    // the corners' ground white, unorm8 x 4 (the blades' snow: grassBuildBlade)
 #endif
+layout (location = 3) in uvec2 in_patchCover;  // the ground covers (roads, buildings), 8 x 8 sub-cells: no blade where a bit is set
 
 // THE INTERFACE: 6 interpolated components and one flat uvec4 - no position (the FS rebuilds it from its depth) and the
 // normal as ONE value (GrassVertex::normalY + the flat width axis).
@@ -54,7 +55,7 @@ void main()
     const uint blade = vid >> GRASS_BLADE_VERTEX_SHIFT;
     const uint vert = vid & ((1u << GRASS_BLADE_VERTEX_SHIFT) - 1u);
     const uint T = uint(u_grass_tufts);
-    GrassPatchIn p = grassPatchIn(in_patchOrigins, in_patchData);
+    GrassPatchIn p = grassPatchIn(in_patchOrigins, in_patchData, in_patchCover);
     const uint rank = grassBaseCell(p, blade); // the blade's base cell in the ring cell, and its rank there
     const uint member = uint((float(rank) + 0.5) / float(T)); // rank / T (exact: the ranks are < 2^16), no integer division
     const GrassTuft tuft = grassTuft(p, rank - member * T);

@@ -15,7 +15,6 @@ namespace
     constexpr float c_linkPeriod = 1.0f;
     constexpr float c_beamLift = 1.0f;
     constexpr float c_baseReserve = 0.25f;
-    constexpr float c_searchlightLamp = 3.4f; // the `Head` child of searchlight.pre
     // m along the cone's axis from the head's centre to the lens face. The light starts in front of the housing (its shadow).
     constexpr float c_searchlightLampClear = 0.4f;
 
@@ -30,11 +29,11 @@ namespace
         case EStructureType::Battery:  return 0.9f;
         case EStructureType::Emitter:  return 1.85f;
         case EStructureType::Bastion:  return 3.5f;
-        case EStructureType::Turret:   return 3.6f;
+        case EStructureType::Turret:   return GameStructureComponent::TurretCrystalHeight;
         case EStructureType::Solar:    return 1.16f;
         case EStructureType::Barracks: return 3.15f;
         case EStructureType::Lens:     return 2.2f;
-        case EStructureType::Searchlight: return c_searchlightLamp;
+        case EStructureType::Searchlight: return GameStructureComponent::SearchlightLampHeight;
         case EStructureType::WardResist:
         case EStructureType::WardAbsorb:
         case EStructureType::WardRetaliate: return 2.65f;
@@ -45,11 +44,12 @@ namespace
 
 glm::vec3 StructureSystem::beamPointOf(const Ref& ref) const
 {
-    // THE TIER (Tiers.cpp): a ward's crystal floats over its tier's blocks; a building with no crystal sends from its storey's
-    // top. A pylon building's crystal stays where it is.
+    // THE TIER (Tiers.cpp): a ward's crystal floats over its tier's blocks and a tower's top rises with it; a building with no
+    // crystal sends from its storey's top. A pylon building's crystal stays where it is.
     const float crystal = beamHeightOf(ref.type);
     const float lift = tierLift(ref);
-    return ref.entity->pos + glm::vec3(0.0f, crystal >= 0.0f ? crystal + (isWardType(ref.type) ? lift : 0.0f)
+    const bool rises = isWardType(ref.type) || tierLookOf(ref.type) == ETierLook::Tower;
+    return ref.entity->pos + glm::vec3(0.0f, crystal >= 0.0f ? crystal + (rises ? lift : 0.0f)
         : spawnHeightOf(ref.type) + c_beamLift + (tierLookOf(ref.type) == ETierLook::Storey ? lift : 0.0f), 0.0f);
 }
 
@@ -311,7 +311,7 @@ void StructureSystem::levelLightNet(size_t begin, size_t end, float deltaSec)
     }
 }
 
-// Searchlight cones for the units (GameUnitParams::lightCones) and a SpotLight each. The unit test is flat (a wedge on the map).
+// Searchlight cones for the units (GameUnitParams::lightCones: 3D, from the lamp along the aim) and a SpotLight each.
 void StructureSystem::publishSearchlights() const
 {
     const GameStructureParams& params = Globals::settings.game.structureParams;
@@ -324,9 +324,10 @@ void StructureSystem::publishSearchlights() const
         if (ref.type != EStructureType::Searchlight || ref.state->blueprint
             || ref.state->machineKind != GameStructureComponent::EMachineKind::Searchlight || !ref.state->searchlight.lit)
             continue;
-        const float yaw = ref.state->searchlight.yaw;
-        const glm::vec2 dir(std::cos(yaw), std::sin(yaw));
-        const glm::vec3 lamp = ref.entity->pos + glm::vec3(0.0f, c_searchlightLamp, 0.0f);
+        // The aim (yaw and pitch: the component's) from the lamp, which rises with the tower's tier.
+        const glm::vec3 axis = ref.state->searchlight.axis();
+        const glm::vec3 lamp = ref.entity->pos
+            + glm::vec3(0.0f, GameStructureComponent::towerTop(GameStructureComponent::SearchlightLampHeight, ref.state->tier), 0.0f);
         const float range = params.searchlightRange * ref.state->tierStat(); // (its tier's)
         if (count < GameUnitParams::MaxLightCones)
         {
@@ -334,15 +335,15 @@ void StructureSystem::publishSearchlights() const
             cone[0] = lamp.x;
             cone[1] = lamp.z;
             cone[2] = range;
-            cone[3] = dir.x;
-            cone[4] = dir.y;
+            cone[3] = axis.x;
+            cone[4] = axis.z;
             cone[5] = cosHalf;
             cone[6] = (float)ref.state->team;
             cone[7] = params.searchlightDps;
-            cone[10] = 0.0f; // a flat wedge
+            cone[8] = lamp.y;
+            cone[9] = axis.y;
+            cone[10] = 1.0f; // a 3D cone: what the light shows is what burns
         }
-        const float lean = (spawnHeightOf(ref.type) + c_searchlightLamp) / glm::max(range, 1.0f);
-        const glm::vec3 axis = glm::normalize(glm::vec3(dir.x, -lean, dir.y));
         const glm::vec3 color(1.0f, 0.93f, 0.75f);
         const glm::vec3 source = lamp + axis * c_searchlightLampClear;
         const float reach = glm::max(range, 1.0f) / 26.0f;

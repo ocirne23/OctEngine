@@ -361,11 +361,13 @@ namespace Procedural
 		const bool moved = m_floorCentre.x == FLT_MAX || glm::distance(cam, m_floorCentre) > rebake;
 		const glm::vec2 centre = moved ? glm::round(cam / CLUTTER_FLOOR_TEXEL) * CLUTTER_FLOOR_TEXEL : m_floorCentre;
 		const uint64 signature = signatureAt(centre, c0, c1);
-		if (!moved && signature == m_floorSignature && world.generation() == m_floorGeneration)
+		if (!moved && signature == m_floorSignature && world.generation() == m_floorGeneration
+			&& renderer.groundCoversVersion() == m_floorCoversVersion)
 			return;
 
 		auto bake = oc::make_unique<FloorBake>();
 		bake->centre = centre;
+		bake->covers = renderer.groundCovers();
 		bake->chunkSize = chunkSize;
 		bake->worldSeed = world.seed();
 		for (const TreeWorld::FloorType& type : world.floorTypes())
@@ -389,6 +391,7 @@ namespace Procedural
 		m_floorCentre = centre;
 		m_floorSignature = signature;
 		m_floorGeneration = world.generation();
+		m_floorCoversVersion = renderer.groundCoversVersion();
 		m_floorBake = oc::move(bake);
 		m_floorInFlight.fetch_add(1, oc::memory_order_relaxed);
 		Globals::jobSystem.submit([this]
@@ -408,6 +411,7 @@ namespace Procedural
 		oc::vector<uint8> canopyTop((size_t)N * N, 0); // the canopy map's: the crowns' top over the ground / CANOPY_MAP_MAX_HEIGHT
 		const glm::vec2 origin = bake.centre - FLOOR_HALF;
 		const float invTexel = 1.0f / CLUTTER_FLOOR_TEXEL;
+		constexpr float c_occupied = (float)RendererVKLayout::CLUTTER_FLOOR_OCCUPIED / 255.0f; // a trunk or a rock (a cover is 255)
 		// Within `reach` metres of the segment p -/+ half: value(distance) into the channel, max-blended.
 		const auto splat = [&](oc::vector<uint8>& channel, glm::vec2 p, glm::vec2 half, float reach, auto&& value) {
 			const glm::vec2 extent = glm::abs(half) + reach;
@@ -449,7 +453,7 @@ namespace Procedural
 					splat(canopyTop, p, glm::vec2(0.0f), 1.1f * crown, [&](float) { return top; });
 					const float trunkReach = glm::max(3.0f, 0.8f * crown);
 					splat(channels[1], p, glm::vec2(0.0f), trunkReach, [&](float d) { const float f = 1.0f - glm::max(d - trunk, 0.0f) / (trunkReach - trunk); return f * f; });
-					splat(channels[3], p, glm::vec2(0.0f), trunk + 0.15f, [](float) { return 1.0f; });
+					splat(channels[3], p, glm::vec2(0.0f), trunk + 0.15f, [](float) { return c_occupied; });
 					continue;
 				}
 				// Capsule scale and yaw as TreeSystem's placeRock draws them (hashes 103, 104).
@@ -462,14 +466,25 @@ namespace Procedural
 				{
 					const float reach = glm::max(radius + 2.5f, 3.0f * radius);
 					splat(channels[1], p, half, reach, [&](float d) { const float f = 1.0f - glm::max(d - radius, 0.0f) / (reach - radius); return f * f; });
-					splat(channels[3], p, half, radius, [](float) { return 1.0f; });
+					splat(channels[3], p, half, radius, [](float) { return c_occupied; });
 					continue;
 				}
 				const float apron = 1.6f * radius + 1.5f;
 				splat(channels[2], p, half, apron, [&](float d) { return 1.0f - glm::smoothstep(0.85f * radius, apron, d); });
-				splat(channels[3], p, half, 0.85f * radius, [](float) { return 1.0f; });
+				splat(channels[3], p, half, 0.85f * radius, [](float) { return c_occupied; });
 			}
 		}
+		// THE GROUND COVERS (roads, buildings): every texel whose centre lies inside one is COVERED - no clutter, no grass
+		// (grass_cull.cs.glsl point-samples it, so a cover's edge on the texel grid is exact).
+		if (bake.covers)
+			for (const glm::vec4& rect : *bake.covers)
+			{
+				const glm::ivec2 lo = glm::max(glm::ivec2(glm::ceil((glm::vec2(rect.x, rect.y) - origin) * invTexel - 0.5f)), glm::ivec2(0));
+				const glm::ivec2 hi = glm::min(glm::ivec2(glm::floor((glm::vec2(rect.z, rect.w) - origin) * invTexel - 0.5f)), glm::ivec2((int)N - 1));
+				for (int y = lo.y; y <= hi.y; ++y)
+					for (int x = lo.x; x <= hi.x; ++x)
+						channels[3][(size_t)y * N + (size_t)x] = RendererVKLayout::CLUTTER_FLOOR_COVERED;
+			}
 		bake.texels.resize((size_t)N * N);
 		for (size_t i = 0; i < bake.texels.size(); ++i)
 			bake.texels[i] = (uint32)channels[0][i] | ((uint32)channels[1][i] << 8) | ((uint32)channels[2][i] << 16) | ((uint32)channels[3][i] << 24);

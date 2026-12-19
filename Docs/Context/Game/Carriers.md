@@ -136,7 +136,8 @@ goods left (the target was full or rubble) or a dismissed one walks back.
 
 ## The urgent needs: before the alarm
 
-`urgentNeed(ref, good)` is the ONE test for all of them, in the order of `c_urgentGoods`: food, wood, munitions, stone. A walker that is
+`urgentNeed(ref, good)` is the ONE test for all of them, in the order of `c_urgentGoods`: food, wood, munitions, stone (an Ammo works or a
+Builder's hut). A walker that is
 first in line at a building that holds any of these goods for an urgent need stays out of the alarm (the Armory's and the guns' calls).
 
 ### Food: empty houses first
@@ -158,6 +159,13 @@ house (`hungryHouse`).
 The same rule holds for WOOD for a HEARTH short of it (`hearthShort`: a Generator under a quarter of its wood tank, with what is on its
 way, while its team's light stores - Crystal stores and the Beacon - are under 98 % full: `m_lightFull`, `updateStaffing`). Any building
 that holds wood and is no consumer of it feeds the hearth, a Lumberyard too (on foot, a load).
+
+### Stone for the Builder's huts: by cart
+
+**A BUILDER'S HUT SHORT OF STONE** (`builderShort`: built, under half of its stone store with what is on its way) is an urgent need for stone,
+so any building that holds stone and is no consumer of it feeds it before the loads, the carts and the build work. **Its stone comes by
+CART** (`cartTaker`): a stone trip to a Builder's hut, urgent or not, takes up to "Cart load" (100), as much as the source holds and the hut has
+room for (a walker's load when the room is no bigger). `Walker::cart` (a Transport trip, or such a trip) shows the cart; the trip is a goods trip.
 
 ### Munitions, and stone for the Ammo works
 
