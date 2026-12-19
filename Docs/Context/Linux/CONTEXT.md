@@ -68,6 +68,9 @@ change written on Windows often breaks the Linux build in small ways. Build Linu
 * **Visible, not just reachable**: clang wants the import of every module whose names a file spells
   (`import Core.Transform;` where `Transform` is named), and an `export` on the first declaration of a name that is
   exported later.
+* **No member function in its own class's constant expressions** (an array bound, a `static constexpr` member's value):
+  clang compiles a member's body only once the class is complete, MSVC at once. Such a helper is a namespace-scope
+  `constexpr` function (`largestSizeOf`, `Code/Entity/Private/Components/Game/GameStructureComponent.ixx`).
 * **`int64` / `uint64` are `long` / `unsigned long` on Linux** (LP64: the `<cstdint>` types), `long long` on Windows.
 * **Win32**: `Core.Windows` exports POSIX versions of the one-to-one calls (`Sleep`, `QueryPerformanceCounter`,
   `GetCurrentThreadId`, `VirtualAlloc`, `LoadLibraryA` = dlopen, ...); `Core` exports `sprintf_s` / `strncpy_s` /

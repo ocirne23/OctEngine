@@ -7,6 +7,11 @@ import Core.Transform;
 import File;
 import Settings; // GameStructureParams (Settings.Game) + Globals::settings
 
+// The largest sizeof of the types (GameStructureComponent::MachineDataSize). At namespace scope: a member function's body is
+// compiled only once its class is complete, so clang refuses it in the class's own constant expressions.
+template <typename... T>
+constexpr size_t largestSizeOf() { size_t size = 0; ((size = sizeof(T) > size ? sizeof(T) : size), ...); return size; }
+
 // Authority only (clients early-out of update, except a Searchlight, which aims on a client). Cross-entity writes are atomic
 // damage() / addLoad(). The game's transport (StructureSystem) moves the stores at its tick boundary.
 export struct GameStructureComponent
@@ -147,9 +152,7 @@ export struct GameStructureComponent
         uint32 struck;    // 1 = hit since the last tick
         float regenWait;  // game-only: s until the shield grows back
     };
-    template <typename... T>
-    static constexpr size_t largestOf() { size_t size = 0; ((size = sizeof(T) > size ? sizeof(T) : size), ...); return size; }
-    static constexpr size_t MachineDataSize = largestOf<BarracksData, TurretData, SearchlightData, EmitterData, WallData, GunData>();
+    static constexpr size_t MachineDataSize = largestSizeOf<BarracksData, TurretData, SearchlightData, EmitterData, WallData, GunData>();
     union
     {
         // FIRST, and as large as every variant: a union's default member initializer zeroes only the first member, so this
