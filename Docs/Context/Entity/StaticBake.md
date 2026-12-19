@@ -65,3 +65,10 @@ The Entity Editor builds its document FROM THE TEMPLATE (`EntityDocument.cpp`), 
   children. `Static true` itself is written back by both writers, and the editor has a `Static` check box.
 
 The Properties panel shows "Static bake: N pieces in one mesh" on a baked entity.
+
+## A bake made in code
+
+A `StaticBake` needs no `.pre`: code may build the mesh and the palette itself and put it in a COPY of a template (a Render
+`SpawnInfo` with only `bake` set, inserted in component-bit order, the archetype rebuilt with `makeEntityArchetype`, the copied
+cull / size caches reset), then `World::spawnTemplate` it. The copy must outlive every entity spawned from it. The game's ship
+hulls are made this way (`GameShip`, [Game Ship.md](../Game/Ship.md), The look).

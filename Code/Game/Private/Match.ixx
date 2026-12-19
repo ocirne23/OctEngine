@@ -245,6 +245,8 @@ private:
     uint32 m_shipBoxRevision = ~0u;
     const char* m_shipNote = nullptr;
     float m_shipNoteTimer = 0.0f;
+    // The ship of `type` at that pose, and its deck's layout to the structures. The start, and a load of another type.
+    void spawnShip(EShipType type, const glm::vec3& deckPos, float yaw);
     void tickShip(float deltaSec);
     // THE LADDER LIFT (Walkway.md): the player who walks into a ladder (StructureSystem::ladders) is carried to its other
     // end - seated on the way (setSeat), the keys off. After tickShip, which clears the seat when not at the helm.

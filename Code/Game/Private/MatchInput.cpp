@@ -256,7 +256,7 @@ bool GameMatch::aimGroundPoint(const Camera& camera, glm::vec3& outPos, bool* on
                 const float t = -o.y / d.y;
                 const glm::vec3 l = o + d * t;
                 if (t > 0.0f && t < c_aimReach
-                    && GameShip::deckCell((int)std::floor(l.x / StructureSystem::GridCellSize), (int)std::floor(l.z / StructureSystem::GridCellSize)))
+                    && m_ship.layout().deckCell((int)std::floor(l.x / StructureSystem::GridCellSize), (int)std::floor(l.z / StructureSystem::GridCellSize)))
                 {
                     deckT = t;
                     deckPoint = m_ship.toWorld(l);

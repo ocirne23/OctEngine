@@ -26,7 +26,7 @@ bool StructureSystem::worldCellOnDeck(int cx, int cz) const
     // Landed, the pose is a quarter turn about a tile corner, so the floor below is exact.
     const glm::vec3 centre(((float)cx + 0.5f) * GridCellSize, m_shipPos.y, ((float)cz + 0.5f) * GridCellSize);
     const glm::vec3 local = glm::inverse(m_shipRot) * (centre - m_shipPos);
-    return GameShip::deckCell((int)std::floor(local.x / GridCellSize), (int)std::floor(local.z / GridCellSize));
+    return m_shipLayout->deckCell((int)std::floor(local.x / GridCellSize), (int)std::floor(local.z / GridCellSize));
 }
 
 bool StructureSystem::deckCellsFree(EStructureType type, const glm::vec3& p) const
@@ -35,7 +35,7 @@ bool StructureSystem::deckCellsFree(EStructureType type, const glm::vec3& p) con
     bool free = true;
     forEachFootprintCell(type, p, identity, [&](int cx, int cz)
     {
-        free = free && GameShip::deckCell(cx, cz) && !GameShip::helmCell(cx, cz);
+        free = free && m_shipLayout->deckCell(cx, cz) && !m_shipLayout->helmCell(cx, cz);
     });
     if (!free)
         return false;
@@ -121,7 +121,7 @@ void StructureSystem::shipLeave(const Ref& s)
 
 uint8 StructureSystem::railWorldSides(const Ref& s) const
 {
-    const uint8 local = GameShip::railSides((int)std::floor(s.shipLocal.x / GridCellSize), (int)std::floor(s.shipLocal.z / GridCellSize));
+    const uint8 local = m_shipLayout->railSides((int)std::floor(s.shipLocal.x / GridCellSize), (int)std::floor(s.shipLocal.z / GridCellSize));
     static constexpr glm::vec3 c_dirs[4] = { { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, -1.0f } };
     uint8 world = 0;
     for (int a = 0; a < 4; ++a)
@@ -133,10 +133,10 @@ uint8 StructureSystem::railWorldSides(const Ref& s) const
     return world;
 }
 
-int StructureSystem::railPieces(const glm::vec3& tileLocal, glm::vec3 (&centres)[4], glm::vec3 (&halves)[4])
+int StructureSystem::railPieces(const glm::vec3& tileLocal, glm::vec3 (&centres)[4], glm::vec3 (&halves)[4]) const
 {
     // A piece along each open side of the tile (sizes match shipRail.obj).
-    const uint8 sides = GameShip::railSides((int)std::floor(tileLocal.x / GridCellSize), (int)std::floor(tileLocal.z / GridCellSize));
+    const uint8 sides = m_shipLayout->railSides((int)std::floor(tileLocal.x / GridCellSize), (int)std::floor(tileLocal.z / GridCellSize));
     static constexpr glm::vec3 c_offsets[4] = { { 0.8f, 0.0f, 0.0f }, { -0.8f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.8f }, { 0.0f, 0.0f, -0.8f } };
     static constexpr glm::vec3 c_halves[4] = { { 0.2f, 0.5f, 1.0f }, { 0.2f, 0.5f, 1.0f }, { 1.0f, 0.5f, 0.2f }, { 1.0f, 0.5f, 0.2f } };
     int count = 0;
@@ -205,18 +205,13 @@ void StructureSystem::tickShipStructures()
     m_deckCellMin = glm::ivec2(INT32_MAX);
     m_deckCellMax = glm::ivec2(INT32_MIN);
     if (m_shipJoined) // bounds for nearDeck
-    {
-        for (int cz = -GameShip::DeckRows / 2; cz < GameShip::DeckRows / 2; ++cz)
-            for (int cx = -GameShip::MaxHalfTiles; cx <= GameShip::MaxHalfTiles; ++cx)
-            {
-                if (!GameShip::deckCell(cx, cz))
-                    continue;
-                const glm::vec3 w = shipToWorld(glm::vec3(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize));
-                const glm::ivec2 cell((int)std::floor(w.x / GridCellSize), (int)std::floor(w.z / GridCellSize));
-                m_deckCellMin = glm::min(m_deckCellMin, cell - 1);
-                m_deckCellMax = glm::max(m_deckCellMax, cell + 1);
-            }
-    }
+        m_shipLayout->forEachCell([&](int cx, int cz)
+        {
+            const glm::vec3 w = shipToWorld(glm::vec3(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize));
+            const glm::ivec2 cell((int)std::floor(w.x / GridCellSize), (int)std::floor(w.z / GridCellSize));
+            m_deckCellMin = glm::min(m_deckCellMin, cell - 1);
+            m_deckCellMax = glm::max(m_deckCellMax, cell + 1);
+        });
     for (Ref& r : m_frame)
         if (r.onShip)
         {
@@ -256,13 +251,13 @@ void StructureSystem::buildGangways()
     constexpr float c_tread = 0.5f;   // out per step
     constexpr float c_rise = 0.375f;  // down per step (37 degrees)
     constexpr float c_slope = c_rise / c_tread;
-    constexpr int c_maxSteps = 28; // 8.4 m: more than the landing allows (KeelDepth - 1)
+    constexpr int c_maxSteps = 28; // 8.4 m: more than the landing allows (the keel depth - 1)
     const float deckY = m_shipPos.y;
-    const oc::span<const GameShip::Entrance> entrances = GameShip::entrances();
-    static_assert(sizeof(m_gangways) / sizeof(m_gangways[0]) >= 5, "one gangway per entrance");
+    const oc::span<const ShipLayout::Entrance> entrances = m_shipLayout->entrances;
+    assert(entrances.size() <= oc::size(m_gangways) && "one gangway per entrance");
     for (size_t e = 0; e < entrances.size() && e < oc::size(m_gangways); ++e)
     {
-        const GameShip::Entrance& ent = entrances[e];
+        const ShipLayout::Entrance& ent = entrances[e];
         // Ship space: out from the edge, across it along the entrance's tiles.
         const glm::vec3 out((float)ent.out.x, 0.0f, (float)ent.out.y);
         const glm::ivec2 alongCells = ent.out.x != 0 ? glm::ivec2(0, 1) : glm::ivec2(1, 0);
@@ -384,7 +379,7 @@ void StructureSystem::shipColliderBoxes(oc::vector<GameShip::Box>& out) const
 
 void StructureSystem::applyRailSides(const Ref& s)
 {
-    const uint8 sides = GameShip::railSides((int)std::floor(s.shipLocal.x / GridCellSize), (int)std::floor(s.shipLocal.z / GridCellSize));
+    const uint8 sides = m_shipLayout->railSides((int)std::floor(s.shipLocal.x / GridCellSize), (int)std::floor(s.shipLocal.z / GridCellSize));
     static constexpr const char* c_names[4] = { "ArmPX", "ArmNX", "ArmPZ", "ArmNZ" };
     if (const SceneComponent* sc = getComponent<SceneComponent>(s.entity))
         for (const EntityPtr& child : sc->children)
@@ -397,40 +392,38 @@ void StructureSystem::ensureShipRails(uint8 team)
 {
     if (!m_shipExists)
         return;
-    // A rail where none belongs (an entrance now, from an older save): gone.
+    // A rail where none belongs (an entrance, or off this deck): gone.
     for (size_t i = m_frame.size(); i-- > 0;)
         if (m_frame[i].onShip && m_frame[i].type == EStructureType::ShipRail
-            && GameShip::railSides((int)std::floor(m_frame[i].shipLocal.x / GridCellSize), (int)std::floor(m_frame[i].shipLocal.z / GridCellSize)) == 0)
+            && m_shipLayout->railSides((int)std::floor(m_frame[i].shipLocal.x / GridCellSize), (int)std::floor(m_frame[i].shipLocal.z / GridCellSize)) == 0)
             destroyStructureAt(i);
-    for (int cz = -GameShip::DeckRows / 2; cz < GameShip::DeckRows / 2; ++cz)
-        for (int cx = -GameShip::MaxHalfTiles; cx <= GameShip::MaxHalfTiles; ++cx)
-        {
-            if (GameShip::railSides(cx, cz) == 0)
-                continue;
-            const glm::vec3 local(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize);
-            bool taken = false;
-            for (const Ref& r : m_frame)
-                taken = taken || (r.onShip && glm::abs(r.shipLocal.x - local.x) < 0.5f && glm::abs(r.shipLocal.z - local.z) < 0.5f);
-            if (!taken)
-                spawnShipStructure(m_nextStructureId++, EStructureType::ShipRail, local, team, /*built*/ true);
-        }
+    m_shipLayout->forEachCell([&](int cx, int cz)
+    {
+        if (m_shipLayout->railSides(cx, cz) == 0)
+            return;
+        const glm::vec3 local(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize);
+        bool taken = false;
+        for (const Ref& r : m_frame)
+            taken = taken || (r.onShip && glm::abs(r.shipLocal.x - local.x) < 0.5f && glm::abs(r.shipLocal.z - local.z) < 0.5f);
+        if (!taken)
+            spawnShipStructure(m_nextStructureId++, EStructureType::ShipRail, local, team, /*built*/ true);
+    });
 }
 
 bool StructureSystem::shipLandingClear(const glm::vec3& centre, int turns) const
 {
     const glm::quat rot = glm::angleAxis(GameShip::yawOfQuarterTurns(turns), glm::vec3(0.0f, 1.0f, 0.0f));
-    for (int cz = -GameShip::DeckRows / 2; cz < GameShip::DeckRows / 2; ++cz)
-        for (int cx = -GameShip::MaxHalfTiles; cx <= GameShip::MaxHalfTiles; ++cx)
-        {
-            if (!GameShip::deckCell(cx, cz))
-                continue;
-            const glm::vec3 world = centre + rot * glm::vec3(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize);
-            const auto it = m_cells.find(cellKey((int)std::floor(world.x / GridCellSize), (int)std::floor(world.z / GridCellSize)));
-            if (it == m_cells.end())
-                continue;
-            const int index = structureIndexById(it->second.id);
-            if (index < 0 || !m_frame[index].onShip)
-                return false; // a structure of the land stands there
-        }
-    return true;
+    bool clear = true;
+    m_shipLayout->forEachCell([&](int cx, int cz)
+    {
+        if (!clear)
+            return;
+        const glm::vec3 world = centre + rot * glm::vec3(((float)cx + 0.5f) * GridCellSize, 0.0f, ((float)cz + 0.5f) * GridCellSize);
+        const auto it = m_cells.find(cellKey((int)std::floor(world.x / GridCellSize), (int)std::floor(world.z / GridCellSize)));
+        if (it == m_cells.end())
+            return;
+        const int index = structureIndexById(it->second.id);
+        clear = index >= 0 && m_frame[index].onShip; // else a structure of the land stands there
+    });
+    return clear;
 }

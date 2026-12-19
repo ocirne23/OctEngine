@@ -4,58 +4,83 @@ The players' FLYING MAGIC SHIP: its model, kinematic collider and pose, the flig
 grid with stairs, building on the deck (the rail, the deck as road), the player on board and the helm (F), and its save keys.
 Read [CONTEXT.md](CONTEXT.md) first.
 
-**Code:** `GameShip` (`Code/Game/Private/Ship.ixx` / `Code/Game/Private/Ship.cpp`), `Code/Game/Private/StructuresShip.cpp` (`StructureSystem`), `Code/Game/Private/Match.cpp` (`tickShip`),
-`Code/Game/Private/MatchInput.cpp` (`updateLandPlacement`, `onFTap`), `Assets/Entities/Game/airship.pre`, `shipRail.pre`, `gangwayStep.pre`; tweaks "Game/Ship".
+**Code:** `GameShip` and `ShipLayout` (`Code/Game/Private/Ship.ixx` / `Code/Game/Private/Ship.cpp`), `Code/Game/Private/StructuresShip.cpp` (`StructureSystem`), `Code/Game/Private/Match.cpp` (`tickShip`, `spawnShip`),
+`Code/Game/Private/MatchInput.cpp` (`updateLandPlacement`, `onFTap`), `Assets/Entities/Game/shipSkiff.pre`, `shipSloop.pre`, `shipBrig.pre`, `airship.pre` (the Galleon),
+`shipRail.pre`, `gangwayStep.pre`; tweaks "Game/Ship".
 
 **See also:** [Modes.md](Modes.md) (the start), [Hotbar.md](Hotbar.md) (the keys), [Structures.md](Structures.md) (the rally flag shares F),
 [Carriers.md](Carriers.md) (the road the deck joins), [OceanWake.md](../Procedural/OceanWake.md) (the wake field).
 
-The sandbox world only, the authority only. 56 x 22 m - 28 x 11 grid tiles, blocky. **THE SHIP IS THE PLAYERS' START AND THEIR
-TRANSPORT**: the players build on the deck, and it LANDS on the world's grid, where its deck joins the base (road, buildings, attacks).
-The Base (the Beacon) is NOT on it: the players place it on the land (The Base's land in [Economy.md](Economy.md)).
-Flying, everything on it is safe and goes with it. The plan for it: transport (the players, goods and units between
-bases), combat support and progression; cargo, combat and multiplayer sync are not there yet.
+The sandbox world only, the authority only. Blocky, whole 2 m grid tiles; four types, from 7 x 5 tiles to 28 x 11. **THE SHIP IS THE
+PLAYERS' START AND THEIR TRANSPORT**: the players build on the deck, and it LANDS on the world's grid, where its deck joins the base
+(road, buildings, attacks). The Base (the Beacon) is NOT on it: the players place it on the land (The Base's land in
+[Economy.md](Economy.md)). Flying, everything on it is safe and goes with it. The plan for it: transport (the players, goods and units
+between bases), combat support and progression; cargo, combat and multiplayer sync are not there yet.
+
+## The ship types
+
+A type is a `ShipLayout` (`c_layouts` in `Ship.cpp`, `GameShip::layoutOf(EShipType)`): the deck's tiles per 2 m row from the bow, the
+hull tiers under the deck, the keel's rows, the entrances (the gaps in the rail) and the helm's tile. EVERYTHING about the ship's size
+reads the layout: the deck cells, the rails, the stairs, the landing test and ghost, the collider, the hull's look, the wake, the flight's
+ground and wave samples. `StructureSystem` gets the layout at the spawn (`GameMatch::spawnShip` → `setShipLayout`).
+
+| Type | Tiles | Rows (tiles per row, bow to stern) | Lower tiers | Keel depth | Entrances | Helm |
+|---|---|---|---|---|---|---|
+| **Skiff** (the start) | 7 x 5 | 1, 3 x 3, 5 x 2, 3 | 1 (1.5 m), no keel | 3.5 m | one each side, row 3 (cells (±1, -1)) | (0, 2) |
+| Sloop | 9 x 6 | 2, 4 x 4, 6 x 3, 4 | 1 | 5 m | one each side, row 7 (cells (2, 2), (-3, 2)) | (0, 3) |
+| Brig | 13 x 7 | 1, 3 x 2, 5 x 5, 7 x 3, 5, 3 | 2, no keel | 6 m | one each side, row 10 (cells (±3, 3)) | (0, 4) |
+| Galleon | 28 x 11 | 3, 5 x 2, 7 x 2, 9 x 3, 11 x 12, 9 x 6, 7 x 2 | 2 | 7 m | two each side amidships, one each side forward, the stern's middle | (0, 1) |
+
+**THE GAME STARTS WITH "Start ship type"** ("Game/Ship", default the Skiff). There is no way to get another ship in play yet: the tweak
+takes effect at the next start. A save keeps its type (`ShipType`): a load of another type spawns that ship first.
+
+**The tiles.** A ship-local CELL is (floor(x / 2), floor(z / 2)). The origin is a TILE CORNER (the landing grid needs it), so:
+
+* **Across**: every row of a type has the same parity. An ODD width has a centre column: the row of width w holds the cells
+  -(w - 1) / 2 .. (w - 1) / 2 and the middle line is x = 1 (`centreX`), so a 3 x 3 building stands on it. An EVEN width (the Sloop)
+  holds -w / 2 .. w / 2 - 1 and its middle line is x = 0.
+* **Along**: the bow row is cell z -(rows / 2) (`firstCellZ`): the bow at z = 2 x that, the stern 2 x rows further. An odd row count puts
+  the origin 1 m nearer the stern than the deck's middle.
+
+The Galleon's outline: a bow that narrows a tile every two rows, the widest beam over the middle (z -12 .. 12), a wide rear and a short
+flat 7-tile stern. Tried 24 x 12 tiles with straight sides, dropped because from above it read as a box, not a ship.
 
 ## The pieces
 
-### The look: the model
+### The look: the generated hull
 
-`Entities/Game/airship.pre`: RENDER ONLY, `Global true`, `CullMode RootOnly`; the hull is the root, and the children are
+The hull has NO model file: `buildHull` (`Ship.cpp`) makes it from the layout at the spawn - axis-aligned boxes in four colours, ONE
+mesh with a palette material (the static bake's way: a 4-texel texture, every box's UV on its colour's texel). `buildShipTemplate` puts
+it in a COPY of the type's prefab template as the root's Render (`RenderComponent::SpawnInfo::bake`, see "A bake made in code" in
+[StaticBake.md](../Entity/StaticBake.md)); `GameShip` owns that copy (`m_template`) and drops it after the entity. The boxes:
 
-* the deck planks (`ShipDeck` / `ShipDeckB`: one plate per 2 m tile column, two alternating tones, so the tile grid reads on the deck);
-* the trim (`ShipTrim`: a dark wale along the hull's sides, a bowsprit 6 m out over the bow, a rudder: a post against the stern and its
-  blade out behind it LOW, under the stern entrance's stairs, top at y -2.3).
+* the TIERS: the deck tier (2 m, its top 0.2 m under the deck) on the deck's outline, then each lower tier (`height`, 2 m unless set:
+  the Skiff's is 1.5 m) in by `shrink` tiles each side and starting `trimBow` rows back from the bow (the stem RAKES forward) and
+  `trimStern` rows from the stern; then the keel (2 tiles wide, 1 m, over the layout's keel rows; a type with no keel rows has none: the
+  Skiff and the Brig). The hull's bottom is the KEEL
+  DEPTH: 2 m + each lower tier's height + 1 m for a keel (`ShipLayout::keelDepth`);
+* the deck planks: one plate per tile column, two alternating tones, so the tile grid reads on the deck;
+* the trim: a dark wale along the deck tier's sides, a bowsprit out of the bow's hull under the deck (y -0.8 .. -0.2; half a metre per
+  row, at most 6 m; nothing of it on the deck), a rudder: a post on the stern face (outside it, only 5 cm into it: no rudder face lies
+  in the hull's plane, which z-fought) and its blade out behind it LOW, under the stern entrance's stairs (top at y -2.3; its bottom
+  never under the keel).
 
-The deck is 60 x 30 m.
+**The type's prefab** (`shipSkiff.pre`, `shipSloop.pre`, `shipBrig.pre`, `airship.pre` for the Galleon): RENDER ONLY, `Global true`,
+`Mover true`, `CullMode RootOnly`, no Render of its own - only THE MAGIC: light crystals (`gemsGlow`'s `Diamond`, unlit with an
+`Emissive`, so the bloom takes them) half in the hull - out of the tiers' sides, out of the stem and a large one under the keel.
+Their places are authored per type against its hull. No wheel: the pilot stands at the helm's tile. **The wall is not in the hull**: it
+is the rail structures (The rail, below).
 
-No wheel: the pilot stands at the helm's tile. THE MAGIC: eight light crystals (`gemsGlow`'s `Diamond`, unlit with an `Emissive`, so the
-bloom takes them) half in the hull - out of the second tier's sides, out of the stem and a large one under the keel.
-
-**The outline.** `Models/airship.obj`: BLOCKY, whole 2 m grid tiles - 28 x 11 tiles (56 x 22 m, about 2.5 : 1; the bow z -28, the stern
-+28). The outline is a half-width in tiles per 2 m row (`c_rows` in `Ship.cpp`, `GameShip::rowHalfTiles`: 1, 2, 2, 3, 3, 4, 4, 4, then
-5 x 12, then 4 x 6, then 3 x 2 - a bow that narrows a tile every two rows, the widest beam over the middle (z -12 .. 12), a wide rear and
-a short flat 7-tile stern; the plan view of a common Minecraft ship schematic, with a broader stern) around a CENTRE COLUMN: a row of
-half-width h holds the tiles -h .. h (2h + 1), so the widest row is 11 tiles and a 3 x 3 building stands on the middle line.
-
-**The origin** is the DECK TOP's centre, the bow points -Z, the keel's bottom is y -7 (`GameShip::KeelDepth`). It stays on a tile corner
-(the landing grid needs it), so the middle line is x = 1 (`GameShip::DeckCentreX`) and the beam x -10 .. 12; the keel, the bowsprit, the
-rudder and the collider are centred on it. Tried 24 x 12 tiles with straight sides, dropped because from above it read as a box, not a
-ship.
-
-Under the 2 m deck tier two tiers step in by a tile each side and start further back at the bow than at the stern (the stem RAKES
-forward), then a keel.
-
-It is GENERATED from that row table (a one-off script, not in the repo): edit the OBJ by hand or regenerate, and keep `c_rows` the same
-outline (a `static_assert` checks its length against `DeckHalfLength`). **The wall is not in the model**: it is the rail structures (The
-rail, below).
+**The origin** is the DECK TOP's centre (see The tiles), the bow points -Z. The keel, the bowsprit, the rudder and the collider are
+centred on the middle line.
 
 ### The collider
 
 A KINEMATIC body `GameShip::makeBody` creates (not the prefab's: a prefab has one shape and the Physics component never moves a kinematic
-body), BUILT FROM `c_rows`:
+body), BUILT FROM THE LAYOUT:
 
-* per tier one box per run of equal half-width (the deck tier, then the two lower tiers shrunk and trimmed like the model's), plus the
-  keel (Default layer);
+* per tier one box per run of equal width (`forEachHullRun`: the deck tier, then the lower tiers shrunk and trimmed like the look's),
+  plus the keel (Default layer);
 * plus - WHILE IT FLIES - a box per structure on the deck (`setStructureBoxes` from `StructureSystem::shipColliderBoxes`: the footprint x
   the type's height; none for rubble; none while landed, when the structures have their own colliders). A change of those boxes
   (`StructureSystem::shipRevision`) rebuilds the body in `tickShip`.
@@ -77,8 +102,8 @@ the body's boxes.
 
 ### The start
 
-`tickBaseSite`: the game starts IN THE AIR - the ship FLIES 50 m over the start (the deck top over the ground at the anchor; its middle
-line over the anchor, the bow along the start view; the wanted keel height `setWantedHeight(50 - KeelDepth)`, so it hovers there), the
+`tickBaseSite`: the game starts IN THE AIR - the ship of "Start ship type" FLIES 50 m over the start (the deck top over the ground at the
+anchor; its middle line over the anchor, the bow along the start view; the spawn sets the wanted altitude, so it hovers there), the
 rails on its edge (`ensureShipRails`), aloft. The local player spawns AT THE HELM, piloting: the first things to do are to place the Base
 (its ghost has no place range: from the deck, look over the rail) and to pick a landing site (L). Its respawn point stays on the ground at
 the anchor, and `m_basePos` is that ground until a Base is placed. No home site yet. "Game/Ship" "Enabled" off = no ship: the player
@@ -86,9 +111,9 @@ starts on foot at the anchor.
 
 ### Save
 
-`ShipPos`, `ShipYaw`, and for a landed (or landing) ship `ShipLanded` + `ShipTurns`, and the home site `ShipHome` + `ShipHomeTurns` (F9).
-A load puts the ship there FIRST (landed: `landAt`; else at rest), so the structures on its deck load onto it, then `ensureShipRails`
-mends a wall the save lacks.
+`ShipType` (the `EShipType` number), `ShipPos`, `ShipYaw`, and for a landed (or landing) ship `ShipLanded` + `ShipTurns`, and the home
+site `ShipHome` + `ShipHomeTurns` (F9). A load puts the ship there FIRST (a `ShipType` other than the ship's: that type is spawned
+first; landed: `landAt`; else at rest), so the structures on its deck load onto it, then `ensureShipRails` mends a wall the save lacks.
 
 ## The flight (`GameShip::tick`, "Game/Ship" tweaks)
 
@@ -98,23 +123,33 @@ A LEVER, not a pedal: W raises it toward full, S lowers it toward reverse (-0.35
 the helm: it eases back to stop. **X BRAKES** (`Input::brake`): the lever goes to stop at 4x the rate and the hull loses "Brake (m/s2)"
 (5) of its forward speed per second until it stands (never past zero).
 
-The thrust ("Thrust (m/s2)" 3, reverse a third) pushes along the bow against a QUADRATIC drag sized so they meet at "Max speed (m/s)"
-(30), plus a little linear drag. **The drag is stepped implicitly** (`vf = (vf + thrust dt) / (1 + rate dt)`): with an explicit step a
+The thrust ("Thrust (m/s2)" 20, reverse a third) pushes along the bow against a QUADRATIC drag sized so they meet at "Max speed (m/s)"
+(80), plus a little linear drag. **The drag is stepped implicitly** (`vf = (vf + thrust dt) / (1 + rate dt)`): with an explicit step a
 speed far over the cap (a lowered "Max speed", the sea's cap) overshot past zero, grew to inf and put NaN into the ship's body, which
 crashed box3d's contacts.
 
 ### Keel and rudder
 
 * **Keel:** the sideways slip dies at "Side drag (/s)" (1.2), and the velocity turns with the hull.
-* **Rudder:** A / D: the spin rate goes toward "Turn rate (deg/s)" (21.5) x (0.35 + 0.65 x the speed share) at "Turn accel (deg/s2)"
-  (14.5), and dies at "Turn drag (/s)" with no rudder - the hull's weight.
+* **Rudder:** A / D: the spin rate goes toward "Turn rate (deg/s)" (60) x (0.35 + 0.65 x the speed share) at "Turn accel (deg/s2)"
+  (33), and dies at "Turn drag (/s)" (1.4) with no rudder - the hull's weight.
 
-### Height over the ground
+### Altitude, and the ground as its minimum
 
-Space / Ctrl move the WANTED height of the keel over the ground at "Climb rate (m/s)" (4), between "Min height (m)" (1) and "Max height
-(m)" (80, the limit). The ground is the HIGHEST of 7 samples under the hull (`groundY`: the terrain layer) and 2 ahead along the velocity
-("Look ahead (s)" 2.5) - so it climbs before a hill. Water that is not deep counts as a surface. A spring-damper ("Vertical stiffness"
-0.9, "Vertical damping" 1.4, "Max vertical accel (m/s2)" 3) moves it there: slow to start, slow to stop. Under the FLOOR (the keel 0.5 m
+The ship holds a FIXED ALTITUDE (`m_altitude`: the wanted deck top's world Y). The ground does NOT move it: over a valley the ship stays
+up. The ground only sets the LOWEST it may fly: the keel "Min height (m)" (1) over the highest surface under and ahead of the hull. The
+target is the higher of the two, so the ship rises over a hill and goes back down to its altitude after it. That surface is the HIGHEST of
+7 samples under the hull (`groundY`: the terrain layer; the centre, the bow and stern tips, the beam's front and rear corners, all scaled
+to the layout) and 2 ahead along the velocity ("Look ahead (s)" 2.5) - so it climbs before a hill. Water that is not deep counts as a
+surface.
+
+Space / Ctrl move the altitude at "Climb rate (m/s)" (22). A climb starts from the lowest when the ground holds the ship over its altitude
+(no dead time), and stops with the keel "Max height (m)" (500) over the ground under the hull; a drop in the ground under it never pulls an
+altitude down. A descent stops at the lowest. The spawn and a load set the altitude to the deck's place; at sea it follows the hull, so
+the ship keeps its height as it leaves the water. The HUD's height is the keel over the surface under the hull (`height()`).
+
+A spring-damper ("Vertical stiffness" 0.5, "Vertical damping" 0.95, "Max vertical accel (m/s2)" 30) moves it to the target: slow to start,
+slow to stop. Under the FLOOR (the keel 0.5 m
 over the surface under it; afloat 1.5 m under the float height) it is PUSHED up (3x the depth per second, at most 12 m/s), never moved: a
 snap was a teleport.
 
@@ -126,7 +161,7 @@ Under the deck's centre, water over a seabed more than "Deep water (m)" (8) unde
 the surface, which the waves move by metres (a crest far over the sea level was "no sea" and threw it into the air). A river's or a lake's
 bed lies over the sea level. It sails at once over the sea and stops only after 1 s off it (`m_seaLeave`). The magic does not hold there.
 
-It SAILS: it FLOATS on the water with the deck "Freeboard (m)" (2.5: 4.5 m of the 7 m hull under water) over the mean surface, the height
+It SAILS: it FLOATS on the water with the deck "Freeboard (m)" (1: of the Skiff's 3.5 m hull 2.5 m under water) over the mean surface, the height
 keys do nothing, the top speed is x "Sea speed (x)" (1: as fast as in the air). Afloat the vertical spring is "Sea stiffness" (2.5) /
 "Sea damping" (2.2) - the water carries the hull firmly. Rivers and lakes (shallow, or high over the sea level) do not count, and a deep
 corner does not lift it. Its bow over DRY land (a sample whose ground is over the water) lifts it out of the water over the land; the
@@ -134,14 +169,15 @@ water itself never lifts it.
 
 ### The waves
 
-Afloat, the water height (`PhysicsWorld::sampleWaterHeight`: the ocean's displaced surface) at the BOW (24 m ahead), the STERN (24 m back)
-and BOTH SIDES (10 m; all from `DeckHalfLength` / `DeckHalfWidth`) gives the float height (their mean with the centre's), the PITCH
-(`atan2(bow - stern, 48)`) and the ROLL (`atan2(right - left, 20)`), x "Wave follow (x)" (1). No body per corner: four samples a tick.
+Afloat, the water height (`PhysicsWorld::sampleWaterHeight`: the ocean's displaced surface) at the BOW and the STERN (the half length - 4
+m, at least 0.6 of it: 24 m on the Galleon) and BOTH SIDES (the half width) gives the float height (their mean with the centre's), the
+PITCH (`atan2(bow - stern, their distance)`) and the ROLL (`atan2(right - left, the width)`), x "Wave follow (x)" (1). No body per corner:
+four samples a tick.
 
 ### The wake
 
 Every flight tick (afloat, or low over a lake), `disturbWater` adds the hull's parts whose bottom is under the water (the float height's
-water) to the frame's disturbers (`Renderer::addDisturber`, `press` 1, no air): every run of the three tiers and the keel
+water) to the frame's disturbers (`Renderer::addDisturber`, `press` 1, no air): every run of the tiers and the keel
 (`forEachHullRun`, the collider's own runs) as a box from the deck top down to its bottom. The wake field
 ([OceanWake.md](../Procedural/OceanWake.md)) then presses the water down to the hull (no wave stands inside it), raises the bow wave, and
 leaves the wake and its foam. A run narrower than its neighbour reaches 4 m into it, so the boxes overlap along the hull (the wake takes
@@ -150,7 +186,9 @@ the largest footprint per texel: no notch where two runs meet). Yaw only.
 ### Bank, pitch and bob
 
 It BANKS into a turn ("Bank per turn" 1.5 x the turn rate x the speed share, up to "Max bank (deg)" 30), PITCHES with the forward
-acceleration (and in the air the vertical one; up to "Max pitch (deg)" 3) and in the air BOBS ("Bob height (m)" 0.25 over "Bob period
+acceleration (and in the air the vertical one; up to "Max pitch (deg)" 3). FLYING FORWARD it also points the bow along its path: the
+climb or descent angle (`atan2(vy, forward speed)`) x "Climb pitch (x)" (1), up to "Max climb pitch (deg)" (25), faded in over the first
+10 m/s of forward speed, so a hover going straight up stays level. In the air it BOBS ("Bob height (m)" 0.25 over "Bob period
 (s)" 6). At sea the waves give the bob, the pitch and the roll. Smoothed over ~0.5 s (~0.33 s afloat). The deck tilts too: it is the
 body's pose, so a standing player rides it.
 
@@ -193,7 +231,7 @@ through), the rest of the hull in the ground. REFUSED (red ghost; the HUD counte
 
 * no ground under a tile;
 * water over the ground at a tile;
-* a ground step under the deck over `KeelDepth` - 1 (6 m: the hull would hang in the air at the low side);
+* a ground step under the deck over the keel depth - 1 (6 m on a 7 m hull: the hull would hang in the air at the low side);
 * a tree or rock (the Vegetation layer) through the hull (one box per run of rows, from the lowest ground to 3 m over the deck);
 * a land structure on a deck cell (`StructureSystem::shipLandingClear`).
 
@@ -202,7 +240,7 @@ through), the rest of the hull in the ground. REFUSED (red ghost; the HUD counte
 `land()`: the flight is off (`tickGrounded`).
 
 1. FAR (more than 2 m across): it TRAVELS over at the cruise height (`m_travelY`: its height at the click, at least 12 m over the site,
-   and raised to clear the ground under it and 25 m ahead by `KeelDepth` + "Min height (m)" (at least 2) + 2), at up to 20 m/s (1 + 0.6 x
+   and raised to clear the ground under it and 25 m ahead by the keel depth + "Min height (m)" (at least 2) + 2), at up to 20 m/s (1 + 0.6 x
    the distance for the last stretch), climbing at most 6 m/s and sinking 4 m/s, the yaw turning to the site's on the way (at most 0.5
    rad/s).
 2. Then the SET-DOWN: the pose closes the gap at 1.5/s (at most 10 m/s, at least 1.5 m/s; the yaw at least 0.15 rad/s) and the pitch and
@@ -216,8 +254,8 @@ within 0.25 s; the readiness slice catches up within a second). Landed, it holds
 
 ### Take off
 
-`takeOff()`: the flight takes over at rest with the wanted height it had before it landed (at least "Min height (m)" + 2); the hull is in
-the ground, so the floor push lifts it out. The floor push is never faster than the hover can brake before the wanted height
+`takeOff()`: the flight takes over at rest with the wanted altitude "Min height (m)" + 2 over the landed pose; the hull is in the ground,
+so the floor push lifts it out. The floor push is never faster than the hover can brake before the target
 (`sqrt(2 x 0.8 x max accel x gap)`), so it does not fly past it and sink back.
 
 ### The stairs (gangways)
@@ -280,9 +318,8 @@ no clear line to a target (they shoot over the rail and the walls). A free deck 
 
 ### The rail (`ShipRail`)
 
-The ship's wall: a `ShipRail` structure on every EDGE tile (`GameShip::railSides`: the sides whose neighbour is off the deck), but not on
-the ENTRANCE tiles (`GameShip::entrances`, the gaps in the wall: two tiles on each side amidships, z 4 .. 8; one on each side forward,
-z -16 .. -14; one in the middle of the stern).
+The ship's wall: a `ShipRail` structure on every EDGE tile (`ShipLayout::railSides`: the sides whose neighbour is off the deck), but not
+on the ENTRANCE tiles (`ShipLayout::entrances`, the gaps in the wall: per type, see The ship types; at most 8, one gangway each).
 
 * **Model:** `shipRail.pre`: the tile's sill plate (the root's mesh - a structure needs one, the units find what to bite by it) and four
   rail pieces along the tile's edges (`Models/shipRail.obj`, 1 m tall, 0.4 m thick), enabled on the open sides by `applyRailSides` (again
@@ -332,7 +369,7 @@ deck then sank slowly).
 A tap (F held for a second clears the RALLY FLAG instead, and an F tap anywhere else sets it - see
 [Structures.md](Structures.md)) with the crosshair ON THE SHIP'S DECK (`onFTap`: `aimGroundPoint` says the aim met the deck) takes it,
 from anywhere - the deck, the ground, under a flying hull (the aim meets the deck from below): the next `tickShip` SEATS the
-player at `helmLocal()` (x 1 z 3; no wheel is drawn), so BOARDING a flying ship is the same
+player at `ShipLayout::helmLocal()` (the helm tile's centre; no wheel is drawn), so BOARDING a flying ship is the same
 tap. The HUD counter "Ship" says "F at the deck: pilot" while the player stands on the deck. F again lets
 go; to get off, walk or jump over the rail (a landed ship: through an entrance, or down its stairs).
 
@@ -366,3 +403,4 @@ so does F, a load and a ship that is gone. Let go, it goes on with the deck's ve
 * Nav does not know it while it flies: units under it are pushed away, units on it do not path on it.
 * A unit or a player under the deck when it lands is pushed by the hull.
 * No cargo, no combat yet.
+* No way to get another ship type in play: "Start ship type" picks the ship of the next start.

@@ -45,6 +45,7 @@ void GameMatch::saveGame()
         root.set("RallyPos", m_rallyPos);
     if (m_ship.exists())
     {
+        root.set("ShipType", oc::to_string((int)m_ship.type()));
         root.set("ShipPos", m_ship.grounded() ? m_ship.landedPos() : m_ship.position());
         root.set("ShipYaw", m_ship.yaw());
         if (m_ship.grounded())
@@ -99,6 +100,9 @@ void GameMatch::loadGame(oc::string_view path)
     {
         m_piloting = m_helmSeated = false;
         m_player.clearSeat();
+        // A save of another ship type: that ship (the deck's structures below are on its tiles). No key: the ship as it is.
+        if (const AssetNode* t = root.find("ShipType"); t && (EShipType)t->asInt() != m_ship.type())
+            spawnShip((EShipType)glm::clamp(t->asInt(), 0, (int)EShipType::Count - 1), m_ship.position(), m_ship.yaw());
         m_structures.setShipPose(true, m_ship.position(), m_ship.rotation(), false);
         m_structures.tickShipStructures();
         const glm::vec3 shipPos = n->asVec3(m_ship.position());

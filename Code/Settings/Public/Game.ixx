@@ -655,28 +655,29 @@ export struct GameSoundSettings
 export struct GameShipSettings
 {
     bool enabled = true;              // the sandbox world spawns one next to the Base
+    int type = 0;                     // EShipType the game starts with: 0 Skiff (the smallest), 1 Sloop, 2 Brig, 3 Galleon
     // FLIGHT (the drag is quadratic: a top speed)
-    float thrust = 3.0f;              // m/s^2 at full throttle (reverse: a third of it)
+    float thrust = 20.0f;             // m/s^2 at full throttle (reverse: a third of it)
     float throttleRate = 0.8f;      // the throttle's change per second while W / S is held
-    float maxSpeed = 30.0f;           // m/s: the speed where the drag eats the full thrust
+    float maxSpeed = 80.0f;           // m/s: the speed where the drag eats the full thrust
     float sideDrag = 1.2f;            // 1/s: how fast the sideways slip dies (the hull's keel)
     float brake = 5.0f;               // m/s^2: X at the helm stops the ship this hard
     float landDistance = 20.0f;       // m: it lands only on a site this near; farther sites are flown to first
-    float turnRate = 21.5f;           // deg/s at full rudder
-    float turnAccel = 14.5f;        // deg/s^2: the rudder's push (the hull's weight)
-    float turnDrag = 1.6f;            // 1/s: the spin dies at this rate with no rudder
-    // HEIGHT (Space up, Ctrl down: the height over the ground under the hull)
-    float minHeight = 1.0f;          // m from the hull's keel to the highest ground under it
-    float maxHeight = 80.0f;         // m: the limit
-    float climbRate = 4.0f;           // m/s: Space / Ctrl move the wanted height this fast
-    float verticalStiffness = 0.9f;   // 1/s^2: the hover's spring toward the wanted height (low = floaty)
-    float verticalDamping = 1.4f;     // 1/s: and its damping
-    float maxVerticalAccel = 3.0f;    // m/s^2
+    float turnRate = 60.0f;           // deg/s at full rudder
+    float turnAccel = 33.0f;        // deg/s^2: the rudder's push (the hull's weight)
+    float turnDrag = 1.4f;            // 1/s: the spin dies at this rate with no rudder
+    // HEIGHT (Space up, Ctrl down: a fixed altitude; the ground under the hull only sets its lowest)
+    float minHeight = 1.0f;          // m: the least from the hull's keel to the highest ground under and ahead of it
+    float maxHeight = 500.0f;        // m of the keel over the ground: a climb stops there
+    float climbRate = 22.0f;          // m/s: Space / Ctrl move the wanted altitude this fast
+    float verticalStiffness = 0.5f;   // 1/s^2: the hover's spring toward the wanted altitude (low = floaty)
+    float verticalDamping = 0.95f;    // 1/s: and its damping
+    float maxVerticalAccel = 30.0f;   // m/s^2
     float lookAhead = 2.5f;           // s: the ground ahead along the velocity counts this far (it climbs before a hill)
     // THE SEA (Ship.md): over deep water the ship comes down and sails; rivers and lakes are fine.
     float deepWater = 8.0f;          // m: a seabed this far under the sea level (with water over it) is the sea
     float seaSpeedMult = 1.0f;      // x maxSpeed while sailing
-    float freeboard = 2.5f;           // m: the deck over the water while sailing
+    float freeboard = 1.0f;           // m: the deck over the water while sailing
     float seaStiffness = 2.5f;        // 1/s^2: afloat the water carries the hull - far firmer than the hover
     float seaDamping = 2.2f;          // 1/s
     float waveFollow = 1.0f;          // x the pitch and roll the waves give it (0 = flat on any sea)
@@ -685,6 +686,8 @@ export struct GameShipSettings
     float maxBank = 30.0f;            // deg
     float pitchPerAccel = 0.8f;       // deg of pitch per m/s^2 of forward / vertical acceleration
     float maxPitch = 3.0f;            // deg
+    float climbPitch = 1.0f;          // x the climb / descent path's angle the bow takes while flying forward
+    float maxClimbPitch = 25.0f;      // deg
     float bobHeight = 0.25f;          // m: the slow hover bob (in the air: at sea the waves move it)
     float bobPeriod = 6.0f;           // s
     float cameraDistance = 55.0f;     // m: the camera's distance while a player steers (at least this)

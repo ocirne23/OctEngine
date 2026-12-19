@@ -785,6 +785,9 @@ public:
     // Flying: out of the world (no cells, collider off, invulnerable). Landed: joined to the world grid.
     // Authority only: clients see no ship and get none of these.
     void setShipPose(bool exists, const glm::vec3& pos, const glm::quat& rot, bool landed);
+    // The ship's deck (its type's layout). Set at its spawn, before any ship structure is placed or loaded.
+    void setShipLayout(const ShipLayout& layout) { m_shipLayout = &layout; }
+    const ShipLayout& shipLayout() const { return *m_shipLayout; }
     void tickShipStructures(); // the poses, and the join / leave edges of a landing / take-off
     // Changes when shipColliderBoxes changes: GameMatch rebuilds the ship's body then.
     uint32 shipRevision() const { return m_shipRevision; }
@@ -821,7 +824,7 @@ private:
     void applyRailSides(const Ref& s); // a ShipRail's rail pieces: the sides of its tile that face off the deck
     void buildRailBody(const Ref& s);  // a ShipRail's collider (none aloft or as rubble)
     // Rail pieces of a rail tile in ship space: (centre, half) per open side.
-    static int railPieces(const glm::vec3& tileLocal, glm::vec3 (&centres)[4], glm::vec3 (&halves)[4]);
+    int railPieces(const glm::vec3& tileLocal, glm::vec3 (&centres)[4], glm::vec3 (&halves)[4]) const;
     // Gangways (landed): stairs from each entrance to the ground, with their cells as road (m_gangwayRoad: cell -> height).
     // Built at the landing edge, gone at take-off.
     struct Gangway
@@ -829,12 +832,13 @@ private:
         oc::vector<EntityPtr> steps;
         PhysicsBody body;
     };
-    Gangway m_gangways[8]; // one per entry of GameShip::entrances
+    Gangway m_gangways[8]; // one per entry of the layout's entrances
     oc::unordered_map<uint64, float> m_gangwayRoad;
     // > 0: no ground collider was found under a flight (not built yet). tickShipStructures retries the stairs as it counts down.
     int m_gangwayRetry = 0;
     void buildGangways();
     void clearGangways();
+    const ShipLayout* m_shipLayout = &GameShip::layoutOf(EShipType::Skiff);
     bool m_shipExists = false;
     bool m_shipLanded = false;
     bool m_shipJoined = false; // the ship structures are in the world (the last tickShipStructures saw it landed)

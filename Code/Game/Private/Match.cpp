@@ -424,17 +424,17 @@ void GameMatch::tickBaseSite(float deltaSec)
         constexpr float c_startHeight = 50.0f;
         const float yaw = std::atan2(-ahead.x, -ahead.y);
         const glm::quat shipRot = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        const ShipLayout& layout = GameShip::layoutOf((EShipType)Globals::settings.game.ship.type);
         const glm::vec3 centre = glm::vec3(m_worldAnchor.x, startY + c_startHeight, m_worldAnchor.z)
-            - shipRot * glm::vec3(GameShip::DeckCentreX, 0.0f, 0.0f);
+            - shipRot * glm::vec3(layout.centreX(), 0.0f, 0.0f);
         m_siteFound = true;
-        m_ship.spawn(centre, yaw);
-        m_ship.setWantedHeight(c_startHeight - GameShip::KeelDepth); // it hovers there until the pilot moves it
+        spawnShip((EShipType)Globals::settings.game.ship.type, centre, yaw); // it hovers there until the pilot moves it
         m_structures.setShipPose(true, m_ship.position(), m_ship.rotation(), false);
         m_structures.tickShipStructures();
         m_structures.ensureShipRails();
         m_basePos = glm::vec3(m_worldAnchor.x, startY, m_worldAnchor.z);
         m_player.setRespawnPos(m_playerStart);
-        m_playerStart = m_ship.toWorld(GameShip::helmLocal() + glm::vec3(0.0f, 1.5f, 0.0f));
+        m_playerStart = m_ship.toWorld(m_ship.layout().helmLocal() + glm::vec3(0.0f, 1.5f, 0.0f));
         spawnLocalPlayer();
         m_piloting = true;
         Log::info(oc::format("Sandbox world: the ship flies over the start at ({:.0f}, {:.1f}, {:.0f})", centre.x, centre.y, centre.z));
@@ -1007,6 +1007,13 @@ void GameMatch::tickStaffBeam(float deltaSec)
         -axis, 0.08f, m_settings.staffBeamRange, m_settings.staffBeamRange * 0.3f));
 }
 
+void GameMatch::spawnShip(EShipType type, const glm::vec3& deckPos, float yaw)
+{
+    m_ship.spawn(type, deckPos, yaw);
+    m_structures.setShipLayout(m_ship.layout());
+    m_shipBoxRevision = m_structures.shipRevision() - 1; // the new body gets the deck's structure boxes on the next tick
+}
+
 void GameMatch::tickShip(float deltaSec)
 {
     m_shipNoteTimer = glm::max(m_shipNoteTimer - deltaSec, 0.0f);
@@ -1060,7 +1067,7 @@ void GameMatch::tickShip(float deltaSec)
     m_helmSeated = m_piloting;
     if (m_piloting)
     {
-        const glm::vec3 feet = m_ship.toWorld(GameShip::helmLocal());
+        const glm::vec3 feet = m_ship.toWorld(m_ship.layout().helmLocal());
         m_player.setSeat(feet, m_ship.pointVelocity(feet));
     }
     else
@@ -1132,36 +1139,40 @@ const char* GameMatch::shipLandingSite(const glm::vec3& at, int turns, glm::vec3
     const glm::vec3 centre = GameShip::snapCentre(at);
     const glm::quat rot = glm::angleAxis(GameShip::yawOfQuarterTurns(turns), glm::vec3(0.0f, 1.0f, 0.0f));
     constexpr float c_tile = StructureSystem::GridCellSize;
+    const ShipLayout& layout = m_ship.layout();
     const bool water = Globals::physics.isWaterActive();
     float high = -FLT_MAX, low = FLT_MAX;
-    for (int cz = -GameShip::DeckRows / 2; cz < GameShip::DeckRows / 2; ++cz)
-        for (int cx = -GameShip::MaxHalfTiles; cx <= GameShip::MaxHalfTiles; ++cx)
-        {
-            if (!GameShip::deckCell(cx, cz))
-                continue;
-            const glm::vec3 w = centre + rot * glm::vec3(((float)cx + 0.5f) * c_tile, 0.0f, ((float)cz + 0.5f) * c_tile);
-            const float h = m_structures.groundHeightAt(w.x, w.z, -FLT_MAX);
-            if (h == -FLT_MAX)
-                return "no ground";
-            if (water && Globals::physics.sampleWaterHeight(w.x, w.z) > h + 0.05f)
-                return "water";
-            high = glm::max(high, h);
-            low = glm::min(low, h);
-        }
+    const char* why = nullptr;
+    layout.forEachCell([&](int cx, int cz)
+    {
+        if (why)
+            return;
+        const glm::vec3 w = centre + rot * glm::vec3(((float)cx + 0.5f) * c_tile, 0.0f, ((float)cz + 0.5f) * c_tile);
+        const float h = m_structures.groundHeightAt(w.x, w.z, -FLT_MAX);
+        if (h == -FLT_MAX)
+            why = "no ground";
+        else if (water && Globals::physics.sampleWaterHeight(w.x, w.z) > h + 0.05f)
+            why = "water";
+        high = glm::max(high, h);
+        low = glm::min(low, h);
+    });
+    if (why)
+        return why;
     // Deck top at the highest ground; the hull may not hang in the air on the low side.
-    if (high - low > GameShip::KeelDepth - 1.0f)
+    if (high - low > layout.keelDepth() - 1.0f)
         return "too steep";
     outCentre = glm::vec3(centre.x, high + 0.05f, centre.z);
     // Trees and rocks through hull or deck: one box per run of rows of equal width.
-    for (int row = 0; row < GameShip::DeckRows;)
+    for (int row = 0; row < layout.rows();)
     {
-        const int half = GameShip::rowHalfTiles(row);
+        const int width = layout.rowWidth(row);
         int last = row;
-        while (last + 1 < GameShip::DeckRows && GameShip::rowHalfTiles(last + 1) == half)
+        while (last + 1 < layout.rows() && layout.rowWidth(last + 1) == width)
             ++last;
-        const float z0 = -GameShip::DeckHalfLength + (float)row * c_tile, z1 = -GameShip::DeckHalfLength + (float)(last + 1) * c_tile;
-        const glm::vec3 a = rot * glm::vec3(-(float)half * c_tile + 0.1f, 0.0f, z0 + 0.1f);
-        const glm::vec3 b = rot * glm::vec3((float)(half + 1) * c_tile - 0.1f, 0.0f, z1 - 0.1f); // the tiles -half .. half
+        const float z0 = layout.bowZ() + (float)row * c_tile, z1 = layout.bowZ() + (float)(last + 1) * c_tile;
+        const float x0 = (float)layout.rowFirstCell(row) * c_tile, x1 = x0 + (float)width * c_tile;
+        const glm::vec3 a = rot * glm::vec3(x0 + 0.1f, 0.0f, z0 + 0.1f);
+        const glm::vec3 b = rot * glm::vec3(x1 - 0.1f, 0.0f, z1 - 0.1f);
         const glm::vec3 boxMin = glm::min(a, b), boxMax = glm::max(a, b);
         const glm::vec3 boxCenter(centre.x + (boxMin.x + boxMax.x) * 0.5f, (low + high + 3.0f) * 0.5f, centre.z + (boxMin.z + boxMax.z) * 0.5f);
         const glm::vec3 boxHalf((boxMax.x - boxMin.x) * 0.5f, (high + 3.0f - low) * 0.5f, (boxMax.z - boxMin.z) * 0.5f);
@@ -1225,7 +1236,7 @@ void GameMatch::updateLandPlacement(const Camera& camera, bool confirmEdge, bool
     }
     // The ghost centre is the deck's middle line under the crosshair.
     const glm::quat rot = glm::angleAxis(GameShip::yawOfQuarterTurns(m_landPlaceTurns), glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::vec3 at = hit.point - rot * glm::vec3(GameShip::DeckCentreX, 0.0f, 0.0f);
+    glm::vec3 at = hit.point - rot * glm::vec3(m_ship.layout().centreX(), 0.0f, 0.0f);
     at = GameShip::snapCentre(at);
     // The home site pulls the ghost within 8 m, in the home's turn.
     const bool home = m_hasShipHome && m_landPlaceTurns == m_shipHomeTurns
@@ -1269,22 +1280,20 @@ void GameMatch::drawShipFootprint(const glm::vec3& centre, int turns, uint32 col
     constexpr float c_tile = StructureSystem::GridCellSize;
     const glm::vec3 lift(0.0f, 0.3f, 0.0f);
     const auto world = [&](float x, float z) { return centre + lift + rot * glm::vec3(x, 0.0f, z); };
-    for (int cz = -GameShip::DeckRows / 2; cz < GameShip::DeckRows / 2; ++cz)
-        for (int cx = -GameShip::MaxHalfTiles; cx <= GameShip::MaxHalfTiles; ++cx)
-        {
-            if (!GameShip::deckCell(cx, cz))
-                continue;
-            const float x0 = (float)cx * c_tile, x1 = x0 + c_tile, z0 = (float)cz * c_tile, z1 = z0 + c_tile;
-            if (!GameShip::deckCell(cx + 1, cz))
-                Globals::rendererVK.addDebugLine(world(x1, z0), world(x1, z1), color);
-            if (!GameShip::deckCell(cx - 1, cz))
-                Globals::rendererVK.addDebugLine(world(x0, z0), world(x0, z1), color);
-            if (!GameShip::deckCell(cx, cz + 1))
-                Globals::rendererVK.addDebugLine(world(x0, z1), world(x1, z1), color);
-            if (!GameShip::deckCell(cx, cz - 1))
-                Globals::rendererVK.addDebugLine(world(x0, z0), world(x1, z0), color);
-        }
-    Globals::rendererVK.addDebugLine(world(GameShip::DeckCentreX, 0.0f), world(GameShip::DeckCentreX, -GameShip::DeckHalfLength - 6.0f), color);
+    const ShipLayout& layout = m_ship.layout();
+    layout.forEachCell([&](int cx, int cz)
+    {
+        const float x0 = (float)cx * c_tile, x1 = x0 + c_tile, z0 = (float)cz * c_tile, z1 = z0 + c_tile;
+        if (!layout.deckCell(cx + 1, cz))
+            Globals::rendererVK.addDebugLine(world(x1, z0), world(x1, z1), color);
+        if (!layout.deckCell(cx - 1, cz))
+            Globals::rendererVK.addDebugLine(world(x0, z0), world(x0, z1), color);
+        if (!layout.deckCell(cx, cz + 1))
+            Globals::rendererVK.addDebugLine(world(x0, z1), world(x1, z1), color);
+        if (!layout.deckCell(cx, cz - 1))
+            Globals::rendererVK.addDebugLine(world(x0, z0), world(x1, z0), color);
+    });
+    Globals::rendererVK.addDebugLine(world(layout.centreX(), 0.0f), world(layout.centreX(), layout.bowZ() - 6.0f), color);
 }
 
 void GameMatch::requestShipPlace(EStructureType type, const glm::vec3& local, int turn)
