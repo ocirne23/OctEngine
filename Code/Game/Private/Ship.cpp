@@ -37,10 +37,10 @@ namespace
         { { 4, -8 }, 1, { 1, 0 } }, { { -4, -8 }, 1, { -1, 0 } }, { { 0, 13 }, 1, { 0, 1 } } };
 
     const ShipLayout c_layouts[] = {
-        { "Skiff", "Entities/Game/shipSkiff.pre", c_skiffRows, c_skiffTiers, 0, 0, c_skiffEntrances, { 0, 2 } },
-        { "Sloop", "Entities/Game/shipSloop.pre", c_sloopRows, c_sloopTiers, 2, 8, c_sloopEntrances, { 0, 3 } },
-        { "Brig", "Entities/Game/shipBrig.pre", c_brigRows, c_brigTiers, 0, 0, c_brigEntrances, { 0, 4 } },
-        { "Galleon", "Entities/Game/airship.pre", c_galleonRows, c_galleonTiers, 6, 24, c_galleonEntrances, { 0, 1 } } };
+        { "Skiff", "Entities/Game/shipSkiff.pre", c_skiffRows, c_skiffTiers, 0, 0, c_skiffEntrances, { 0, 3 } },
+        { "Sloop", "Entities/Game/shipSloop.pre", c_sloopRows, c_sloopTiers, 2, 8, c_sloopEntrances, { 0, 4 } },
+        { "Brig", "Entities/Game/shipBrig.pre", c_brigRows, c_brigTiers, 0, 0, c_brigEntrances, { 0, 6 } },
+        { "Galleon", "Entities/Game/airship.pre", c_galleonRows, c_galleonTiers, 6, 24, c_galleonEntrances, { 1, 13 } } };
     static_assert(sizeof(c_layouts) / sizeof(c_layouts[0]) == (size_t)EShipType::Count, "one layout per ship type");
 
     float moveTowards(float value, float target, float step)
@@ -92,9 +92,12 @@ namespace
         oc::vector<glm::vec3> positions, normals, texCoords;
         oc::vector<uint32> indices;
 
-        void box(const glm::vec3& lo, const glm::vec3& hi, EHullColour colour)
+        void box(const glm::vec3& lo, const glm::vec3& hi, EHullColour colour) { orientedBox(0.5f * (lo + hi), 0.5f * (hi - lo), glm::mat3(1.0f), colour); }
+
+        // A box of half-size `half` about `centre`, turned by the rotation `basis`.
+        void orientedBox(const glm::vec3& centre, const glm::vec3& half, const glm::mat3& basis, EHullColour colour)
         {
-            // Corner i: bit 0 = x, bit 1 = y, bit 2 = z at hi. Each face counter-clockwise seen from outside.
+            // Corner i: bit 0 = x, bit 1 = y, bit 2 = z at +half. Each face counter-clockwise seen from outside.
             static constexpr int c_faces[6][4] = { { 1, 3, 7, 5 }, { 0, 4, 6, 2 }, { 2, 6, 7, 3 }, { 0, 1, 5, 4 }, { 4, 5, 7, 6 }, { 0, 2, 3, 1 } };
             static constexpr glm::vec3 c_normals[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
             const glm::vec3 uv(((float)colour + 0.5f) / (float)HullColourCount, 0.5f, 0.0f);
@@ -103,8 +106,9 @@ namespace
                 const uint32 first = (uint32)positions.size();
                 for (const int c : c_faces[f])
                 {
-                    positions.push_back(glm::vec3((c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z));
-                    normals.push_back(c_normals[f]);
+                    const glm::vec3 corner((c & 1) ? half.x : -half.x, (c & 2) ? half.y : -half.y, (c & 4) ? half.z : -half.z);
+                    positions.push_back(centre + basis * corner);
+                    normals.push_back(basis * c_normals[f]);
                     texCoords.push_back(uv);
                 }
                 for (const uint32 k : { 0u, 1u, 2u, 0u, 2u, 3u })
@@ -113,7 +117,7 @@ namespace
         }
     };
 
-    // The tiers and the keel, the deck planks (one per tile column, two tones), the wale along the sides, the bowsprit and the rudder.
+    // The tiers and the keel, the deck planks (one per tile column, two tones), the wale along the sides, the bowsprit, the rudder and the wheel.
     oc::shared_ptr<StaticBake> buildHull(const ShipLayout& l)
     {
         HullGeometry g;
@@ -155,6 +159,22 @@ namespace
         // Both stand clear of the stern face (the post a little into it), so no face lies in the hull's plane.
         g.box(glm::vec3(cx - 0.25f, rudderBottom, stern - 0.05f), glm::vec3(cx + 0.25f, -0.4f, stern + 0.4f), Trim);
         g.box(glm::vec3(cx - 0.2f, rudderBottom, stern + 0.4f), glm::vec3(cx + 0.2f, -2.3f, stern + 1.9f), Trim);
+        // The wheel at the helm, in front of the pilot (toward the bow): a pedestal, an eight-sided rim, four spokes out past the rim as handles.
+        const glm::vec3 helm = l.helmLocal();
+        const glm::vec3 hub(helm.x, 1.15f, helm.z - 0.75f);
+        constexpr float c_wheelRadius = 0.45f;
+        g.box(glm::vec3(hub.x - 0.1f, -0.1f, hub.z - 0.25f), glm::vec3(hub.x + 0.1f, hub.y, hub.z - 0.04f), HullWood);
+        g.box(hub - glm::vec3(0.07f, 0.07f, 0.05f), hub + glm::vec3(0.07f, 0.07f, 0.05f), Trim);
+        for (int k = 0; k < 8; ++k)
+        {
+            const glm::mat3 rim = glm::mat3_cast(glm::angleAxis(((float)k + 0.5f) * glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)));
+            g.orientedBox(hub + rim * glm::vec3(c_wheelRadius, 0.0f, 0.0f), glm::vec3(0.03f, c_wheelRadius * 0.4142f, 0.03f), rim, Trim);
+            if (k < 4)
+            {
+                const glm::mat3 spoke = glm::mat3_cast(glm::angleAxis((float)k * glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)));
+                g.orientedBox(hub, glm::vec3(c_wheelRadius + 0.12f, 0.025f, 0.025f), spoke, Trim);
+            }
+        }
 
         MeshGeometryDesc desc;
         desc.positions = g.positions.data();

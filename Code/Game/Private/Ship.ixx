@@ -24,7 +24,7 @@ export struct ShipLayout
     oc::span<const Tier> tiers;         // under the deck tier (2 m), top down
     int keelBow = 0, keelStern = 0;     // the keel's rows: the first, and one past the last; equal = no keel
     oc::span<const Entrance> entrances;
-    glm::ivec2 helm{ 0 };               // the pilot's tile: nothing builds there
+    glm::ivec2 helm{ 0 };               // the pilot's tile: a stern rail tile (nothing but a gun builds there; never a gun on the helm)
 
     int rows() const { return (int)widths.size(); }
     int firstCellZ() const { return -(rows() / 2); }                   // the bow row's cell z

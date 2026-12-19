@@ -26,10 +26,13 @@ ground and wave samples. `StructureSystem` gets the layout at the spawn (`GameMa
 
 | Type | Tiles | Rows (tiles per row, bow to stern) | Lower tiers | Keel depth | Entrances | Helm |
 |---|---|---|---|---|---|---|
-| **Skiff** (the start) | 7 x 5 | 1, 3 x 3, 5 x 2, 3 | 1 (1.5 m), no keel | 3.5 m | one each side, row 3 (cells (±1, -1)) | (0, 2) |
-| Sloop | 9 x 6 | 2, 4 x 4, 6 x 3, 4 | 1 | 5 m | one each side, row 7 (cells (2, 2), (-3, 2)) | (0, 3) |
-| Brig | 13 x 7 | 1, 3 x 2, 5 x 5, 7 x 3, 5, 3 | 2, no keel | 6 m | one each side, row 10 (cells (±3, 3)) | (0, 4) |
-| Galleon | 28 x 11 | 3, 5 x 2, 7 x 2, 9 x 3, 11 x 12, 9 x 6, 7 x 2 | 2 | 7 m | two each side amidships, one each side forward, the stern's middle | (0, 1) |
+| **Skiff** (the start) | 7 x 5 | 1, 3 x 3, 5 x 2, 3 | 1 (1.5 m), no keel | 3.5 m | one each side, row 3 (cells (±1, -1)) | (0, 3) |
+| Sloop | 9 x 6 | 2, 4 x 4, 6 x 3, 4 | 1 | 5 m | one each side, row 7 (cells (2, 2), (-3, 2)) | (0, 4) |
+| Brig | 13 x 7 | 1, 3 x 2, 5 x 5, 7 x 3, 5, 3 | 2, no keel | 6 m | one each side, row 10 (cells (±3, 3)) | (0, 6) |
+| Galleon | 28 x 11 | 3, 5 x 2, 7 x 2, 9 x 3, 11 x 12, 9 x 6, 7 x 2 | 2 | 7 m | two each side amidships, one each side forward, the stern's middle | (1, 13) |
+
+**The helm is a stern RAIL tile**: the middle of the last row (the Galleon: next to its stern entrance). A rail tile takes no
+building but a gun, and `deckCellsFree` refuses a gun on the helm too, so the helm costs the deck no building tile.
 
 **THE GAME STARTS WITH "Start ship type"** ("Game/Ship", default the Skiff). There is no way to get another ship in play yet: the tweak
 takes effect at the next start. A save keeps its type (`ShipType`): a load of another type spawns that ship first.
@@ -63,12 +66,14 @@ it in a COPY of the type's prefab template as the root's Render (`RenderComponen
 * the trim: a dark wale along the deck tier's sides, a bowsprit out of the bow's hull under the deck (y -0.8 .. -0.2; half a metre per
   row, at most 6 m; nothing of it on the deck), a rudder: a post on the stern face (outside it, only 5 cm into it: no rudder face lies
   in the hull's plane, which z-fought) and its blade out behind it LOW, under the stern entrance's stairs (top at y -2.3; its bottom
-  never under the keel).
+  never under the keel);
+* the WHEEL at the helm: 0.75 m in front of the helm tile's centre (toward the bow), its hub 1.15 m over the deck on a pedestal; an
+  eight-sided rim (0.45 m) and four spokes out past the rim as the handles (`HullGeometry::orientedBox`: the only turned boxes).
 
 **The type's prefab** (`shipSkiff.pre`, `shipSloop.pre`, `shipBrig.pre`, `airship.pre` for the Galleon): RENDER ONLY, `Global true`,
 `Mover true`, `CullMode RootOnly`, no Render of its own - only THE MAGIC: light crystals (`gemsGlow`'s `Diamond`, unlit with an
 `Emissive`, so the bloom takes them) half in the hull - out of the tiers' sides, out of the stem and a large one under the keel.
-Their places are authored per type against its hull. No wheel: the pilot stands at the helm's tile. **The wall is not in the hull**: it
+Their places are authored per type against its hull. The pilot stands at the helm's tile, behind the hull's wheel. **The wall is not in the hull**: it
 is the rail structures (The rail, below).
 
 **The origin** is the DECK TOP's centre (see The tiles), the bow points -Z. The keel, the bowsprit, the rudder and the collider are
@@ -369,7 +374,7 @@ deck then sank slowly).
 A tap (F held for a second clears the RALLY FLAG instead, and an F tap anywhere else sets it - see
 [Structures.md](Structures.md)) with the crosshair ON THE SHIP'S DECK (`onFTap`: `aimGroundPoint` says the aim met the deck) takes it,
 from anywhere - the deck, the ground, under a flying hull (the aim meets the deck from below): the next `tickShip` SEATS the
-player at `ShipLayout::helmLocal()` (the helm tile's centre; no wheel is drawn), so BOARDING a flying ship is the same
+player at `ShipLayout::helmLocal()` (the helm tile's centre, inside its rail, behind the wheel), so BOARDING a flying ship is the same
 tap. The HUD counter "Ship" says "F at the deck: pilot" while the player stands on the deck. F again lets
 go; to get off, walk or jump over the rail (a landed ship: through an entrance, or down its stairs).
 
